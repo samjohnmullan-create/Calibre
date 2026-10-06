@@ -1,0 +1,74 @@
+{
+  "push_id": "purchase-batch-2026-10-06-01",
+  "type": "calibrepurchase",
+  "source": "Gmail",
+  "items": [
+    {
+      "sourceKey": "aliexpress|8215109329573732|timegrapher-otg-set",
+      "source": "AliExpress",
+      "orderId": "8215109329573732",
+      "itemName": "Watch Timegrapher Tester / OTG adapter set",
+      "category": "Tool",
+      "quantity": 1,
+      "status": "In transit",
+      "notes": "Identified from AliExpress consolidated shipping email. Cost not visible in the email."
+    },
+    {
+      "sourceKey": "aliexpress|blue-watch-movement-accessory|2026-10-05",
+      "source": "AliExpress",
+      "itemName": "Watch movement accessory",
+      "category": "Tool",
+      "variant": "Blue",
+      "quantity": 1,
+      "status": "In transit",
+      "notes": "Product title was truncated in the shipping email; needs identification when received."
+    },
+    {
+      "sourceKey": "aliexpress|8215109329643732|fibreglass-rust-brush",
+      "source": "AliExpress",
+      "orderId": "8215109329643732",
+      "itemName": "Fibreglass rust-removal brush pen",
+      "category": "Tool",
+      "variant": "Plastic case",
+      "quantity": 1,
+      "status": "In transit",
+      "notes": "Watch rust-removal brush pen identified from consolidated shipping email."
+    },
+    {
+      "sourceKey": "aliexpress|8215109329623732|bergeon-rodico-7033-grey",
+      "source": "AliExpress",
+      "orderId": "8215109329623732",
+      "itemName": "Bergeon Rodico 7033",
+      "category": "Consumable",
+      "variant": "Grey",
+      "quantity": 1,
+      "amount": "25.32",
+      "currency": "AUD",
+      "status": "Shipped"
+    },
+    {
+      "sourceKey": "aliexpress|8215109329703732|finger-cots-200",
+      "source": "AliExpress",
+      "orderId": "8215109329703732",
+      "itemName": "White disposable finger cots",
+      "category": "Consumable",
+      "variant": "200 pcs",
+      "quantity": 1,
+      "amount": "8.20",
+      "currency": "AUD",
+      "status": "Shipped"
+    },
+    {
+      "sourceKey": "aliexpress|8215109329683732|leather-strap-brown3-16mm",
+      "source": "AliExpress",
+      "orderId": "8215109329683732",
+      "itemName": "Premium genuine leather watch strap",
+      "category": "Strap",
+      "variant": "Brown 3, 16 mm",
+      "quantity": 2,
+      "amount": "14.06",
+      "currency": "AUD",
+      "status": "Shipped"
+    }
+  ]
+}
