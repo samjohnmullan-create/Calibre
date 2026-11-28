@@ -60,3 +60,90 @@ export const sparkImageTrial = createServerFn({ method: "POST" })
       return {image,error:"",cost,ms:Date.now()-start};
     }catch{return fail("Request failed or timed out. Check OpenRouter activity before retrying.");}
   });
+
+const runpodEndpoint = "https://api.runpod.ai/v2/m7qp1e8j19141l";
+const runpodJobId = z.string().regex(/^[a-zA-Z0-9-]{1,100}$/);
+const sdxlDimensions = { "1:1": [1024, 1024], "2:3": [832, 1248], "3:2": [1248, 832] } as const;
+
+export const sparkRunpodTrial = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value: unknown) => z.discriminatedUnion("action", [
+    z.object({
+      action: z.literal("start"),
+      prompt: z.string().trim().min(1).max(3000),
+      ratio: z.enum(["1:1", "2:3", "3:2"]),
+      confirmed: z.literal(true),
+    }),
+    z.object({ action: z.literal("status"), jobId: runpodJobId }),
+  ]).parse(value))
+  .handler(async ({ context, data }) => {
+    const { data: admin, error } = await context.supabase.rpc("has_role", {
+      _user_id: context.userId,
+      _role: "admin",
+    });
+    if (error || !admin) throw new Error("Administrator access required.");
+
+    const fail = (message: string) => ({ status: "error" as const, error: message });
+    const key = process.env.RUNPOD_API_KEY?.trim();
+    if (!key) return fail("Runpod is not configured on the Calibre server.");
+    const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
+    const signal = AbortSignal.timeout(15000);
+    const jobId = data.action === "status" ? data.jobId : "";
+    try {
+      let response: Response;
+      if (data.action === "start") {
+        const [width, height] = sdxlDimensions[data.ratio];
+        const workflow = {
+          "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "sd_xl_base_1.0.safetensors" } },
+          "2": { class_type: "CLIPTextEncode", inputs: { text: data.prompt, clip: ["1", 1] } },
+          "3": { class_type: "CLIPTextEncode", inputs: { text: "watermark, blur", clip: ["1", 1] } },
+          "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+          "5": {
+            class_type: "KSampler",
+            inputs: {
+              seed: Math.floor(Math.random() * 2 ** 32), steps: 20, cfg: 7,
+              sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1,
+              model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0],
+            },
+          },
+          "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
+          "7": { class_type: "SaveImage", inputs: { filename_prefix: "calibre-spark", images: ["6", 0] } },
+        };
+        response = await fetch(runpodEndpoint + "/run", {
+          method: "POST", headers, signal,
+          body: JSON.stringify({ input: { workflow }, policy: { ttl: 600000 } }),
+        });
+      } else {
+        response = await fetch(runpodEndpoint + "/status/" + jobId, { headers, signal });
+      }
+
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        if (jobId && (response.status === 429 || response.status >= 500)) {
+          return { status: "pending" as const, jobId };
+        }
+        return fail("Runpod returned HTTP " + response.status + (jobId ? " for job " + jobId + "." : "."));
+      }
+
+      const result = await response.json() as {
+        id?: string;
+        status?: string;
+        output?: { images?: Array<{ type?: string; data?: string }> };
+      };
+      const id = runpodJobId.safeParse(result.id);
+      if (!id.success || (jobId && id.data !== jobId)) return fail("Runpod returned an invalid job ID.");
+      if (result.status === "IN_QUEUE" || result.status === "IN_PROGRESS") {
+        return { status: "pending" as const, jobId: id.data };
+      }
+      if (result.status !== "COMPLETED") return fail("Runpod generation failed. Job " + id.data + ".");
+      const image = result.output?.images?.[0];
+      if (image?.type !== "base64" || typeof image.data !== "string" || image.data.length > 16000000 ||
+          !image.data.startsWith("iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
+        return fail("Runpod returned no valid PNG preview. Job " + id.data + ".");
+      }
+      return { status: "complete" as const, image: "data:image/png;base64," + image.data };
+    } catch {
+      if (jobId) return { status: "pending" as const, jobId };
+      return fail("Runpod did not confirm submission. Check endpoint activity before retrying.");
+    }
+  });

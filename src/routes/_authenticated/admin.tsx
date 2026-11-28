@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { sparkCatalogue, sparkImageTrial } from "@/lib/ek/ai/spark-admin.functions";
+import { sparkCatalogue, sparkImageTrial, sparkRunpodTrial } from "@/lib/ek/ai/spark-admin.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -140,36 +140,62 @@ function SparkControlCentre() {
   </section>;
 }
 
+const runpodLabModel = { id: "runpod:sdxl", name: "Runpod · SDXL" };
+
 function ImageLab({models}:{models:{id:string;name:string}[]}) {
   const run=useServerFn(sparkImageTrial);
+  const runSdxl = useServerFn(sparkRunpodTrial);
   const [selected,setSelected]=useState<string[]>([]);
   const [prompt,setPrompt]=useState("");
   const [ratio,setRatio]=useState<"1:1"|"2:3"|"3:2">("1:1");
   const [busy,setBusy]=useState(false);
   const [confirmed,setConfirmed]=useState(false);
   const [results,setResults]=useState<{model:string;image:string;error:string;cost:number|null;ms:number}[]>([]);
+  async function generateSdxl() {
+    let trial = await runSdxl({ data: { action: "start", prompt, ratio, confirmed: true } });
+    const deadline = Date.now() + 5 * 60 * 1000;
+    while (trial.status === "pending" && Date.now() < deadline) {
+      const jobId = trial.jobId;
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      try {
+        trial = await runSdxl({ data: { action: "status", jobId } });
+      } catch {
+        trial = { status: "pending", jobId };
+      }
+    }
+    if (trial.status === "pending") {
+      return { image: "", error: "Runpod is still processing job " + trial.jobId + ". Check endpoint activity before retrying." };
+    }
+    return trial.status === "complete" ? { image: trial.image, error: "" } : { image: "", error: trial.error };
+  }
+
   async function compare(){
     if(busy||!confirmed||!prompt.trim()||!selected.length)return;
     setBusy(true);setConfirmed(false);setResults([]);
     try{for(const model of selected){
       const start=Date.now();
-      try{const result=await run({data:{model,prompt,ratio,confirmed:true}});setResults(old=>[...old,{model,...result}]);}
+      try {
+        const result = model === runpodLabModel.id
+          ? { ...await generateSdxl(), cost: null, ms: Date.now() - start }
+          : await run({ data: { model, prompt, ratio, confirmed: true } });
+        setResults(old => [...old, { model, ...result }]);
+      }
       catch{setResults(old=>[...old,{model,image:"",error:"Request failed. Check provider activity before retrying.",cost:null,ms:Date.now()-start}]);}
     }}finally{setBusy(false);}
   }
   return <div className="space-y-4 border-t pt-5">
     <h3 className="text-lg font-semibold">Spark Image Lab</h3>
-    <p className="text-sm text-muted-foreground">Compare up to three dedicated Image API models. Each trial is billed directly by OpenRouter. Load the catalogue first.</p>
+    <p className="text-sm text-muted-foreground">Compare up to three models. Runpod SDXL is available independently of the OpenRouter catalogue and may take longer on its first run. Load the catalogue to see OpenRouter models.</p>
     <fieldset disabled={busy} className="space-y-3">
       <Label htmlFor="lab-prompt">Shared prompt</Label><textarea id="lab-prompt" className="min-h-28 w-full rounded-md border bg-background p-3 text-sm" maxLength={3000} value={prompt} onChange={e=>{setPrompt(e.target.value);setConfirmed(false);}} placeholder="An ancient fortress carved into a mountain..." />
       <Label htmlFor="lab-ratio">Aspect ratio</Label><select id="lab-ratio" className="ml-2 rounded-md border bg-background p-2" value={ratio} onChange={e=>{setRatio(e.target.value as typeof ratio);setConfirmed(false);}}><option value="1:1">Square</option><option value="2:3">Portrait</option><option value="3:2">Landscape</option></select>
       <p className="text-sm font-medium">Choose models ({selected.length}/3)</p>
-      <div className="max-h-56 space-y-2 overflow-auto rounded-md border p-3">{models.map(m=><label key={m.id} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={selected.includes(m.id)} disabled={!selected.includes(m.id)&&selected.length>=3} onChange={e=>{setSelected(old=>e.target.checked?[...old,m.id]:old.filter(x=>x!==m.id));setConfirmed(false);}}/><span className="break-all">{m.name}<span className="block text-xs text-muted-foreground">{m.id}</span></span></label>)}</div>
+      <div className="max-h-56 space-y-2 overflow-auto rounded-md border p-3">{[runpodLabModel, ...models].map(m=><label key={m.id} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={selected.includes(m.id)} disabled={!selected.includes(m.id)&&selected.length>=3} onChange={e=>{setSelected(old=>e.target.checked?[...old,m.id]:old.filter(x=>x!==m.id));setConfirmed(false);}}/><span className="break-all">{m.name}<span className="block text-xs text-muted-foreground">{m.id}</span></span></label>)}</div>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I accept the provider charges for these trials. Actual prices vary by model.</label>
       <Button disabled={busy||!confirmed||!selected.length||!prompt.trim()} onClick={compare}>{busy?"Generating…":"Generate comparison"}</Button>
     </fieldset>
     <p role="status" className="text-sm">{busy?"Completed "+results.length+" of "+selected.length:results.length?"Comparison complete":""}</p>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{results.map(r=><div key={r.model} className="space-y-2 rounded-lg border p-3"><p className="break-all text-xs font-medium">{r.model}</p>{r.image&&<img src={r.image} alt={"Trial generated by "+r.model} className="w-full rounded-md" referrerPolicy="no-referrer"/>}{r.error&&<p className="text-sm text-destructive">{r.error}</p>}<p className="text-xs">{(r.ms/1000).toFixed(1)} s · {r.cost===null?"Cost unavailable":"US$"+r.cost.toFixed(4)}</p></div>)}</div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{results.map(r=><div key={r.model} className="space-y-2 rounded-lg border p-3"><p className="break-all text-xs font-medium">{r.model === runpodLabModel.id ? runpodLabModel.name : r.model}</p>{r.image&&<img src={r.image} alt={"Trial generated by "+r.model} className="w-full rounded-md" referrerPolicy="no-referrer"/>}{r.error&&<p className="text-sm text-destructive">{r.error}</p>}<p className="text-xs">{(r.ms/1000).toFixed(1)} s · {r.cost===null?"Cost unavailable":"US$"+r.cost.toFixed(4)}</p></div>)}</div>
     {results.length>0&&<p className="text-sm">Reported total: US${results.reduce((n,r)=>n+(r.cost??0),0).toFixed(4)}{results.some(r=>r.cost===null)?" (excludes unknown costs)":""}. Previews are temporary; signed URLs may expire within 24 hours.</p>}
   </div>;
 }
