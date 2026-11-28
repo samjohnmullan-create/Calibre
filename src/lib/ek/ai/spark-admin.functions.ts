@@ -113,8 +113,10 @@ export const sparkImageTrial = createServerFn({ method: "POST" })
 const runpodModels = {
   "runpod:sdxl": { endpointId: "m7qp1e8j19141l", endpointName: "calibre-spark-studio", ttl: 1200000 },
   "runpod:flux-schnell": { endpointId: "h9kdaok8xww8x2", endpointName: "calibre-spark-flux-schnell", ttl: 1800000 },
+  "runpod:realvisxl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "RealVisXL_V5.0_fp16.safetensors" },
+  "runpod:illustrious-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "Illustrious-XL-v1.0.safetensors" },
 } as const;
-const runpodModel = z.enum(["runpod:sdxl", "runpod:flux-schnell"]).default("runpod:sdxl");
+const runpodModel = z.enum(["runpod:sdxl", "runpod:flux-schnell", "runpod:realvisxl", "runpod:illustrious-xl"]).default("runpod:sdxl");
 const runpodJobId = z.string().regex(/^[a-zA-Z0-9-]{1,100}$/);
 const imageDimensions = { "1:1": [1024, 1024], "2:3": [832, 1248], "3:2": [1248, 832] } as const;
 
@@ -163,6 +165,38 @@ function fluxSchnellWorkflow(prompt: string, width: number, height: number, seed
   };
 }
 
+function characterArtWorkflow(checkpoint: string, prompt: string, width: number, height: number, seed: number, pose: "none" | "neutral" | "action", transparent: boolean) {
+  const description = [prompt, pose !== "none" ? "single full-body figure, entire silhouette visible, head to toe" : "", transparent ? "isolated subject, plain background, clean silhouette" : ""].filter(Boolean).join(", ");
+  const workflow: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
+    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: checkpoint } },
+    "2": { class_type: "CLIPTextEncode", inputs: { text: description, clip: ["1", 1] } },
+    "3": { class_type: "CLIPTextEncode", inputs: { text: "bad anatomy, extra limbs, cropped limbs, watermark", clip: ["1", 1] } },
+    "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+    "5": { class_type: "KSampler", inputs: { seed, steps: 30, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
+    "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
+  };
+  if (pose !== "none") {
+    workflow["8"] = { class_type: "LoadImage", inputs: { image: "calibre-pose-" + pose + "-" + width + "x" + height + ".png" } };
+    workflow["9"] = { class_type: "ControlNetLoader", inputs: { control_net_name: "calibre-openpose-sdxl.safetensors" } };
+    workflow["10"] = {
+      class_type: "ControlNetApplyAdvanced",
+      inputs: { positive: ["2", 0], negative: ["3", 0], control_net: ["9", 0], image: ["8", 0], strength: 0.9, start_percent: 0, end_percent: 0.85 },
+    };
+    workflow["5"].inputs.positive = ["10", 0];
+    workflow["5"].inputs.negative = ["10", 1];
+  }
+  if (transparent) {
+    workflow["11"] = { class_type: "LoadBackgroundRemovalModel", inputs: { bg_removal_name: "birefnet.safetensors" } };
+    workflow["12"] = { class_type: "RemoveBackground", inputs: { image: ["6", 0], bg_removal_model: ["11", 0] } };
+    workflow["13"] = { class_type: "InvertMask", inputs: { mask: ["12", 0] } };
+    workflow["14"] = { class_type: "JoinImageWithAlpha", inputs: { image: ["6", 0], alpha: ["13", 0] } };
+    workflow["7"] = { class_type: "SaveAnimatedWEBP", inputs: { images: ["14", 0], filename_prefix: "calibre-character", fps: 1, lossless: true, quality: 100, method: "default" } };
+  } else {
+    workflow["7"] = { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "calibre-character" } };
+  }
+  return workflow;
+}
+
 export const sparkRunpodTrial = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value: unknown) => z.discriminatedUnion("action", [
@@ -172,8 +206,10 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
       prompt: z.string().trim().min(1).max(3000),
       ratio: z.enum(["1:1", "2:3", "3:2"]),
       confirmed: z.literal(true),
+      pose: z.enum(["none", "neutral", "action"]).default("none"),
+      transparent: z.boolean().default(false),
     }),
-    z.object({ action: z.literal("status"), model: runpodModel, jobId: runpodJobId }),
+    z.object({ action: z.literal("status"), model: runpodModel, jobId: runpodJobId, transparent: z.boolean().default(false) }),
   ]).parse(value))
   .handler(async ({ context, data }) => {
     const { data: admin, error } = await context.supabase.rpc("has_role", {
@@ -196,7 +232,9 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
         const [width, height] = imageDimensions[data.ratio];
         const seed = Math.floor(Math.random() * 2 ** 32);
         const buildWorkflow = data.model === "runpod:flux-schnell" ? fluxSchnellWorkflow : sdxlWorkflow;
-        const workflow = buildWorkflow(data.prompt, width, height, seed);
+        const workflow = "checkpoint" in config
+          ? characterArtWorkflow(config.checkpoint, data.prompt, width, height, seed, data.pose, data.transparent)
+          : buildWorkflow(data.prompt, width, height, seed);
         response = await fetch(endpoint + "/run", {
           method: "POST", headers, signal,
           body: JSON.stringify({ input: { workflow }, policy: { ttl: config.ttl } }),
@@ -228,11 +266,23 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
       }
       if (result.status !== "COMPLETED") return fail("Runpod generation failed. Job " + id.data + ".");
       const image = result.output?.images?.[0];
-      if (image?.type !== "base64" || typeof image.data !== "string" || image.data.length > 16000000 ||
-          !image.data.startsWith("iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
-        return fail("Runpod returned no valid PNG preview. Job " + id.data + ".");
+      if (image?.type !== "base64" || typeof image.data !== "string" ||
+          image.data.length > 16000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
+        return fail("Runpod returned no valid image preview. Job " + id.data + ".");
       }
-      return { status: "complete" as const, image: "data:image/png;base64," + image.data };
+      const alphaExpected = "checkpoint" in config && data.transparent;
+      const header = Buffer.from(image.data.slice(0, 40), "base64");
+      const webp = header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP";
+      const chunk = header.toString("ascii", 12, 16);
+      const alphaWebp = webp && (
+        (chunk === "VP8X" && (header[20] & 0x10) !== 0) ||
+        (chunk === "VP8L" && header.length >= 25 && header[20] === 0x2f && (header.readUInt32LE(21) & 0x10000000) !== 0)
+      );
+      if (alphaExpected ? !alphaWebp : !image.data.startsWith("iVBORw0KGgo")) {
+        return fail((alphaExpected ? "Runpod returned no transparent WebP." : "Runpod returned no valid PNG preview.") + " Job " + id.data + ".");
+      }
+      const mime = alphaExpected ? "image/webp" : "image/png";
+      return { status: "complete" as const, image: "data:" + mime + ";base64," + image.data };
     } catch {
       if (jobId) return { status: "pending" as const, jobId };
       return fail("Runpod did not confirm submission. Check endpoint activity before retrying.");
