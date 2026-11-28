@@ -4,7 +4,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowRight, BookOpen, Check, ChevronDown, Compass, Globe2, Layers, Map, Network, ShieldCheck, Users, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Brand } from "@/components/ek/Brand";
-import titleArtwork from "@/assets/brand/wordmark_white.svg.asset.json";
 import { SparkIcon } from "@/components/ek/SparkIcon";
 import { Founding50Invitation } from "@/components/ek/Founding50";
 import { ArtFigure, Comparison, Showcase } from "@/components/ek/LandingExtras";
@@ -24,14 +23,14 @@ import atlas from "@/assets/hero-atlas.webp";
 export const Route = createFileRoute("/")({
   staticData: { sitemap: true },
   head: () => ({ meta: [
-    { title: "Worldbuilding Tool & Lore Builder | Forge & Ink" },
-    { name: "description", content: "Forge & Ink is a worldbuilding tool and lore builder for writers and game masters. Connect characters, maps, timelines and stories. Start building for free." },
-    { property: "og:title", content: "Worldbuilding Tool & Lore Builder | Forge & Ink" },
-    { property: "og:description", content: "Forge & Ink is a worldbuilding tool and lore builder for writers and game masters. Connect characters, maps, timelines and stories. Start building for free." },
-    { property: "og:url", content: "https://forgeandink.com/" },
+    { title: "Worldbuilding Tool & Lore Builder | Calibre" },
+    { name: "description", content: "Calibre is a worldbuilding tool and lore builder for writers and game masters. Connect characters, maps, timelines and stories. Start building for free." },
+    { property: "og:title", content: "Worldbuilding Tool & Lore Builder | Calibre" },
+    { property: "og:description", content: "Calibre is a worldbuilding tool and lore builder for writers and game masters. Connect characters, maps, timelines and stories. Start building for free." },
+    { property: "og:url", content: "https://calibreco.com.au/" },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary_large_image" },
-  ], links: [{ rel: "canonical", href: "https://forgeandink.com/" }, { rel: "preload", as: "image", href: hero, fetchPriority: "high" }, { rel: "preload", as: "image", href: titleArtwork.url }] }),
+  ], links: [{ rel: "canonical", href: "https://calibreco.com.au/" }, { rel: "preload", as: "image", href: hero, fetchPriority: "high" }] }),
   component: Landing,
 });
 
@@ -43,7 +42,7 @@ const pillars = [
 ];
 
 const faqs = [
-  { q: "Who is Forge & Ink for?", a: "Novelists, tabletop game masters, worldbuilders, and anyone with an imagined world to explore. Start with a character, a place, a culture or a moment in history — there is no required order." },
+  { q: "Who is Calibre for?", a: "Novelists, tabletop game masters, worldbuilders, and anyone with an imagined world to explore. Start with a character, a place, a culture or a moment in history — there is no required order." },
   { q: "Do I need to use AI?", a: "Not at all. Spark is optional. Write your own lore, import your own maps and build your world by hand. When you do ask Spark for help, you review its suggestions before they become part of your world." },
   { q: "Can I bring my existing maps?", a: "Yes. Import your maps and link them to your lore. Nest regional and settlement maps inside larger maps, then add places, borders and routes in separate layers." },
   { q: "Can I take my world with me?", a: "Your project settings include a JSON export for your world’s data. Generated figures, clothing and banners also have artwork downloads." },
@@ -54,7 +53,7 @@ function Landing() {
     <section className="night-hero relative isolate overflow-hidden">
       <img src={hero} alt="A bustling fantasy market at dusk beneath a white castle, with dwarves, elves and travellers on a balcony" width={1672} height={941} fetchPriority="high" className="absolute inset-0 -z-10 h-full w-full object-cover" />
       <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 md:px-10 md:py-7">
-        <Link to="/" aria-label="Forge & Ink home"><Brand night /></Link>
+        <Link to="/" aria-label="Calibre home"><Brand night /></Link>
         <nav aria-label="Main navigation" className="hidden items-center gap-7 text-sm text-night-text/85 md:flex">
           <a href="#possibilities" className="transition-colors hover:text-starlight">Discover</a>
           <a href="#compare" className="transition-colors hover:text-starlight">Why us</a>
@@ -71,10 +70,9 @@ function Landing() {
       <div className="hero-copy relative z-10 mx-auto flex h-[calc(100%-100px)] max-w-7xl flex-col justify-center px-6 pb-14 md:px-10">
         <p className="mb-4 flex items-center gap-2.5 text-xs font-medium uppercase text-starlight"><span className="h-px w-8 bg-starlight/60" />Where worlds are struck from steel, stone &amp; ink</p>
         <h1 className="w-full max-w-[640px]">
-          <span className="sr-only">Forge &amp; Ink</span>
-          <img src={titleArtwork.url} alt="" width={527.6324} height={151.1254} className="block h-auto w-full object-contain" />
+          <span className="block font-display text-6xl font-semibold uppercase tracking-[0.12em] text-white sm:text-8xl">Calibre</span>
         </h1>
-        <p className="mt-3 max-w-xl font-display text-[32px] leading-[1.15] text-night-text sm:text-[44px]">Forge the world.<br className="hidden sm:block" /> Ink the story.</p>
+        <p className="mt-3 max-w-xl font-display text-[32px] leading-[1.15] text-night-text sm:text-[44px]">Build the world.<br className="hidden sm:block" /> Tell the story.</p>
         <p className="mt-5 max-w-[440px] text-[15px] leading-relaxed text-night-text/80 sm:text-base">Lore, maps, history and your manuscript — linked in one living world. Change a name once and it changes everywhere. No more scattered documents.</p>
         <div className="mt-7 flex flex-wrap items-center gap-4">
           <Button asChild size="lg"><Link to="/auth">Begin your world <ArrowRight /></Link></Button>
@@ -112,7 +110,7 @@ function Landing() {
 
       <Showcase />
 
-      <section aria-label="Worlds made in Forge & Ink" className="mx-auto max-w-6xl px-6 pb-20 md:pb-28">
+      <section aria-label="Worlds made in Calibre" className="mx-auto max-w-6xl px-6 pb-20 md:pb-28">
         <p className="text-xs uppercase text-starlight">Every genre has a home here</p>
         <h2 className="mt-3 max-w-xl font-display text-4xl leading-tight md:text-5xl">Grim, hopeful, wild.<br />Whatever you forge.</h2>
         <div className="mt-10 grid gap-5 md:grid-cols-3">
@@ -133,7 +131,7 @@ function Landing() {
           <div>
             <p className="text-xs uppercase text-starlight">From the smallest detail to the whole world</p>
             <h2 className="mt-3 font-display text-4xl leading-tight md:text-5xl">Follow the thread.<br />Find the story.</h2>
-            <p className="mt-5 text-sm leading-relaxed text-night-muted">A village belongs to a kingdom. A character belongs to a culture. An ancient conflict shapes them both. Forge & Ink keeps those connections close, so your next idea has somewhere to grow.</p>
+            <p className="mt-5 text-sm leading-relaxed text-night-muted">A village belongs to a kingdom. A character belongs to a culture. An ancient conflict shapes them both. Calibre keeps those connections close, so your next idea has somewhere to grow.</p>
             <ul className="mt-6 space-y-3 text-sm text-night-text/90">
               {["One identity for every person, place and faction", "Maps that connect to the lore behind them", "Calendars and timelines built for your world"].map(t => <li key={t} className="flex gap-3"><Check className="h-4 w-4 shrink-0 text-starlight" />{t}</li>)}
             </ul>
@@ -191,7 +189,7 @@ function Landing() {
           <p className="text-xs uppercase text-starlight">Guides</p>
           <h2 id="guides-heading" className="mt-3 font-display text-4xl md:text-5xl">Learn the craft.</h2>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
-            {GUIDES.map(g => <Link key={g.slug} to={`/guides/${g.slug}`} className="rounded-lg border border-night-border p-5 transition-colors hover:border-starlight"><h3 className="font-display text-xl">{g.title}</h3><p className="mt-2 text-sm text-night-muted">{g.description}</p></Link>)}<Link to="/compare/world-anvil-alternative" className="rounded-lg border border-night-border p-5 transition-colors hover:border-starlight"><h3 className="font-display text-xl">Looking for a World Anvil alternative?</h3><p className="mt-2 text-sm text-night-muted">An honest comparison of popular worldbuilding apps and where Forge &amp; Ink fits.</p></Link>
+            {GUIDES.map(g => <Link key={g.slug} to={`/guides/${g.slug}`} className="rounded-lg border border-night-border p-5 transition-colors hover:border-starlight"><h3 className="font-display text-xl">{g.title}</h3><p className="mt-2 text-sm text-night-muted">{g.description}</p></Link>)}<Link to="/compare/world-anvil-alternative" className="rounded-lg border border-night-border p-5 transition-colors hover:border-starlight"><h3 className="font-display text-xl">Looking for a World Anvil alternative?</h3><p className="mt-2 text-sm text-night-muted">An honest comparison of popular worldbuilding apps and where Calibre fits.</p></Link>
           </div>
         </div>
       </section>
