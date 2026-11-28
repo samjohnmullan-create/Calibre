@@ -68,9 +68,9 @@ function Landing() {
         </div>
       </header>
       <div className="hero-copy relative z-10 mx-auto flex h-[calc(100%-100px)] max-w-7xl flex-col justify-center px-6 pb-14 md:px-10">
-        <p className="mb-4 flex items-center gap-2.5 text-xs font-medium uppercase text-starlight"><span className="h-px w-8 bg-starlight/60" />Where worlds are struck from steel, stone &amp; ink</p>
+        <p className="mb-4 flex items-center gap-2.5 text-xs font-medium uppercase text-starlight"><span className="h-px w-8 bg-starlight/60" />A home for worlds yet unwritten</p>
         <h1 className="w-full max-w-[640px]">
-          <span className="block font-display text-6xl font-semibold uppercase tracking-[0.12em] text-white sm:text-8xl">Calibre</span>
+          <img src="/calibre-mark.svg" alt="" width={96} height={96} className="mb-4 h-20 w-20 sm:h-24 sm:w-24" /><span className="calibre-hero-title block font-display text-6xl font-semibold uppercase sm:text-8xl">Calibre</span>
         </h1>
         <p className="mt-3 max-w-xl font-display text-[32px] leading-[1.15] text-night-text sm:text-[44px]">Build the world.<br className="hidden sm:block" /> Tell the story.</p>
         <p className="mt-5 max-w-[440px] text-[15px] leading-relaxed text-night-text/80 sm:text-base">Lore, maps, history and your manuscript — linked in one living world. Change a name once and it changes everywhere. No more scattered documents.</p>
@@ -78,7 +78,7 @@ function Landing() {
           <Button asChild size="lg"><Link to="/auth">Begin your world <ArrowRight /></Link></Button>
           <Button asChild size="lg" variant="ghost" className="px-1 text-night-text"><a href="#possibilities">Explore the possibilities <ArrowDown /></a></Button>
         </div>
-        <p className="mt-5 text-xs text-night-text/65">Calibre · Independent worldbuilding edition</p>
+        <p className="mt-5 text-xs text-night-text/65">Your imagination. Your world. Your canon.</p>
       </div>
       <div className="absolute bottom-5 right-6 z-10 hidden items-center gap-2 text-xs text-night-text/60 sm:flex"><Compass className="h-3.5 w-3.5" />Let your imagination wander.</div>
     </section>
