@@ -19,6 +19,7 @@ const serverEnv = loadEnv(process.env.NODE_ENV ?? "development", process.cwd(), 
 Object.assign(process.env, serverEnv);
 
 export default defineConfig({
+  nitro: { preset: "node-server", output: { dir: ".output", serverDir: ".output/server", publicDir: ".output/public" } },
   vite: {
     plugins: [mcpPlugin()],
     resolve: { alias: [
