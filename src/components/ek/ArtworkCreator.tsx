@@ -18,12 +18,13 @@ import { ArtworkReferences } from "./ArtworkReferences";
 import { galleryKey } from "@/lib/ek/lore-gallery";
 
 /** Re-encode Spark's PNG as WebP, keeping transparency for creatures, plants, relics and emblems. */
-async function toWebp(src: string): Promise<Blob> {
+async function toArtworkBlob(src: string, transparent: boolean): Promise<Blob> {
   const img = new Image(); img.src = src; await img.decode();
   const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
   const ctx = c.getContext("2d"); if (!ctx) throw new Error("Image export is unavailable.");
+  if (!transparent) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); }
   ctx.drawImage(img, 0, 0);
-  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Could not export the image."))), "image/webp", 0.92));
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Could not export the image."))), transparent ? "image/webp" : "image/jpeg", 0.92));
 }
 
 /** Stable reference — usePreparedArtwork re-runs when this changes. */
@@ -65,7 +66,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       let final: string | undefined;
       await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
-      setDraft(URL.createObjectURL(spec.transparent ? await toWebp(final) : await asBlob(final))); setFrame(undefined);
+      setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
   }
   async function save() {
