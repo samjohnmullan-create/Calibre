@@ -125,27 +125,41 @@ function SparkControlCentre() {
   const load = useServerFn(sparkCatalogue);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
-  const catalogue = useQuery({ queryKey: ["admin", "spark-catalogue"], queryFn: () => load(), enabled: false, retry: false });
+  const catalogue = useQuery({ queryKey: ["admin", "spark-catalogue"], queryFn: () => load(), staleTime: 60_000, retry: false });
   const models = (catalogue.data?.models ?? []).filter(m => (m.id + " " + m.name).toLowerCase().includes(search.toLowerCase()) && (kind === "all" || (kind === "vision" ? m.input.includes("image") : m.output.includes(kind))));
   const price = (v: string) => v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? "$" + (Number(v) * 1000000).toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—";
   return <section className="space-y-4 rounded-xl border bg-card p-5">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Spark Control Centre</h2><p className="text-sm text-muted-foreground">Primary provider: OpenRouter</p></div><Button onClick={() => catalogue.refetch()} disabled={catalogue.isFetching}>{catalogue.isFetching ? "Checking…" : "Connect / refresh models"}</Button></div>
-    {catalogue.data && <p role="status" className="text-sm">{catalogue.data.connected ? "Connected · " + catalogue.data.models.length + " models available" : catalogue.data.error}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Spark Control Centre</h2><p className="text-sm text-muted-foreground">Primary provider: OpenRouter</p></div><Button onClick={() => catalogue.refetch()} disabled={catalogue.isFetching}>{catalogue.isFetching ? "Checking…" : "Refresh models"}</Button></div>
+    {catalogue.data?.connected && <p role="status" className="text-sm">OpenRouter connected · {catalogue.data.models.length} models found</p>}
+    {catalogue.data?.error && catalogue.data.connected && <p role="status" className="text-sm text-muted-foreground">{catalogue.data.error}</p>}
     {catalogue.isError && <p role="alert" className="text-sm text-destructive">Connection check failed. Please retry.</p>}
     <div className="flex flex-wrap gap-2"><Input className="min-w-40 flex-1" placeholder="Search models or providers" aria-label="Search models" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3 text-sm" aria-label="Model capability" value={kind} onChange={e => setKind(e.target.value)}><option value="all">All models</option><option value="text">Text</option><option value="vision">Vision input</option><option value="image">Image output</option></select></div>
     <p className="text-xs text-muted-foreground">Catalogue pricing in USD per million tokens, where available. Image and other fees may differ. Browsing models does not change active Spark settings.</p>
     <div className="max-h-96 divide-y overflow-auto">{models.slice(0, 100).map(m => <div key={m.id} className="space-y-1 py-3"><p className="break-words text-sm font-medium">{m.name}</p><p className="break-all font-mono text-xs text-muted-foreground">{m.id}</p><p className="text-xs">Input {price(m.prompt)} · Output {price(m.completion)} · {m.output.join(", ")}</p></div>)}</div>
-    <ImageLab models={(catalogue.data?.models ?? []).filter(m => m.dedicatedImage)} />
+    <ImageLab
+      models={(catalogue.data?.models ?? []).filter(model => model.dedicatedImage)}
+      runpodConfigured={catalogue.data?.runpodConfigured}
+      loading={catalogue.isPending}
+      imageError={catalogue.data?.imageError || (catalogue.isError ? "Model availability could not be checked. Tap Refresh models." : "")}
+    />
     {models.length > 100 && <p className="text-xs text-muted-foreground">Showing first 100 matches. Narrow your search to see others.</p>}
   </section>;
 }
 
 const runpodLabModel = { id: "runpod:sdxl", name: "Runpod · SDXL" };
 
-function ImageLab({models}:{models:{id:string;name:string}[]}) {
+function ImageLab({ models, runpodConfigured, loading, imageError }: {
+  models: { id: string; name: string }[];
+  runpodConfigured?: boolean;
+  loading: boolean;
+  imageError: string;
+}) {
   const run=useServerFn(sparkImageTrial);
   const runSdxl = useServerFn(sparkRunpodTrial);
-  const [selected,setSelected]=useState<string[]>([]);
+  const [selection, setSelected] = useState<string[]>([]);
+  const selected = selection.filter(id => id === runpodLabModel.id
+    ? runpodConfigured === true
+    : models.some(model => model.id === id));
   const [prompt,setPrompt]=useState("");
   const [ratio,setRatio]=useState<"1:1"|"2:3"|"3:2">("1:1");
   const [busy,setBusy]=useState(false);
@@ -185,16 +199,39 @@ function ImageLab({models}:{models:{id:string;name:string}[]}) {
   }
   return <div className="space-y-4 border-t pt-5">
     <h3 className="text-lg font-semibold">Spark Image Lab</h3>
-    <p className="text-sm text-muted-foreground">Compare up to three models. Runpod SDXL is available independently of the OpenRouter catalogue and may take longer on its first run. Load the catalogue to see OpenRouter models.</p>
+    <p className="text-sm text-muted-foreground">Compare up to three image models with the same prompt.</p>
+    {loading && <p role="status" className="text-sm text-muted-foreground">Checking image providers…</p>}
+    {runpodConfigured === false && <p role="status" className="text-sm text-muted-foreground">To enable Runpod, add <code>RUNPOD_API_KEY</code> to the Calibre Node.js app in cPanel and restart it.</p>}
+    {imageError && <p role="status" className="text-sm text-muted-foreground">{imageError}</p>}
+    {!loading && !imageError && models.length === 0 && <p className="text-sm text-muted-foreground">OpenRouter returned no text-to-image models.</p>}
     <fieldset disabled={busy} className="space-y-3">
       <Label htmlFor="lab-prompt">Shared prompt</Label><textarea id="lab-prompt" className="min-h-28 w-full rounded-md border bg-background p-3 text-sm" maxLength={3000} value={prompt} onChange={e=>{setPrompt(e.target.value);setConfirmed(false);}} placeholder="An ancient fortress carved into a mountain..." />
       <Label htmlFor="lab-ratio">Aspect ratio</Label><select id="lab-ratio" className="ml-2 rounded-md border bg-background p-2" value={ratio} onChange={e=>{setRatio(e.target.value as typeof ratio);setConfirmed(false);}}><option value="1:1">Square</option><option value="2:3">Portrait</option><option value="3:2">Landscape</option></select>
       <p className="text-sm font-medium">Choose models ({selected.length}/3)</p>
-      <div className="max-h-56 space-y-2 overflow-auto rounded-md border p-3">{[runpodLabModel, ...models].map(m=><label key={m.id} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={selected.includes(m.id)} disabled={!selected.includes(m.id)&&selected.length>=3} onChange={e=>{setSelected(old=>e.target.checked?[...old,m.id]:old.filter(x=>x!==m.id));setConfirmed(false);}}/><span className="break-all">{m.name}<span className="block text-xs text-muted-foreground">{m.id}</span></span></label>)}</div>
+      <div className="max-h-56 space-y-2 overflow-auto rounded-md border p-3">
+        {[runpodLabModel, ...models].map(model => (
+          <label key={model.id} className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={selected.includes(model.id)}
+              disabled={(model.id === runpodLabModel.id && runpodConfigured !== true) || (!selected.includes(model.id) && selected.length >= 3)}
+              onChange={event => {
+                const checked = event.target.checked;
+                setSelected(checked ? [...selected, model.id] : selected.filter(id => id !== model.id));
+                setConfirmed(false);
+              }}
+            />
+            <span className="break-words">
+              {model.name}
+              <span className="block text-xs text-muted-foreground">{model.id === runpodLabModel.id ? "Stable Diffusion XL 1.0" : "OpenRouter · " + model.id}</span>
+            </span>
+          </label>
+        ))}
+      </div>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I accept the provider charges for these trials. Actual prices vary by model.</label>
       <Button disabled={busy||!confirmed||!selected.length||!prompt.trim()} onClick={compare}>{busy?"Generating…":"Generate comparison"}</Button>
     </fieldset>
-    <p role="status" className="text-sm">{busy?"Completed "+results.length+" of "+selected.length:results.length?"Comparison complete":""}</p>
+    <p role="status" className="text-sm">{busy?"Completed "+results.length+" of "+selected.length:results.length ? (results.every(result => !result.image) ? "No images generated" : "Comparison finished") : ""}</p>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{results.map(r=><div key={r.model} className="space-y-2 rounded-lg border p-3"><p className="break-all text-xs font-medium">{r.model === runpodLabModel.id ? runpodLabModel.name : r.model}</p>{r.image&&<img src={r.image} alt={"Trial generated by "+r.model} className="w-full rounded-md" referrerPolicy="no-referrer"/>}{r.error&&<p className="text-sm text-destructive">{r.error}</p>}<p className="text-xs">{(r.ms/1000).toFixed(1)} s · {r.cost===null?"Cost unavailable":"US$"+r.cost.toFixed(4)}</p></div>)}</div>
     {results.length>0&&<p className="text-sm">Reported total: US${results.reduce((n,r)=>n+(r.cost??0),0).toFixed(4)}{results.some(r=>r.cost===null)?" (excludes unknown costs)":""}. Previews are temporary; signed URLs may expire within 24 hours.</p>}
   </div>;

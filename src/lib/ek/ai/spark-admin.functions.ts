@@ -2,30 +2,79 @@ import { z } from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
+type CatalogueModel = {
+  id: string;
+  name?: string;
+  pricing?: { prompt?: string; completion?: string };
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+};
+
+async function readCatalogue(response: Response | null): Promise<CatalogueModel[] | null> {
+  if (!response?.ok) {
+    await response?.body?.cancel().catch(() => {});
+    return null;
+  }
+  const body = await response.json().catch(() => null) as { data?: CatalogueModel[] } | null;
+  return Array.isArray(body?.data) ? body.data.filter(model => typeof model?.id === "string") : null;
+}
+
 export const sparkCatalogue = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { data: admin, error } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
     if (error || !admin) throw new Error("Administrator access required.");
+
+    const runpodConfigured = Boolean(process.env.RUNPOD_API_KEY?.trim());
+    const fail = (message: string) => ({
+      connected: false, runpodConfigured, models: [], error: message, imageError: message,
+    });
     const key = process.env.OPENROUTER_API_KEY?.trim();
-    if (!key) return { connected: false, models: [], error: "OpenRouter key is not configured on the server." };
-    try {
-      const headers = { Authorization: "Bearer " + key };
-      const [account, catalogue, images] = await Promise.all([
-        fetch("https://openrouter.ai/api/v1/key", { headers, signal: AbortSignal.timeout(15000) }),
-        fetch("https://openrouter.ai/api/v1/models?output_modalities=all", { headers, signal: AbortSignal.timeout(15000) }),
-        fetch("https://openrouter.ai/api/v1/images/models", { headers, signal: AbortSignal.timeout(15000) }).catch(() => null),
-      ]);
-      if (!account.ok || !catalogue.ok) return { connected: false, models: [], error: "OpenRouter connection check failed (" + account.status + "/" + catalogue.status + ")." };
-      const body = await catalogue.json() as { data?: Array<{ id: string; name: string; pricing?: { prompt?: string; completion?: string }; architecture?: { input_modalities?: string[]; output_modalities?: string[] } }> };
-      const imageBody = images?.ok ? await images.json().catch(() => null) as typeof body : null;
-      const merged = new Map((body.data ?? []).map(m => [m.id, m]));
-      for (const m of imageBody?.data ?? []) {
-        const previous = merged.get(m.id);
-        merged.set(m.id, { ...previous, ...m, pricing: m.pricing ?? previous?.pricing, architecture: { input_modalities: [...new Set([...(previous?.architecture?.input_modalities ?? []), ...(m.architecture?.input_modalities ?? [])])], output_modalities: [...new Set([...(previous?.architecture?.output_modalities ?? []), ...(m.architecture?.output_modalities ?? []), "image"])] } });
-      }
-      return { connected: true, error: imageBody ? "" : "Dedicated image catalogue unavailable; showing general models.", models: [...merged.values()].filter(m => typeof m.id === "string").map(m => ({ id: m.id, name: m.name || m.id, input: m.architecture?.input_modalities ?? [], output: m.architecture?.output_modalities ?? [], dedicatedImage: !!imageBody?.data?.some(i => i.id === m.id), prompt: m.pricing?.prompt ?? "", completion: m.pricing?.completion ?? "" })) };
-    } catch { return { connected: false, models: [], error: "OpenRouter could not be reached." }; }
+    if (!key) return fail("OpenRouter needs OPENROUTER_API_KEY in the Calibre server environment.");
+
+    const headers = { Authorization: "Bearer " + key };
+    const request = (path: string) =>
+      fetch("https://openrouter.ai/api/v1/" + path, { headers, signal: AbortSignal.timeout(15000) }).catch(() => null);
+    const [account, general, images] = await Promise.all([
+      request("key"),
+      request("models?output_modalities=all").then(readCatalogue),
+      request("images/models").then(readCatalogue),
+    ]);
+    await account?.body?.cancel().catch(() => {});
+    if (!account?.ok) {
+      return fail(account ? "OpenRouter connection check returned HTTP " + account.status + "." : "OpenRouter could not be reached.");
+    }
+
+    const merged = new Map((general ?? []).map(model => [model.id, model]));
+    const textToImage = new Set<string>();
+    for (const model of images ?? []) {
+      const previous = merged.get(model.id);
+      const input = model.architecture?.input_modalities ?? previous?.architecture?.input_modalities;
+      if (!input?.length || input.includes("text")) textToImage.add(model.id);
+      merged.set(model.id, {
+        ...previous,
+        ...model,
+        pricing: model.pricing ?? previous?.pricing,
+        architecture: {
+          input_modalities: input,
+          output_modalities: [...new Set([...(previous?.architecture?.output_modalities ?? []), ...(model.architecture?.output_modalities ?? []), "image"])],
+        },
+      });
+    }
+    return {
+      connected: true,
+      runpodConfigured,
+      error: general ? "" : "OpenRouter's general model catalogue could not be loaded.",
+      imageError: images ? "" : "OpenRouter's image catalogue could not be loaded.",
+      models: [...merged.values()].map(model => ({
+        id: model.id,
+        name: model.name || model.id,
+        input: model.architecture?.input_modalities ?? [],
+        output: model.architecture?.output_modalities ?? [],
+        dedicatedImage: textToImage.has(model.id),
+        prompt: model.pricing?.prompt ?? "",
+        completion: model.pricing?.completion ?? "",
+      })),
+    };
   });
 
 export const sparkImageTrial = createServerFn({ method: "POST" })
@@ -85,7 +134,7 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
 
     const fail = (message: string) => ({ status: "error" as const, error: message });
     const key = process.env.RUNPOD_API_KEY?.trim();
-    if (!key) return fail("Runpod is not configured on the Calibre server.");
+    if (!key) return fail("Add RUNPOD_API_KEY to the calibre-app environment in cPanel and restart the app.");
     const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
     const signal = AbortSignal.timeout(15000);
     const jobId = data.action === "status" ? data.jobId : "";
