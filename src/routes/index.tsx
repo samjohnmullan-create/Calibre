@@ -80,7 +80,7 @@ function Landing() {
           <Button asChild size="lg"><Link to="/auth">Begin your world <ArrowRight /></Link></Button>
           <Button asChild size="lg" variant="ghost" className="px-1 text-night-text"><a href="#possibilities">Explore the possibilities <ArrowDown /></a></Button>
         </div>
-        <p className="mt-5 text-xs text-night-text/65">Free to start · For novelists, worldbuilders & game masters</p>
+        <p className="mt-5 text-xs text-night-text/65">Calibre · Independent worldbuilding edition</p>
       </div>
       <div className="absolute bottom-5 right-6 z-10 hidden items-center gap-2 text-xs text-night-text/60 sm:flex"><Compass className="h-3.5 w-3.5" />Let your imagination wander.</div>
     </section>
