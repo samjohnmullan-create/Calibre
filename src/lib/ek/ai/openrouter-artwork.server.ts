@@ -23,7 +23,7 @@ export async function generateOpenRouterArtwork(
   if (!MODELS.has(model)) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const aspectRatio = size === "1024x1536" ? "2:3" : size === "1536x1024" ? "3:2" : "1:1";
   const references = await Promise.all(refs.map(async ref =>
-    "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64")
+    ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
