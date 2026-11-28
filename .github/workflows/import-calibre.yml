@@ -1,0 +1,41 @@
+name: Import Calibre source snapshot
+on:
+  push:
+    branches: [calibre-import]
+    paths: [calibre-source.zip]
+permissions:
+  contents: write
+concurrency:
+  group: calibre-source-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and unpack snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '4ec5f81b2eae035c1d89f36663b8b35f2cf55825e92f53ba602ce40e39253a78  calibre-source.zip' | sha256sum -c -
+          tmp="$(mktemp -d)"
+          python3 - "$tmp" <<'PY'
+          import pathlib, sys, zipfile
+          dest = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile('calibre-source.zip') as z:
+              for item in z.infolist():
+                  path = pathlib.PurePosixPath(item.filename)
+                  if path.is_absolute() or '..' in path.parts or '.git' in path.parts or '.github' in path.parts:
+                      raise ValueError('Unexpected archive path')
+                  if path.name.startswith('.env') and path.name != '.env.example':
+                      raise ValueError('Environment file not allowed')
+              z.extractall(dest)
+          PY
+          git rm -r --ignore-unmatch -- . ':!.github/workflows/import-calibre.yml'
+          cp -a "$tmp/." .
+          git add -A
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import isolated Calibre source snapshot'
+          git push origin HEAD:calibre-import
