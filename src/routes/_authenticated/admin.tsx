@@ -153,7 +153,7 @@ function ImageLab({models}:{models:{id:string;name:string}[]}) {
   const [results,setResults]=useState<{model:string;image:string;error:string;cost:number|null;ms:number}[]>([]);
   async function generateSdxl() {
     let trial = await runSdxl({ data: { action: "start", prompt, ratio, confirmed: true } });
-    const deadline = Date.now() + 8 * 60 * 1000;
+    const deadline = Date.now() + 12 * 60 * 1000;
     while (trial.status === "pending" && Date.now() < deadline) {
       const jobId = trial.jobId;
       await new Promise(resolve => setTimeout(resolve, 3000));

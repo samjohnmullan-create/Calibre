@@ -111,7 +111,7 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
         };
         response = await fetch(runpodEndpoint + "/run", {
           method: "POST", headers, signal,
-          body: JSON.stringify({ input: { workflow }, policy: { ttl: 600000 } }),
+          body: JSON.stringify({ input: { workflow }, policy: { ttl: 1200000 } }),
         });
       } else {
         response = await fetch(runpodEndpoint + "/status/" + jobId, { headers, signal });
