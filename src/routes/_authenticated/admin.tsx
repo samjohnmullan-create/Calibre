@@ -1,5 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { sparkCatalogue } from "@/lib/ek/ai/spark-admin.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -13,8 +15,8 @@ import { toast } from "sonner";
 export const Route = createFileRoute("/_authenticated/admin")({
   staticData: { sitemap: false },
   head: () => ({ meta: [
-    { title: "Beta admin — Forge & Ink" }, { name: "description", content: "Manage Forge & Ink beta invites, coins and prices." },
-    { property: "og:title", content: "Beta admin — Forge & Ink" }, { property: "og:description", content: "Manage Forge & Ink beta invites, coins and prices." },
+    { title: "Beta admin — Calibre" }, { name: "description", content: "Manage Calibre beta invites, coins and prices." },
+    { property: "og:title", content: "Beta admin — Calibre" }, { property: "og:description", content: "Manage Calibre beta invites, coins and prices." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
   component: AdminPage,
@@ -53,9 +55,10 @@ function AdminPage() {
   const rows = invites.data ?? [];
   return (
     <div className="min-h-screen bg-background">
-      <header className="mx-auto flex max-w-4xl items-center justify-between px-5 py-5"><Link to="/projects" aria-label="Forge & Ink home"><Brand /></Link><Link to="/projects" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Your worlds</Link></header>
+      <header className="mx-auto flex max-w-4xl items-center justify-between px-5 py-5"><Link to="/projects" aria-label="Calibre home"><Brand /></Link><Link to="/projects" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Your worlds</Link></header>
       <main className="mx-auto max-w-4xl space-y-8 px-5 pb-20">
-        <h1 className="text-3xl font-semibold">Beta admin</h1>
+        <h1 className="text-3xl font-semibold">Calibre administration</h1>
+        <SparkControlCentre />
         <section className="rounded-xl border bg-card p-5">
           <h2 className="text-lg font-semibold">Create invite codes</h2>
           <div className="mt-3 flex flex-wrap items-end gap-3">
@@ -116,4 +119,22 @@ function PriceRow({ label, coins, onSave }: { label: string; coins: number; onSa
       <span className="flex items-center gap-2"><Input type="number" min={0} value={v} onChange={(e) => setV(Number(e.target.value))} className="w-24" aria-label={`${label} price`} /><Button size="sm" variant="outline" disabled={v === coins || v < 0} onClick={() => onSave(v)}>Save</Button></span>
     </li>
   );
+}
+
+function SparkControlCentre() {
+  const load = useServerFn(sparkCatalogue);
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("all");
+  const catalogue = useQuery({ queryKey: ["admin", "spark-catalogue"], queryFn: () => load(), enabled: false, retry: false });
+  const models = (catalogue.data?.models ?? []).filter(m => (m.id + " " + m.name).toLowerCase().includes(search.toLowerCase()) && (kind === "all" || (kind === "vision" ? m.input.includes("image") : m.output.includes(kind))));
+  const price = (v: string) => v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? "$" + (Number(v) * 1000000).toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—";
+  return <section className="space-y-4 rounded-xl border bg-card p-5">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Spark Control Centre</h2><p className="text-sm text-muted-foreground">Primary provider: OpenRouter</p></div><Button onClick={() => catalogue.refetch()} disabled={catalogue.isFetching}>{catalogue.isFetching ? "Checking…" : "Connect / refresh models"}</Button></div>
+    {catalogue.data && <p role="status" className="text-sm">{catalogue.data.connected ? "Connected · " + catalogue.data.models.length + " models available" : catalogue.data.error}</p>}
+    {catalogue.isError && <p role="alert" className="text-sm text-destructive">Connection check failed. Please retry.</p>}
+    <div className="flex flex-wrap gap-2"><Input className="min-w-40 flex-1" placeholder="Search models or providers" aria-label="Search models" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3 text-sm" aria-label="Model capability" value={kind} onChange={e => setKind(e.target.value)}><option value="all">All models</option><option value="text">Text</option><option value="vision">Vision input</option><option value="image">Image output</option></select></div>
+    <p className="text-xs text-muted-foreground">Catalogue pricing in USD per million tokens, where available. Image and other fees may differ. Browsing models does not change active Spark settings.</p>
+    <div className="max-h-96 divide-y overflow-auto">{models.slice(0, 100).map(m => <div key={m.id} className="space-y-1 py-3"><p className="break-words text-sm font-medium">{m.name}</p><p className="break-all font-mono text-xs text-muted-foreground">{m.id}</p><p className="text-xs">Input {price(m.prompt)} · Output {price(m.completion)} · {m.output.join(", ")}</p></div>)}</div>
+    {models.length > 100 && <p className="text-xs text-muted-foreground">Showing first 100 matches. Narrow your search to see others.</p>}
+  </section>;
 }
