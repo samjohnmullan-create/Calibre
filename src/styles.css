@@ -1,0 +1,692 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-display: var(--ek-display);
+  --font-sans: var(--ek-sans);
+  --font-serif: var(--ek-serif);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ember: var(--ember);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+/* Theme engine: html[data-theme] picks a palette + type pairing; .dark picks its night variant.
+   Shared structure lives in :root; each theme only sets its own values. */
+:root {
+  --radius: 0.5rem;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --muted: var(--surface);
+  --ring: var(--primary);
+  --destructive: oklch(0.55 0.19 25);
+  --destructive-foreground: oklch(0.99 0.005 80);
+  --chart-1: var(--primary);
+  --chart-2: var(--ember);
+  --chart-3: oklch(0.62 0.1 235);
+  --chart-4: oklch(0.72 0.11 90);
+  --chart-5: oklch(0.62 0.08 150);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --action: var(--primary);
+  --action-foreground: var(--primary-foreground);
+  --shadow-panel: 0 12px 32px -16px oklch(0.15 0.02 260 / 0.25);
+  --shadow-action: 0 4px 14px -6px color-mix(in oklab, var(--primary) 60%, transparent);
+  --ek-display: "Instrument Serif", Georgia, serif;
+  --ek-sans: "Work Sans", ui-sans-serif, system-ui, sans-serif;
+  --ek-serif: "Literata", Georgia, serif;
+  --night: oklch(0.16 0.025 262);
+  --night-surface: oklch(0.21 0.03 262);
+  --night-text: oklch(0.95 0.014 85);
+  --night-muted: oklch(0.76 0.025 250);
+  --night-border: oklch(0.34 0.03 262);
+  --starlight: oklch(0.82 0.12 75);
+  --founder-metal: oklch(0.48 0.10 65);
+  --founder-engraving: inset 0 1px 2px color-mix(in oklab, var(--foreground) 14%, transparent);
+  --hero-shade: linear-gradient(90deg, oklch(0.11 0.025 262 / 0.78), oklch(0.11 0.025 262 / 0.22) 55%, transparent 85%);
+  --hero-fade: linear-gradient(0deg, var(--night), transparent 30%), linear-gradient(180deg, oklch(0.11 0.02 262 / 0.75), transparent 22%);
+  --terrain-low: rgb(20, 118, 180);
+  --terrain-mid: rgb(36, 205, 185);
+  --terrain-rise: rgb(198, 224, 86);
+  --terrain-high: rgb(255, 166, 62);
+  --terrain-peak: rgb(243, 76, 70);
+  --terrain-summit: rgb(255, 231, 210);
+  --terrain-grid: rgb(103, 231, 232);
+  --terrain-grid-case: rgb(13, 48, 58);
+  --terrain-grid-neutral: rgb(239, 245, 243);
+  --terrain-ramp: linear-gradient(90deg in srgb, var(--terrain-low) 0%, var(--terrain-mid) 5%, var(--terrain-rise) 15%, var(--terrain-high) 30%, var(--terrain-peak) 50%, var(--terrain-summit) 100%);
+}
+.dark { --founder-metal: var(--starlight); --destructive: oklch(0.7 0.17 25); --destructive-foreground: oklch(0.2 0.05 25); --shadow-panel: 0 14px 30px -12px oklch(0.05 0.01 260 / 0.6); }
+
+/* 1 · Starlit Hearth — midnight navy, amber embers, ice starlight. Animated. */
+:root, [data-theme="hearth"] {
+  --background: oklch(0.975 0.008 85); --foreground: oklch(0.24 0.03 262); --surface: oklch(0.945 0.012 85); --card: oklch(0.995 0.004 85);
+  --primary: oklch(0.6 0.16 55); --primary-foreground: oklch(0.99 0.01 85); --secondary: oklch(0.93 0.015 250); --secondary-foreground: oklch(0.3 0.04 262);
+  --muted-foreground: oklch(0.48 0.03 262); --accent: oklch(0.93 0.04 75); --accent-foreground: oklch(0.35 0.08 55);
+  --border: oklch(0.87 0.015 85); --input: oklch(0.8 0.02 85); --ember: oklch(0.6 0.16 55); --canvas: oklch(0.9 0.015 250); --sidebar: oklch(0.955 0.012 85);
+  --action: linear-gradient(120deg, oklch(0.62 0.17 45), oklch(0.74 0.16 70));
+}
+.dark:root, .dark[data-theme="hearth"] {
+  --background: oklch(0.17 0.03 262); --foreground: oklch(0.94 0.015 85); --surface: oklch(0.21 0.033 262); --card: oklch(0.215 0.034 262); --popover: oklch(0.235 0.035 262);
+  --primary: oklch(0.8 0.14 70); --primary-foreground: oklch(0.2 0.04 60); --secondary: oklch(0.27 0.035 262); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.74 0.03 250); --accent: oklch(0.28 0.045 262); --accent-foreground: oklch(0.86 0.11 75);
+  --border: oklch(0.32 0.035 262); --input: oklch(0.38 0.035 262); --ember: oklch(0.8 0.14 70); --canvas: oklch(0.13 0.025 262); --sidebar: oklch(0.145 0.03 262);
+  --action: linear-gradient(120deg, oklch(0.68 0.17 45), oklch(0.83 0.14 78));
+}
+
+/* 2 · Dragon's Hoard — iron, dragon gold, crimson wax on parchment. Textured. */
+[data-theme="hoard"] {
+  --radius: 0.25rem; --ek-display: "Cinzel", Georgia, serif; --ek-sans: "EB Garamond", Georgia, serif; --ek-serif: "EB Garamond", Georgia, serif;
+  --background: oklch(0.94 0.03 80); --foreground: oklch(0.25 0.03 50); --surface: oklch(0.91 0.035 78); --card: oklch(0.96 0.025 82);
+  --primary: oklch(0.45 0.15 28); --primary-foreground: oklch(0.96 0.03 85); --secondary: oklch(0.88 0.04 75); --secondary-foreground: oklch(0.3 0.04 50);
+  --muted-foreground: oklch(0.45 0.04 55); --accent: oklch(0.87 0.07 85); --accent-foreground: oklch(0.32 0.07 55);
+  --border: oklch(0.78 0.05 70); --input: oklch(0.7 0.05 70); --ember: oklch(0.62 0.14 75); --canvas: oklch(0.86 0.04 75); --sidebar: oklch(0.9 0.04 78);
+  --action: linear-gradient(180deg, oklch(0.5 0.16 28), oklch(0.4 0.14 25));
+}
+.dark[data-theme="hoard"] {
+  --background: oklch(0.17 0.015 55); --foreground: oklch(0.9 0.035 82); --surface: oklch(0.21 0.02 55); --card: oklch(0.22 0.022 55); --popover: oklch(0.24 0.024 55);
+  --primary: oklch(0.76 0.15 82); --primary-foreground: oklch(0.2 0.03 60); --secondary: oklch(0.27 0.025 55); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.7 0.04 75); --accent: oklch(0.3 0.04 60); --accent-foreground: oklch(0.82 0.13 82);
+  --border: oklch(0.34 0.04 65); --input: oklch(0.4 0.04 65); --ember: oklch(0.6 0.18 28); --canvas: oklch(0.13 0.012 55); --sidebar: oklch(0.145 0.015 55);
+  --action: linear-gradient(180deg, oklch(0.82 0.14 85), oklch(0.66 0.15 70));
+}
+
+/* 3 · Cyber Void — deep space, electric cyan, hot magenta. Animated grid. */
+[data-theme="void"] {
+  --radius: 0.15rem; --ek-display: "Space Grotesk", ui-sans-serif, sans-serif; --ek-sans: "Space Grotesk", ui-sans-serif, sans-serif; --ek-serif: "JetBrains Mono", ui-monospace, monospace;
+  --background: oklch(0.97 0.008 230); --foreground: oklch(0.2 0.03 260); --surface: oklch(0.94 0.012 230); --card: oklch(0.99 0.004 230);
+  --primary: oklch(0.55 0.13 215); --primary-foreground: oklch(0.99 0.005 220); --secondary: oklch(0.92 0.02 240); --secondary-foreground: oklch(0.28 0.04 260);
+  --muted-foreground: oklch(0.47 0.03 250); --accent: oklch(0.92 0.04 210); --accent-foreground: oklch(0.35 0.1 220);
+  --border: oklch(0.86 0.02 230); --input: oklch(0.78 0.03 230); --ember: oklch(0.58 0.22 350); --canvas: oklch(0.9 0.015 230); --sidebar: oklch(0.955 0.01 230);
+  --action: linear-gradient(100deg, oklch(0.58 0.14 215), oklch(0.58 0.22 340));
+}
+.dark[data-theme="void"] {
+  --background: oklch(0.13 0.03 265); --foreground: oklch(0.93 0.02 220); --surface: oklch(0.17 0.035 265); --card: oklch(0.175 0.04 265); --popover: oklch(0.2 0.04 265);
+  --primary: oklch(0.82 0.14 205); --primary-foreground: oklch(0.15 0.03 265); --secondary: oklch(0.23 0.04 265); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.7 0.04 230); --accent: oklch(0.24 0.06 230); --accent-foreground: oklch(0.86 0.13 205);
+  --border: oklch(0.3 0.06 240); --input: oklch(0.36 0.06 240); --ember: oklch(0.7 0.2 345); --canvas: oklch(0.1 0.025 265); --sidebar: oklch(0.11 0.03 265);
+  --action: linear-gradient(100deg, oklch(0.78 0.14 205), oklch(0.66 0.22 340));
+  --shadow-action: 0 0 18px -4px color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+/* 4 · Ink & Vellum — warm paper, deep ink, burnt sienna. Clean. */
+[data-theme="ink"] {
+  --action: var(--primary); --shadow-action: 0 2px 8px -4px color-mix(in oklab, var(--primary) 40%, transparent);
+  --radius: 0.4rem; --ek-display: "Newsreader", Georgia, serif; --ek-sans: "Plus Jakarta Sans", ui-sans-serif, sans-serif; --ek-serif: "Newsreader", Georgia, serif;
+  --background: oklch(0.982 0.006 80); --foreground: oklch(0.22 0.01 60); --surface: oklch(0.955 0.008 80); --card: oklch(0.995 0.003 80);
+  --primary: oklch(0.24 0.01 60); --primary-foreground: oklch(0.98 0.006 80); --secondary: oklch(0.94 0.008 80); --secondary-foreground: oklch(0.3 0.01 60);
+  --muted-foreground: oklch(0.5 0.012 60); --accent: oklch(0.94 0.02 60); --accent-foreground: oklch(0.4 0.09 50);
+  --border: oklch(0.9 0.008 80); --input: oklch(0.84 0.01 80); --ember: oklch(0.5 0.12 50); --canvas: oklch(0.93 0.008 80); --sidebar: oklch(0.965 0.007 80);
+}
+.dark[data-theme="ink"] {
+  --action: var(--primary); --shadow-action: 0 2px 8px -4px color-mix(in oklab, var(--primary) 40%, transparent);
+  --background: oklch(0.19 0.006 60); --foreground: oklch(0.92 0.01 80); --surface: oklch(0.22 0.007 60); --card: oklch(0.225 0.007 60); --popover: oklch(0.25 0.008 60);
+  --primary: oklch(0.92 0.012 80); --primary-foreground: oklch(0.2 0.006 60); --secondary: oklch(0.27 0.008 60); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.7 0.01 70); --accent: oklch(0.28 0.012 60); --accent-foreground: oklch(0.8 0.08 55);
+  --border: oklch(0.3 0.008 60); --input: oklch(0.36 0.01 60); --ember: oklch(0.72 0.11 55); --canvas: oklch(0.16 0.006 60); --sidebar: oklch(0.17 0.006 60);
+}
+
+/* 5 · Velvet Arcana — plum velvet, burnished brass, orchid. Textured shimmer. */
+[data-theme="arcana"] {
+  --radius: 0.6rem; --ek-display: "Cormorant Garamond", Georgia, serif; --ek-sans: "Manrope", ui-sans-serif, sans-serif; --ek-serif: "Cormorant Garamond", Georgia, serif;
+  --background: oklch(0.97 0.012 320); --foreground: oklch(0.24 0.04 310); --surface: oklch(0.94 0.018 320); --card: oklch(0.99 0.006 320);
+  --primary: oklch(0.42 0.12 315); --primary-foreground: oklch(0.98 0.01 320); --secondary: oklch(0.92 0.025 320); --secondary-foreground: oklch(0.3 0.05 310);
+  --muted-foreground: oklch(0.48 0.04 310); --accent: oklch(0.92 0.04 85); --accent-foreground: oklch(0.42 0.08 75);
+  --border: oklch(0.87 0.025 320); --input: oklch(0.8 0.03 320); --ember: oklch(0.62 0.12 80); --canvas: oklch(0.9 0.02 320); --sidebar: oklch(0.95 0.016 320);
+  --action: linear-gradient(120deg, oklch(0.42 0.13 315), oklch(0.55 0.13 340));
+}
+.dark[data-theme="arcana"] {
+  --background: oklch(0.16 0.035 305); --foreground: oklch(0.93 0.02 320); --surface: oklch(0.2 0.04 305); --card: oklch(0.205 0.042 305); --popover: oklch(0.23 0.045 305);
+  --primary: oklch(0.8 0.11 82); --primary-foreground: oklch(0.2 0.04 305); --secondary: oklch(0.26 0.045 305); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.72 0.04 315); --accent: oklch(0.28 0.06 310); --accent-foreground: oklch(0.8 0.1 320);
+  --border: oklch(0.32 0.05 305); --input: oklch(0.38 0.05 305); --ember: oklch(0.75 0.13 320); --canvas: oklch(0.12 0.03 305); --sidebar: oklch(0.135 0.035 305);
+  --action: linear-gradient(120deg, oklch(0.84 0.11 85), oklch(0.7 0.12 65));
+}
+
+/* 6 · Sage Studio — sage, oat and terracotta (2026 earthy neutrals). Clean. */
+[data-theme="sage"] {
+  --action: var(--primary); --shadow-action: 0 2px 8px -4px color-mix(in oklab, var(--primary) 40%, transparent);
+  --radius: 0.75rem; --ek-display: "Fraunces", Georgia, serif; --ek-sans: "DM Sans", ui-sans-serif, sans-serif; --ek-serif: "Fraunces", Georgia, serif;
+  --background: oklch(0.965 0.01 110); --foreground: oklch(0.27 0.02 150); --surface: oklch(0.935 0.014 110); --card: oklch(0.99 0.006 110);
+  --primary: oklch(0.52 0.06 145); --primary-foreground: oklch(0.98 0.008 110); --secondary: oklch(0.92 0.015 110); --secondary-foreground: oklch(0.32 0.03 150);
+  --muted-foreground: oklch(0.5 0.02 150); --accent: oklch(0.92 0.03 140); --accent-foreground: oklch(0.36 0.06 145);
+  --border: oklch(0.88 0.014 110); --input: oklch(0.8 0.02 110); --ember: oklch(0.6 0.11 45); --canvas: oklch(0.91 0.015 110); --sidebar: oklch(0.945 0.013 110);
+}
+.dark[data-theme="sage"] {
+  --action: var(--primary); --shadow-action: 0 2px 8px -4px color-mix(in oklab, var(--primary) 40%, transparent);
+  --background: oklch(0.2 0.012 150); --foreground: oklch(0.92 0.012 110); --surface: oklch(0.235 0.014 150); --card: oklch(0.24 0.015 150); --popover: oklch(0.265 0.016 150);
+  --primary: oklch(0.76 0.07 145); --primary-foreground: oklch(0.2 0.02 150); --secondary: oklch(0.29 0.016 150); --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(0.72 0.016 120); --accent: oklch(0.3 0.03 145); --accent-foreground: oklch(0.82 0.07 145);
+  --border: oklch(0.33 0.016 150); --input: oklch(0.39 0.018 150); --ember: oklch(0.72 0.11 45); --canvas: oklch(0.17 0.01 150); --sidebar: oklch(0.18 0.012 150);
+}
+
+/* Atmosphere overlays: subtle, never block input, off for reduced motion. */
+[data-theme] body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 70; }
+.dark[data-theme="hearth"] body::after {
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, oklch(0.95 0.03 85 / 0.7), transparent 60%),
+    radial-gradient(1px 1px at 68% 9%, oklch(0.95 0.03 230 / 0.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 84% 32%, oklch(0.9 0.08 75 / 0.6), transparent 60%),
+    radial-gradient(1px 1px at 36% 64%, oklch(0.95 0.03 230 / 0.45), transparent 60%),
+    radial-gradient(1px 1px at 92% 78%, oklch(0.95 0.03 85 / 0.5), transparent 60%),
+    radial-gradient(1.5px 1.5px at 22% 88%, oklch(0.9 0.08 75 / 0.4), transparent 60%),
+    radial-gradient(1px 1px at 54% 40%, oklch(0.95 0.03 85 / 0.35), transparent 60%);
+  animation: ek-twinkle 6s ease-in-out infinite alternate;
+}
+.dark[data-theme="hearth"] aside.bg-sidebar { background-image: linear-gradient(180deg, var(--sidebar), var(--background) 70%, oklch(0.25 0.06 50 / 0.35)); }
+@keyframes ek-twinkle { from { opacity: 0.35; } to { opacity: 1; } }
+
+[data-theme="hoard"] body::after, [data-theme="arcana"] body::after {
+  opacity: 0.09; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.dark[data-theme="hoard"] body::after, .dark[data-theme="arcana"] body::after { mix-blend-mode: overlay; opacity: 0.14; }
+[data-theme="hoard"] .bg-card { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ember) 18%, transparent); }
+[data-theme="hoard"] h1, [data-theme="hoard"] h2 { letter-spacing: 0.02em; }
+[data-theme="arcana"] aside.bg-sidebar { background-image: radial-gradient(120% 60% at 0% 0%, color-mix(in oklab, var(--ember) 14%, transparent), transparent 60%); }
+
+[data-theme="void"] body::after {
+  opacity: 0.5;
+  background-image:
+    linear-gradient(color-mix(in oklab, var(--primary) 8%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in oklab, var(--primary) 8%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  animation: ek-grid 18s linear infinite;
+}
+.dark[data-theme="void"] body::before {
+  content: ""; position: fixed; left: 0; right: 0; height: 120px; top: -120px; pointer-events: none; z-index: 70;
+  background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--primary) 7%, transparent), transparent);
+  animation: ek-scan 7s linear infinite;
+}
+[data-theme="void"] h1, [data-theme="void"] h2 { letter-spacing: 0; font-weight: 500; }
+@keyframes ek-grid { to { background-position: 44px 44px, 44px 44px; } }
+@keyframes ek-scan { to { transform: translateY(calc(100vh + 240px)); } }
+
+/* Spark switched off: hide AI actions everywhere. */
+[data-spark="off"] .spark-button, [data-spark="off"] [data-spark-ui] { display: none !important; }
+/* The public landing keeps its own night scene. */
+.landing-night { --founder-metal: var(--starlight); }
+.founder-badge { color: var(--founder-metal); border-color: var(--founder-metal); box-shadow: var(--founder-engraving); }
+html:has(.landing-night) body::after, html:has(.landing-night) body::before { display: none; }
+@media (prefers-reduced-motion: reduce) { body::after, body::before { animation: none !important; } }
+
+@layer base {
+  * { border-color: var(--color-border); }
+  html { font-family: var(--font-sans); }
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: 0; }
+}
+
+@utility shadow-panel { box-shadow: var(--shadow-panel); }
+@utility eyebrow {
+  font-size: 0.7rem;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+  font-weight: 600;
+}
+
+/* Lore rich text */
+.prose-lore { font-family: var(--font-serif); font-size: 1.05rem; line-height: 1.75; }
+.prose-lore:focus { outline: 2px solid var(--ring); outline-offset: 8px; border-radius: 4px; }
+.prose-lore h1 { font-size: 1.8rem; margin: 1.2em 0 .4em; }
+.prose-lore h2 { font-size: 1.4rem; margin: 1.1em 0 .4em; }
+.prose-lore h3 { font-size: 1.15rem; margin: 1em 0 .3em; }
+.prose-lore p { margin: .5em 0; }
+.prose-lore ul { list-style: disc; padding-left: 1.4em; }
+.prose-lore ol { list-style: decimal; padding-left: 1.4em; }
+.prose-lore blockquote { border-left: 3px solid var(--color-primary); padding-left: 1em; color: var(--color-muted-foreground); font-style: italic; }
+.prose-lore hr { border-color: var(--color-border); margin: 1.5em 0; }
+.prose-lore .mention {
+  color: var(--color-primary);
+  border-bottom: 1px dotted var(--color-primary);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: .95em;
+}
+.prose-lore .secret-block {
+  position: relative; margin: 1em 0; padding: 1.6em 1em .6em;
+  border: 1px dashed var(--color-primary); border-radius: var(--radius);
+  background: color-mix(in oklab, var(--color-primary) 6%, transparent);
+}
+.prose-lore .secret-block::before {
+  content: "Secret"; position: absolute; top: .4em; left: 1em;
+  font-family: var(--font-sans); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--color-primary);
+}
+.prose-lore .secret-block > * { filter: blur(5px); transition: filter .2s; }
+.prose-lore .secret-block:hover > *, .prose-lore .secret-block:focus-within > * { filter: none; }
+.prose-lore p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left; height: 0; pointer-events: none;
+  color: var(--color-muted-foreground);
+}
+
+/* Atlas */
+.heraldry-preview {
+  background-color: var(--background);
+  background-image: conic-gradient(var(--muted) 25%, transparent 0 50%, var(--muted) 0 75%, transparent 0);
+  background-size: 24px 24px;
+}
+.map-stage { touch-action: none; user-select: none; -webkit-user-select: none; }
+.terrain-contours { fill: none; stroke: var(--terrain-grid); stroke-linecap: round; stroke-linejoin: round; }
+.terrain-contour-case { stroke: var(--terrain-grid-case); }
+.terrain-contours-over-relief { --terrain-grid: var(--terrain-grid-neutral); }
+.terrain-survey-grid { fill: none; stroke: var(--terrain-grid); }
+.terrain-ramp { background: var(--terrain-ramp); }
+.map-enter { animation: map-enter 420ms cubic-bezier(.2,.7,.2,1); }
+@keyframes map-enter { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: scale(1); } }
+
+@utility bg-flame {
+  background: var(--action);
+  color: var(--action-foreground);
+}
+@utility text-flame {
+  background-image: linear-gradient(120deg, var(--primary), var(--ember));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@layer base {
+  h1, h2, h3, .font-display { font-weight: 400; }
+  button, a, input, textarea, [role="combobox"] { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+}
+@utility workspace-page { width: 100%; max-width: 1200px; margin-inline: auto; padding: 2.5rem; }
+@media (max-width: 767px) { .workspace-page { padding: 1.5rem 1.25rem; } }
+@media (prefers-reduced-motion: reduce) { .map-enter { animation: none; } * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; } }
+
+@theme inline {
+  --color-night: var(--night);
+  --color-night-surface: var(--night-surface);
+  --color-night-text: var(--night-text);
+  --color-night-muted: var(--night-muted);
+  --color-night-border: var(--night-border);
+  --color-starlight: var(--starlight);
+}
+@utility shadow-action { box-shadow: var(--shadow-action); }
+.landing-night {
+  --background: var(--night);
+  --foreground: var(--night-text);
+  --muted-foreground: var(--night-muted);
+  --border: var(--night-border);
+  --input: var(--night-border);
+  --accent: var(--night-surface);
+  --accent-foreground: var(--night-text);
+  --ember: var(--starlight);
+  --ring: var(--starlight);
+  --primary: var(--starlight);
+}
+.night-hero { height: min(820px, calc(100svh - 75px)); min-height: 480px; }
+.night-hero::after { content: ''; position: absolute; inset: 0; background: var(--hero-shade), var(--hero-fade); pointer-events: none; }
+.hero-copy { animation: story-arrive 900ms ease both; }
+@keyframes story-arrive { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+.landing-night section[id] { scroll-margin-top: 30px; }
+.spark-button svg { color: var(--ember); }
+@media (max-width: 639px) {
+  .night-hero { height: calc(100svh - 64px); min-height: 570px; max-height: 790px; }
+  .night-hero > img { object-position: 60% center; }
+  .night-hero::after { background: linear-gradient(90deg, oklch(0.11 0.025 262 / 0.78), oklch(0.11 0.025 262 / 0.30)), var(--hero-fade); }
+}
+@media (prefers-reduced-motion: reduce) { .hero-copy { animation: none; } }
+
+/* ── Forge & Ink material themes ─────────────────────────────────────────
+   Theme ids are kept for saved preferences; palettes are re-cut as living materials.
+   Textures are tiny procedural SVG noise + lighting gradients (no raster downloads). */
+:root {
+  --ek-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --ek-veins: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Cfilter id='v'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.006 0.02' numOctaves='4' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 -2.4 1.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23v)'/%3E%3C/svg%3E");
+}
+
+/* 1 · Basalt & Magma — volcanic stone and red/crimson heat. */
+:root:not([data-theme]), [data-theme="hearth"] {
+  --background: oklch(0.965 0.006 60); --foreground: oklch(0.22 0.012 255); --surface: oklch(0.935 0.008 60); --card: oklch(0.99 0.004 60);
+  --primary: oklch(0.54 0.2 25); --primary-foreground: oklch(0.99 0.004 255);
+  --accent: oklch(0.93 0.035 22); --accent-foreground: oklch(0.4 0.15 22);
+  --border: oklch(0.86 0.01 60); --ember: oklch(0.54 0.2 25); --sidebar: oklch(0.945 0.008 60); --canvas: oklch(0.9 0.008 255);
+  --action: linear-gradient(120deg, oklch(0.49 0.2 22), oklch(0.57 0.22 28));
+}
+.dark:root:not([data-theme]), .dark[data-theme="hearth"] {
+  --background: oklch(0.175 0.008 255); --foreground: oklch(0.94 0.01 70); --surface: oklch(0.215 0.01 255); --card: oklch(0.225 0.011 255); --popover: oklch(0.245 0.012 255);
+  --primary: oklch(0.74 0.17 24); --primary-foreground: oklch(0.16 0.025 22); --secondary: oklch(0.27 0.012 255);
+  --muted-foreground: oklch(0.72 0.012 255); --accent: oklch(0.28 0.065 22); --accent-foreground: oklch(0.86 0.09 22);
+  --border: oklch(0.32 0.012 255); --input: oklch(0.38 0.012 255); --ember: oklch(0.74 0.17 24); --canvas: oklch(0.13 0.008 255); --sidebar: oklch(0.15 0.008 255);
+  --action: linear-gradient(120deg, oklch(0.69 0.19 22), oklch(0.77 0.15 28));
+  --shadow-action: 0 0 18px -6px color-mix(in oklab, var(--ember) 60%, transparent);
+}
+/* 2 · Leather & Brass — saddle leather, stitched panels, burnished brass. */
+.dark[data-theme="hoard"] {
+  --background: oklch(0.18 0.022 50); --surface: oklch(0.22 0.028 50); --card: oklch(0.235 0.032 50);
+  --primary: oklch(0.76 0.12 88); --ember: oklch(0.52 0.15 30); --border: oklch(0.36 0.04 55);
+}
+[data-theme="hoard"] .bg-card { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ember) 14%, transparent), inset 0 0 0 4px var(--card), inset 0 0 0 5px color-mix(in oklab, var(--primary) 22%, transparent); }
+/* 3 · Granite & Glass — cool flecked stone under frosted panes. */
+[data-theme="void"] {
+  --radius: 0.5rem;
+  --background: oklch(0.955 0.006 245); --surface: oklch(0.925 0.008 245); --card: oklch(0.985 0.004 245 / 0.82);
+  --primary: oklch(0.56 0.13 230); --ember: oklch(0.62 0.03 250);
+  --action: linear-gradient(120deg, oklch(0.58 0.13 230), oklch(0.68 0.1 210));
+}
+.dark[data-theme="void"] {
+  --background: oklch(0.19 0.012 255); --foreground: oklch(0.94 0.008 240); --surface: oklch(0.23 0.014 255); --card: oklch(0.25 0.016 255 / 0.72); --popover: oklch(0.26 0.016 255);
+  --primary: oklch(0.78 0.13 225); --primary-foreground: oklch(0.18 0.03 250); --secondary: oklch(0.29 0.014 255);
+  --muted-foreground: oklch(0.72 0.015 245); --accent: oklch(0.3 0.03 235); --accent-foreground: oklch(0.86 0.1 220);
+  --border: oklch(0.36 0.014 255); --input: oklch(0.42 0.014 255); --ember: oklch(0.76 0.03 250); --canvas: oklch(0.15 0.01 255); --sidebar: oklch(0.165 0.012 255);
+  --action: linear-gradient(120deg, oklch(0.74 0.13 225), oklch(0.84 0.08 205));
+  --shadow-action: 0 4px 16px -6px oklch(0.78 0.13 225 / 0.5);
+}
+[data-theme="void"] .bg-card { backdrop-filter: blur(10px) saturate(1.2); }
+/* 4 · Paper & Ink — cotton rag paper, carbon ink, iron-gall sepia. */
+[data-theme="ink"] { --background: oklch(0.975 0.012 85); --surface: oklch(0.95 0.014 82); --primary: oklch(0.2 0.008 60); --ember: oklch(0.45 0.09 50); }
+.dark[data-theme="ink"] { --background: oklch(0.19 0.006 60); --surface: oklch(0.22 0.007 60); --primary: oklch(0.92 0.012 80); --ember: oklch(0.72 0.11 55); }
+[data-theme="ink"] .bg-card { box-shadow: 0 1px 0 oklch(0.85 0.01 80), 0 8px 20px -14px oklch(0.3 0.03 60 / 0.4); }
+/* 5 · Velvet & Obsidian — volcanic glass, velvet depth, antique gold. */
+.dark[data-theme="arcana"] {
+  --background: oklch(0.15 0.03 300); --surface: oklch(0.19 0.04 300); --card: oklch(0.2 0.045 300);
+  --primary: oklch(0.8 0.11 85); --ember: oklch(0.72 0.14 295);
+}
+[data-theme="arcana"] .bg-card { background-image: linear-gradient(135deg, color-mix(in oklab, var(--foreground) 5%, transparent), transparent 40%); }
+/* 6 · Marble & Quicksilver — polished stone with fine veins, liquid silver. */
+[data-theme="sage"] {
+  --radius: 0.35rem;
+  --background: oklch(0.97 0.003 260); --foreground: oklch(0.2 0.006 260); --surface: oklch(0.94 0.004 260); --card: oklch(0.995 0.002 260);
+  --primary: oklch(0.32 0.01 260); --primary-foreground: oklch(0.98 0.002 260); --accent: oklch(0.93 0.02 80); --accent-foreground: oklch(0.42 0.06 75);
+  --border: oklch(0.88 0.004 260); --input: oklch(0.8 0.006 260); --ember: oklch(0.65 0.07 75); --canvas: oklch(0.92 0.004 260); --sidebar: oklch(0.955 0.003 260);
+  --action: linear-gradient(120deg, oklch(0.3 0.01 260), oklch(0.48 0.012 260));
+}
+.dark[data-theme="sage"] {
+  --background: oklch(0.17 0.004 270); --foreground: oklch(0.94 0.004 260); --surface: oklch(0.21 0.005 270); --card: oklch(0.22 0.006 270); --popover: oklch(0.24 0.006 270);
+  --primary: oklch(0.9 0.01 250); --primary-foreground: oklch(0.18 0.005 270); --secondary: oklch(0.27 0.006 270);
+  --muted-foreground: oklch(0.72 0.006 260); --accent: oklch(0.28 0.012 80); --accent-foreground: oklch(0.85 0.06 80);
+  --border: oklch(0.32 0.006 270); --input: oklch(0.38 0.006 270); --ember: oklch(0.78 0.07 80); --canvas: oklch(0.13 0.004 270); --sidebar: oklch(0.15 0.004 270);
+  --action: linear-gradient(120deg, oklch(0.78 0.01 250), oklch(0.95 0.005 250) 50%, oklch(0.8 0.01 250));
+}
+
+/* Material surfaces: grain on every theme, plus a signature effect each. */
+[data-theme] body::after { animation: none; opacity: 0.08; mix-blend-mode: multiply; background-image: var(--ek-noise); background-size: 220px; }
+.dark[data-theme] body::after { mix-blend-mode: overlay; opacity: 0.16; }
+[data-theme="sage"] body::after { opacity: 0.05; background-image: var(--ek-veins), var(--ek-noise); background-size: 900px, 220px; }
+.dark[data-theme="hearth"] body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 70;
+  background: radial-gradient(60% 45% at 50% 109%, color-mix(in oklab, var(--ember) 14%, transparent), transparent 70%);
+  animation: ek-magma 7s ease-in-out infinite alternate;
+}
+@keyframes ek-magma { from { opacity: 0.5; } to { opacity: 1; } }
+.dark[data-theme="hearth"] aside.bg-sidebar { background-image: linear-gradient(180deg, var(--sidebar), var(--background) 70%, color-mix(in oklab, var(--accent) 50%, var(--sidebar))); }
+.dark[data-theme="void"] body::before { display: none; }
+[data-theme="void"] h1, [data-theme="void"] h2 { letter-spacing: 0; }
+
+/* ── Phase 3 · tactile depth engine ──────────────────────────────────────
+   Per-material lighting, grain and edge work. All procedural: two tiny SVG
+   filters reused everywhere, gradients and shadows only — no raster weight. */
+:root {
+  /* paper/cloth fibre: fine directional grain */
+  --ek-fibres: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.012 0.9' numOctaves='2' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.4 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E");
+  /* stone fleck: sparse mineral specks */
+  --ek-fleck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.55' numOctaves='2' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 0.6 0 0 0 0 0.6 0 0 0 0 0.6 0 0 0 -6 3.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E");
+}
+
+/* 1 · Basalt & Magma — ember rim-light on cards, heat shimmer on actions. */
+.dark:root:not([data-theme]) .bg-card, .dark[data-theme="hearth"] .bg-card {
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--primary) 14%, transparent),
+    0 1px 0 color-mix(in oklab, var(--ember) 10%, transparent),
+    0 10px 24px -18px oklch(0 0 0 / 0.8);
+}
+.dark:root:not([data-theme]) .bg-primary, .dark[data-theme="hearth"] .bg-primary,
+.dark:root:not([data-theme]) [class*="bg-[var(--action)]"], .dark[data-theme="hearth"] [class*="bg-[var(--action)]"] {
+  box-shadow: var(--shadow-action), inset 0 1px 0 oklch(1 0 0 / 0.18);
+}
+
+/* 2 · Leather & Brass — hide grain, warm vignette like a firelit study. */
+[data-theme="hoard"] body::after {
+  opacity: 0.12; background-image: var(--ek-fibres), var(--ek-noise); background-size: 300px, 220px;
+}
+.dark[data-theme="hoard"] body::after { opacity: 0.2; }
+[data-theme="hoard"] body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 70;
+  background: radial-gradient(120% 90% at 50% 0%, transparent 55%, color-mix(in oklab, var(--foreground) 10%, transparent));
+}
+.dark[data-theme="hoard"] .bg-card {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--ember) 14%, transparent),
+    inset 0 0 0 4px var(--card),
+    inset 0 0 0 5px color-mix(in oklab, var(--primary) 22%, transparent),
+    0 12px 28px -20px oklch(0 0 0 / 0.85);
+}
+
+/* 3 · Granite & Glass — mineral fleck under the frost, glass top edge. */
+[data-theme="void"] body::after {
+  background-image: var(--ek-fleck), var(--ek-noise); background-size: 400px, 220px; opacity: 0.07;
+}
+.dark[data-theme="void"] body::after { opacity: 0.14; }
+[data-theme="void"] .bg-card {
+  backdrop-filter: blur(10px) saturate(1.2);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.35),
+    0 12px 32px -20px color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+.dark[data-theme="void"] .bg-card { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08), 0 12px 32px -20px oklch(0 0 0 / 0.8); }
+
+/* 4 · Paper & Ink — cotton fibre, deckled card edge, soft sepia vignette. */
+[data-theme="ink"] body::after {
+  background-image: var(--ek-fibres), var(--ek-noise); background-size: 300px, 220px; opacity: 0.1;
+}
+.dark[data-theme="ink"] body::after { opacity: 0.18; }
+[data-theme="ink"] .bg-card {
+  border-radius: calc(var(--radius) * 0.6);
+  box-shadow:
+    0 1px 0 oklch(0.85 0.01 80),
+    0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent),
+    0 8px 20px -14px oklch(0.3 0.03 60 / 0.4);
+}
+[data-theme="ink"] body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 70;
+  background: radial-gradient(130% 100% at 50% 40%, transparent 60%, color-mix(in oklab, var(--ember) 8%, transparent));
+}
+
+/* 5 · Velvet & Obsidian — deep pile gradient, specular sheen, gold hairline. */
+.dark[data-theme="arcana"] body::after {
+  background-image: var(--ek-fibres), var(--ek-noise); background-size: 300px, 220px; opacity: 0.22; mix-blend-mode: overlay;
+}
+.dark[data-theme="arcana"] .bg-card {
+  background-image:
+    linear-gradient(135deg, color-mix(in oklab, var(--foreground) 5%, transparent), transparent 40%),
+    linear-gradient(180deg, oklch(1 0 0 / 0.04), transparent 30%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--primary) 25%, transparent),
+    0 14px 34px -20px oklch(0 0 0 / 0.9);
+}
+.dark[data-theme="arcana"] .border, .dark[data-theme="arcana"] [class*="border-border"] {
+  border-color: color-mix(in oklab, var(--primary) 12%, var(--border));
+}
+
+/* 6 · Marble & Quicksilver — polished sheen, veins already layered on grain. */
+[data-theme="sage"] .bg-card {
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.6),
+    0 10px 26px -18px color-mix(in oklab, var(--foreground) 40%, transparent);
+}
+.dark[data-theme="sage"] .bg-card { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.07), 0 10px 26px -18px oklch(0 0 0 / 0.8); }
+[data-theme="sage"] body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 70;
+  background: linear-gradient(115deg, transparent 30%, oklch(1 0 0 / 0.05) 45%, transparent 60%);
+}
+
+/* Shared: primary actions get a tactile pressed-metal edge in every theme. */
+[data-theme] .shadow-action, [data-theme] [class*="shadow-action"] { transition: filter 160ms ease, transform 160ms ease; }
+[data-theme] button:active { transform: translateY(0.5px); }
+
+/* Respect reduced motion: freeze the magma pulse and sheen. */
+.dark[data-theme="hearth"] {
+  --workspace-texture: url("/__l5e/assets-v1/15fe0a35-a111-4491-8a85-739718a1d3cf/basalt-stone.webp");
+  --workspace-wash: color-mix(in oklab, var(--background) 58%, transparent);
+}
+/* One cached stone tile behind the workspace; no per-panel image or filters. */
+.dark[data-theme="hearth"] .material-workspace {
+  background-image: linear-gradient(var(--workspace-wash), var(--workspace-wash)), var(--workspace-texture);
+  background-size: auto, 760px 760px;
+}
+.dark[data-theme="hearth"] .material-workspace > aside {
+  background-color: color-mix(in oklab, var(--sidebar) 25%, transparent);
+}
+html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dark[data-theme="hearth"] body::before { animation: none; }
+  [data-theme] button:active { transform: none; }
+}
+
+/* Glass panels in every theme: each workspace gets a lit procedural backdrop
+   so translucent sidebars and cards have something to frost over. */
+.material-workspace {
+  position: relative;
+  isolation: isolate;
+  background-image:
+    radial-gradient(70% 55% at 15% 0%, color-mix(in oklab, var(--ember) 12%, transparent), transparent 70%),
+    radial-gradient(60% 50% at 100% 100%, color-mix(in oklab, var(--primary) 10%, transparent), transparent 70%);
+  background-color: var(--background);
+}
+.material-workspace > aside { background-color: color-mix(in oklab, var(--sidebar) 35%, transparent); }
+.material-workspace .bg-card {
+  background-color: color-mix(in oklab, var(--card) 62%, transparent);
+  backdrop-filter: blur(6px) saturate(1.3);
+}
+
+/* Basalt & Magma: stronger magma glow and slow, sparse rising embers. */
+.dark[data-theme="hearth"] body::before {
+  background: radial-gradient(70% 60% at 50% 112%, color-mix(in oklab, var(--ember) 26%, transparent), transparent 72%);
+}
+.dark[data-theme="hearth"] .material-workspace::before,
+.dark[data-theme="hearth"] .material-workspace::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60;
+  background-repeat: repeat;
+  mask-image: linear-gradient(to top, black 10%, transparent 85%);
+}
+.dark[data-theme="hearth"] .material-workspace::before {
+  background-image:
+    radial-gradient(1.6px 1.6px at 12% 30%, color-mix(in oklab, var(--ember) 90%, white), transparent 70%),
+    radial-gradient(1.2px 1.2px at 47% 72%, var(--ember), transparent 70%),
+    radial-gradient(2px 2px at 83% 50%, color-mix(in oklab, var(--ember) 80%, yellow), transparent 70%),
+    radial-gradient(1.4px 1.4px at 65% 12%, var(--ember), transparent 70%),
+    radial-gradient(1.3px 1.3px at 28% 88%, color-mix(in oklab, var(--ember) 85%, white), transparent 70%),
+    radial-gradient(1.1px 1.1px at 58% 45%, var(--ember), transparent 70%),
+    radial-gradient(1.5px 1.5px at 92% 78%, color-mix(in oklab, var(--ember) 75%, yellow), transparent 70%);
+  background-size: 420px 640px;
+  animation: ek-embers 38s linear infinite;
+  opacity: 0.7;
+}
+.dark[data-theme="hearth"] .material-workspace::after {
+  background-image:
+    radial-gradient(1px 1px at 25% 60%, var(--ember), transparent 70%),
+    radial-gradient(1.3px 1.3px at 72% 25%, color-mix(in oklab, var(--ember) 85%, white), transparent 70%),
+    radial-gradient(1px 1px at 90% 85%, var(--ember), transparent 70%),
+    radial-gradient(1.1px 1.1px at 8% 15%, var(--ember), transparent 70%),
+    radial-gradient(1.2px 1.2px at 45% 40%, color-mix(in oklab, var(--ember) 80%, white), transparent 70%);
+  background-size: 310px 520px;
+  animation: ek-embers-far 60s linear infinite;
+  opacity: 0.45;
+}
+@keyframes ek-embers { from { background-position: 0 0; } to { background-position: 60px -640px; } }
+@keyframes ek-embers-far { from { background-position: 0 0; } to { background-position: -40px -520px; } }
+@media (prefers-reduced-motion: reduce) {
+  .dark[data-theme="hearth"] .material-workspace::before,
+  .dark[data-theme="hearth"] .material-workspace::after { animation: none; }
+}
+
+.dark[data-theme="hearth"] .material-workspace {
+  background-image: linear-gradient(var(--workspace-wash), var(--workspace-wash)), var(--workspace-texture);
+  background-size: auto, 760px 760px;
+}
+.dark[data-theme="hearth"] .material-workspace > aside { background-color: color-mix(in oklab, var(--sidebar) 25%, transparent); }
+
+/* Marble & Quicksilver: real marble tile behind the workspace; dark mode
+   washes it to polished black stone so the veins glint through. */
+[data-theme="sage"] .material-workspace {
+  background-image:
+    linear-gradient(color-mix(in oklab, var(--background) 45%, transparent), color-mix(in oklab, var(--background) 45%, transparent)),
+    url("/__l5e/assets-v1/8204932a-e49b-4888-8b71-0ac755c8e9b0/marble-stone.webp");
+  background-size: auto, 900px 900px;
+}
+.dark[data-theme="sage"] .material-workspace {
+  background-image:
+    linear-gradient(color-mix(in oklab, var(--background) 86%, transparent), color-mix(in oklab, var(--background) 86%, transparent)),
+    url("/__l5e/assets-v1/8204932a-e49b-4888-8b71-0ac755c8e9b0/marble-stone.webp");
+  background-size: auto, 900px 900px;
+}
+
+/* Viewers never see secret sections */
+.viewer-mode .secret-block, .viewer-mode [data-secret] { display: none !important; }
+
+/* Map commands share the existing theme and never transform image coordinates. */
+.command-tools { animation: command-reveal 150ms ease-out; }
+.command-centre .map-inspector { overflow-wrap: anywhere; }
+.command-centre .map-inspector dl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.command-centre [aria-label="Scale bar"] { bottom: 7.5rem; }
+.command-centre .command-tools [role="combobox"] { min-width: 0; }
+@media (max-width: 767px) {
+  .command-centre .command-utilities { flex-direction: row; top: 8rem; left: .5rem; }
+  .command-centre .command-utilities button { width: 2.75rem; height: 2.75rem; }
+  .command-centre .command-hint { top: 12rem; padding-inline: .5rem; }
+}
+@media (min-width: 1280px) {
+  .command-inspecting .map-enter { margin-right: 21.5rem; }
+  .command-inspecting .map-inspector { top: 8rem; bottom: 5rem; }
+  .command-inspecting .command-dock { right: 21.5rem; }
+}
+@media (max-width: 767px) {
+  .command-centre .map-inspector input,
+  .command-centre .map-inspector textarea { font-size: 16px; }
+}
+@keyframes command-reveal { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .command-tools { animation: none; } }

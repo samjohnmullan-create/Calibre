@@ -1,0 +1,57 @@
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useSyncExternalStore } from "react";
+import { Grid3x3 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { fmtDist } from "@/lib/ek/distance";
+import { colLabel, type MapGrid } from "@/lib/ek/map-grid";
+import type { MapViewPrefs } from "@/lib/ek/map-view";
+import { cn } from "@/lib/utils";
+
+const QUERY = "(prefers-reduced-motion: reduce)";
+/** True when the device asks for less motion; the live sky then stays off. */
+export function usePrefersReducedMotion() {
+  return useSyncExternalStore(
+    (notify) => { const m = window.matchMedia(QUERY); m.addEventListener("change", notify); return () => m.removeEventListener("change", notify); },
+    () => window.matchMedia(QUERY).matches,
+    () => false,
+  );
+}
+
+function Row({ id, label, hint, checked, disabled, onChange }: { id: string; label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label htmlFor={id} className={cn("grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded px-1 text-sm", disabled && "opacity-50")}>
+      <span className="min-w-0">{label}{hint && <span className="block text-xs text-muted-foreground">{hint}</span>}</span>
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+    </label>
+  );
+}
+
+/** Grid and live-sky switches for the map viewer. These are personal viewing options, not map data. */
+export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedMotion, indoors }: {
+  view: MapViewPrefs; onChange: (patch: Partial<MapViewPrefs>) => void; grid: MapGrid; cellKm: number | null; parentName: string | null; reducedMotion: boolean; indoors: boolean;
+}) {
+  const skyOff = reducedMotion || indoors;
+  // The map toolbar runs along the top on phones, so the panel opens beneath it instead of beside it.
+  const mobile = useIsMobile();
+  return (
+    <Popover>
+      <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Grid and sky" className={cn("h-11 w-11", view.grid && "bg-primary/15 ring-1 ring-primary")}><Grid3x3 /></Button></PopoverTrigger>
+      <PopoverContent side={mobile ? "bottom" : "right"} align="start" collisionPadding={8} className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-3">
+        <p className="eyebrow">Reference grid</p>
+        <Row id="view-grid" label="Show grid" checked={view.grid} onChange={(grid) => onChange({ grid })}
+          hint={`Columns A–${colLabel(grid.cols - 1)}, rows 1–${grid.rows}${cellKm ? ` · each square about ${fmtDist(cellKm)} across` : ""}`} />
+        {parentName && <Row id="view-parent-grid" label={`Show ${parentName}'s squares`} hint="Dashed guides from the wider map" checked={view.parentGrid} disabled={!view.grid} onChange={(parentGrid) => onChange({ parentGrid })} />}
+        <p className="eyebrow mt-3 border-t pt-3">Live sky</p>
+        <Row id="view-sky" label="Animate the sky" checked={view.sky && !skyOff} disabled={skyOff} onChange={(sky) => onChange({ sky })} />
+        <Row id="view-clouds" label="Clouds" hint="Weather systems from afar, puffy clouds closer in" checked={view.clouds} disabled={!view.sky || skyOff} onChange={(clouds) => onChange({ clouds })} />
+        <Row id="view-birds" label="Birds" hint="Flocks appear when you zoom in" checked={view.birds} disabled={!view.sky || skyOff} onChange={(birds) => onChange({ birds })} />
+        <Row id="view-weather" label="Regional weather" hint="Rain, snow, fog or ash from each region's climate" checked={view.weather} disabled={!view.sky || skyOff} onChange={(weather) => onChange({ weather })} />
+        <p className="mt-2 text-xs text-muted-foreground">
+          {reducedMotion ? "Your device asks for reduced motion, so the sky stays still." : indoors ? "This map is too close-up for sky effects." : "Only on your screen — nothing here is saved to the map, and it pauses while you draw."}
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+}

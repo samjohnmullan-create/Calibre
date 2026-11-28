@@ -1,0 +1,1 @@
+- LoreEditor uses the shared typed @ picker in both lore and chapters; create-and-link persists a canonical entry through the existing RLS client and inserts its ID at the captured mention range, so writing stays in place without copied entities.

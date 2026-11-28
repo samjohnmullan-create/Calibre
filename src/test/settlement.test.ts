@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { parsePopulation, planSettlement, tierFor } from "@/lib/ek/settlement";
+
+describe("settlement tiers follow the population bands", () => {
+  it("under 500 is a hamlet", () => { expect(tierFor(499)).toBe("hamlet"); });
+  it("500 to 4,999 is a village", () => { expect(tierFor(500)).toBe("village"); expect(tierFor(4999)).toBe("village"); });
+  it("5,000 to 24,999 is a walled town", () => { expect(tierFor(5000)).toBe("town"); expect(planSettlement({ population: 8400 }).walled).toBe(true); });
+  it("25,000 to 99,999 is a city", () => { expect(tierFor(25000)).toBe("city"); expect(tierFor(99999)).toBe("city"); });
+  it("100,000 and over is a metropolis", () => { expect(tierFor(100000)).toBe("metropolis"); });
+});
+
+describe("building count houses the population", () => {
+  it("8,400 people need about 1,680 buildings", () => { expect(planSettlement({ population: 8400 }).buildings).toBe(1680); });
+  it("bigger towns cover more of the map", () => {
+    expect(planSettlement({ population: 200 }).coverageShare).toBeLessThan(planSettlement({ population: 50000 }).coverageShare);
+  });
+  it("waterside towns get docks", () => { expect(planSettlement({ population: 8400, terrain: "river crossing" }).features.join(" ")).toMatch(/docks/); });
+});
+
+describe("parsePopulation", () => {
+  it("reads common formats", () => {
+    expect(parsePopulation("8,400")).toBe(8400);
+    expect(parsePopulation("about 12k")).toBe(12000);
+    expect(parsePopulation("1.2 million")).toBe(1200000);
+    expect(parsePopulation("unknown")).toBeNull();
+  });
+});

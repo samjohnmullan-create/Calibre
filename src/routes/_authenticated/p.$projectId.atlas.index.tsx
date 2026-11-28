@@ -1,0 +1,111 @@
+import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
+import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
+import { mapsQuery, realmsQuery } from "@/lib/ek/api";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { qk, useMaps, useMyRole, useRealms, useSignedUrl, type MapRow } from "@/lib/ek/api";
+import { usePrefs } from "@/lib/ek/prefs";
+import { EmptyPrimer } from "@/components/ek/EmptyPrimer";
+import { childrenOf } from "@/lib/ek/maps";
+import { MAP_SCALES, REALM_KINDS } from "@/lib/ek/lore-types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/")({
+  // Start reads early (also on link hover/tap) without blocking the page.
+  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(mapsQuery(params.projectId)); void context.queryClient.prefetchQuery(realmsQuery(params.projectId)); },
+  errorComponent: PageLoadError,
+  notFoundComponent: PageNotFound,
+  staticData: { sitemap: false },
+  head: () => ({ meta: [{"title": "Atlas — Forge & Ink"}, {"name": "description", "content": "Browse your nested world maps and connected places."}, {"property": "og:title", "content": "Atlas — Forge & Ink"}, {"property": "og:description", "content": "Browse your nested world maps and connected places."}, {"property": "og:type", "content": "website"}, {"name": "twitter:card", "content": "summary_large_image"}] }),
+  component: AtlasIndex,
+});
+
+function AtlasIndex() {
+  const { projectId } = Route.useParams();
+  const { data: maps = [], isLoading } = useMaps(projectId);
+  const { data: realms = [] } = useRealms(projectId);
+  const qc = useQueryClient();
+  const { data: role } = useMyRole(projectId);
+  const { data: prefs } = usePrefs();
+  const canEdit = role === "owner" || role === "editor";
+  const sparkOn = prefs?.features.spark !== false;
+  const [realmName, setRealmName] = useState(""); const [kind, setKind] = useState("world");
+  const roots = maps.filter((m) => !m.parent_map_id || !maps.some((x) => x.id === m.parent_map_id));
+
+  async function addRealm(e: React.FormEvent) {
+    e.preventDefault(); if (!realmName.trim()) return;
+    const { error } = await supabase.from("realms").insert({ project_id: projectId, name: realmName.trim(), kind });
+    if (error) return toast.error(error.message);
+    setRealmName(""); qc.invalidateQueries({ queryKey: qk.realms(projectId) });
+  }
+
+  return (
+    <div className="workspace-page">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Maps</h1></div>
+        <div className="flex gap-2">
+          <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import</Link></Button>
+          <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Create map</Link></Button>
+        </div>
+      </div>
+      {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
+        <EmptyPrimer icon={MapIcon} chapter="atlas" title="Chart your first map"
+          intro="The Atlas holds every map of your world, from the whole continent down to a single town — each place linked to its lore."
+          points={["Import a map from any tool — PNG, JPG, WebP or SVG up to 25 MB — or let Spark create one from your lore.", "Switch to Edit to add markers, areas, routes and labels, and link each one to a lore entry.", "Nest detailed maps inside wider ones and set your world's size for real distances."]}>
+          {canEdit && <>
+            <Button asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload />Import a map</Link></Button>
+            {sparkOn && <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame />Create map with Spark</Link></Button>}
+          </>}
+        </EmptyPrimer>
+      ) : (
+        <div className="mt-8 space-y-3">{roots.map((m) => <MapNode key={m.id} m={m} maps={maps} projectId={projectId} depth={0} realmName={realms.find((r) => r.id === m.realm_id)?.name} />)}</div>
+      )}
+
+      <section className="mt-12">
+        <h2 className="text-xl font-semibold">Worlds & planes</h2>
+        
+        <ul className="mt-4 flex flex-wrap gap-2">{realms.map((r) => <li key={r.id} className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"><Globe className="h-3.5 w-3.5 text-primary" />{r.name}<span className="text-xs text-muted-foreground">{r.kind}</span></li>)}</ul>
+        <form onSubmit={addRealm} className="mt-4 flex max-w-lg flex-wrap gap-2">
+          <Input className="min-w-40 flex-1" aria-label="New world or plane" placeholder="New world or plane" value={realmName} onChange={(e) => setRealmName(e.target.value)} />
+          <Select value={kind} onValueChange={setKind}><SelectTrigger aria-label="World kind" className="w-40"><SelectValue /></SelectTrigger><SelectContent>{REALM_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select>
+          <Button aria-label="Add world or plane" type="submit" variant="secondary" disabled={!realmName.trim()}><Plus className="h-4 w-4" /></Button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: MapRow[]; projectId: string; depth: number; realmName?: string }) {
+  const { data: url } = useSignedUrl(m.image_path);
+  const kids = childrenOf(maps, m.id);
+  const [expanded, setExpanded] = useState(true);
+  const calibration = m.calibration_status === "calibrated" ? "Calibrated" : m.calibration_status === "approximate" ? "Approximate position" : "Not calibrated";
+  return (
+    <div className={depth > 0 ? "ml-2 md:ml-4" : ""}>
+      <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
+        <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
+          {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <MapIcon className="h-6 w-6 text-muted-foreground" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="break-words font-display text-2xl group-hover:text-primary">{m.name}</div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
+            {m.parent_map_id && <Badge variant="outline">{calibration}</Badge>}
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+      </Link>
+      {kids.length > 0 && <>
+        <Button variant="ghost" size="sm" className="my-1 text-muted-foreground" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} child maps of ${m.name}`} onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronDown /> : <ChevronRight />}{kids.length} nested map{kids.length === 1 ? "" : "s"}</Button>
+        {expanded && <div className="space-y-2 border-l pl-1">{kids.map((k) => <MapNode key={k.id} m={k} maps={maps} projectId={projectId} depth={depth + 1} />)}</div>}
+      </>}
+    </div>
+  );
+}

@@ -1,0 +1,1 @@
+- Spark AI costs coins: AI server functions wrap bodies in `charged()`, image routes use `reserveCoins`/`refundCoins` (`src/lib/ek/ai/coins.server.ts`); balances change only via security-definer coin functions and prices live in `coin_prices`, so refunds stay single-use.

@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ToolContext } from "@lovable.dev/mcp-js";
+import server from "@/lib/mcp";
+import createRelationship from "@/lib/mcp/tools/create-relationship";
+import updateCalendar from "@/lib/mcp/tools/update-calendar";
+import uploadImage from "@/lib/mcp/tools/upload-entry-image";
+import createMap from "@/lib/mcp/tools/create-map";
+import updateMap from "@/lib/mcp/tools/update-map";
+import createManuscript from "@/lib/mcp/tools/create-manuscript";
+import updateManuscript from "@/lib/mcp/tools/update-manuscript";
+import createChapter from "@/lib/mcp/tools/create-chapter";
+import updateChapter from "@/lib/mcp/tools/update-chapter";
+import createCalendar from "@/lib/mcp/tools/create-calendar";
+import updateRelationship from "@/lib/mcp/tools/update-relationship";
+import createEvent from "@/lib/mcp/tools/create-timeline-event";
+import updateEvent from "@/lib/mcp/tools/update-timeline-event";
+import getImage from "@/lib/mcp/tools/get-entry-image";
+import { checkImagePath, decodeImage, MAX_IMAGE_BYTES } from "@/lib/mcp/images";
+import { checkYears } from "@/lib/mcp/world-write";
+const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn(), storage: { from: vi.fn() } } }));
+vi.mock("@/lib/mcp/supabase", () => ({ supabaseForUser: vi.fn(async () => mock.db) }));
+const world = "22222222-2222-4222-8222-222222222222";
+const id = "33333333-3333-4333-8333-333333333333";
+const user = "11111111-1111-4111-8111-111111111111";
+const ctx = new ToolContext({ type: "oauth", principal: { sub: user, claims: { sub: user }, issuer: "https://auth.invalid", resource: "https://app.invalid/mcp", acceptedAudiences: ["authenticated"], scopes: [] }, bearer: { token: "test-only" } }, undefined, { canWriteLore: true });
+function query(data: unknown) {
+  const q = { select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn(async () => ({ data, error: null })) };
+  q.select.mockReturnValue(q); q.eq.mockReturnValue(q); return q;
+}
+beforeEach(() => { vi.clearAllMocks(); mock.db.rpc.mockResolvedValue({ data: true, error: null }); });
+describe("expanded admin-only MCP actions", () => {
+  const tools = [createRelationship, updateRelationship, createMap, updateMap, createManuscript, updateManuscript, createChapter, updateChapter, createCalendar, updateCalendar, createEvent, updateEvent, getImage, uploadImage];
+  for (const tool of tools) it(`${tool.name} rechecks admin rights even with stale discovery context`, async () => {
+    expect(server.tools.some(t => t.name === tool.name)).toBe(true);
+    mock.db.rpc.mockResolvedValue({ data: false, error: null });
+    // The role guard precedes all input-dependent work in every handler.
+    await expect(tool.handler({ project_id: world } as never, ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled(); expect(mock.db.storage.from).not.toHaveBeenCalled();
+  });
+  it("refuses relationship references from another world", async () => {
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValue(query(null));
+    await expect(createRelationship.handler({ project_id: world, relationship_id: id, source_id: id, target_id: user, rel_type: "controls", notes: "", valid_from: null, valid_to: null }, ctx)).rejects.toThrow("this world");
+  });
+  it("refuses stale calendar updates", async () => {
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ updated_at: "2026-11-19T01:00:00Z" }));
+    await expect(updateCalendar.handler({ project_id: world, calendar_id: id, expected_updated_at: "2026-11-19T00:00:00Z", name: "New", year_suffix: undefined, months: undefined, weekdays: undefined }, ctx)).rejects.toThrow("changed");
+  });
+  it("does not replace existing map artwork or disturb calibration", async () => {
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ id, name: "Map", image_path: `${world}/map.png`, updated_at: "2026-11-19T00:00:00Z" }));
+    await expect(uploadImage.handler({ project_id: world, kind: "map", record_id: id, expected_updated_at: "2026-11-19T00:00:00Z", image_base64: "AAAA" }, ctx)).rejects.toThrow("calibration");
+    expect(mock.db.storage.from).not.toHaveBeenCalled();
+  });
+  it("refuses invalid image data and enforces 4 MB", () => {
+    expect(MAX_IMAGE_BYTES).toBe(4194304);
+    for (const input of ["https://example.com/x.png", "data:image/png;base64,AAAA", "AAAA", "A".repeat(5592409)]) expect(() => decodeImage(input)).toThrow();
+  });
+  it("accepts PNG bytes without resizing or cropping", () => {
+    const image = decodeImage("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6T7sAAAAASUVORK5CYII=");
+    expect(image).toMatchObject({ width: 1, height: 1, mime: "image/png" });
+  });
+  it("rejects private image paths belonging to someone else's world", () => {
+    expect(() => checkImagePath(world, `${user}/image.png`)).toThrow("this world");
+    expect(() => checkImagePath(world, `${world}/../other/image.png`)).toThrow("this world");
+  });
+  it("validates fictional event and relationship year ordering", () => {
+    expect(() => checkYears(10, 9)).toThrow("before"); expect(() => checkYears(-50, 20)).not.toThrow();
+  });
+});

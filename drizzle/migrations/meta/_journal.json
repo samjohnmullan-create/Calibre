@@ -1,0 +1,251 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1794659383915,
+      "tag": "0000_everkindle_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794707994600,
+      "tag": "0001_calendars_and_eras",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794751290640,
+      "tag": "0002_map_styles_and_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794792738625,
+      "tag": "0003_map_world_span",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794796962392,
+      "tag": "0004_banner_ai_access_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794815283687,
+      "tag": "0005_writing_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794857672964,
+      "tag": "0006_audit_indexes_and_function_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1794862772766,
+      "tag": "0007_beta_invites_and_coins",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794862792635,
+      "tag": "0008_invite_code_generator_fix",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794863172165,
+      "tag": "0009_coin_prices_members_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794868716576,
+      "tag": "0010_spark_rate_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794869697632,
+      "tag": "0011_harden_ownership_invites_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1794874876318,
+      "tag": "0012_reaffirm_strong_invite_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1794882200885,
+      "tag": "0013_create_beta_feedback",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794883993536,
+      "tag": "0014_lore_type_template_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1794910090004,
+      "tag": "0015_migration",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1794911231418,
+      "tag": "0016_rebalance_plan_coins",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1794911923270,
+      "tag": "0017_project_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1794911957691,
+      "tag": "0018_world_invite_beta_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1794912582028,
+      "tag": "0019_secret_lore_and_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795004736103,
+      "tag": "0020_open_coin_prices_to_all_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795031096307,
+      "tag": "0021_scope_coin_prices_read_to_signed_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795066424098,
+      "tag": "0022_world_overview_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795147603173,
+      "tag": "0023_protect_secret_token_artwork",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795168923495,
+      "tag": "0024_coin_prices_rpc_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795472896058,
+      "tag": "0025_restrict_user_tier",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795475353112,
+      "tag": "0026_first_flame_founders",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795503992756,
+      "tag": "0027_chapter_server_word_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795583867780,
+      "tag": "0028_lore_artwork_gallery",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795603327585,
+      "tag": "0029_smith_five_editors",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795635445312,
+      "tag": "0030_fix_invite_accept_tier_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795641218362,
+      "tag": "0031_cheaper_spark_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795649787506,
+      "tag": "0032_administrator_feature_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795743273664,
+      "tag": "0033_account_specific_unlimited_coins",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795768789396,
+      "tag": "0034_writing_studio_cast_beats_ideas_metering",
+      "breakpoints": true
+    }
+  ]
+}

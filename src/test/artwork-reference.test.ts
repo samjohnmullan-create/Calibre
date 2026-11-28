@@ -1,0 +1,67 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { artworkSources, isWorldArtworkPath, referenceDirection } from "@/lib/ek/artwork-reference";
+import { generateArtwork, generateBanner, generateFigure, generateToken } from "@/lib/ek/ai/banner-gateway.server";
+import { generateClothing } from "@/lib/ek/ai/clothing-gateway.server";
+import { remapBackup } from "@/lib/ek/transfer";
+
+afterEach(() => vi.unstubAllGlobals());
+const image = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+const references = [{ path: "world/covers/imported.png", label: "Cover", image }, { path: "world/gallery/1.png", label: "Moon fox", image }];
+
+describe("automatic same-entry image references", () => {
+  it("uses both imported/generated canonical artwork and all gallery art without duplicate bytes", () => {
+    const entry = { cover_path: "world/cover.png", properties: [{ key: "Figure image", value: "world/figure.webp" }, { key: "Banner image", value: "world/banner.webp" }, { key: "Token image", value: "world/token.webp" }, { key: "Clothing image", value: "world/clothes.webp" }, { key: "Habitat", value: "world/not-an-image" }] };
+    expect(artworkSources(entry, [{ storage_path: "world/cover.png" }, { storage_path: "world/import.png" }]).map(s => s.path)).toEqual(["world/cover.png", "world/figure.webp", "world/banner.webp", "world/token.webp", "world/clothes.webp", "world/import.png"]);
+  });
+  it("rejects other worlds, external URLs and traversal", () => {
+    expect(isWorldArtworkPath("world", "world/gallery/art.png")).toBe(true);
+    for (const path of ["other/art.png", "https://example.com/art.png", "world/../secret.png", "world/\\secret.png", "world/a.png?x=1"]) expect(isWorldArtworkPath("world", path)).toBe(false);
+  });
+  it("does not invent references for an entry without images", () => {
+    expect(artworkSources({ properties: null })).toEqual([]);
+    expect(referenceDirection([])).toBe("");
+  });
+  it.each([
+    ["cover", (r: typeof references) => generateArtwork("test-key", "Creature cover", "1536x1024", false, true, r), "1536x1024", "opaque", "high"],
+    ["token", (r: typeof references) => generateToken("test-key", "Transparent map stamp", true, r), "1024x1024", "transparent", "medium"],
+    ["banner", (r: typeof references) => generateBanner("test-key", "Swallowtail banner", true, r), "1024x1024", "opaque", "high"],
+    ["figure", (r: typeof references) => generateFigure("test-key", "Neutral figure", true, r), "1024x1536", "transparent", "high"],
+  ] as const)("%s sends every selected image in order while preserving its format", async (_name, generate, size, background, quality) => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetcher);
+    await generate(references);
+    const [url, init] = fetcher.mock.calls[0]; const form = init.body as FormData;
+    expect(url).toBe("https://ai.gateway.lovable.dev/v1/images/edits");
+    expect(form.getAll("image[]")).toHaveLength(2);
+    expect(await (form.getAll("image[]")[0] as File).arrayBuffer()).toEqual(await image.arrayBuffer());
+    expect(form.get("prompt")).toContain('Reference 1: "Cover"'); expect(form.get("prompt")).toContain('Reference 2: "Moon fox"');
+    expect(form.get("size")).toBe(size); expect(form.get("background")).toBe(background); expect(form.get("quality")).toBe(quality);
+    expect(form.get("stream")).toBe("true"); expect(form.get("partial_images")).toBe("1");
+    expect(init.headers["Content-Type"]).toBeUndefined();
+  });
+  it("keeps ordinary generation when no existing art is attached", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetcher);
+    await generateToken("test-key", "Token", true);
+    expect(fetcher.mock.calls[0][0]).toBe("https://ai.gateway.lovable.dev/v1/images/generations");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ prompt: "Token", background: "transparent", quality: "medium" });
+  });
+  it("preserves reference inputs when making the buffered fallback request", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetcher);
+    await generateToken("test-key", "Token", false, references);
+    const form = fetcher.mock.calls[0][1].body as FormData;
+    expect(form.getAll("image[]")).toHaveLength(2); expect(form.has("stream")).toBe(false); expect(form.has("partial_images")).toBe(false);
+  });
+  it("clothing keeps the original base figure as reference 1 and appends other entry images", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetcher);
+    await generateClothing("test-key", image, "Overlay aligned with base", true, references);
+    const form = fetcher.mock.calls[0][1].body as FormData;
+    expect(form.getAll("image[]")).toHaveLength(3);
+    expect((form.getAll("image[]")[0] as File).name).toBe("base-figure.webp");
+    expect(form.get("prompt")).toContain('Reference 2: "Cover"');
+    expect(form.get("size")).toBe("auto"); expect(form.get("background")).toBe("transparent");
+  });
+  it("does not restore gallery references to unreadable source-world files in a new world", () => {
+    const out = remapBackup({ schema: "forgeandink.project", schema_version: 2, lore_gallery_images: [{ id: "g", lore_entry_id: "e", project_id: "old", storage_path: "old/gallery/e/1.png" }] }, "new");
+    expect(out.lore_gallery_images).toEqual([]);
+  });
+});

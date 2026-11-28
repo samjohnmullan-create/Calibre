@@ -1,0 +1,90 @@
+import type { Property } from "./api";
+import { propValue, setProp } from "./blueprints";
+import { DEEP_PACKS, type DeepField, type DeepPack } from "./deep-dive-catalog";
+
+export { DEEP_PACKS, type DeepField, type DeepPack };
+export const PACKS_KEY = "_deep_dive_packs";
+export const SPECIES_KEY = "_deep_dive_species";
+export const CULTURE_KEY = "_deep_dive_culture";
+export const DEEP_PREFIX = "Deep dive · ";
+/** In the saved list, `id` switches a box on and `!id` hides one that is shown by default. */
+const HIDDEN = "!";
+
+export const deepKey = (pack: string, field: string) => `${DEEP_PREFIX}${pack} · ${field}`;
+export const isDeepProperty = (key: string) => key.startsWith(DEEP_PREFIX) || [PACKS_KEY, SPECIES_KEY, CULTURE_KEY].includes(key);
+/** One person rather than a kind: inherits from baselines and may hold personal fields. */
+export const isIndividual = (type: string) => type === "character" || type === "ruler";
+export function packsFor(type: string) { return DEEP_PACKS.filter(p => p.types.includes(type)); }
+export const isCorePack = (pack: DeepPack, type: string) => Boolean(pack.core?.includes(type));
+/** Fields this type can answer; person-only fields never appear on a species or other kind. */
+export function fieldsFor(pack: DeepPack, type: string) { return pack.fields.filter(f => !f.individual || isIndividual(type)); }
+
+function tokens(props: Property[]) {
+  return propValue(props, PACKS_KEY).split(",").map(t => t.trim()).filter(t => DEEP_PACKS.some(p => p.id === t || HIDDEN + p.id === t));
+}
+/** Boxes shown on this entry, in catalogue order: those switched on plus default boxes not hidden. */
+export function activePacks(props: Property[], type: string): string[] {
+  const saved = tokens(props);
+  return packsFor(type).filter(p => saved.includes(p.id) || (isCorePack(p, type) && !saved.includes(HIDDEN + p.id))).map(p => p.id);
+}
+/** Hiding a box preserves its authored facts; no destructive side effect. */
+export function enablePack(props: Property[], id: string, enabled: boolean, type: string) {
+  const pack = DEEP_PACKS.find(p => p.id === id);
+  if (!pack) return props;
+  const rest = tokens(props).filter(t => t !== id && t !== HIDDEN + id);
+  const core = isCorePack(pack, type);
+  const next = enabled ? (core ? rest : [...rest, id]) : (core ? [...rest, HIDDEN + id] : rest);
+  return setProp(props, PACKS_KEY, next.join(","));
+}
+/** A box opens by default only when it is a default box; a remembered choice always wins. */
+export function isPackOpen(pack: DeepPack, type: string, remembered: Record<string, boolean> = {}) {
+  return remembered[pack.id] ?? isCorePack(pack, type);
+}
+
+export function propertiesOf(value: unknown): Property[] {
+  return Array.isArray(value) ? value.filter((p): p is Property => p != null && typeof p.key === "string" && typeof p.value === "string") : [];
+}
+export interface DeepEntry { id: string; type: string; name: string; properties: unknown }
+/** Only canonical IDs from the caller's visible index are followed; never match ambiguous names. */
+export function baselineFor(props: Property[], entries: DeepEntry[], pack: DeepPack) {
+  if (!pack.baseline) return undefined;
+  const key = pack.baseline === "culture" ? CULTURE_KEY : SPECIES_KEY;
+  const type = pack.baseline === "culture" ? "civilisation" : "species";
+  return entries.find(e => e.id === propValue(props, key) && e.type === type);
+}
+export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepField, entries: DeepEntry[], individual: boolean) {
+  const own = propValue(props, deepKey(pack.id, field.id));
+  if (own || !individual || field.personal || field.individual) return { value: own, inherited: false };
+  const baseline = baselineFor(props, entries, pack);
+  const value = baseline ? propValue(propertiesOf(baseline.properties), deepKey(pack.id, field.id)) : "";
+  return { value, inherited: Boolean(value), source: baseline?.name };
+}
+/** How much of a box is answered, counting facts inherited from a baseline. */
+export function packProgress(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[]) {
+  const fields = fieldsFor(pack, type);
+  return { filled: fields.filter(f => resolveDeepField(props, pack, f, entries, isIndividual(type)).value).length, total: fields.length };
+}
+/** Facts this entry wrote itself in a box, shown on hidden boxes so nothing looks lost. */
+export function savedInPack(props: Property[], pack: DeepPack) {
+  return pack.fields.filter(f => propValue(props, deepKey(pack.id, f.id))).length;
+}
+export function resolvedDeepProperties(entry: DeepEntry, entries: DeepEntry[]): Property[] {
+  const props = propertiesOf(entry.properties);
+  const active = activePacks(props, entry.type);
+  return packsFor(entry.type).filter(p => active.includes(p.id)).flatMap(pack => fieldsFor(pack, entry.type).flatMap(field => {
+    const { value } = resolveDeepField(props, pack, field, entries, isIndividual(entry.type));
+    return value ? [{ key: deepKey(pack.id, field.id), value }] : [];
+  }));
+}
+/** Keep one entry's deep-dive facts within a writing budget: long answers are trimmed, and facts past the budget are left out whole. */
+export function boundDeepFacts(facts: Property[], perFact = 1200, total = 9000): Property[] {
+  const out: Property[] = [];
+  let used = 0;
+  for (const fact of facts) {
+    const value = fact.value.slice(0, perFact);
+    if (used + value.length > total) break;
+    used += value.length;
+    out.push({ ...fact, value });
+  }
+  return out;
+}

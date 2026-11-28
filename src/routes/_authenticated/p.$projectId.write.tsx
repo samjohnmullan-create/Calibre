@@ -1,0 +1,259 @@
+import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
+import { loreIndexQuery } from "@/lib/ek/api";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { JSONContent, Editor } from "@tiptap/react";
+import { BookOpen, Plus, ChevronUp, ChevronDown, Trash2, Maximize2, Minimize2, Check, Loader2, AlertCircle, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { useLoreIndex } from "@/lib/ek/api";
+import { typeDef } from "@/lib/ek/lore-types";
+import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
+import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { StoryWorkbench } from "@/components/ek/write/StoryWorkbench";
+import { ChapterCast, ChapterBeats, ChapterTokens } from "@/components/ek/write/StoryNotes";
+import { useStudioPanels, type StudioPanels } from "@/components/ek/write/useStudioPanels";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { useFieldGuide } from "@/components/ek/FieldGuide";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+
+type Manuscript = Tables<"manuscripts">;
+type Chapter = Tables<"chapters">;
+type ChapterMeta = Omit<Chapter, "content" | "content_text">;
+
+export const Route = createFileRoute("/_authenticated/p/$projectId/write")({
+  // Start reads early (also on link hover/tap) without blocking the page.
+  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId)); },
+  errorComponent: PageLoadError,
+  notFoundComponent: PageNotFound,
+  staticData: { sitemap: false },
+  validateSearch: (s: Record<string, unknown>): { book?: string; chapter?: string } => ({ book: typeof s.book === "string" ? s.book : undefined, chapter: typeof s.chapter === "string" ? s.chapter : undefined }),
+  head: () => ({ meta: [{ title: "Writing Studio — Forge & Ink" }, { name: "description", content: "Write books chapter by chapter with your world's lore docked beside the page." }, { property: "og:title", content: "Writing Studio — Forge & Ink" }, { property: "og:description", content: "Books, chapters and a live lore docket connected to your Forge & Ink world." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
+  component: Studio,
+});
+
+const NONE = "__none";
+const msKey = (p: string) => ["manuscripts", p] as const;
+const chKey = (m: string) => ["chapters", m] as const;
+
+function Studio() {
+  const { projectId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const qc = useQueryClient();
+  const { data: lore = [] } = useLoreIndex(projectId);
+  const { data: books = [], isLoading } = useQuery({ queryKey: msKey(projectId), queryFn: async () => {
+    const { data, error } = await supabase.from("manuscripts").select("*").eq("project_id", projectId).order("sort_order").order("created_at"); if (error) throw error; return data; } });
+  const book = books.find((b) => b.id === search.book) ?? books[0] ?? null;
+  const { data: chapters = [] } = useQuery({ queryKey: chKey(book?.id ?? "none"), enabled: !!book, queryFn: async () => {
+    if (!book) return [];
+    const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
+  const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
+  const guide = useFieldGuide();
+  const [zen, setZen] = useState(false);
+  const [panels, setPanels] = useStudioPanels();
+  const [chapterSheet, setChapterSheet] = useState(false);
+  const docket = panels.dock;
+  const go = (b?: string, c?: string) => navigate({ search: { book: b, chapter: c } });
+
+  async function newBook() {
+    const { data, error } = await supabase.from("manuscripts").insert({ project_id: projectId, title: "Untitled book", sort_order: books.length }).select().single();
+    if (error) return toast.error(error.message);
+    await qc.invalidateQueries({ queryKey: msKey(projectId) }); go(data.id);
+  }
+  async function newChapter() {
+    if (!book) return;
+    const { data, error } = await supabase.from("chapters").insert({ project_id: projectId, manuscript_id: book.id, title: `Chapter ${chapters.length + 1}`, sort_order: chapters.length, pov_character_id: chapter?.pov_character_id ?? null, location_id: chapter?.location_id ?? null, year: chapter?.year ?? null }).select("id").single();
+    if (error) return toast.error(error.message);
+    await qc.invalidateQueries({ queryKey: chKey(book.id) }); go(book.id, data.id);
+  }
+  async function move(id: string, dir: -1 | 1) {
+    if (!book) return;
+    const next = moveItem(chapters, id, dir); if (next === chapters) return;
+    qc.setQueryData(chKey(book.id), next.map((c, i) => ({ ...c, sort_order: i })));
+    const res = await Promise.all(next.map((c, i) => c.sort_order === i ? null : supabase.from("chapters").update({ sort_order: i }).eq("id", c.id)));
+    const err = res.find((r) => r?.error); if (err?.error) toast.error(err.error.message);
+    qc.invalidateQueries({ queryKey: chKey(book.id) });
+  }
+  async function patchBook(p: Partial<Manuscript>) {
+    if (!book) return;
+    qc.setQueryData<Manuscript[]>(msKey(projectId), (l) => l?.map((b) => b.id === book.id ? { ...b, ...p } : b));
+    const { error } = await supabase.from("manuscripts").update(p).eq("id", book.id); if (error) toast.error(error.message);
+  }
+  async function deleteBook() {
+    if (!book) return;
+    const { error } = await supabase.from("manuscripts").delete().eq("id", book.id); if (error) return toast.error(error.message);
+    await qc.invalidateQueries({ queryKey: msKey(projectId) }); go();
+  }
+
+  const total = chapters.reduce((n, c) => n + c.word_count, 0);
+  const prog = goalProgress(total, book?.target_word_count);
+
+  if (isLoading) return <div className="p-10 text-sm text-muted-foreground">Loading…</div>;
+  if (!book) return (
+    <div className="mx-auto max-w-xl px-5 py-20 text-center">
+      <BookOpen className="mx-auto h-10 w-10 text-primary" />
+      <h1 className="mt-4 font-display text-4xl">Writing Studio</h1>
+      <p className="mt-3 text-muted-foreground">Write your books chapter by chapter, with characters, places and history from your world docked beside the page.</p>
+      <ol className="mt-8 space-y-3 text-left text-sm">
+        {["Start a book, then add and reorder chapters as your story grows.", "Set each chapter's point of view, setting and in-world year — the lore docket shows them beside the page.", "Type @ to bring in a character or place, and set a word goal to track progress."].map((t, i) => (
+          <li key={t} className="flex gap-3 rounded-lg border bg-card/60 p-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-primary/50 font-display text-xs text-primary">{i + 1}</span>{t}</li>))}
+      </ol>
+      <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <Button onClick={newBook}><Plus />Start a book</Button>
+        <Button variant="ghost" onClick={() => guide.open("write")}><BookOpen />Read the guide</Button>
+      </div>
+    </div>
+  );
+
+  const chapterNav = (
+    <nav aria-label="Books and chapters" className="border-b p-4 lg:border-b-0 lg:border-r">
+        <Select value={book.id} onValueChange={(v) => v === "__new" ? void newBook() : go(v)}>
+          <SelectTrigger aria-label="Book"><SelectValue /></SelectTrigger>
+          <SelectContent>{books.map((b) => <SelectItem key={b.id} value={b.id}>{b.title}</SelectItem>)}<SelectItem value="__new">+ New book</SelectItem></SelectContent>
+        </Select>
+        <Input aria-label="Book title" className="mt-3 font-display text-lg" value={book.title} onChange={(e) => patchBook({ title: e.target.value })} />
+        <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+          <span>{total.toLocaleString()} words</span><span>·</span>
+          <label className="inline-flex items-center gap-1">goal <input aria-label="Word goal" inputMode="numeric" className="w-20 rounded border bg-transparent px-1 py-0.5" value={book.target_word_count ?? ""} placeholder="—" onChange={(e) => patchBook({ target_word_count: e.target.value ? Number(e.target.value.replace(/\D/g, "")) || null : null })} /></label>
+        </div>
+        {prog !== null && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={Math.round(prog * 100)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-primary" style={{ width: `${prog * 100}%` }} /></div>}
+        <ol className="mt-5 space-y-1">
+          {chapters.map((c, i) => (
+            <li key={c.id} className={cn("group flex items-center gap-1 rounded-md pr-1", c.id === chapter?.id ? "bg-accent" : "hover:bg-accent/60")}>
+              <Button variant="ghost" onClick={() => { void go(book.id, c.id); setChapterSheet(false); }} className="block h-auto min-w-0 flex-1 px-2 py-2 text-left">
+                <span className="block truncate text-sm">{c.title || "Untitled"}</span>
+                <span className="text-xs text-muted-foreground">{statusLabel(c.status)} · {c.word_count.toLocaleString()} words</span>
+                <ChapterTokens projectId={projectId} chapterId={c.id} povId={c.pov_character_id} lore={lore} />
+              </Button>
+              <div className="flex flex-col">
+                <Button variant="ghost" size="icon" aria-label={`Move ${c.title} up`} disabled={i === 0} onClick={() => move(c.id, -1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronUp className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" aria-label={`Move ${c.title} down`} disabled={i === chapters.length - 1} onClick={() => move(c.id, 1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronDown className="h-3.5 w-3.5" /></Button>
+              </div>
+            </li>))}
+        </ol>
+        <Button variant="outline" size="sm" className="mt-3 w-full" onClick={newChapter}><Plus />New chapter</Button>
+        <AlertDialog>
+          <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="mt-6 text-destructive"><Trash2 />Delete book</Button></AlertDialogTrigger>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{book.title}”?</AlertDialogTitle><AlertDialogDescription>All {chapters.length} chapters are removed. Your lore is not affected. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={deleteBook}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+        </AlertDialog>
+    </nav>
+  );
+  return <div>
+    <div className="flex items-center gap-2 border-b px-4 py-2">
+      <Button variant="ghost" size="icon" className="hidden lg:inline-flex" title={panels.chapters ? "Collapse chapters" : "Open chapters"} aria-label={panels.chapters ? "Collapse chapters" : "Open chapters"} onClick={() => setPanels({ chapters: !panels.chapters })}>{panels.chapters ? <PanelLeftClose /> : <PanelLeftOpen />}</Button>
+      <Button variant="outline" size="sm" className="lg:hidden" onClick={() => setChapterSheet(true)}><BookOpen />Chapters</Button>
+      <span className="min-w-0 flex-1 truncate font-display text-lg">{book.title}</span>
+      <Button variant="ghost" size="icon" title={docket ? "Hide desk" : "Open desk"} aria-label={docket ? "Hide desk" : "Open desk"} onClick={() => setPanels({ dock: !docket })}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>
+      <Button variant="ghost" size="icon" title={zen ? "Leave focus mode" : "Focus mode"} aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={() => setZen(!zen)}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
+    </div>
+    <div className={cn("grid min-h-[calc(100dvh-7rem)]", !zen && panels.chapters ? "lg:grid-cols-[230px_minmax(0,1fr)]" : "grid-cols-1")}>
+      {!zen && panels.chapters && <div className="hidden lg:block">{chapterNav}</div>}
+      <main className="min-w-0">
+        {chapter ? <ChapterEditor key={chapter.id} projectId={projectId} meta={chapter} lore={lore} chapters={chapters} panels={panels} setPanels={setPanels} zen={zen} docket={docket}
+          onZen={() => setZen(!zen)} onDocket={() => setPanels({ dock: !docket })} onDeleted={() => go(book.id)} />
+          : <div className="py-20 text-center"><p className="text-muted-foreground">This book has no chapters yet.</p><Button className="mt-4" onClick={newChapter}><Plus />Write the first chapter</Button></div>}
+      </main>
+    </div>
+    <Sheet open={chapterSheet} onOpenChange={setChapterSheet}><SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto"><SheetTitle>Books and chapters</SheetTitle><SheetDescription className="sr-only">Choose a chapter or start another</SheetDescription>{chapterNav}</SheetContent></Sheet>
+  </div>;
+}
+
+type Draft = Pick<Chapter, "title" | "summary" | "status" | "pov_character_id" | "location_id" | "year"> & { content: JSONContent | null };
+
+function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen, docket, onZen, onDocket, onDeleted }: {
+  projectId: string; meta: ChapterMeta; lore: ReturnType<typeof useLoreIndex>["data"] & object; chapters: ChapterMeta[]; panels: StudioPanels; setPanels: (p: Partial<StudioPanels>) => void; zen: boolean; docket: boolean; onZen: () => void; onDocket: () => void; onDeleted: () => void;
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const editorRef = useRef<Editor | null>(null);
+  const { data: full, error: loadError, refetch } = useQuery({ queryKey: ["chapterBody", meta.id], staleTime: 0, queryFn: async () => {
+    const { data, error } = await supabase.from("chapters").select("content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  useEffect(() => { if (full && !draft) setDraft({ title: meta.title, summary: meta.summary, status: meta.status, pov_character_id: meta.pov_character_id, location_id: meta.location_id, year: meta.year, content: (full.content as JSONContent) ?? null }); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  const latest = useRef(draft); latest.current = draft;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const words = useMemo(() => wordCount(extractText(draft?.content, Number.MAX_SAFE_INTEGER)), [draft?.content]);
+
+  function update(p: Partial<Draft>) { setDraft((d) => d && { ...d, ...p }); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 800); }
+  async function save() {
+    const d = latest.current; if (!d) return false;
+    timer.current = undefined; setStatus("saving");
+    const text = extractText(d.content, Number.MAX_SAFE_INTEGER);
+    const row = { title: d.title, summary: d.summary, status: d.status, pov_character_id: d.pov_character_id, location_id: d.location_id, year: d.year, content: d.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(d.content) };
+    const { error } = await supabase.from("chapters").update(row).eq("id", meta.id);
+    if (error) { setStatus("error"); toast.error(error.message); return false; }
+    setStatus(latest.current === d ? "saved" : "dirty");
+    qc.setQueryData<ChapterMeta[]>(chKey(meta.manuscript_id), (l) => l?.map((c) => c.id === meta.id ? { ...c, ...row, content: undefined, content_text: undefined } as ChapterMeta : c));
+    qc.setQueryData(["chapterBody", meta.id], { content: row.content, content_text: text });
+    return true;
+  }
+  useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); void save(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function remove() {
+    const { error } = await supabase.from("chapters").delete().eq("id", meta.id); if (error) return toast.error(error.message);
+    await qc.invalidateQueries({ queryKey: chKey(meta.manuscript_id) }); onDeleted();
+  }
+
+  if (loadError) return <div role="alert" className="p-6">This chapter could not be loaded.<Button variant="outline" onClick={() => refetch()}>Retry</Button></div>;
+  if (!draft) return <div className="text-sm text-muted-foreground">Loading chapter…</div>;
+  const people = lore.filter((e) => typeDef(e.type).category === "People" || e.type === "species");
+  const places = lore.filter((e) => typeDef(e.type).geographic);
+  const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
+  const [SIcon, sLabel] = Status as [typeof Check, string];
+  return (
+    <StoryWorkbench projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={async () => { clearTimeout(timer.current); return await save(); }} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{status === "error" && <button className="underline" onClick={save}>Retry</button>}</span>
+        <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
+        <div className="flex gap-1">
+          {!zen && <Button size="icon" variant="ghost" aria-label={docket ? "Hide lore docket" : "Show lore docket"} onClick={onDocket}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>}
+          <Button size="icon" variant="ghost" aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={onZen}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
+        </div>
+      </div>
+      <input aria-label="Chapter title" value={draft.title} onChange={(e) => update({ title: e.target.value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      {!zen && <section>
+        <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
+        {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />
+          <LorePick label="Setting" value={draft.location_id} options={places} onChange={(v) => update({ location_id: v })} />
+          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onChange={(e) => update({ year: e.target.value === "" || e.target.value === "-" ? null : Number(e.target.value) || 0 })} /></label>
+          <label className="text-xs text-muted-foreground">Status
+            <Select value={draft.status} onValueChange={(v) => update({ status: v })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+              <SelectContent>{WRITING_STATUSES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent></Select></label>
+        </div>
+        <ChapterCast projectId={projectId} chapterId={meta.id} povId={draft.pov_character_id} lore={lore} /></>}
+        <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.beats} onClick={() => setPanels({ beats: !panels.beats })}>{panels.beats ? <ChevronUp /> : <ChevronDown />}Outline & beats</Button>
+        {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
+      </section>}
+      <div className="manuscript mt-6 font-serif text-lg leading-relaxed">
+        <LoreEditor projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"
+          onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
+      </div>
+      {!zen && <AlertDialog>
+        <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="mt-10 text-destructive"><Trash2 />Delete chapter</Button></AlertDialogTrigger>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{draft.title}”?</AlertDialogTitle><AlertDialogDescription>This chapter's text is removed. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+      </AlertDialog>}
+    </StoryWorkbench>
+  );
+}
+
+function LorePick({ label, value, options, onChange }: { label: string; value: string | null; options: { id: string; name: string }[]; onChange: (v: string | null) => void }) {
+  return (
+    <label className="text-xs text-muted-foreground">{label}
+      <Select value={value ?? NONE} onValueChange={(v) => onChange(v === NONE ? null : v)}>
+        <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value={NONE}>None</SelectItem>{options.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}</SelectContent>
+      </Select>
+    </label>
+  );
+}

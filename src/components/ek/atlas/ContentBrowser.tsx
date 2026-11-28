@@ -1,0 +1,74 @@
+import { useMemo, type Dispatch, type SetStateAction } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowLeft, Building2, Leaf, Crown, Route, History, BookOpen, ChevronRight, Search, MapPin, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { MAP_CONTENT, availableFilters, contentArtwork, filterContent, navigateContent, permittedContent, sectionEntries, type ContentNavigation, type NavigationEntry, type NavigationFeature } from "@/lib/ek/map-navigation";
+import { useSignedUrl } from "@/lib/ek/api";
+
+const ICONS = { places: Building2, nature: Leaf, realms: Crown, routes: Route, history: History, lore: BookOpen };
+
+/** Read-only discovery. Editing actions are supplied by the existing route, never by this browser. */
+export function ContentBrowser({ projectId, entries, features, canReadSecrets, state, setState, loading, error, onPlace, onCreateToken }: {
+  projectId: string; entries: NavigationEntry[]; features: NavigationFeature[]; canReadSecrets: boolean;
+  state: ContentNavigation; setState: Dispatch<SetStateAction<ContentNavigation>>; loading?: boolean; error?: boolean;
+  onPlace?: (entry: NavigationEntry) => void; onCreateToken?: (entry: NavigationEntry) => void;
+}) {
+  const permitted = useMemo(() => permittedContent(entries, projectId, canReadSecrets), [entries, projectId, canReadSecrets]);
+  const safeFeatures = useMemo(() => features.filter((f) => canReadSecrets || !f.is_secret), [features, canReadSecrets]);
+  const category = MAP_CONTENT.find((c) => c.id === state.category);
+  const section = category?.sections.find((s) => s.id === state.section);
+  const scoped = useMemo(() => sectionEntries(permitted, section, safeFeatures).filter((e) => section || !category || category.sections.some((s) => sectionEntries([e], s, safeFeatures).length)), [permitted, section, category, safeFeatures]);
+  const filters = useMemo(() => availableFilters(scoped), [scoped]);
+  const results = useMemo(() => filterContent(scoped, state.query, state.filters), [scoped, state.query, state.filters]);
+  const annotations = section?.annotations ? safeFeatures.filter((f) => !f.lore_entry_id && f.label && f.label.toLowerCase().includes(state.query.toLowerCase())) : [];
+  const go = (cat: string | null, sub: string | null = null) => setState((s) => navigateContent(s, cat, sub));
+  return <section aria-label="Map content" className="w-full min-w-0 space-y-3 border-t pt-3">
+    <nav aria-label="Content breadcrumbs" className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+      {category && <Button variant="ghost" size="icon" aria-label="Back to categories" className="h-11 w-11" onClick={() => go(section ? category.id : null)}><ArrowLeft className="h-4 w-4" /></Button>}
+      <Button variant="ghost" size="sm" className="h-11 px-2" onClick={() => go(null)}>Place</Button>
+      {category && <><ChevronRight className="h-3 w-3" /><Button variant="ghost" size="sm" className="h-11 px-2" onClick={() => go(category.id)}>{category.label}</Button></>}
+      {section && <><ChevronRight className="h-3 w-3" /><span aria-current="page" className="font-medium">{section.label}</span></>}
+    </nav>
+    <div className="relative"><Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" /><Input aria-label="Search map content" placeholder={section ? `Search ${section.label.toLowerCase()}…` : category ? `Search ${category.label.toLowerCase()}…` : "Search existing lore…"} value={state.query} onChange={(e) => setState((s) => ({ ...s, query: e.target.value }))} className="h-11 pl-9" /></div>
+    {!section && <div className="grid grid-cols-2 gap-1.5">
+      {(category ? category.sections : MAP_CONTENT).map((item) => {
+        const Icon = category ? ICONS[category.icon] : ICONS[MAP_CONTENT.find((c) => c.id === item.id)?.icon ?? "lore"];
+        return <Button key={item.id} variant="outline" onClick={() => go(category?.id ?? item.id, category ? item.id : null)} className="h-auto min-h-11 justify-start gap-2 whitespace-normal px-2 py-2 text-left text-xs"><Icon className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0">{item.label}</span></Button>;
+      })}
+    </div>}
+    {!category && state.recent.length > 0 && <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"><span>Recent</span>{state.recent.map((path) => {
+      const [catId, subId] = path.split("/"); const cat = MAP_CONTENT.find((c) => c.id === catId); const sub = cat?.sections.find((s) => s.id === subId);
+      return cat ? <Button key={path} variant="ghost" size="sm" className="h-11 px-2 text-xs" onClick={() => go(cat.id, sub?.id ?? null)}>{sub?.label ?? cat.label}</Button> : null;
+    })}</div>}
+    {(section || state.query) && <>
+      {!section?.annotations && filters.length > 0 && <div className="grid grid-cols-2 gap-2">{filters.map((filter) => <Select key={filter.key} value={state.filters[filter.key] ?? "all"} onValueChange={(v) => setState((s) => ({ ...s, filters: { ...s.filters, [filter.key]: v === "all" ? "" : v } }))}><SelectTrigger aria-label={`Filter ${filter.key}`} className="h-11 min-w-0 text-xs"><SelectValue placeholder={filter.key} /></SelectTrigger><SelectContent><SelectItem value="all">All {filter.key.toLowerCase()}</SelectItem>{filter.values.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select>)}
+        {Object.values(state.filters).some(Boolean) && <Button variant="ghost" size="sm" className="h-11 text-xs" onClick={() => setState((s) => ({ ...s, filters: {} }))}><X className="h-3 w-3" />Clear filters</Button>}
+      </div>}
+      <div aria-live="polite" className="text-xs text-muted-foreground">{loading ? "Loading lore…" : error ? "Lore could not be loaded." : `${section?.annotations ? annotations.length : results.length} ${section?.annotations ? "annotations" : "entries"}`}</div>
+      {!loading && !error && <div className="space-y-1">
+        {section?.annotations ? annotations.map((f) => <div key={f.id} className="border-b py-2 text-sm">{f.label}</div>) : <div className="grid grid-cols-2 gap-2">{results.slice(0, 50).map((entry) => <LibraryItem key={entry.id} projectId={projectId} entry={entry} linked={safeFeatures.some((f) => f.lore_entry_id === entry.id)} onPlace={onPlace} onCreateToken={onCreateToken} />)}</div>}
+        {(section?.annotations ? annotations.length === 0 : results.length === 0) && <p className="py-3 text-sm text-muted-foreground">{state.query || Object.values(state.filters).some(Boolean) ? "No matching entries." : section?.annotations ? "No annotations on this map." : section?.classification ? "No entries classified here yet." : "No existing entries in this category."}</p>}
+        {!section?.annotations && results.length > 50 && <p className="text-xs text-muted-foreground">Showing 50 of {results.length}. Narrow your search.</p>}
+      </div>}
+    </>}
+  </section>;
+}
+
+function LibraryItem({ projectId, entry, linked, onPlace, onCreateToken }: { projectId: string; entry: NavigationEntry; linked: boolean; onPlace?: (entry: NavigationEntry) => void; onCreateToken?: (entry: NavigationEntry) => void }) {
+  const art = contentArtwork(entry);
+  const { data: url, isError } = useSignedUrl(art.token ?? art.banner ?? art.cover);
+  return <article className="min-w-0 rounded-md border p-2">
+    <Button variant="ghost" aria-label={`Place ${entry.name}`} disabled={!onPlace} onClick={() => onPlace?.(entry)} className="h-auto w-full flex-col gap-1 whitespace-normal px-1 py-2">
+      <span className="grid h-20 w-full place-items-center">{url && !isError ? <img src={url} alt={`${entry.name} artwork`} loading="lazy" className="h-20 w-full object-contain" /> : <MapPin className="h-7 w-7 text-muted-foreground" />}</span>
+      <span className="w-full break-words text-center text-xs font-medium">{entry.name}</span>
+    </Button>
+    <p className="break-words text-center text-[11px] text-muted-foreground">{entry.type}{linked ? " · On map" : ""}</p>
+    <p className="mt-1 text-center text-[11px] text-muted-foreground">{art.token ? (isError ? "Token unavailable · fallback" : "Spark token") : art.banner ? "Banner · no token" : "No token · fallback symbol"}</p>
+    <div className="mt-1 flex flex-wrap justify-center gap-1">
+      <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: entry.id }} aria-label={`Open ${entry.name} lore`} className="grid h-11 w-11 place-items-center rounded-md text-muted-foreground hover:bg-accent" title="Open lore"><BookOpen className="h-4 w-4" /></Link>
+      {onCreateToken && <Button variant="ghost" size="sm" aria-label={`Create token for ${entry.name}`} className="h-11 px-2 text-[11px]" onClick={() => onCreateToken(entry)}>{art.token ? "New token" : "Create token"}</Button>}
+    </div>
+  </article>;
+}

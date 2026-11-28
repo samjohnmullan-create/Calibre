@@ -1,0 +1,127 @@
+import { mapCoinActions } from "@/lib/ek/coins";
+import { SparkButton } from "@/components/ek/SparkButton";
+import { LAT_PRESETS } from "@/lib/ek/climate";
+import { useServerFn } from "@tanstack/react-start";
+import { planWorld } from "@/lib/ek/ai/world-plan.functions";
+import { worldPlanWarnings, type WorldPlan } from "@/lib/ek/world-plan";
+import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
+import { useRef, useState } from "react";
+import { RefreshCw, Check } from "lucide-react";
+import { useLoreIndex } from "@/lib/ek/api";
+import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
+import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap } from "@/lib/ek/ai/map-gen-client";
+import { StylePicker } from "./StylePicker";
+import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import { WORLD_SIZES, fmtDist } from "@/lib/ek/distance";
+
+/** Generate a top-level world map from the world's lore; returns the image as a file for the normal import steps. */
+export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; onUse: (file: File, meta: { styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan; loreEntryId?: string }) => void }) {
+  const { data: lore = [] } = useLoreIndex(projectId);
+  const [styleRef, setStyleRef] = useState(DEFAULT_STYLE_REF);
+  const [size, setSize] = useState<string>(SIZE_OPTIONS[0].size);
+  const [land, setLand] = useState("balanced");
+  const [continents, setContinents] = useState("3");
+  const [continentMode, setContinentModeRaw] = useState<string>("auto");
+  const [brief, setBrief] = useState("");
+  const [focusId, setFocusId] = useState("all");
+  const [worldSize, setWorldSize] = useState("earth");
+  // Climate (latitudes, biomes) and land outlines are set after the map exists, from the map editor.
+  const latitudes = LAT_PRESETS.find((p) => p.id === "globe") ?? LAT_PRESETS[0];
+  const requestedBiomes: string[] = [];
+  const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
+  const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
+  const [mode, setMode] = useState<"lore" | "sketch">("lore");
+  const sketch = useRef<SketchHandle | null>(null);
+  const sketchFile = useRef<File | null>(null);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const planFn = useServerFn(planWorld);
+  const [plan, setPlan] = useState<WorldPlan | null>(null);
+  const [stage, setStage] = useState("Spark is planning…");
+  const generatedMeta = useRef<{ styleRef: string; brief: string; spanKm?: number; latitudes: { north: number; south: number }; worldPlan: WorldPlan; loreEntryId?: string } | null>(null);
+  const worlds = lore.filter((e) => e.type === "world");
+  // Continent count can follow the continents already written in lore; Spark then shapes one landmass per entry.
+  const loreContinents = lore.filter((e) => e.type === "continent");
+  const mode2 = continentMode === "auto" ? (loreContinents.length ? "lore" : "3") : continentMode;
+  const setContinentMode = (v: string) => { setContinentModeRaw(v); if (v !== "lore") setContinents(v); };
+  if (mode2 === "lore" && continents !== String(Math.max(1, loreContinents.length))) queueMicrotask(() => setContinents(String(Math.max(1, loreContinents.length))));
+  const places = lore.filter((e) => ["world", "continent", "kingdom", "region", "biome", "settlement", "territory", "landmark"].includes(e.type));
+  const focus = places.find((e) => e.id === focusId);
+  // Pull from any lore in the project: the chosen place first, then the wider geography, factions and history.
+  const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
+
+  async function go() {
+    setBusy(true); setErr(null); setImg(null); setFinal(false); setPlan(null); generatedMeta.current = null; setStage("Spark is planning…");
+    try {
+      const form = new FormData();
+      form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
+      if (mode === "sketch") {
+        if (!sketch.current || sketch.current.isEmpty()) throw new Error("Sketch some land first.");
+        const [w, h] = size.split("x").map(Number);
+        sketchFile.current = await sketch.current.toFile(w, h); form.set("image", sketchFile.current); form.set("sketch_summary", sketch.current.summary());
+      }
+      if (focus) form.set("region_name", focus.name); form.set("style_ref", styleRef); form.set("size", size);
+      form.set("lat_north", String(latitudes.north)); form.set("lat_south", String(latitudes.south)); if (spanKm) form.set("span_km", String(spanKm));
+      form.set("brief", mode === "sketch" ? `${focus ? `A map of ${focus.name}${focus.summary ? ` — ${focus.summary}` : ""}. ` : ""}${brief}` : `${focus ? `A map of ${focus.name} (${focus.type})${focus.summary ? ` — ${focus.summary}` : ""}. ` : ""}${continents} major continent${continents === "1" ? "" : "s"}${mode2 === "lore" && loreContinents.length ? ` — one for each authored continent: ${loreContinents.map((c) => c.name + (c.summary ? ` (${c.summary.slice(0, 80)})` : "")).join("; ")}` : ""}; land to sea balance: ${land}. ${spanKm ? `The map spans about ${fmtDist(spanKm)} from left to right, so size features accordingly. ` : ""}${brief}`);
+      form.set("context", geo.map((e) => `${e.name} (${e.type})${e.summary ? `: ${e.summary}` : ""}`).join("; ").slice(0, 1900));
+      let imageDataUrl: string | null = null;
+      if (mode === "sketch" && sketchFile.current) {
+        const url = URL.createObjectURL(sketchFile.current);
+        try { imageDataUrl = await downscale(url); } finally { URL.revokeObjectURL(url); }
+      }
+      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
+      if (!result.ok) throw new Error(result.error);
+      setPlan(result.plan);
+      generatedMeta.current = { styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
+      form.set("world_plan", JSON.stringify(result.plan)); setStage("Spark is drawing…");
+      await generateMap(form, (src, f) => { setImg(src); setFinal(f); });
+    } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="grid gap-6 rounded-2xl border p-5 md:grid-cols-2">
+      <div className="space-y-4">
+        <p className="font-display text-xl"><span className="text-flame">Spark</span> map maker</p>
+        <fieldset disabled={busy} className="space-y-4">
+        <div className="inline-flex rounded-lg border p-0.5" role="tablist">
+          {(["lore", "sketch"] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setImg(null); }} className={cn("rounded-md px-3 py-1.5 text-sm", mode === m ? "bg-accent font-medium" : "text-muted-foreground")}>{m === "lore" ? "From lore" : "Sketch it"}</button>)}
+        </div>
+        <div className="space-y-1.5"><Label htmlFor="lore-world">World from lore</Label><Select value={focus?.type === "world" ? focusId : "none"} onValueChange={(id) => { setFocusId(id === "none" ? "all" : id); setImg(null); setPlan(null); }}><SelectTrigger id="lore-world" aria-label="World from lore"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">New world / no existing world</SelectItem>{worlds.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div>
+        <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} /></div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="space-y-1.5"><Label>Shape</Label><Select value={size} onValueChange={setSize}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{SIZE_OPTIONS.map((o) => <SelectItem key={o.size} value={o.size}>{o.label}</SelectItem>)}</SelectContent></Select></div>
+          {mode === "lore" && <><div className="space-y-1.5"><Label>Land / sea</Label><Select value={land} onValueChange={setLand}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+            <SelectItem value="mostly ocean with islands">Mostly sea</SelectItem><SelectItem value="balanced">Balanced</SelectItem><SelectItem value="mostly land with inland seas">Mostly land</SelectItem></SelectContent></Select></div>
+          <div className="space-y-1.5"><Label htmlFor="continent-count">Continents</Label><Select value={mode2} onValueChange={(v) => { setContinentMode(v); if (v === "lore") setContinents(String(Math.max(1, loreContinents.length))); }}><SelectTrigger id="continent-count" aria-label="Continents"><SelectValue /></SelectTrigger><SelectContent>
+            <SelectItem value="lore" disabled={!loreContinents.length}>From lore ({loreContinents.length})</SelectItem>{["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent></Select></div></>}
+        </div>
+        <div className="space-y-1.5"><Label>Map of</Label><Select value={focusId} onValueChange={setFocusId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+          <SelectItem value="all">The whole world</SelectItem>{places.map((e) => <SelectItem key={e.id} value={e.id}>{e.name} · {e.type}</SelectItem>)}</SelectContent></Select></div>
+        <div className="space-y-1.5"><Label>How big is it?</Label><Select value={worldSize} onValueChange={setWorldSize}><SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>{WORLD_SIZES.map((w) => <SelectItem key={w.id} value={w.id}>{w.label} · {fmtDist(w.km)} across</SelectItem>)}</SelectContent></Select>
+          <p className="text-xs text-muted-foreground">Unlocks distances, a scale bar and travel times. Change it any time in map settings.</p></div>
+        <div className="space-y-1.5"><Label>Brief</Label><Textarea rows={3} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. a shattered northern continent, a great inland sea, volcanic southern isles" /></div>
+        {geo.length > 0 && <p className="text-xs text-muted-foreground">Uses your lore: {geo.map((e) => e.name).join(", ")}</p>}
+        <p className="text-xs text-muted-foreground">Climate, biomes and land outlines can be added from the map once it is made.</p>
+        </fieldset>
+        {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
+        <div className="flex gap-2">
+          {img && final ? <>
+            <SparkButton actions={mapCoinActions(size, true)} variant="outline" disabled={busy} onClick={go}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
+            <Button className="flex-1" disabled={busy} onClick={async () => { const meta = generatedMeta.current; if (!meta) return; setBusy(true); try { const f = await dataUrlToFile(img, "world-map.png"); onUse(f, meta); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }}><Check className="mr-1.5 h-4 w-4" />Use map & world data</Button>
+          </> : <SparkButton actions={mapCoinActions(size, true)} variant="spark" className="w-full" disabled={busy} onClick={go}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? stage : "Ignite with Spark"}</SparkButton>}
+        </div>
+        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p><ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, SIZE_OPTIONS.find((s) => s.size === size)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
+      </div>
+      {mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={SIZE_OPTIONS.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
+        {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
+        {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />
+          : <p className={cn("p-6 text-center text-sm text-muted-foreground", busy && "animate-pulse")}>{busy ? stage : "Your map will appear here. Nothing is saved until you use it."}</p>}
+      </div>)}
+    </div>
+  );
+}

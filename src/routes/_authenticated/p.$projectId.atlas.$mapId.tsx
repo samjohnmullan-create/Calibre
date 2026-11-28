@@ -1,0 +1,1209 @@
+import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
+import { SparkButton } from "@/components/ek/SparkButton";
+import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
+import { featuresQuery, layersQuery, loreIndexQuery, mapsQuery, relationshipsQuery } from "@/lib/ek/api";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, ArrowUpLeft, Check, X, LogIn, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
+import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
+import { splitPolygon } from "@/lib/ek/landmass";
+import { GenericTokenSvg } from "@/components/ek/LoreToken";
+import { LENSES, canSlice, archetype, inLens, isRevealed, layerForTool, lensOf, symbolOf, toolAllowed, type DrawTool } from "@/lib/ek/lenses";
+import { resourcesOf } from "@/lib/ek/economy";
+import { AUTO_FOUND_NOTE, MULTI_PLACE_TYPES, PLACE_PRESETS, anchorOf, enclosingEntries, foundInChanges, nearestMarker, presetOf } from "@/lib/ek/placement";
+import { isRealm, realmColor } from "@/lib/ek/realm";
+import { bannerPath } from "@/lib/ek/banner";
+import { tokenPath } from "@/lib/ek/token";
+import { nestedRegionFeature, territoryGroup, withRegionBoundaries } from "@/lib/ek/territories";
+import { createEntry } from "@/lib/ek/api";
+import type { Property } from "@/lib/ek/api";
+import { MapLegend } from "@/components/ek/atlas/MapLegend";
+import { ScaleBar, WorldSize } from "@/components/ek/atlas/Scale";
+import { spanOf } from "@/lib/ek/distance";
+import { traceRoute } from "@/lib/ek/ai/maps-ai.functions";
+import { downscale } from "@/lib/ek/ai/map-gen-client";
+import { supabase } from "@/integrations/supabase/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { qk } from "@/lib/ek/api";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useFeatures, useLayers, useLoreIndex, useMaps, useMyRole, useRelationships, useSignedUrl, type Feature, type MapRow } from "@/lib/ek/api";
+import { FieldGuideButton } from "@/components/ek/FieldGuide";
+import { projectIntoChild, projectIntoParent, activeInYear, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, type Pt, type Rect } from "@/lib/ek/geometry";
+import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
+import { DetailRegionPanel } from "@/components/ek/ai/DetailRegionPanel";
+import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from "@/components/ek/ai/PlaceSuggestions";
+import { newLandOutlines } from "@/lib/ek/lore-drafts";
+import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
+import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
+import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
+import { ViewOptions, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
+import { useMapView } from "@/lib/ek/prefs";
+import { loadWorldPlan, useMapLatitudes } from "@/lib/ek/map-files";
+import { planBiomeZones, worldPlanPath } from "@/lib/ek/world-plan";
+import { matchesMapArtwork } from "@/lib/ek/elevation";
+import { seedOf, skyRegions, spanForScale } from "@/lib/ek/weather";
+import { sizeForAspect } from "@/lib/ek/ai/map-gen-client";
+import { useElevation } from "@/components/ek/atlas/Elevation";
+import { biomeColorOf, biomeFact, biomeKindOf } from "@/lib/ek/climate";
+import { MapViewport, useViewport, type View, type ViewportApi } from "@/components/ek/atlas/MapViewport";
+import { CommandDock } from "@/components/ek/atlas/CommandDock";
+import { ContentBrowser } from "@/components/ek/atlas/ContentBrowser";
+import { MAP_CONTENT, initialContentNavigation, permittedContent, type NavigationEntry } from "@/lib/ek/map-navigation";
+import { libraryLayer, libraryMarker, markerLayers, markerLink } from "@/lib/ek/marker-library";
+import { TokenCreator } from "@/components/ek/TokenCreator";
+import { MarkerToolbar } from "@/components/ek/atlas/MarkerToolbar";
+import { canEditMarker, duplicateMarker, markerScale, movedMarker } from "@/lib/ek/marker-editing";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FeaturePanel } from "@/components/ek/atlas/FeaturePanel";
+import { LayerPanel } from "@/components/ek/atlas/LayerPanel";
+import { AiSeedPanel } from "@/components/ek/atlas/AiSeedPanel";
+import { hitTest, hitTestAll, useFeatureStore, type Op } from "@/components/ek/atlas/features";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/$mapId")({
+  // Start reads early (also on link hover/tap) without blocking the page.
+  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(mapsQuery(params.projectId)); void context.queryClient.prefetchQuery(featuresQuery(params.mapId)); void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId)); void context.queryClient.prefetchQuery(relationshipsQuery(params.projectId)); void context.queryClient.prefetchQuery(layersQuery(params.projectId)); },
+  errorComponent: PageLoadError,
+  notFoundComponent: PageNotFound,
+  staticData: { sitemap: false },
+  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean } => ({ ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}) }),
+  head: () => ({ meta: [{ title: "Map viewer — Forge & Ink Atlas" }, { name: "description", content: "Explore layered world maps, group banners, territories and connected lore." }, { property: "og:title", content: "Map viewer — Forge & Ink Atlas" }, { property: "og:description", content: "Explore your world's territories, heraldry and connected lore." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
+  component: MapPage,
+});
+
+type Tool = "select" | "marker" | "area" | "region" | "line" | "label" | "edit" | "slice" | "ai" | "detail";
+const borderDash = (b?: string) => (b === "dashed" ? "7 5" : b === "dotted" ? "0.5 5" : undefined);
+const polyArea = (g: Pt[]) => Math.abs(g.reduce((a, p, i) => { const q = g[(i + 1) % g.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+const isDraw = (t: Tool): t is DrawTool => t === "marker" || t === "area" || t === "line" || t === "label";
+
+type Group = "select" | "place" | "territory" | "route" | "terrain" | "spark";
+/** Tool groups: pick what you're doing, then only that task's smaller tools appear. */
+const GROUPS: { key: Group; label: string; icon: React.ComponentType<{ className?: string }>; tools: Tool[] }[] = [
+  { key: "select", label: "Select", icon: MousePointer2, tools: ["select", "edit"] },
+  { key: "place", label: "Place", icon: MapPin, tools: ["marker", "label"] },
+  { key: "territory", label: "Territory", icon: Hexagon, tools: ["area", "region", "edit", "slice"] },
+  { key: "route", label: "Roads & Routes", icon: RouteIcon, tools: ["line"] },
+  { key: "terrain", label: "Terrain", icon: Mountain, tools: [] },
+  { key: "spark", label: "Spark", icon: Sparkles, tools: ["ai", "detail"] },
+];
+const groupOfTool = (t: Tool, current: Group): Group => (GROUPS.find((g) => g.key === current)?.tools.includes(t) ? current : GROUPS.find((g) => g.tools.includes(t))?.key ?? "select");
+
+function MapPage() {
+  const { projectId, mapId } = Route.useParams();
+  const { data: maps = [], isLoading } = useMaps(projectId);
+  const map = maps.find((m) => m.id === mapId);
+  const { data: role } = useMyRole(projectId);
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [askDelete, setAskDelete] = useState(false);
+  async function deleteEmpty() {
+    if (!map) return;
+    const { data, error } = await supabase.from("maps").delete().eq("id", map.id).select("id");
+    if (error || !data?.length) { toast.error(error?.message ?? "You can't delete this map."); return; }
+    await qc.invalidateQueries({ queryKey: qk.maps(projectId) });
+    toast.success(`${map.name} deleted`);
+    navigate({ to: "/p/$projectId/atlas", params: { projectId } });
+  }
+  if (isLoading) return <div className="grid h-full place-items-center text-sm text-muted-foreground">Loading map…</div>;
+  if (!map) return <div className="p-10 text-sm">Map not found. <Link to="/p/$projectId/atlas" params={{ projectId }} className="text-primary">Back to atlas</Link></div>;
+  if (!map.image_path || !map.width || !map.height) return (
+    <div className="grid h-full place-items-center p-6">
+      <div className="max-w-sm space-y-3 rounded-lg border border-border bg-card p-6 text-center">
+        <h1 className="font-display text-2xl">{map.name}</h1>
+        <p className="text-sm text-muted-foreground">This map has no artwork yet. Upload a map image to start placing markers, territories and routes.</p>
+        <div className="flex flex-col gap-2">
+          <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ mapId: map.id }} className="rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground">Upload map image</Link>
+          <Link to="/p/$projectId/atlas" params={{ projectId }} className="py-2 text-sm text-muted-foreground underline-offset-4 hover:underline">Back to atlas</Link>
+          {(role === "owner" || role === "editor") && <button type="button" onClick={() => setAskDelete(true)} className="py-2 text-sm text-destructive underline-offset-4 hover:underline">Delete this map</button>}
+        </div>
+        <AlertDialog open={askDelete} onOpenChange={setAskDelete}>
+          <AlertDialogContent>
+            <AlertDialogHeader><AlertDialogTitle>Delete {map.name}?</AlertDialogTitle>
+              <AlertDialogDescription>This empty map will be removed. Your lore entries stay. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={deleteEmpty} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Delete map</AlertDialogAction></AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </div>
+  );
+  return <MapEditor key={map.id} projectId={projectId} map={map} maps={maps} />;
+}
+
+const viewKey = (id: string) => `ek-view-${id}`;
+function loadView(id: string): View | null { try { const s = sessionStorage.getItem(viewKey(id)); return s ? JSON.parse(s) : null; } catch { return null; } }
+
+function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; maps: MapRow[] }) {
+  const navigate = useNavigate();
+  const { focus, seed } = Route.useSearch();
+  const { data: url } = useSignedUrl(map.image_path);
+  const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
+  const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
+  const { data: layers = [], isLoading: layersLoading } = useLayers(projectId);
+  const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
+  const { data: relationships = [] } = useRelationships(projectId);
+  const store = useFeatureStore(map.id);
+  const api = useRef<ViewportApi>(null);
+  const W = map.width ?? 1, H = map.height ?? 1;
+
+  const [tool, setToolRaw] = useState<Tool>("select");
+  const [regionParentId, setRegionParentId] = useState<string | null>(null);
+  const [newLoreType, setNewLoreType] = useState<string | null>(null);
+  const [group, setGroup] = useState<Group>("select");
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [contentNavigation, setContentNavigation] = useState(initialContentNavigation);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const previousContext = useRef<{ group: Group; open: boolean; preset: string | null } | null>(null);
+  const setTool = (t: Tool) => { if (t !== "region") setRegionParentId(null); setToolRaw(t); setGroup((g) => (t === "select" && g !== "terrain" ? "select" : groupOfTool(t, g))); };
+  const [presetId, setPresetId] = useState<string | null>(null);
+  const [mode, setMode] = useState<"view" | "edit">("edit");
+  const { data: myRole } = useMyRole(projectId);
+  const canReadSecrets = myRole === "owner" || myRole === "editor";
+  const [libraryId, setLibraryId] = useState<string | null>(null);
+  const [tokenEditorId, setTokenEditorId] = useState<string | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<Pt | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const placementBusy = useRef(false);
+  const [placedCount, setPlacedCount] = useState(0);
+  const permittedLore = useMemo(() => permittedContent(lore, projectId, canReadSecrets), [lore, projectId, canReadSecrets]);
+  const libraryEntry = permittedLore.find((e) => e.id === libraryId);
+  const tokenEditor = permittedLore.find((e) => e.id === tokenEditorId);
+  const libraryPlacing = !!libraryEntry && tool === "marker" && mode === "edit" && canReadSecrets;
+  const contentSection = MAP_CONTENT.find((c) => c.id === contentNavigation.category)?.sections.find((s) => s.id === contentNavigation.section);
+  useEffect(() => { if (myRole === "viewer") setMode("view"); }, [myRole]);
+  const [picker, setPicker] = useState<{ items: Feature[]; at: Pt } | null>(null);
+  const [layerId, setLayerId] = useState<string>("");
+  const [routeKind, setRouteKind] = useState<string>("road");
+  const [lensId, setLensId] = useState<string>("all");
+  const lens = lensOf(lensId);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<Pt[]>([]);
+  const [selected, setSelected] = useState<string | null>(focus ?? null);
+  const [markerPreview, setMarkerPreview] = useState<Feature | null>(null);
+  const [markerBusy, setMarkerBusy] = useState(false);
+  const markerSaving = useRef(false);
+  const markerDrag = useRef<{ feature: Feature; start: Pt } | null>(null);
+  const [newId, setNewId] = useState<string | null>(null);
+  const [claim, setClaim] = useState<string[] | null>(null);
+  const [newRealm, setNewRealm] = useState("");
+  const [reuseRegion, setReuseRegion] = useState(false);
+  const [year, setYear] = useState<number | null>(null);
+  const [showChildren, setShowChildren] = useState(true);
+  const [view, setView] = useState<View | null>(null);
+  const [childHint, setChildHint] = useState<MapRow | null>(null);
+  const [past, setPast] = useState<Op[]>([]); const [future, setFuture] = useState<Op[]>([]);
+  const [editGeom, setEditGeom] = useState<Pt[] | null>(null);
+  const [initialView] = useState(() => (focus ? null : loadView(map.id)));
+  const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null } | null>(null);
+  const [animating, setAnimating] = useState(false);
+  const placeable = ["continent", "settlement", "landmark", "region", "kingdom", "territory", "biome", "fauna", "flora"];
+  const unplaced = lore.filter((e) => placeable.includes(e.type) && e.id !== map.lore_entry_id && !features.some((f) => f.lore_entry_id === e.id)).map((e) => e.id);
+  const sugg = usePlaceSuggestions(map, url ?? undefined, features.map((f) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : f.label) ?? "").filter(Boolean), unplaced);
+
+  // Reviewable lore drafts: areas carry their name, lore type and biome kind so habitats can match them.
+  const draftEntries = lore.map((e) => ({ id: e.id, name: e.name, type: e.type, properties: ((e.properties as unknown as Property[]) ?? []).map((p) => ({ key: p.key, value: String(p.value ?? "") })) }));
+  const draftAreas = features.filter((f) => f.kind === "area").map((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; return { id: f.id, geometry: f.geometry as Pt[], lore_entry_id: f.lore_entry_id, layer: layers.find((l) => l.id === f.layer_id)?.category ?? "", text: [f.label, e?.name, e?.type, biomeKindOf((e?.properties as unknown as Property[]) ?? []), biomeFact((e?.properties as unknown as Property[]) ?? [], "analogue")].filter(Boolean).join(" ") }; });
+  const placedIds = new Set(features.map((f) => f.lore_entry_id).filter((x): x is string => !!x));
+  const grid = useMemo(() => mapGrid(W, H), [W, H]);
+  /** Everything the Spark review tools need to know about this map; read fresh on each run. */
+  const draftContext = (): MapDraftContext => ({
+    areas: draftAreas, entries: draftEntries, placed: placedIds, outline: outlineLand,
+    planZones: async () => {
+      const path = worldPlanPath(projectId, map.id);
+      const plan = await qc.fetchQuery({ queryKey: ["world-plan", path], queryFn: () => loadWorldPlan(path), staleTime: 5 * 60_000 });
+      return matchesMapArtwork(plan, map.image_path) ? planBiomeZones(plan) : [];
+    },
+    anchors: features.flatMap((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; const name = e?.name ?? f.label; const cells = refRange(grid, f.geometry);
+      return name && cells ? [{ name, type: e?.type ?? (f.kind === "line" ? "route" : f.kind), cells }] : []; }),
+  });
+  /** Landmasses already linked to a continent can be re-read by Spark when a link looks wrong. */
+  const linkedContinents = draftAreas.filter((a) => a.layer === "landmass" && lore.find((e) => e.id === a.lore_entry_id)?.type === "continent").length;
+  async function outlineLand() {
+    if (!url) throw new Error("This map has no image to trace.");
+    const { outlineLandmasses } = await import("@/lib/ek/ai/map-gen-client");
+    const have = draftAreas.filter((a) => a.layer === "landmass").map((a) => a.geometry);
+    // Tracing again only adds land that is not outlined yet; existing outlines are never replaced.
+    const shapes = newLandOutlines(await outlineLandmasses(await (await fetch(url)).blob()), have);
+    if (!shapes.length) throw new Error(have.length ? "All the land Spark can make out is already outlined." : "No clear land outlines were found on this map.");
+    let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
+    if (!layer) ({ data: layer } = await supabase.from("overlay_layers").insert({ project_id: projectId, name: "Landmasses", category: "landmass", color: "#a08c5b" }).select("id").single());
+    if (!layer) throw new Error("The Landmasses layer could not be created.");
+    const { data: rows, error } = await supabase.from("map_features").insert(shapes.map((g, i) => ({ project_id: projectId, map_id: map.id, layer_id: layer!.id, kind: "area", geometry: g as never, label: null, style: { fill: 0.08 } as never, sort: features.length + i }))).select("id, geometry, lore_entry_id");
+    if (error) throw error;
+    qc.invalidateQueries({ queryKey: qk.layers(projectId) }); qc.invalidateQueries({ queryKey: qk.features(map.id) });
+    toast.success(`Outlined ${rows.length} landmass${rows.length === 1 ? "" : "es"}`);
+    return rows.map((r) => ({ id: r.id, geometry: r.geometry as unknown as Pt[], lore_entry_id: r.lore_entry_id, text: "" }));
+  }
+  // Fresh from the Spark map maker (?seed): divide continents and place existing lore as one reviewable list, then clear the flag so refreshes don't re-run.
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!seed || seeded.current || !url || featsLoading || loreLoading || layersLoading || loreError || !canReadSecrets) return;
+    seeded.current = true;
+    navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus }, replace: true });
+    void sugg.seedAll(draftContext());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed, url, featsLoading, loreLoading, layersLoading, loreError, canReadSecrets]);
+  const spanKm = spanOf(map.id, maps);
+  // Areas mapped as farmland or forest (by lore resources, biome or name) are ground truth for the climate views.
+  const fertile = features.filter((f) => {
+    const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined;
+    const ps = (e?.properties as unknown as Property[]) ?? [];
+    const kind = biomeKindOf(ps).toLowerCase();
+    return (f.kind === "area" || f.kind === "marker") && (resourcesOf(ps).some((r) => ["grain", "vineyard", "timber"].includes(r))
+      || /forest|rainforest|taiga|grassland|savanna|scrub/.test(kind) || /farm|field|forest|wood|orchard|meadow|pasture|vineyard/i.test(`${e?.name ?? ""} ${f.label ?? ""}`));
+  }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
+  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", canEdit: mode === "edit", fertile });
+  const chain = mapChain(maps, map.id);
+  const parent = chain.length > 1 ? chain[chain.length - 2] : null;
+  const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
+  const [showInherited, setShowInherited] = useState(true);
+  const { data: parentFeats = [] } = useQuery({ queryKey: qk.features(parent?.id ?? "none"), enabled: !!parent,
+    queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").eq("map_id", parent!.id); if (error) throw error; return data as unknown as Feature[]; } });
+  const tf = transformOf(map);
+  // Personal viewing options: the reference grid and live sky belong to the viewer, never to the map.
+  const [mapView, setMapView] = useMapView();
+  const reducedMotion = usePrefersReducedMotion();
+  const rootMap = chain[0] ?? map;
+  const rootGrid = useMemo(() => mapGrid(rootMap.width, rootMap.height), [rootMap.width, rootMap.height]);
+  /** Child→parent transforms from this map up to the top map; empty on a top-level map. */
+  const liftChain = chain.slice(1).reverse().map(transformOf);
+  const worldRefOf = (pts: Pt[]) => {
+    if (!parent) return null;
+    const lifted = pts.map((p) => liftPoint(p, liftChain));
+    return lifted.every((p): p is Pt => !!p) ? refRange(rootGrid, lifted) : null;
+  };
+  /** "D4", or on a zoomed-in map "B2 · Ashenreach D4": the local square and the square on the top map. */
+  const gridRefOf = (pts: Pt[]) => { const here = refRange(grid, pts); const world = here ? worldRefOf(pts) : null; return here ? `${here}${world ? ` · ${rootMap.name} ${world}` : ""}` : null; };
+  const parentGridLines = useMemo(() => (mapView.grid && mapView.parentGrid && parent && tf ? parentGridOnChild(mapGrid(parent.width, parent.height), tf) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mapView.grid, mapView.parentGrid, parent?.id, parent?.width, parent?.height, map.transform]);
+  const coverage = coverageOf(map);
+  const coverageRef = parent && coverage ? refRange(mapGrid(parent.width, parent.height), coverage) : null;
+  const [gridCell, setGridCell] = useState<string | null>(null);
+  const readCell = (p: Pt | null) => { const next = p && cellRef(grid, p) ? gridRefOf([p]) : null; setGridCell((cur) => (cur === next ? cur : next)); };
+  const placedLore = new Set(features.map((f) => f.lore_entry_id).filter(Boolean));
+  const inherited = useMemo(() => (tf && parent ? projectIntoChild(tf, parentFeats.filter((f) => !(f.lore_entry_id && placedLore.has(f.lore_entry_id)) && f.kind !== "label"
+    && activeInYear(year, f.valid_from, f.valid_to) && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parentFeats, features, map.transform, year, layers]);
+  async function adoptInherited() {
+    const now = new Date().toISOString();
+    try {
+      for (const [i, f] of inherited.entries()) {
+        await run({ t: "create", f: { ...f, childGeom: undefined, id: crypto.randomUUID(), map_id: map.id, geometry: f.childGeom, sort: features.length + i, created_at: now, updated_at: now } as unknown as Feature });
+      }
+      toast.success(`${inherited.length} placed on this map — they share the same lore, so edits stay in sync`);
+    } catch (e) { toast.error((e as Error).message); }
+  }
+  const kids = childrenOf(maps, map.id).filter((c) => coverageOf(c));
+  const kidIds = kids.map((c) => c.id).sort().join(",");
+  const { data: kidFeats = [] } = useQuery({ queryKey: ["childFeatures", map.id, kidIds], enabled: kids.length > 0,
+    queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").in("map_id", kids.map((c) => c.id)); if (error) throw error; return data as unknown as Feature[]; } });
+  const fromChildren = useMemo(() => kids.flatMap((c) => { const m = transformOf(c); if (!m) return [];
+    return projectIntoParent(m, kidFeats.filter((f) => f.map_id === c.id && !(f.lore_entry_id && placedLore.has(f.lore_entry_id))
+      && activeInYear(year, f.valid_from, f.valid_to) && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))); }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kidFeats, kidIds, features, year, layers]);
+  useEffect(() => { if (!layerId && layers.length) setLayerId((layers.find((l) => l.category === "settlements") ?? layers[0]).id); }, [layers, layerId]);
+
+  const isFog = (f: Feature) => layerById.get(f.layer_id ?? "")?.category === "fog";
+  const fogLayers = layers.filter((l) => l.category === "fog" && l.visible && inLens(lens, l.category));
+  const reveals = features.filter((f) => f.kind === "area" && isFog(f) && fogLayers.some((l) => l.id === f.layer_id) && activeInYear(year, f.valid_from, f.valid_to)).map((f) => f.geometry);
+  const fogOn = fogLayers.length > 0;
+  const visible = features.filter((f) => {
+    const l = f.layer_id ? layerById.get(f.layer_id) : undefined;
+    if (l && (!l.visible || !inLens(lens, l.category))) return false;
+    if (!activeInYear(year, f.valid_from, f.valid_to)) return false;
+    // View mode with fog: readers only see what has been revealed, and never the reveal shapes themselves.
+    if (fogOn && mode === "view") return !isFog(f) && isRevealed(f.kind === "area" ? centroid(f.geometry) : f.geometry[0], reveals);
+    return true;
+  });
+  const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
+  // Live sky: weather comes from each visible area's own lore (biome kind, climate) and saved latitudes.
+  const skySpan = spanKm ?? spanForScale(map.scale);
+  const indoors = skySpan < 0.4;
+  const skyWanted = mapView.sky && !reducedMotion && !indoors && (mapView.clouds || mapView.birds || mapView.weather);
+  const latitudes = useMapLatitudes(map, skyWanted);
+  const skyAreas = skyWanted && mapView.weather ? visible.filter((f) => f.kind === "area" && !isFog(f)).map((f) => {
+    const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; const ps = (e?.properties as unknown as Property[]) ?? [];
+    return { id: f.id, geometry: f.geometry, stamp: f.updated_at, facts: e ? { kind: biomeKindOf(ps), climate: biomeFact(ps, "climate"), hazards: biomeFact(ps, "hazard"), analogue: biomeFact(ps, "analogue"), ...(e.type === "biome" ? { name: e.name } : {}) } : null };
+  }) : [];
+  const skyKey = JSON.stringify(skyAreas.map((a) => [a.id, a.stamp, a.facts]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const weatherRegions = useMemo(() => skyRegions(skyAreas, latitudes), [skyKey, latitudes?.north, latitudes?.south]);
+  const skySeed = useMemo(() => seedOf(map.id), [map.id]);
+  const lensLayers = layers.filter((l) => inLens(lens, l.category));
+  const activeLayer = layerById.get(layerId);
+  const activeArch = archetype(activeLayer?.category);
+  /** Choosing a layer re-tools the toolbar: keep the tool if the layer allows it, else pick its first tool. */
+  function chooseLayer(id: string) {
+    setLayerId(id); const a = archetype(layerById.get(id)?.category);
+    if (isDraw(tool) && !a.tools.includes(tool)) { setTool(a.tools[0] ?? "select"); setDraft([]); }
+  }
+  const resourcesFor = (f: Feature): string[] => {
+    if (lensId !== "economy" || f.kind !== "marker" || !f.lore_entry_id) return [];
+    return resourcesOf((lore.find((e) => e.id === f.lore_entry_id)?.properties as unknown as Property[]) ?? []);
+  };
+  const selectedF = visible.find((f) => f.id === selected) ?? null;
+  const regionParent = features.find((f) => f.id === regionParentId && f.kind === "area") ?? null;
+  const markerEditable = !!selectedF && canEditMarker(selectedF, layers, canReadSecrets && mode === "edit");
+  const inspectorVisible = !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
+  useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); setMarkerPreview(null); markerDrag.current = null; }, [selected]);
+  const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? "";
+
+  const yearsAll = features.flatMap((f) => [f.valid_from, f.valid_to]).filter((y): y is number => y !== null);
+  const minY = yearsAll.length ? Math.min(...yearsAll) - 10 : 0, maxY = yearsAll.length ? Math.max(...yearsAll) + 10 : 1000;
+
+  const applyOp = useCallback(async (op: Op) => {
+    if (op.t === "create" && op.f.kind === "marker" && op.f.lore_entry_id) {
+      const loreId = op.f.lore_entry_id;
+      const entry = permittedLore.find((e) => e.id === loreId);
+      if (entry) op = { ...op, f: { ...op.f, ...markerLink(op.f, entry, layers) } };
+    }
+    await store.apply(op); setPast((p) => [...p.slice(-49), op]); setFuture([]);
+  }, [store, permittedLore, layers]);
+  /** Keep "Found in" current: the nearest enclosing place becomes a located_within link on the lore. */
+  async function syncFoundIn(f: Feature) {
+    if (!f.lore_entry_id || f.kind === "label") return;
+    const entry = lore.find((e) => e.id === f.lore_entry_id)
+      ?? (await supabase.from("lore_entries").select("id, name, type").eq("id", f.lore_entry_id).maybeSingle()).data;
+    if (!entry) return;
+    const pt = anchorOf(f);
+    let chain = enclosingEntries(pt, features.filter((x) => x.id !== f.id), f.lore_entry_id);
+    if (tf) chain = [...chain, ...enclosingEntries(projectIntoParent(tf, [{ kind: "marker", geometry: [pt] }], 0)[0]?.parentPt ?? pt, parentFeats, f.lore_entry_id)];
+    if (map.lore_entry_id && map.lore_entry_id !== f.lore_entry_id) chain.push(map.lore_entry_id);
+    const nearest = chain[0] ?? null;
+    const { add, remove } = foundInChanges(entry.id, nearest, relationships, MULTI_PLACE_TYPES.includes(entry.type));
+    if (!add && !remove.length) return;
+    const removed = relationships.filter((r) => remove.includes(r.id));
+    if (remove.length) await supabase.from("entity_relationships").delete().in("id", remove);
+    let addedId: string | null = null;
+    if (add) {
+      const { data, error } = await supabase.from("entity_relationships").insert({ project_id: projectId, source_id: entry.id, target_id: add, rel_type: "located_within", notes: AUTO_FOUND_NOTE }).select("id").single();
+      if (error) { toast.error(error.message); return; } addedId = data.id;
+    }
+    await qc.invalidateQueries({ queryKey: qk.rels(projectId) });
+    const where = add ? lore.find((e) => e.id === add)?.name : null;
+    if (where) toast.success(`${entry.name} placed in ${where} — lore updated`, { action: { label: "Undo", onClick: async () => {
+      if (addedId) await supabase.from("entity_relationships").delete().eq("id", addedId);
+      if (removed.length) await supabase.from("entity_relationships").insert(removed.map(({ project_id, source_id, target_id, rel_type, notes, valid_from, valid_to }) => ({ project_id, source_id, target_id, rel_type, notes, valid_from, valid_to })));
+      await qc.invalidateQueries({ queryKey: qk.rels(projectId) });
+    } } });
+  }
+  const run = async (op: Op) => {
+    if (!canReadSecrets || mode !== 'edit' || markerSaving.current) throw new Error('Editing is unavailable right now.');
+    const source = op.t === 'update' ? features.find(f => f.id === op.id) : op.f;
+    if (source?.layer_id && layerById.get(source.layer_id)?.locked) throw new Error('This layer is locked.');
+    if (op.t === 'update' && op.after.layer_id && (layerById.get(op.after.layer_id)?.locked || !layerById.get(op.after.layer_id)?.visible)) throw new Error('Choose a visible, unlocked layer.');
+    await applyOp(op);
+    let after: Feature | null = null;
+    if (op.t === "create") after = op.f;
+    else if (op.t === "update" && ("geometry" in op.after || "lore_entry_id" in op.after)) { const cur = features.find((x) => x.id === op.id); after = cur ? ({ ...cur, ...op.after } as Feature) : null; }
+    if (after) await syncFoundIn(after).catch(() => {});
+  };
+  function historyAllowed(op: Op) {
+    if (!canReadSecrets || mode !== 'edit' || markerSaving.current || markerPreview) return false;
+    const f = op.t === 'update' ? features.find(f => f.id === op.id) : op.f;
+    if (f?.layer_id && layerById.get(f.layer_id)?.locked) { toast.error('Unlock the layer before changing its history.'); return false; }
+    if (op.t === 'update' && op.after.layer_id && layerById.get(op.after.layer_id)?.locked) { toast.error('The destination layer is locked.'); return false; }
+    return true;
+  }
+  async function undo() { const op = past[past.length - 1]; if (!op || !historyAllowed(store.invert(op))) return; markerSaving.current = true; setMarkerBusy(true); try { await store.apply(store.invert(op)); setPast(past.slice(0, -1)); setFuture([op, ...future]); } catch (e) { toast.error((e as Error).message); } finally { markerSaving.current = false; setMarkerBusy(false); } }
+  async function redo() { const op = future[0]; if (!op || !historyAllowed(op)) return; markerSaving.current = true; setMarkerBusy(true); try { await store.apply(op); setFuture(future.slice(1)); setPast([...past, op]); } catch (e) { toast.error((e as Error).message); } finally { markerSaving.current = false; setMarkerBusy(false); } }
+
+  function cancelMarkerEdit() { markerDrag.current = null; setMarkerPreview(null); }
+  async function saveMarker(op: Op) {
+    if (!selectedF || !markerEditable || markerSaving.current) return;
+    if (op.t === "update" && op.after.layer_id && !markerLayers(layers, lens).some(l => l.id === op.after.layer_id)) return;
+    markerSaving.current = true; setMarkerBusy(true);
+    try {
+      // Feature-only history: automatic lore location reconciliation is deliberately deferred.
+      await applyOp(op);
+      if (op.t === "create") setSelected(op.f.id);
+      if (op.t === "delete") setSelected(null);
+    } catch (e) { toast.error(`Marker was not saved: ${(e as Error).message}`); }
+    finally { markerSaving.current = false; setMarkerBusy(false); cancelMarkerEdit(); }
+  }
+  function startMarkerDrag(p: Pt) {
+    if (!selectedF || !markerEditable || markerSaving.current || tool !== "select" || inspectorVisible || markerPreview) return false;
+    const k = api.current?.getView().k ?? 1;
+    if (!hitTestAll(visible, p, W, H, k).some(f => f.id === selectedF.id)) return false;
+    markerDrag.current = { feature: selectedF, start: p }; return true;
+  }
+  function moveMarker(p: Pt) {
+    const d = markerDrag.current; if (!d) return;
+    setMarkerPreview({ ...d.feature, geometry: [movedMarker(d.feature.geometry[0], d.start, p)] });
+  }
+  function endMarkerDrag(p: Pt) {
+    const d = markerDrag.current; if (!d) return;
+    markerDrag.current = null;
+    void saveMarker({ t: "update", id: d.feature.id, before: { geometry: d.feature.geometry }, after: { geometry: [movedMarker(d.feature.geometry[0], d.start, p)] } });
+  }
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") cancelMarkerEdit(); };
+    window.addEventListener("keydown", escape); return () => window.removeEventListener("keydown", escape);
+  }, []);
+
+  // focus on a feature from search / "Locate on map"
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || !focus || !features.length) return;
+    const f = features.find((x) => x.id === focus); if (!f) return;
+    focused.current = true; setTimeout(() => api.current?.focus(centroid(f.geometry), f.kind === "area" ? 2 : 3), 50);
+  }, [focus, features]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input,textarea,[contenteditable]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      if (e.key === "Escape") { setLibraryId(null); setHoverPoint(null); setDraft([]); setEditGeom(null); setTool("select"); setCommandsOpen(false); setSelected(null); setPicker(null); }
+      if (e.key === "Enter" && draft.length) finishDraft();
+    };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function onViewChange(v: View) {
+    setView(v);
+    try { sessionStorage.setItem(viewKey(map.id), JSON.stringify(v)); } catch { /* ignore */ }
+  }
+
+  async function deleteMap() {
+    try {
+      const { data: assets } = await supabase.from("map_assets").select("storage_path").eq("map_id", map.id);
+      const { error } = await supabase.from("maps").delete().eq("id", map.id);
+      if (error) throw error;
+      const paths = (assets ?? []).map((a) => a.storage_path).filter(Boolean);
+      if (paths.length) await supabase.storage.from("project-files").remove(paths);
+      await qc.invalidateQueries({ queryKey: qk.maps(projectId) });
+      toast.success(`${map.name} deleted`);
+      navigate(parent ? { to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } } : { to: "/p/$projectId/atlas", params: { projectId } });
+    } catch (e) { toast.error((e as Error).message); }
+  }
+
+  async function traceSelected(f: Feature) {
+    if (!url) throw new Error("Map image not loaded yet.");
+    const t = routeType(f.style.route);
+    const r = await traceRoute({ data: { mapId: map.id, imageDataUrl: await downscale(url, 1024), points: f.geometry, routeHint: t ? `${t.label} — ${t.hint}` : "a road", water: !!t?.water } });
+    if (!r.ok) { toast.error(r.error); return; }
+    await run({ t: "update", id: f.id, before: { geometry: f.geometry }, after: { geometry: r.points } });
+    toast.success("Route traced — undo if you prefer your line");
+  }
+
+  /** Roads belong on a routes layer (with route styles), not on borders. */
+  const roadLayer = () => layers.find((l) => !l.locked && l.category === "infrastructure")?.id ?? layers.find((l) => !l.locked && archetype(l.category).routes)?.id ?? layerForTool(layers, "line", layerId, lens);
+  function chooseGroup(g: Group) {
+    if (g === group && commandsOpen && !inspectorVisible) { setCommandsOpen(false); return; }
+    setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
+    setGroup(g); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null); setHoverPoint(null);
+    if (g === "terrain") { setToolRaw("select"); setLensId("physical"); return; }
+    if (g === "route") { setToolRaw("line"); setLayerId(roadLayer()); return; }
+    if (g === "territory") { setToolRaw("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); return; }
+    if (g === "place") { setToolRaw("select"); return; }
+    setToolRaw("select");
+  }
+  const anyLayerAllows = (t: DrawTool) => layers.some((l) => !l.locked && archetype(l.category).tools.includes(t));
+  const groupAvailable = (g: Group) => g === "place" ? anyLayerAllows("marker") : g === "territory" ? anyLayerAllows("area") : g === "route" ? anyLayerAllows("line") : true;
+  /** Smart toolbar: only the tools the active layer and current selection can use. */
+  const selLayerCat = selectedF?.layer_id ? layerById.get(selectedF.layer_id)?.category : undefined;
+  const showTool = (k: Tool) => {
+    if (mode !== "edit") return k === "select";
+    if (isDraw(k)) return activeArch.tools.includes(k);
+    if (k === "edit") return activeArch.tools.includes("area") || activeArch.tools.includes("line") || (!!selectedF && selectedF.kind !== "marker" && selectedF.kind !== "label");
+    if (k === "slice") return canSlice(activeArch.category, "area") || (!!selectedF && canSlice(selLayerCat, selectedF.kind));
+    if (k === "ai" || k === "detail") return activeArch.category !== "fog" && activeArch.category !== "notes";
+    return true;
+  };
+  function startNestedRegion(parent?: Feature) {
+    const layer = layers.find((l) => l.id === layerId && l.category === "political" && l.visible && !l.locked)
+      ?? layers.find((l) => l.category === "political" && l.visible && !l.locked);
+    if (!layer) { toast.error("Make a Political borders layer visible and unlock it first."); return; }
+    if (!inLens(lens, "political")) setLensId("political");
+    setLayerId(layer.id); setRegionParentId(parent?.id ?? null); setSelected(null); setNewId(null); setNewLoreType(null);
+    setPicker(null); setClaim(null); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null);
+    setToolRaw("region"); setGroup("territory"); setCommandsOpen(false);
+  }
+  const realms = lore.filter((e) => isRealm(e.type));
+  const regions = lore.filter((e) => e.type === "region");
+  const regionShapes = features.filter((f) => f.kind === "area" && !f.style.region_feature_id &&
+    (lore.find((e) => e.id === f.lore_entry_id)?.type === "region" || ["landmass", "natural", "biomes"].includes(layerById.get(f.layer_id ?? "")?.category ?? "")));
+  async function useRegionBoundary(source: Feature) {
+    if (activeLayer?.locked || activeLayer?.category !== "political") return;
+    const now = new Date().toISOString();
+    const f: Feature = { ...source, id: crypto.randomUUID(), layer_id: layerId, style: { fill: 0.15, region_feature_id: source.id }, sort: features.length, created_at: now, updated_at: now };
+    try { await run({ t: "create", f }); setReuseRegion(false); setSelected(f.id); setNewId(f.id); setTool("select"); }
+    catch (e) { toast.error((e as Error).message); }
+  }
+  const groupOf = (f: Feature) => territoryGroup(f.lore_entry_id, lore, relationships, year);
+  async function assignRealm(fid: string, realmId: string) {
+    const f = features.find((x) => x.id === fid);
+    if (!f) return;
+    await run({ t: "update", id: fid, before: { lore_entry_id: f.lore_entry_id, label: f.label }, after: { lore_entry_id: realmId, label: null } });
+    setClaim((c) => (c && c.length > 1 ? c.slice(1) : null));
+  }
+  async function claimWithNew(fid: string) {
+    const name = newRealm.trim(); if (!name) return;
+    try { const e = await createEntry({ project_id: projectId, name, type: features.find((x) => x.id === fid)?.label?.startsWith("Region ") ? "region" : "kingdom" }); await qc.invalidateQueries({ queryKey: qk.lore(projectId) }); setNewRealm(""); await assignRealm(fid, e.id); }
+    catch (e) { toast.error((e as Error).message); }
+  }
+  async function sliceSelected(a: Pt, b: Pt) {
+    const f = selectedF; setDraft([]);
+    if (!f) return;
+    const parts = splitPolygon(f.geometry, a, b);
+    if (!parts) return toast.error("The cut must cross the shape once, edge to edge. Try a straighter line.");
+    // The whole shape keeps its name and outline; the cut makes two new regions, Region 1 and Region 2, to link or name.
+    const political = layers.find((l) => l.category === "political" && l.visible && !l.locked);
+    const now = new Date().toISOString();
+    const pieces: Feature[] = [...parts].sort((x, y) => polyArea(y) - polyArea(x)).map((g, i) => ({ ...f, id: crypto.randomUUID(), layer_id: political?.id ?? f.layer_id, geometry: g, lore_entry_id: null,
+      label: `Region ${i + 1}`, style: { fill: 0.18, border: "dashed" }, sort: features.length + i, created_at: now, updated_at: now }));
+    try {
+      for (const nf of pieces) await run({ t: "create", f: nf });
+      setTool("select"); setSelected(null); setClaim(pieces.map((p) => p.id));
+      toast.success(`${nameOf(f) || "The shape"} keeps its name — link or name Region 1 and Region 2.`);
+    } catch (e) { toast.error((e as Error).message); }
+  }
+  const [stampId, setStampId] = useState("none");
+  function chooseLibraryEntry(entry: NavigationEntry) {
+    if (!canReadSecrets || mode !== "edit" || !permittedLore.some((e) => e.id === entry.id)) return;
+    const layer = libraryLayer(layers, lensOf("all"), entry, layerId);
+    if (!layer) { toast.error(`Make the ${entry.type === "fauna" ? "Fauna" : entry.type === "flora" ? "Flora" : "marker"} layer visible and unlock it before placing.`); return; }
+    if (!inLens(lens, layer.category)) setLensId("all");
+    setLibraryId(entry.id); setStampId("none"); setPresetId(null); setLayerId(layer.id);
+    setSelected(null); setNewId(null); setPicker(null); setDraft([]); setEditGeom(null);
+    setTool("marker"); setCommandsOpen(false); setPlacedCount(0); setHoverPoint(null);
+  }
+  function endLibraryPlacement(openBrowser: boolean) {
+    setLibraryId(null); setHoverPoint(null); setToolRaw("select"); setGroup("place"); setCommandsOpen(openBrowser);
+  }
+  async function placeLibraryEntry(point: Pt) {
+    if (placementBusy.current || !libraryEntry || !canReadSecrets || mode !== "edit") return;
+    if (!markerLayers(layers, lens).some((l) => l.id === layerId)) { toast.error("The selected layer is hidden, locked or unavailable in this lens."); return; }
+    placementBusy.current = true; setPlacing(true);
+    try {
+      const feature = libraryMarker(libraryEntry, projectId, map.id, layerId, point, features.length);
+      await run({ t: "create", f: feature });
+      setPlacedCount((n) => n + 1); toast.success(`${libraryEntry.name} placed`);
+    } catch (error) { toast.error(`Marker was not saved: ${(error as Error).message}`); }
+    finally { placementBusy.current = false; setPlacing(false); }
+  }
+  async function commitLibraryToken(properties: Property[]) {
+    if (!tokenEditor || !canReadSecrets) throw new Error("Only editors can assign map tokens.");
+    const { data: current, error: readError } = await supabase.from("lore_entries").select("properties,updated_at").eq("id", tokenEditor.id).eq("project_id", projectId).single();
+    if (readError) throw readError;
+    const tokenKeys = ["Token image", "Token style"];
+    const merged = [...((current.properties as unknown as Property[]) ?? []).filter((p) => !tokenKeys.includes(p.key)), ...properties.filter((p) => tokenKeys.includes(p.key))];
+    const { error } = await supabase.from("lore_entries").update({ properties: merged as never }).eq("id", tokenEditor.id).eq("project_id", projectId).eq("updated_at", current.updated_at).select("id").single();
+    if (error) throw new Error("Token could not be assigned; reload the entry and try again.");
+    await Promise.all([qc.invalidateQueries({ queryKey: qk.lore(projectId) }), qc.invalidateQueries({ queryKey: qk.entry(tokenEditor.id) })]);
+  }
+  async function addFeature(kind: Feature["kind"], geometry: Pt[], loreType?: string) {
+    const layer = layerById.get(layerId);
+    if (kind === "line" && geometry.length >= 2) {
+      // Road ends dropped on a town snap to it, so the road connects the two places.
+      const k = api.current?.getView().k ?? 1; const towns = features.filter((f) => f.kind === "marker" && f.lore_entry_id);
+      const a = nearestMarker(geometry[0], towns, W, H, k), b = nearestMarker(geometry[geometry.length - 1], towns, W, H, k);
+      geometry = [...geometry]; if (a) geometry[0] = a.geometry[0]; if (b) geometry[geometry.length - 1] = b.geometry[0];
+    }
+    if (layer?.locked) return toast.error(`${layer.name} is locked.`);
+    const now = new Date().toISOString();
+    const f: Feature = loreType === "region" && regionParent
+      ? nestedRegionFeature(regionParent, { id: crypto.randomUUID(), projectId, mapId: map.id, layerId, geometry, sort: features.length, now })
+      : {
+        id: crypto.randomUUID(), project_id: projectId, map_id: map.id, layer_id: layerId || null, lore_entry_id: kind === "marker" && stampId !== "none" ? stampId : null, kind, geometry,
+        style: kind === "area" ? { fill: 0.25 } : kind === "line" && routeKind !== "none" ? { route: routeKind } : {}, label: kind === "label" ? "New label" : null, note: null,
+        valid_from: null, valid_to: null, sort: features.length, created_at: now, updated_at: now,
+      };
+    try { await run({ t: "create", f }); setSelected(f.id); setNewId(f.id); setNewLoreType(loreType ?? null); setTool("select"); }
+    catch (e) { toast.error((e as Error).message); }
+  }
+  /** Picking a Place subtool chooses a fitting layer, so the marker lands where readers expect it. */
+  function choosePreset(id: string) {
+    const p = presetOf(id); if (!p) return;
+    const l = libraryLayer(layers, lensOf("all"), { id: "", project_id: projectId, name: p.label, type: p.loreType, properties: [], tags: [], summary: null }, layerId);
+    if (!l) { toast.error(`Make the ${p.label} layer visible and unlock it before placing.`); return; }
+    setLibraryId(null); setStampId("none"); setHoverPoint(null);
+    setPresetId(id); setTool("marker"); setDraft([]); setEditGeom(null);
+    if (l) { setLayerId(l.id); if (!inLens(lens, l.category)) setLensId("all"); }
+  }
+  /** Lay a straight road between two towns, give it its own road lore entry and record both connections. */
+  async function connectRoad(from: Feature, to: Feature) {
+    const a = lore.find((e) => e.id === from.lore_entry_id), b = lore.find((e) => e.id === to.lore_entry_id);
+    if (!a || !b) return;
+    try {
+      const road = await createEntry({ project_id: projectId, name: `${a.name}–${b.name} Road`, type: "road", realm_id: map.realm_id });
+      for (const id of [a.id, b.id]) await supabase.from("entity_relationships").insert({ project_id: projectId, source_id: road.id, target_id: id, rel_type: "connects" });
+      await qc.invalidateQueries({ queryKey: qk.lore(projectId) }); await qc.invalidateQueries({ queryKey: qk.rels(projectId) });
+      const l = layers.find((x) => x.category === "infrastructure" && !x.locked) ?? layers.find((x) => !x.locked && archetype(x.category).routes);
+      const now = new Date().toISOString();
+      const f: Feature = { id: crypto.randomUUID(), project_id: projectId, map_id: map.id, layer_id: l?.id ?? null, lore_entry_id: road.id, kind: "line", geometry: [from.geometry[0], to.geometry[0]], style: { route: "road" }, label: null, note: null, valid_from: null, valid_to: null, sort: features.length, created_at: now, updated_at: now };
+      await applyOp({ t: "create", f }); setSelected(f.id); setNewId(null);
+      toast.success(`${road.name} added — trace it with Spark or edit its shape`);
+    } catch (e) { toast.error((e as Error).message); }
+  }
+  function openDetail(r: Rect, entryId: string | null = null) {
+    const a = sizeForAspect(((r.x1 - r.x0) * W) / Math.max(1e-6, (r.y1 - r.y0) * H)).aspect;
+    setDetail({ rect: rectToAspect(r, a, W, H), entryId }); setSelected(null);
+  }
+  function finishDraft() {
+    if (tool === "detail") { if (draft.length >= 2) openDetail(bbox(draft)); else toast.message("Tap two opposite corners of the region"); setDraft([]); setTool("select"); return; }
+    if (tool === "region") {
+      if (draft.length < 3) { toast.message("A state or region needs at least 3 points"); return; }
+      if (!regionParent || !pointInPolygon(centroid(draft), regionParent.geometry)) { toast.error("Draw the state or region inside the chosen continent."); return; }
+      addFeature("area", draft, "region");
+    } else if (tool === "area" && draft.length >= 3) addFeature("area", draft);
+    else if (tool === "line" && draft.length >= 2) addFeature("line", draft);
+    else toast.message(tool === "area" ? "An area needs at least 3 points" : "A route needs at least 2 points");
+    setDraft([]);
+  }
+
+  function onTap(p: Pt) {
+    if (markerPreview || markerSaving.current) return;
+    if (mapView.grid) readCell(p);
+    if (!previousContext.current && tool !== "select") previousContext.current = { group, open: commandsOpen, preset: presetId };
+    setCommandsOpen(false);
+    if (tool === "select") elev.tap(p);
+    if (p[0] < 0 || p[1] < 0 || p[0] > 1 || p[1] > 1) { if (tool === "select") { setSelected(null); setChildHint(null); } return; }
+    if (tool === "slice") {
+      // First tap picks the shape to cut (if none is selected), then two taps make the cut.
+      if (!selectedF || !canSlice(selLayerCat, selectedF.kind)) {
+        const k0 = api.current?.getView().k ?? 1;
+        const hit = hitTestAll(editable, p, W, H, k0).find((f) => canSlice(f.layer_id ? layerById.get(f.layer_id)?.category : undefined, f.kind));
+        if (hit) { setSelected(hit.id); setNewId(null); setDraft([]); } else toast.message("Tap a landmass or territory to cut");
+        return;
+      }
+      if (draft.length >= 1) return sliceSelected(draft[0], p); return setDraft([p]);
+    }
+    if (tool === "region" && !regionParent) {
+      const k0 = api.current?.getView().k ?? 1;
+      const hit = hitTestAll(visible, p, W, H, k0).find((f) => f.kind === "area" && layerById.get(f.layer_id ?? "")?.category === "landmass");
+      if (hit) { setRegionParentId(hit.id); setDraft([]); } else toast.message("Tap a continent or large landmass first");
+      return;
+    }
+    if (tool === "marker") return libraryPlacing ? placeLibraryEntry(p) : addFeature("marker", [p]);
+    if (tool === "label") return addFeature("label", [p]);
+    if ((tool === "area" || tool === "region") && draft.length >= 3) {
+      // Tapping near the first point closes the shape.
+      const kk = api.current?.getView().k ?? 1; const d0 = draft[0];
+      if (Math.hypot((p[0] - d0[0]) * W * kk, (p[1] - d0[1]) * H * kk) < 16) return finishDraft();
+    }
+    if (tool === "area" || tool === "region" || tool === "line" || tool === "ai" || tool === "detail") return setDraft((d) => [...d, p]);
+    const k = api.current?.getView().k ?? 1;
+    // Locked layers are click-through everywhere, so things inside them stay easy to pick.
+    const hits = hitTestAll(tool === "select" ? visible : editable, p, W, H, k);
+    const hit = hits[0] ?? null;
+    if (tool === "edit") { if (hit) { setSelected(hit.id); setEditGeom(hit.geometry); } return; }
+    if (hits.length > 1) { setPicker({ items: hits.slice(0, 8), at: p }); setSelected(null); setChildHint(null); return; }
+    setPicker(null);
+    setSelected(hit?.id ?? null); setNewId(null);
+    setChildHint(hit ? null : (showChildren && kids.find((c) => pointInPolygon(p, coverageOf(c)!))) || null);
+  }
+  function onDoubleTap(p: Pt) {
+    if (libraryPlacing) return;
+    if (tool === "area" || tool === "region" || tool === "line") return finishDraft();
+    const child = showChildren && kids.find((c) => pointInPolygon(p, coverageOf(c)!));
+    if (child) enter(child);
+  }
+  /** Zoom the camera into the child's area, then hand over to the child map. */
+  function enter(c: MapRow) {
+    const cov = coverageOf(c); const sz = api.current?.size();
+    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: c.id }, search: { focus: undefined } });
+    if (!cov || !sz) return go();
+    const b = bbox(cov); const k = Math.min(sz.w / ((b.x1 - b.x0) * W), sz.h / ((b.y1 - b.y0) * H)) * 0.95;
+    setAnimating(true);
+    api.current?.setView({ k, x: sz.w / 2 - ((b.x0 + b.x1) / 2) * W * k, y: sz.h / 2 - ((b.y0 + b.y1) / 2) * H * k });
+    setTimeout(go, 430);
+  }
+  function toParent() {
+    if (!parent) return;
+    const sz = api.current?.size(); const v = api.current?.getView();
+    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } });
+    if (!sz || !v) return go();
+    setAnimating(true); const k = v.k * 0.45;
+    api.current?.setView({ k, x: sz.w / 2 - (sz.w / 2 - v.x) * 0.45, y: sz.h / 2 - (sz.h / 2 - v.y) * 0.45 });
+    setTimeout(go, 430);
+  }
+  // Siblings whose coverage touches ours: offer a hand-off at that edge.
+  const myCov = coverageOf(map);
+  const neighbours = useMemo(() => {
+    if (!parent || !myCov) return [] as { m: MapRow; side: "left" | "right" | "top" | "bottom" }[];
+    const me = bbox(myCov); const pad = 0.01;
+    return childrenOf(maps, parent.id).filter((s) => s.id !== map.id && coverageOf(s)).flatMap((s) => {
+      const o = bbox(coverageOf(s)!);
+      if (o.x0 > me.x1 + pad || o.x1 < me.x0 - pad || o.y0 > me.y1 + pad || o.y1 < me.y0 - pad) return [];
+      const c = centroid(coverageOf(s)!), mc = centroid(myCov); const dx = c[0] - mc[0], dy = c[1] - mc[1];
+      const side = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "bottom" : "top";
+      return [{ m: s, side } as const];
+    });
+  }, [maps, map.id, parent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function commitShape() {
+    if (!selectedF || !editGeom) return;
+    try { await run({ t: "update", id: selectedF.id, before: { geometry: selectedF.geometry, style: selectedF.style }, after: { geometry: editGeom, style: { ...selectedF.style, region_feature_id: undefined } } }); } catch (e) { toast.error((e as Error).message); }
+    setEditGeom(null); setTool("select");
+  }
+
+  // zoom-based invitations
+  const fitK = api.current?.fitK() ?? 1;
+  const sz = api.current?.size();
+  const visibleRect: Rect | null = view && sz ? { x0: -view.x / view.k / W, y0: -view.y / view.k / H, x1: (sz.w - view.x) / view.k / W, y1: (sz.h - view.y) / view.k / H } : null;
+  // The sky rests while drawing, measuring terrain or reviewing drafts, so it never hides what is being placed.
+  const skyOn = skyWanted && tool === "select" && draft.length === 0 && !editGeom && lensId !== "physical" && sugg.drafts.length === 0;
+  let invite: MapRow | null = null;
+  if (view && sz && showChildren && tool === "select") {
+    const vx0 = -view.x / view.k / W, vy0 = -view.y / view.k / H, vx1 = (sz.w - view.x) / view.k / W, vy1 = (sz.h - view.y) / view.k / H;
+    for (const c of kids) {
+      const b = bbox(coverageOf(c)!);
+      const ix = Math.max(0, Math.min(b.x1, vx1) - Math.max(b.x0, vx0)), iy = Math.max(0, Math.min(b.y1, vy1) - Math.max(b.y0, vy0));
+      if ((ix * iy) / ((vx1 - vx0) * (vy1 - vy0)) > 0.4) { invite = c; break; }
+    }
+  }
+  const offerParent = parent && view && view.k < fitK * 0.72;
+  const hint = childHint ?? invite;
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <div className={cn("command-centre relative flex h-full flex-col", inspectorVisible && "command-inspecting")}>
+        {/* top bar */}
+        <div className="absolute inset-x-0 top-0 z-30 grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-start gap-1 p-2 md:gap-2 md:p-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border bg-popover/95 px-2 py-1.5 text-sm shadow-panel backdrop-blur">
+            <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-8 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span>Atlas</span></Link>
+            {chain.map((m, i) => (
+              <span key={m.id} className="flex shrink-0 items-center gap-1">
+                {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                {m.id === map.id ? <span className="font-display font-medium">{m.name}</span>
+                  : <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} search={{ focus: undefined }} className="text-muted-foreground hover:text-foreground">{m.name}</Link>}
+              </span>
+            ))}
+            {parent && <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">{map.calibration_status}</Badge>}
+            {mapView.grid && parent && coverageRef && <Badge variant="outline" className="shrink-0 text-[10px]" aria-label={`Covers squares ${coverageRef} of ${parent.name}`}>{coverageRef} of {parent.name}</Badge>}
+          </div>
+          <Popover>
+            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="w-72">
+              <p className="eyebrow">Historical era</p>
+              <p className="mt-1 text-sm">{year === null ? "Showing all periods" : <>Showing the world in year <b>{year}</b></>}</p>
+              <Slider className="mt-4" value={[year ?? minY]} min={minY} max={maxY} step={1} onValueChange={([v]) => setYear(v)} />
+              <div className="mt-3 flex gap-2"><input type="number" className="h-9 w-24 rounded-md border bg-transparent px-2 text-sm" value={year ?? ""} placeholder="Year" onChange={(e) => setYear(e.target.value === "" ? null : Number(e.target.value))} />
+                <Button size="sm" variant="ghost" onClick={() => setYear(null)}>All time</Button></div>
+              <p className="mt-3 text-xs text-muted-foreground">Overlays with “exists from / until” years appear only in their period.</p>
+            </PopoverContent>
+          </Popover>
+          <Popover>
+            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Layers" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[70dvh] w-80 overflow-y-auto"><LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} /></PopoverContent>
+          </Popover>
+          <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="h-11 w-11 shrink-0 shadow-panel" />
+          <Popover>
+            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[75dvh] w-72 space-y-1 overflow-y-auto p-2">
+              <div className="grid grid-cols-3 gap-1 border-b pb-2" aria-label="Jump to">
+                <Link to="/p/$projectId" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Overview</Link>
+                <Link to="/p/$projectId/lore" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Lore</Link>
+                <Link to="/p/$projectId/write" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Write</Link>
+              </div>
+              <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ mapId: map.id, parent: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Position, calibrate & details</Link>
+              <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ parent: map.id, mapId: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Import a more detailed map inside this one</Link>
+              <SparkButton actions={["text"]} variant="spark" disabled={sugg.busy} onClick={sugg.run} className="h-auto w-full justify-start whitespace-normal px-3 py-2 text-left"><Sparkles />{sugg.busy ? "Studying the map…" : "Suggest places on this map with Spark"}</SparkButton>
+              {parent && <>
+                <button onClick={() => setShowInherited(!showInherited)} className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-accent">{showInherited ? "Hide" : "Show"} outlines from {parent.name} ({inherited.length})</button>
+                {inherited.length > 0 && mode === "edit" && <button onClick={adoptInherited} className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-accent">Place all {inherited.length} from {parent.name} on this map</button>}
+              </>}
+              <div className="border-y"><WorldSize projectId={projectId} map={map} maps={maps} /></div>
+              <button onClick={() => setConfirmDelete(true)} className="block w-full rounded px-3 py-2 text-left text-sm text-destructive hover:bg-accent">Delete this map…</button>
+              {map.lore_entry_id && <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: map.lore_entry_id }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Open {lore.find((e) => e.id === map.lore_entry_id)?.name ?? "place"} lore</Link>}
+            </PopoverContent>
+          </Popover>
+        </div>
+
+        <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
+          <div role="group" aria-label="Map lens" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border bg-popover p-1 shadow-panel backdrop-blur">
+            {LENSES.map((l) => <Button variant="ghost" key={l.id} aria-pressed={lensId === l.id} onClick={() => { setLensId(l.id); setSelected(null); setCommandsOpen(l.id === "physical"); if (l.id === "physical") setGroup("terrain"); if (tool !== "select") { setTool("select"); setDraft([]); } }}
+              className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition", lensId === l.id ? "bg-primary text-primary-foreground" : "hover:bg-accent")}><l.icon className="h-3.5 w-3.5" />{l.label}</Button>)}
+          </div>
+        </div>
+        {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
+          <div className="absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1.5 text-xs shadow-panel">No fog layer yet — add a “Fog of war” layer from the Layers menu, then draw areas to reveal them.</span></div>
+        )}
+        {spanKm && view && <ScaleBar spanKm={spanKm} W={W} k={view.k} />}
+
+        {!commandsOpen && !inspectorVisible && !libraryPlacing && <MapLegend features={visible.filter((f) => !isFog(f))} layers={layers} fogOn={fogOn} />}
+
+        {mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
+
+        <div className="map-enter relative min-h-0 flex-1">
+          <MapViewport ref={api} imageUrl={url} W={W} H={H} animating={animating} under={elev.under} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+            placementMode={libraryPlacing} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
+            onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
+            cursor={tool === "select" ? "grab" : "crosshair"}
+            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren ? kids : []} fitK={fitK}
+              grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited ? inherited : []} fromChildren={showChildren ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
+          {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
+        </div>
+
+        {/* invitations */}
+        {(hint || offerParent) && !selectedF && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center md:bottom-24">
+            {hint ? <Button className="pointer-events-auto shadow-panel" onClick={() => enter(hint)}><LogIn className="mr-1.5 h-4 w-4" />Enter {hint.name}</Button>
+              : parent && <Button variant="secondary" className="pointer-events-auto shadow-panel" onClick={toParent}><ArrowUpLeft className="mr-1.5 h-4 w-4" />Back to {parent.name}</Button>}
+          </div>
+        )}
+
+        {libraryPlacing && <div role="region" aria-label="Marker placement" className="absolute inset-x-2 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-md border bg-popover p-2 shadow-panel md:bottom-20">
+          <span role="status" className="min-w-0 flex-1 break-words text-xs"><b>{libraryEntry.name}</b><span className="block text-muted-foreground">{placing ? "Saving…" : `Placement active · ${placedCount} saved`}</span></span>
+          <Button variant="ghost" size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(true)}><X className="h-4 w-4" />Cancel</Button>
+          <Button size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(false)}><Check className="h-4 w-4" />Done</Button>
+        </div>}
+        <Dialog open={!!tokenEditor && canReadSecrets} onOpenChange={(open) => { if (!open) { setTokenEditorId(null); setCommandsOpen(true); } }}>
+          <DialogContent className="max-h-[85dvh] overflow-auto"><DialogHeader><DialogTitle>{tokenEditor?.name} · Map token</DialogTitle></DialogHeader>
+            {tokenEditor && <TokenCreator projectId={projectId} entryId={tokenEditor.id} name={tokenEditor.name} properties={tokenEditor.properties as Property[]} onCommit={commitLibraryToken} />}
+          </DialogContent>
+        </Dialog>
+        {/* drawing controls */}
+        {((draft.length > 0 && tool !== "ai" && tool !== "slice") || (tool === "edit" && editGeom)) && (
+          <div className="absolute inset-x-0 bottom-24 z-30 flex justify-center gap-2 md:bottom-24">
+            <Button variant="secondary" className="h-11 shadow-panel" onClick={() => { setDraft([]); setEditGeom(null); }}><X className="mr-1 h-4 w-4" />Cancel</Button>
+            {draft.length > 0 && <Button variant="secondary" className="h-11 shadow-panel" onClick={() => setDraft(draft.slice(0, -1))}><Undo2 className="h-4 w-4" /></Button>}
+            <Button className="h-11 shadow-panel" onClick={() => (editGeom ? commitShape() : finishDraft())}><Check className="mr-1 h-4 w-4" />{editGeom ? "Save shape" : `Finish (${draft.length})`}</Button>
+          </div>
+        )}
+
+        {mode === "edit" && activeLayer?.category === "political" && <div className="absolute right-3 top-32 z-30 md:left-64 md:right-auto">
+          <Popover open={reuseRegion} onOpenChange={setReuseRegion}>
+            <PopoverTrigger asChild><Button variant="secondary" size="sm" disabled={activeLayer.locked}><Hexagon className="mr-1.5 h-4 w-4" />Use region boundary</Button></PopoverTrigger>
+            <PopoverContent align="start" className="w-72"><p className="eyebrow mb-2">Existing regions</p><div className="max-h-64 space-y-1 overflow-auto">
+              {regionShapes.map((f) => <Button key={f.id} variant="ghost" className="w-full justify-start" onClick={() => void useRegionBoundary(f)}>{nameOf(f) || "Unnamed landmass"}</Button>)}
+              {regionShapes.length === 0 && <p className="text-sm text-muted-foreground">No region outlines on this map yet.</p>}
+            </div></PopoverContent>
+          </Popover>
+        </div>}
+        <div className="command-utilities absolute left-2 top-32 z-20 flex flex-col gap-1 rounded-lg border bg-popover/95 p-1 shadow-panel md:left-3">
+          <Button variant="ghost" size="icon" disabled={myRole === "viewer"} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
+          <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
+          <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
+          <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
+          <ViewOptions view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm ? spanKm / grid.cols : null} parentName={parent?.name ?? null} reducedMotion={reducedMotion} indoors={indoors} />
+          {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
+        </div>
+        {(mode === "edit" || lensId === "physical") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>
+            {mode === "edit" && group !== "terrain" && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
+              <SelectTrigger aria-label="Drawing on layer" className="mb-3 h-11 w-full"><SelectValue placeholder="Pick a layer" /></SelectTrigger>
+              <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
+            </Select>}
+            <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
+              {group === "select" && <><SubTool on={tool === "select"} onClick={() => setTool("select")}>Select object</SubTool>{showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}</>}
+              {group === "place" && <>
+                <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
+                {PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}
+                {(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}
+                <ContentBrowser projectId={projectId} entries={lore} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => { setTokenEditorId(entry.id); setCommandsOpen(false); } : undefined} />
+              </>}
+              {group === "territory" && <>
+                <SubTool on={tool === "area"} onClick={() => { setTool("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); }}>Draw area</SubTool>
+                <SubTool on={tool === "region"} onClick={() => startNestedRegion(selectedF?.kind === "area" && selLayerCat === "landmass" ? selectedF : undefined)}>Add state / region</SubTool>
+                {showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}
+                {showTool("slice") && <SubTool on={tool === "slice"} onClick={() => { setTool("slice"); setDraft([]); }}>Slice</SubTool>}
+              </>}
+              {group === "route" && <>
+                {ROUTE_TYPES.map((r) => <SubTool key={r.id} on={tool === "line" && routeKind === r.id} onClick={() => { setRouteKind(r.id); setTool("line"); setLayerId(roadLayer()); }}>{r.label}</SubTool>)}
+                <SubTool on={tool === "line" && routeKind === "none"} onClick={() => { setRouteKind("none"); setTool("line"); }}>River / plain line</SubTool>
+                <p className="w-full px-1 text-[11px] leading-tight text-muted-foreground">Start and end on towns to connect them. Select a town to link a road from it.</p>
+              </>}
+              {group === "terrain" && elev.panel}
+              {group === "spark" && <>
+                <SubTool on={tool === "ai"} onClick={() => setTool("ai")}>Ask what belongs here</SubTool>
+                <SubTool on={tool === "detail"} onClick={() => setTool("detail")}>Detail a region</SubTool>
+                {unplaced.length > 0 && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={sugg.busy} onClick={() => void sugg.placeLore(draftContext())} className="h-9">{sugg.busy ? "Studying…" : `Place my lore (${unplaced.length})`}</SparkButton>}
+                <SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={sugg.run} className="h-9">Suggest new places</SparkButton>
+                <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext())} className="h-9">Name & place continents</SparkButton>
+                {linkedContinents > 0 && <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext(), true)} className="h-9">Re-check continent links</SparkButton>}
+                <SubTool on={false} onClick={() => sugg.placeHabitats(draftEntries, draftAreas, placedIds)}>Place creatures & plants by habitat</SubTool>
+                {url && <SubTool on={false} onClick={() => { outlineLand().catch((e) => toast.error((e as Error).message)); }}>{draftAreas.some((a) => a.layer === "landmass") ? "Outline missing land" : "Outline the land"}</SubTool>}
+              </>}
+            </div>
+        </CommandDock>}
+
+        {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } })} />}
+        {tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
+          <div className="command-hint pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
+            {tool === "marker" ? `Tap the map to place ${presetOf(presetId) ? `a ${presetOf(presetId)!.label.toLowerCase()}` : "a marker"}` : tool === "label" ? "Tap to place a label" : tool === "detail" ? "Tap two opposite corners of the region to detail" : tool === "region" ? (regionParent ? `Adding inside ${nameOf(regionParent) || "this continent"} — draw its outline; the continent stays unchanged` : "Tap a continent to add a state or region inside it") : tool === "slice" ? (selectedF && canSlice(selLayerCat, selectedF.kind) ? `Cutting ${selectedF.label ?? "this shape"} — tap two points either side of it` : "Tap the landmass or territory you want to cut") : tool === "ai" ? "Tap a spot, or tap several points to circle an area" : tool === "area" ? "Tap to add points · tap the first point again to close" : "Tap to add route points"}</span></div>
+        )}
+        {tool === "edit" && !editGeom && <div className="pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1 text-xs shadow-panel">Tap a feature, then drag its points</span></div>}
+
+        {neighbours.map(({ m: n, side }) => (
+          <div key={n.id} className={cn("absolute z-20", side === "left" && "left-16 top-1/2 -translate-y-1/2 md:left-20", side === "right" && "right-3 top-1/2 -translate-y-1/2", side === "top" && "left-1/2 top-16 -translate-x-1/2", side === "bottom" && "bottom-24 left-1/2 -translate-x-1/2 md:bottom-24")}>
+            <Button size="sm" variant="secondary" className="shadow-panel" onClick={() => enter(n)}>Continue into {n.name}</Button>
+          </div>
+        ))}
+        {detail && url && (
+          <DetailRegionPanel projectId={projectId} parent={map} parentUrl={url} rect={detail.rect} features={features} presetEntryId={detail.entryId} onClose={() => setDetail(null)} />
+        )}
+        {sugg.drafts.length > 0 && !detail && (
+          <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />
+        )}
+        {tool === "ai" && draft.length > 0 && (
+          <AiSeedPanel projectId={projectId} map={map} imageUrl={url} geom={draft} layers={layers} featureCount={features.length} run={run}
+            nearby={visible.map(nameOf).filter(Boolean)}
+            onClose={() => setDraft([])} onPlaced={(id) => { setDraft([]); setTool("select"); setSelected(id); setNewId(null); }} />
+        )}
+        {picker && tool === "select" && (
+          <div className="absolute left-1/2 top-16 z-40 w-72 -translate-x-1/2 rounded-xl border bg-popover p-2 shadow-panel">
+            <div className="flex items-center px-2 pb-1"><span className="eyebrow flex-1">{picker.items.length} things here</span>
+              <button aria-label="Close" onClick={() => setPicker(null)} className="rounded p-1 hover:bg-accent"><X className="h-4 w-4" /></button></div>
+            <ul>{picker.items.map((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return (
+              <li key={f.id}><button onClick={() => { setSelected(f.id); setNewId(null); setPicker(null); }}
+                onMouseEnter={() => setSelected(f.id)} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm hover:bg-accent">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: l?.color ?? "currentColor" }} />
+                <span className="flex-1 truncate">{nameOf(f) || "Untitled"}</span>
+                <span className="text-xs text-muted-foreground">{f.kind === "line" ? "route" : f.kind}{l ? ` · ${l.name}` : ""}</span></button></li>); })}</ul>
+          </div>
+        )}
+        {claim && (() => { const cf = features.find((x) => x.id === claim[0]); if (!cf) return null; return (
+          <div className="absolute left-1/2 top-16 z-40 w-80 -translate-x-1/2 rounded-xl border bg-popover p-3 shadow-panel">
+            <div className="flex items-center pb-2"><span className="flex-1 font-display">{cf.label?.startsWith("Region ") ? `${cf.label} — link or name it` : claim.length > 1 ? "Who claims this new piece?" : "And the other half?"}</span>
+              <button aria-label="Close" onClick={() => setClaim(null)} className="rounded p-1 hover:bg-accent"><X className="h-4 w-4" /></button></div>
+            <p className="pb-2 text-xs text-muted-foreground">It's highlighted on the map. Pick a realm and the land takes its name and colour.</p>
+            <ul className="max-h-48 overflow-auto">{[...regions, ...realms].map((r) => (
+              <li key={r.id}><Button variant="ghost" onClick={() => void assignRealm(cf.id, r.id)} className="flex h-auto w-full items-center gap-2 px-2 py-1.5 text-left text-sm">
+                <span className="flex-1 truncate">{r.name}</span><span className="text-xs text-muted-foreground">{r.type}</span></Button></li>))}
+              {realms.length === 0 && <li className="px-2 py-1 text-xs text-muted-foreground">No kingdoms or factions yet.</li>}</ul>
+            <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); void claimWithNew(cf.id); }}>
+              <input value={newRealm} onChange={(e) => setNewRealm(e.target.value)} placeholder={cf.label?.startsWith("Region ") ? "New state or region name" : "New kingdom name"} className="h-8 flex-1 rounded-md border bg-background px-2 text-sm" />
+              <Button type="submit" size="sm" disabled={!newRealm.trim()}><Plus className="h-4 w-4" /></Button></form>
+            <button onClick={() => setClaim((c) => (c && c.length > 1 ? c.slice(1) : null))} className="mt-2 w-full text-center text-xs text-muted-foreground hover:underline">Unclaimed for now</button>
+          </div>); })()}
+        {selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
+          onClose={() => { cancelMarkerEdit(); setSelected(null); }} onCancel={cancelMarkerEdit} onInspect={() => { cancelMarkerEdit(); setInspectorCollapsed(false); }} onArtwork={!tokenPath(lore.find(e => e.id === selectedF.lore_entry_id)?.properties) && !bannerPath(groupOf(selectedF)?.properties ?? lore.find(e => e.id === selectedF.lore_entry_id)?.properties) ? () => { cancelMarkerEdit(); setInspectorCollapsed(false); } : undefined}
+          onPreview={scale => setMarkerPreview({ ...selectedF, style: { ...selectedF.style, marker_scale: scale } })}
+          onResize={scale => void saveMarker({ t: "update", id: selectedF.id, before: { style: selectedF.style }, after: { style: { ...selectedF.style, marker_scale: scale } } })}
+          onDuplicate={() => void saveMarker({ t: "create", f: duplicateMarker(selectedF, W, H, api.current?.getView().k ?? 1, features.length) })}
+          onLayer={id => void saveMarker({ t: "update", id: selectedF.id, before: { layer_id: selectedF.layer_id }, after: { layer_id: id } })}
+          onDelete={() => void saveMarker({ t: "delete", f: selectedF })} />}
+        {selectedF && selectedF.kind !== "marker" && tool === "select" && !picker && inspectorCollapsed && <Button variant="secondary" className="absolute right-3 top-32 z-30 max-w-48 truncate" onClick={() => setInspectorCollapsed(false)}>Inspect {nameOf(selectedF) || "object"}</Button>}
+        {inspectorVisible && selectedF && (
+          <FeaturePanel key={selectedF.id} projectId={projectId} map={map} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
+            presetType={newId === selectedF.id ? newLoreType ?? presetOf(presetId)?.loreType : undefined}
+            gridRef={mapView.grid ? gridRefOf(selectedF.kind === "marker" || selectedF.kind === "label" ? [selectedF.geometry[0]] : selectedF.geometry) : null}
+            onAddRegion={selectedF.kind === "area" && selLayerCat === "landmass" ? () => startNestedRegion(selectedF) : undefined}
+            splitting={sugg.busy}
+            onSplitRegions={selectedF.kind === "area" && selectedF.lore_entry_id && mode === "edit" && url && ["continent", "kingdom", "region", "territory"].includes(lore.find((e) => e.id === selectedF.lore_entry_id)?.type ?? "")
+              ? () => { const pid = selectedF.lore_entry_id!; const ids = relationships.filter((r) => r.rel_type === "located_within" && r.target_id === pid).map((r) => r.source_id)
+                  .filter((id) => ["kingdom", "region", "territory"].includes(lore.find((e) => e.id === id)?.type ?? "") && !features.some((f) => f.kind === "area" && f.lore_entry_id === id));
+                setInspectorCollapsed(true); void sugg.splitRegions(draftContext(), { entryId: pid, geometry: selectedF.geometry }, [...new Set(ids)]); }
+              : undefined}
+            towns={features.filter((f) => f.kind === "marker" && f.id !== selectedF.id && lore.find((e) => e.id === f.lore_entry_id)?.type === "settlement")}
+            onConnectRoad={(to) => void connectRoad(selectedF, to)} readOnly={mode === "view" || !canReadSecrets || !!layerById.get(selectedF.layer_id ?? "")?.locked} spanKm={spanKm} aspect={H / W}
+            onCollapse={() => setInspectorCollapsed(true)}
+            onClose={() => { setSelected(null); setNewId(null); const context = previousContext.current; if (context) { setGroup(context.group); setPresetId(context.preset); setCommandsOpen(true); previousContext.current = null; } else setCommandsOpen(true); }} run={run}
+            onDetail={() => { const g = selectedF.geometry; const b = g.length > 1 ? bbox(g) : { x0: g[0][0] - 0.06, y0: g[0][1] - 0.06, x1: g[0][0] + 0.06, y1: g[0][1] + 0.06 }; openDetail({ x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(1, b.x1), y1: Math.min(1, b.y1) }, selectedF.lore_entry_id); }} onEditShape={() => { setCommandsOpen(false); setTool("edit"); setEditGeom(selectedF.geometry); }}
+            onTrace={selectedF.kind === "line" ? async () => { try { await traceSelected(selectedF); } catch (e) { toast.error((e as Error).message); } } : undefined} />
+        )}
+        <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+          <AlertDialogContent>
+            <AlertDialogHeader><AlertDialogTitle>Delete {map.name}?</AlertDialogTitle>
+              <AlertDialogDescription>The map image and everything drawn on it will be removed. Your lore entries stay.{kids.length ? ` ${kids.length} more detailed map${kids.length > 1 ? "s" : ""} inside it will be kept as separate maps.` : ""} This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={deleteMap} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Delete map</AlertDialogAction></AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </TooltipProvider>
+  );
+}
+
+function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; onClick: () => void }) {
+  const { data: url } = useSignedUrl(parent.image_path);
+  const cov = coverageOf(map);
+  if (!url || !parent.width || !parent.height) return null;
+  const w = 132, h = (132 * parent.height) / parent.width;
+  return (
+    <button onClick={onClick} aria-label={`Show ${map.name} within ${parent.name}`} className="absolute bottom-3 right-3 z-20 hidden overflow-hidden rounded-lg border shadow-panel md:block" style={{ width: w, height: h }}>
+      <img src={url} alt="" className="h-full w-full object-cover opacity-80" />
+      {cov && <svg className="absolute inset-0" viewBox="0 0 1 1" preserveAspectRatio="none"><polygon points={cov.map((p) => p.join(",")).join(" ")} className="fill-primary/25 stroke-primary" strokeWidth={2} vectorEffect="non-scaling-stroke" /></svg>}
+    </button>
+  );
+}
+
+function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
+  inherited: (Feature & { childGeom: Pt[] })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[] })[]; parentName: string;
+  resourcesFor: (f: Feature) => string[]; ghosts: { name: string; x: number; y: number; geometry?: Pt[] }[]; detailRect: Rect | null; fog: { reveals: Pt[][]; opaque: boolean } | null;
+  features: Feature[]; layers: Map<string, { color: string; opacity: number; category: string }>; nameOf: (f: Feature) => string; selected: string | null;
+  kids: MapRow[]; fitK: number; draft: Pt[]; tool: Tool; editGeom: Pt[] | null; setEditGeom: (g: Pt[]) => void; editId: string | null;
+}) {
+  const { k, W, H } = useViewport();
+  const s = 1 / k;
+  const P = (p: Pt) => `${p[0] * W},${p[1] * H}`;
+  const markers = features.filter((f) => f.kind === "marker");
+  const showMarkerLabels = markers.length < 25 || k > fitK * 1.6;
+  const sorted = [...features].sort((a, b) => (a.kind === "area" ? 0 : a.kind === "line" ? 1 : 2) - (b.kind === "area" ? 0 : b.kind === "line" ? 1 : 2));
+  const sharedSources = new Set(features.map((f) => f.style.region_feature_id).filter(Boolean));
+  return (
+    <>
+      <defs>
+        {fog && <>
+          <mask id="fog-mask" maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="white" />{fog.reveals.map((r, i) => <polygon key={i} points={r.map(P).join(" ")} fill="black" />)}</mask>
+          <pattern id="fog-hatch" patternUnits="userSpaceOnUse" width={22 * s} height={22 * s} patternTransform="rotate(30)"><line x1={0} y1={0} x2={0} y2={22 * s} className="stroke-muted-foreground" strokeOpacity={0.25} strokeWidth={1.2 * s} /></pattern>
+        </>}
+        {features.filter((f) => f.kind === "area" && f.style.pattern === "stripes").map((f) => {
+          const c = f.style.color ?? layers.get(f.layer_id ?? "")?.color ?? "#c8913a";
+          return <pattern key={f.id} id={`st-${f.id}`} patternUnits="userSpaceOnUse" width={14 * s} height={14 * s} patternTransform="rotate(45)">{f.style.stripe2 && <rect x={7 * s} width={7 * s} height={14 * s} fill={f.style.stripe2} opacity={0.55} />}<rect width={7 * s} height={14 * s} fill={c} opacity={0.55} /></pattern>;
+        })}
+      </defs>
+      {kids.map((c) => {
+        const cov = coverageOf(c)!; const ctr = centroid(cov);
+        const m = transformOf(c); const bp = kidBannerOf?.(c);
+        return <g key={c.id}>
+          {m && !suppressAreaFills && <ChildInset map={c} m={m} W={W} H={H} />}
+          <polygon points={cov.map(P).join(" ")} fill="none" className="stroke-foreground/40" strokeWidth={1} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />
+          {bp && <MapBanner path={bp} name={c.name} x={ctr[0] * W - 16 * s} y={ctr[1] * H - 46 * s} size={32 * s} />}
+          <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={13 * s} className="font-display" fill="white" letterSpacing={1.5 * s} style={{ paintOrder: "stroke" }} stroke="rgba(0,0,0,.7)" strokeWidth={3.5 * s}>{c.name}</text>
+        </g>;
+      })}
+      {grid && <GridOverlay grid={grid} visible={visibleRect} />}
+      {parentGrid && <ParentGridOverlay lines={parentGrid.lines} labels={parentGrid.labels} parentName={parentName} />}
+      {sorted.map((f) => {
+        const layer = layers.get(f.layer_id ?? ""); const color = f.style.color ?? (f.kind === "area" ? realmColorOf(f) : undefined) ?? layer?.color ?? "#c8913a";
+        const op = layer?.opacity ?? 1; const sel = f.id === selected; const name = sharedSources.has(f.id) ? "" : nameOf(f);
+        const geom = editGeom && f.id === editId ? editGeom : f.geometry;
+        if (f.kind === "area" && layer?.category === "fog") {
+          return <polygon key={f.id} points={geom.map(P).join(" ")} fill="transparent" className="stroke-muted-foreground" strokeWidth={sel ? 2.5 : 1.5} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />;
+        }
+        if (f.kind === "area") {
+          const ctr = centroid(geom);
+          return <g key={f.id} opacity={op}>
+            <polygon points={geom.map(P).join(" ")} fill={suppressAreaFills ? "none" : f.style.pattern === "stripes" ? `url(#st-${f.id})` : color} fillOpacity={f.style.pattern === "stripes" ? 1 : f.style.fill ?? 0.25}
+              stroke={color} strokeWidth={sel ? 3 : 2} strokeDasharray={borderDash(f.style.border)} strokeLinecap={f.style.border === "dotted" ? "round" : undefined} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+            {bannerPathOf(f) && <MapBanner path={bannerPathOf(f)} name={name} x={ctr[0] * W - 18 * s} y={ctr[1] * H - 48 * s} size={36 * s} />}
+            {name && <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={15 * s} className="font-display" fill="white" stroke="rgba(0,0,0,.6)" strokeWidth={3.5 * s} style={{ paintOrder: "stroke" }} letterSpacing={1.5 * s}>{name}</text>}
+          </g>;
+        }
+        if (f.kind === "line") {
+          const rs = routeStroke(f.style, color); const w = rs.width * (sel ? 1.35 : 1);
+          return <g key={f.id} opacity={op}>
+            {rs.casing && <polyline points={geom.map(P).join(" ")} fill="none" stroke="rgba(0,0,0,.45)" strokeWidth={w + 2.5} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />}
+            {sel && !rs.casing && <polyline points={geom.map(P).join(" ")} fill="none" stroke="rgba(255,255,255,.35)" strokeWidth={w + 4} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />}
+            <polyline points={geom.map(P).join(" ")} fill="none" stroke={rs.color} strokeWidth={w} strokeDasharray={rs.dash} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
+            {name && k > fitK * 1.3 && <text x={geom[0][0] * W} y={geom[0][1] * H - 8 * s} fontSize={11 * s} fill="white" stroke="rgba(0,0,0,.6)" strokeWidth={3 * s} style={{ paintOrder: "stroke" }}>{name}</text>}
+          </g>;
+        }
+        if (f.kind === "label") {
+          return <text key={f.id} x={geom[0][0] * W} y={geom[0][1] * H} textAnchor="middle" fontSize={16 * s} className="font-display italic" fill={sel ? "var(--color-primary)" : "white"} stroke="rgba(0,0,0,.6)" strokeWidth={3.5 * s} style={{ paintOrder: "stroke" }} opacity={op}>{name || "Label"}</text>;
+        }
+        const [x, y] = [geom[0][0] * W, geom[0][1] * H];
+        const ms = markerScale(f);
+        const artworkSize = (tokenPathOf(f) ? 34 : bannerPathOf(f) ? 32 : 20) * ms;
+        return <g key={f.id} data-marker-id={f.id} transform={`translate(${x} ${y}) scale(${s})`} opacity={op}>
+          {sel && <rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />}
+          <g transform={`scale(${ms})`}>
+          <MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={name} icon={f.style.icon} color={color} />
+          </g>
+          {resourcesFor(f).slice(0, 5).map((id, i, arr) => { const r = symbolOf(id); return r ? <g key={id} transform={`translate(${(i - (arr.length - 1) / 2) * 17} 20)`}>
+            <circle r={8} className="fill-background" stroke={color} strokeWidth={1.5} /><r.icon x={-5} y={-5} width={10} height={10} color={color} strokeWidth={2.5} /></g> : null; })}
+          {(showMarkerLabels || sel) && name && <text x={artworkSize / 2 + 5} y={4} fontSize={13} fontWeight={600} fill="white" stroke="rgba(0,0,0,.65)" strokeWidth={3.5} style={{ paintOrder: "stroke" }}>{name}</text>}
+        </g>;
+      })}
+      {fog && <g mask="url(#fog-mask)" pointerEvents="none" opacity={fog.opaque ? 0.96 : 0.55}>
+        <rect width={W} height={H} className="fill-background" /><rect width={W} height={H} fill="url(#fog-hatch)" />
+        <text x={W / 2} y={H / 2} textAnchor="middle" fontSize={22 * s} className="fill-muted-foreground font-display italic" opacity={0.7}>Terra incognita</text>
+      </g>}
+      {detailRect && <rect x={detailRect.x0 * W} y={detailRect.y0 * H} width={(detailRect.x1 - detailRect.x0) * W} height={(detailRect.y1 - detailRect.y0) * H} className="fill-primary/10 stroke-primary" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
+      {inherited.length > 0 && <g opacity={0.55} pointerEvents="none" aria-label={`Outlines from ${parentName}`}>
+        {inherited.map((f) => {
+          const c = f.style.color ?? layers.get(f.layer_id ?? "")?.color ?? "#c8913a"; const g = f.childGeom;
+          if (f.kind === "area") return <polygon key={`i${f.id}`} points={g.map(P).join(" ")} fill="none" stroke={c} strokeWidth={1.5} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />;
+          if (f.kind === "line") return <polyline key={`i${f.id}`} points={g.map(P).join(" ")} fill="none" stroke={c} strokeWidth={1.5} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />;
+          return <g key={`i${f.id}`} transform={`translate(${g[0][0] * W} ${g[0][1] * H}) scale(${s})`}><g transform={`scale(${markerScale(f)})`}><MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={nameOf(f)} icon={f.style.icon} color={c} /></g>
+            <text x={17 * markerScale(f) + 5} y={4} fontSize={11} fontStyle="italic" className="fill-foreground stroke-background" strokeWidth={3} style={{ paintOrder: "stroke" }}>{nameOf(f)}</text></g>;
+        })}
+      </g>}
+      {fromChildren.length > 0 && <g pointerEvents="none" aria-label="Places from zoomed-in maps">
+        {[...fromChildren].sort((a, b) => (a.kind === "area" ? 0 : a.kind === "line" ? 1 : 2) - (b.kind === "area" ? 0 : b.kind === "line" ? 1 : 2)).map((f) => { const c = f.style.color ?? layers.get(f.layer_id ?? "")?.color ?? "#c8913a"; const op = layers.get(f.layer_id ?? "")?.opacity ?? 1;
+          if (f.kind === "area") return <polygon key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill={suppressAreaFills ? "none" : c} fillOpacity={(f.style.fill ?? 0.2) * op} stroke={c} strokeOpacity={op} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />;
+          if (f.kind === "line") return <polyline key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill="none" stroke={c} strokeOpacity={op} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
+          return <g key={`c${f.id}`} opacity={op} transform={`translate(${f.parentPt[0] * W} ${f.parentPt[1] * H}) scale(${s})`}><g transform={`scale(${markerScale(f)})`}><MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={nameOf(f)} icon={f.style.icon} color={c} /></g>
+            {showMarkerLabels && <text x={17 * markerScale(f) + 5} y={4} fontSize={11} className="fill-foreground stroke-background" strokeWidth={3} style={{ paintOrder: "stroke" }}>{nameOf(f)}</text>}</g>; })}
+      </g>}
+      {ghosts.map((g, i) => (
+        <g key={`g${i}`} pointerEvents="none">
+          {g.geometry && <polygon points={g.geometry.map(P).join(" ")} className="fill-primary/10 stroke-primary" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
+        <g transform={`translate(${g.x * W} ${g.y * H}) scale(${s})`}>
+          <circle r={10} className="fill-primary/30 stroke-primary" strokeWidth={2} strokeDasharray="3 3" />
+          <text x={14} y={4} fontSize={12} fontStyle="italic" className="fill-foreground stroke-background" strokeWidth={3.5} style={{ paintOrder: "stroke" }}>{i + 1}. {g.name}</text>
+        </g></g>
+      ))}
+      {draft.length > 0 && tool === "detail" && (() => { const b = bbox(draft); return <g>
+        <rect x={b.x0 * W} y={b.y0 * H} width={(b.x1 - b.x0) * W} height={(b.y1 - b.y0) * H} className="fill-primary/15 stroke-primary" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+        {draft.map((p, i) => <circle key={i} cx={p[0] * W} cy={p[1] * H} r={6 * s} className="fill-primary" />)}</g>; })()}
+      {draft.length > 0 && tool !== "detail" && (
+        <g>
+          {tool === "area" || tool === "region" || tool === "ai" ? <polygon points={draft.map(P).join(" ")} className="fill-primary/20 stroke-primary" strokeWidth={2} strokeDasharray="5 4" vectorEffect="non-scaling-stroke" />
+            : <polyline points={draft.map(P).join(" ")} fill="none" className="stroke-primary" strokeWidth={2.5} strokeDasharray="5 4" vectorEffect="non-scaling-stroke" />}
+          {(tool === "area" || tool === "region") && draft.length >= 3 && <circle cx={draft[0][0] * W} cy={draft[0][1] * H} r={14 * s} fill="none" className="stroke-primary" strokeWidth={2 * s} strokeDasharray={`${3 * s} ${3 * s}`} />}
+          {draft.map((p, i) => <circle key={i} cx={p[0] * W} cy={p[1] * H} r={6 * s} className="fill-primary" stroke="white" strokeWidth={1.5 * s} />)}
+        </g>
+      )}
+      {placementPreview && <g aria-label="Marker preview" pointerEvents="none" transform={`translate(${placementPreview.point[0] * W} ${placementPreview.point[1] * H}) scale(${s})`} opacity={0.65}>
+        {placementPreview.path ? <MapBanner path={placementPreview.path} name={placementPreview.name} x={-17} y={-17} size={34} /> : <circle r={8} className="fill-primary stroke-background" strokeWidth={2} />}
+      </g>}
+      {editGeom && editGeom.map((p, i) => <Handle key={i} p={p} onMove={(np) => setEditGeom(editGeom.map((q, j) => (j === i ? np : q)))} />)}
+    </>
+  );
+}
+
+/** Child map art composited into its coverage on the parent, feathered so it blends into the parent terrain. */
+function ChildInset({ map, m, W, H }: { map: MapRow; m: [number, number, number, number, number, number]; W: number; H: number }) {
+  const { data: url } = useSignedUrl(map.image_path);
+  if (!url) return null;
+  const id = `inset-${map.id}`;
+  return <g transform={`matrix(${m[0] * W} ${m[3] * H} ${m[1] * W} ${m[4] * H} ${m[2] * W} ${m[5] * H})`} pointerEvents="none">
+    <defs>
+      <filter id={`${id}-f`} x="-0.1" y="-0.1" width="1.2" height="1.2"><feGaussianBlur stdDeviation={0.035} /></filter>
+      <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={0} y={0} width={1} height={1}><rect x={0.06} y={0.06} width={0.88} height={0.88} fill="white" filter={`url(#${id}-f)`} /></mask>
+    </defs>
+    <image href={url} x={0} y={0} width={1} height={1} preserveAspectRatio="none" mask={`url(#${id}-m)`} />
+  </g>;
+}
+
+function SubTool({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <Button data-map-action variant="ghost" size="sm" aria-pressed={on} onClick={onClick} className={cn("h-11 shrink-0 px-3 text-xs", on ? "bg-primary/15 text-foreground ring-1 ring-primary" : "hover:bg-accent")}>{children}</Button>;
+}
+
+function MapBanner({ path, name, x, y, size }: { path?: string; name: string; x: number; y: number; size: number }) {
+  const { data: url } = useSignedUrl(path);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return url && url !== failedUrl ? <image href={url} x={x} y={y} width={size} height={size} preserveAspectRatio="xMidYMid meet" aria-label={`${name} artwork`} onError={() => setFailedUrl(url)} pointerEvents="none" /> : <circle cx={x + size / 2} cy={y + size / 2} r={size / 4} className="fill-primary stroke-background" strokeWidth={2} />;
+}
+
+function MarkerArt({ type, token, banner, name, icon, color }: { type?: string; token?: string; banner?: string; name: string; icon?: string; color: string }) {
+  if (token) return <MapBanner path={token} name={name} x={-17} y={-17} size={34} />;
+  if (banner) return <MapBanner path={banner} name={name} x={-16} y={-16} size={32} />;
+  const symbol = symbolOf(icon);
+  if (!symbol && type) return <GenericTokenSvg type={type} r={11} fill={color} />;
+  return symbol ? <><circle r={10} fill={color} className="stroke-background" strokeWidth={2} /><symbol.icon x={-6} y={-6} width={12} height={12} className="stroke-background" strokeWidth={2.5} /></> : <><circle r={8} fill={color} className="stroke-background" strokeWidth={2} /><circle r={2.5} className="fill-background" /></>;
+}
+
+function Handle({ p, onMove }: { p: Pt; onMove: (p: Pt) => void }) {
+  const { k, W, H, toNorm } = useViewport();
+  const drag = useRef(false);
+  return (
+    <circle cx={p[0] * W} cy={p[1] * H} r={11 / k} className="fill-background stroke-primary" strokeWidth={2.5 / k} style={{ cursor: "move", touchAction: "none" }}
+      onPointerDown={(e) => { e.stopPropagation(); (e.target as Element).setPointerCapture(e.pointerId); drag.current = true; }}
+      onPointerMove={(e) => { if (drag.current) { e.stopPropagation(); const n = toNorm(e.clientX, e.clientY); onMove([Math.min(1, Math.max(0, n[0])), Math.min(1, Math.max(0, n[1]))]); } }}
+      onPointerUp={(e) => { e.stopPropagation(); drag.current = false; }} />
+  );
+}
+
+/** Dimmed parent map drawn around the child (in child pixel space) so panning past the edge keeps context. */
+function ParentContext({ parent, map, W, H }: { parent: MapRow; map: MapRow; W: number; H: number }) {
+  const { data: url } = useSignedUrl(parent.image_path);
+  const m = transformOf(map); const inv = m && invertAffine(m);
+  if (!url || !inv || !parent.width || !parent.height) return null;
+  const [a, b, c, d, e, f] = inv; const pW = parent.width, pH = parent.height;
+  return <img src={url} alt="" aria-hidden draggable={false} className="pointer-events-none absolute left-0 top-0 max-w-none select-none opacity-40 saturate-50"
+    style={{ width: pW, height: pH, transformOrigin: "0 0", transform: `matrix(${(a * W) / pW}, ${(d * H) / pW}, ${(b * W) / pH}, ${(e * H) / pH}, ${c * W}, ${f * H})` }} />;
+}

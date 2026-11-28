@@ -1,0 +1,126 @@
+import { SparkButton } from "@/components/ek/SparkButton";
+import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, Loader2, Save, Shirt, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { supabase } from "@/integrations/supabase/client";
+import { type Property, useSignedUrl } from "@/lib/ek/api";
+import { FIGURE_KEY } from "@/lib/ek/culture";
+import { CLOTHING_KEYS, CLOTHING_MATERIALS, CLOTHING_OCCASIONS, outfitPath, saveOutfit } from "@/lib/ek/clothing";
+import { streamImage } from "@/lib/ek/ai/stream-image";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
+import { saveWardrobe, wardrobeDirection, wardrobeOf } from "@/lib/ek/wardrobe";
+import { exportClothingArtwork, loadClothingFigure } from "@/lib/ek/clothing-artwork";
+
+async function privateFigure(path: string) {
+  return loadClothingFigure(async () => {
+    const { data, error } = await supabase.storage.from("project-files").download(path);
+    if (error || !data) throw new Error("Your base figure could not be loaded.");
+    return data;
+  });
+}
+
+export function ClothingCreator({ projectId, entryId, name, properties, onCommit, show, onShowChange: setShow, outfitRequest = 0 }: { projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; show: boolean; onShowChange: (show: boolean) => void; outfitRequest?: number }) {
+  const basePath = properties.find(p => p.key === FIGURE_KEY)?.value || null;
+  const savedPath = outfitPath(properties);
+  const { data: baseUrl } = useSignedUrl(basePath);
+  const { data: savedUrl } = useSignedUrl(savedPath);
+  const latest = useRef(properties); latest.current = properties;
+  const [open, setOpen] = useState(false);
+  const [occasion, setOccasion] = useState("Everyday");
+  const [material, setMaterial] = useState("Culture-led");
+  const [brief, setBrief] = useState("");
+  const [frame, setFrame] = useState<string>();
+  const [draft, setDraft] = useState<string>();
+  const [draftSource, setDraftSource] = useState<string>();
+  const [generating, setGenerating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  function openOutfit() {
+    const design = wardrobeOf(latest.current);
+    setOccasion(design.occasion); setMaterial(design.material); setBrief(design.brief); setError(""); setOpen(true);
+  }
+  useEffect(() => { if (outfitRequest > 0) openOutfit(); }, [outfitRequest]);
+  useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
+  const validDraft = draftSource === basePath ? draft : undefined;
+  const preview = frame ?? validDraft ?? savedUrl;
+  const prepareDownloads = useCallback(async (source: string) => {
+    if (!basePath) throw new Error("The figure is still loading.");
+    const figure = await privateFigure(basePath);
+    const [clothing, dressed] = await Promise.all([exportClothingArtwork(figure, source, false), exportClothingArtwork(figure, source, true)]);
+    return { clothing, dressed };
+  }, [basePath]);
+  const downloadArtwork = usePreparedArtwork(open && !generating && baseUrl ? validDraft ?? savedUrl : undefined, prepareDownloads);
+  async function generate() {
+    if (!basePath || !baseUrl) return;
+    setGenerating(true); setError(""); setFrame(undefined); setDraft(undefined); setShow(true);
+    try {
+      const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
+      // Keep decoded bytes, not the short-lived URL captured before a slow AI call.
+      const figure = await privateFigure(basePath);
+      let final: string | undefined;
+      const design = { ...wardrobeOf(latest.current), occasion, material, brief };
+      await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, occasion, material, brief, design }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      if (!final) throw new Error("Spark did not finish this outfit.");
+      const blob = await exportClothingArtwork(figure, final, false);
+      setDraftSource(basePath); setDraft(URL.createObjectURL(blob));
+    } catch (e) { setError((e as Error).message); } finally { setFrame(undefined); setGenerating(false); }
+  }
+  async function save() {
+    if (!validDraft || !baseUrl || !basePath) return;
+    setSaving(true); setError(""); let uploaded: string | undefined;
+    try {
+      const blob = await exportClothingArtwork(await privateFigure(basePath), validDraft, false);
+      uploaded = `${projectId}/clothing/${entryId}/${crypto.randomUUID()}.webp`;
+      const { error: uploadError } = await supabase.storage.from("project-files").upload(uploaded, blob, { contentType: "image/webp" });
+      if (uploadError) throw uploadError;
+      const design = { ...wardrobeOf(latest.current), occasion, material, brief };
+      await onCommit(saveOutfit(saveWardrobe(latest.current, design), uploaded, basePath, `${occasion}; ${material}; ${brief}\n${wardrobeDirection(design)}`));
+      toast.success("Clothing saved"); setOpen(false); setDraft(undefined);
+    } catch (e) { if (uploaded) await supabase.storage.from("project-files").remove([uploaded]); setError((e as Error).message); } finally { setSaving(false); }
+  }
+  async function download(combined: boolean) {
+    if (!downloadArtwork?.value || generating) return;
+    try {
+      await deliverArtwork(combined ? downloadArtwork.value.dressed : downloadArtwork.value.clothing, `${name.replace(/[^a-z0-9-]/gi, "-")}-${combined ? "dressed-figure" : "clothing"}.webp`);
+    } catch (e) { setError((e as Error).message); }
+  }
+  if (!basePath) return null;
+  return <section className="space-y-3">
+    <p className="eyebrow">Clothing</p>
+    {savedUrl && <div className="flex items-center justify-between"><Label htmlFor={`outfit-${entryId}`}>Show clothing</Label><Switch id={`outfit-${entryId}`} checked={show} onCheckedChange={setShow} /></div>}
+    <div className="flex flex-wrap gap-2">
+      <SparkButton actions={["image"]} variant="spark" size="sm" disabled={!baseUrl} onClick={openOutfit}><Flame className="h-4 w-4" />{savedPath ? "New outfit with Spark" : "Create clothing"}</SparkButton>
+      {savedPath && <Button variant="ghost" size="icon" aria-label="Remove clothing" onClick={async () => { try { await onCommit(latest.current.filter(p => !CLOTHING_KEYS.includes(p.key))); } catch (e) { toast.error((e as Error).message); } }}><Trash2 className="h-4 w-4" /></Button>}
+    </div>
+    <Dialog open={open} onOpenChange={value => { if (!generating && !saving) setOpen(value); }}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-auto">
+        <DialogHeader><DialogTitle className="font-display text-2xl">Clothing with Spark</DialogTitle><DialogDescription>{name} · Transparent outfit · Original figure preserved</DialogDescription></DialogHeader>
+        <div className="grid gap-6 md:grid-cols-[1fr_260px]">
+          <div className="relative grid min-h-96 place-items-center rounded-md border">
+            {baseUrl ? <div className="relative h-96 max-w-full"><img src={baseUrl} alt="Original figure" className="h-full w-auto max-w-full object-contain" />{preview && show && <img src={preview} alt="Clothing preview" className={cn("absolute inset-0 h-full w-full object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} />}</div> : <Shirt className="h-16 w-16 text-muted-foreground" />}
+            {generating && <span role="status" className="absolute bottom-4 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is tailoring…</span>}
+          </div>
+          <div className="space-y-4">
+            {wardrobeDirection(wardrobeOf(properties)) && <dl className="space-y-1 border-b pb-3 text-xs">{Object.entries(wardrobeOf(properties).slots).map(([slot, description]) => <div key={slot} className="flex gap-2"><dt className="w-16 shrink-0 capitalize text-muted-foreground">{slot}</dt><dd className="min-w-0 break-words">{description}</dd></div>)}</dl>}
+            <div className="space-y-2"><Label>Occasion</Label><Select value={occasion} onValueChange={setOccasion} disabled={generating || saving}><SelectTrigger aria-label="Clothing occasion"><SelectValue /></SelectTrigger><SelectContent>{CLOTHING_OCCASIONS.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-2"><Label>Materials</Label><Select value={material} onValueChange={setMaterial} disabled={generating || saving}><SelectTrigger aria-label="Clothing materials"><SelectValue /></SelectTrigger><SelectContent>{CLOTHING_MATERIALS.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-2"><Label htmlFor="outfit-brief">Clothing direction</Label><Textarea id="outfit-brief" value={brief} onChange={e => setBrief(e.target.value)} disabled={generating || saving} maxLength={2000} placeholder="Layered robes, woven patterns, open sleeves…" /></div>
+            <SparkButton actions={["image"]} variant="spark" onClick={generate} disabled={generating || saving || !baseUrl} className="w-full"><Flame className="h-4 w-4" />{validDraft ? "Generate another outfit" : "Generate clothing"}</SparkButton>
+            {preview && <div className="flex items-center justify-between"><Label htmlFor="preview-clothing">Show clothing</Label><Switch id="preview-clothing" checked={show} onCheckedChange={setShow} /></div>}
+            {(error || downloadArtwork?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || downloadArtwork?.error}</p>}
+            <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={!downloadArtwork?.value || generating || saving} onClick={() => download(false)}><Download className="h-4 w-4" />Clothing WebP</Button><Button variant="outline" size="sm" disabled={!downloadArtwork?.value || generating || saving} onClick={() => download(true)}><Download className="h-4 w-4" />Dressed WebP</Button></div>
+          </div>
+        </div>
+        <div className="flex justify-end border-t pt-4"><Button disabled={!validDraft || generating || saving} onClick={save}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Save clothing</Button></div>
+      </DialogContent>
+    </Dialog>
+  </section>;
+}

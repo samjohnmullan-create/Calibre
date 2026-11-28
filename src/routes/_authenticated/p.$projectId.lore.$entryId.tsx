@@ -1,0 +1,362 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Star, Trash2, ImagePlus, History, Check, Loader2, AlertCircle, X, EyeOff, BookOpenText, PencilLine } from "lucide-react";
+import type { JSONContent } from "@tiptap/react";
+import { supabase } from "@/integrations/supabase/client";
+import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
+import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
+import { typeDef } from "@/lib/ek/lore-types";
+import { RESOURCES, resourcesOf, toggleResource } from "@/lib/ek/economy";
+import { BannerCreator } from "@/components/ek/BannerCreator";
+import { TokenCreator } from "@/components/ek/TokenCreator";
+import { isTokenProperty, tokenPath } from "@/lib/ek/token";
+import { BANNER_GROUPS, bannerPath, isBannerProperty } from "@/lib/ek/banner";
+import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
+import { BiomePicker } from "@/components/ek/BiomePicker";
+import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
+import { CULTURE_TYPES, FIGURE_KEY, isCultureProperty } from "@/lib/ek/culture";
+import { isClothingProperty, outfitPath } from "@/lib/ek/clothing";
+import { RelationshipsPanel } from "@/components/ek/RelationshipsPanel";
+import { TypeSelect } from "@/components/ek/TypeSelect";
+import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
+import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
+import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
+import { templateFields } from "@/lib/ek/blueprints";
+import { TraitChecklist } from "@/components/ek/TraitChecklist";
+import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
+import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
+import { BIOME_KEYS } from "@/lib/ek/climate";
+import { ArtworkCreator } from "@/components/ek/ArtworkCreator";
+import { LoreGallery } from "@/components/ek/LoreGallery";
+import { galleryKey } from "@/lib/ek/lore-gallery";
+import { TagEditor } from "@/components/ek/TagEditor";
+import { EntryPoints } from "@/components/ek/EntryPoints";
+import { BodyFormPicker, DossierVitals, EntryBreadcrumbs, ReaderFacts, SectionNav } from "@/components/ek/LoreDossier";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/p/$projectId/lore/$entryId")({
+  staticData: { sitemap: false },
+  loader: async ({ context, params }) => {
+    void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId));
+    await context.queryClient.ensureQueryData(entryQuery(params.entryId));
+  },
+  errorComponent: PageLoadError,
+  notFoundComponent: PageNotFound,
+  head: () => ({ meta: [{ title: "Lore entry — Forge & Ink" }, { name: "description", content: "A type-specific dossier for one piece of your world's lore: its facts, tags, artwork and every place it appears." }, { property: "og:title", content: "Lore entry — Forge & Ink" }, { property: "og:description", content: "One dossier per person, creature, place, relic or event — facts, tags, artwork and connections." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
+  component: EntryPage,
+});
+
+type Draft = Pick<LoreEntry, "name" | "type" | "summary" | "tags" | "is_favorite" | "start_year" | "end_year"> & { properties: Property[]; body: JSONContent | null };
+
+function EntryPage() {
+  const { projectId, entryId } = Route.useParams();
+  const { data: entry } = useSuspenseQuery(entryQuery(entryId));
+  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} />;
+}
+
+function yearsLabel(from: number | null, to: number | null): string | null {
+  if (from === null && to === null) return null;
+  if (from === null) return `until ${to}`;
+  return to !== null && to !== from ? `${from}–${to}` : String(from);
+}
+
+function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const invalidate = useInvalidateLore(projectId);
+  const { data: lore = [] } = useLoreIndex(projectId);
+  const { data: role } = useMyRole(projectId);
+  const canEdit = role === "owner" || role === "editor";
+  const [mode, setMode] = useState<"edit" | "read">("edit");
+  const reading = !canEdit || mode === "read";
+  const [secret, setSecret] = useState(entry.is_secret);
+  const [coverPath, setCoverPath] = useState(entry.cover_path);
+  async function toggleSecret() {
+    const next = !secret; setSecret(next);
+    const { error } = await supabase.from("lore_entries").update({ is_secret: next }).eq("id", entry.id);
+    if (error) { setSecret(!next); return toast.error(error.message); }
+    invalidate(); toast.success(next ? "Hidden from viewers" : "Visible to viewers");
+  }
+  const [draft, setDraft] = useState<Draft>(() => ({
+    name: entry.name, type: entry.type, summary: entry.summary, tags: entry.tags, is_favorite: entry.is_favorite,
+    start_year: entry.start_year, end_year: entry.end_year,
+    properties: Array.isArray(entry.properties) ? (entry.properties as unknown as Property[]) : [],
+    body: (entry.body as JSONContent) ?? null,
+  }));
+  const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  const [outfitRequest, setOutfitRequest] = useState(0);
+  const snapshotDone = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latest = useRef(draft); latest.current = draft;
+  const savedDraft = useRef(draft);
+
+  function update(patch: Partial<Draft>) { setDraft((d) => ({ ...d, ...patch })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 800); }
+
+  async function save(throwOnError = false) {
+    const d = latest.current;
+    if (d === savedDraft.current) return;
+    if (!d.name.trim()) { setStatus("error"); if (throwOnError) throw new Error("Give this entry a name first."); return; }
+    setStatus("saving");
+    try {
+      if (!snapshotDone.current) {
+        snapshotDone.current = true;
+        await supabase.from("revisions").insert({ project_id: projectId, lore_entry_id: entry.id, snapshot: { name: entry.name, type: entry.type, summary: entry.summary, body: entry.body, properties: entry.properties, tags: entry.tags } as never });
+      }
+      const { error } = await supabase.from("lore_entries").update({
+        name: d.name.trim(), type: d.type, summary: d.summary, tags: d.tags, is_favorite: d.is_favorite,
+        start_year: d.start_year, end_year: d.end_year, properties: d.properties as never, body: d.body as never,
+        body_text: extractText(d.body), mentions: extractMentions(d.body),
+      }).eq("id", entry.id);
+      if (error) throw error;
+      savedDraft.current = d;
+      qc.setQueryData<LoreEntry>(qk.entry(entry.id), (old) => old ? { ...old, ...d, properties: d.properties as never, body: d.body as never, body_text: extractText(d.body), mentions: extractMentions(d.body) } : old);
+      setStatus(latest.current === d ? "saved" : "dirty");
+      invalidate(); qc.invalidateQueries({ queryKey: qk.revisions(entry.id) });
+    } catch (e) { setStatus("error"); toast.error((e as Error).message); if (throwOnError) throw e; }
+  }
+  /** Spark reads the saved entry, so pending edits are written first. */
+  async function flush() { clearTimeout(timer.current); await save(true); }
+  useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); void save(); } }, []); // flush on leave
+
+  async function remove() {
+    const { error } = await supabase.from("lore_entries").delete().eq("id", entry.id);
+    if (error) return toast.error(error.message);
+    invalidate(); navigate({ to: "/p/$projectId/lore", params: { projectId } });
+  }
+
+  async function commitBanner(properties: Property[]) {
+    clearTimeout(timer.current);
+    const next = { ...latest.current, properties };
+    latest.current = next; setDraft(next); setStatus("saving");
+    const { error } = await supabase.from("lore_entries").update({
+      name: next.name.trim(), type: next.type, summary: next.summary, tags: next.tags, is_favorite: next.is_favorite,
+      start_year: next.start_year, end_year: next.end_year, properties: properties as never, body: next.body as never,
+      body_text: extractText(next.body), mentions: extractMentions(next.body),
+    }).eq("id", entry.id).eq("project_id", projectId).select("id").single();
+    if (error) { setStatus("error"); throw error; }
+    savedDraft.current = next;
+    setStatus(latest.current === next ? "saved" : "dirty"); invalidate();
+    await qc.invalidateQueries({ queryKey: qk.entry(entry.id) });
+    await qc.invalidateQueries({ queryKey: galleryKey(entry.id) });
+  }
+
+  async function galleryCover(path: string) {
+    await flush();
+    const { error } = await supabase.from("lore_entries").update({ cover_path: path }).eq("id", entry.id).eq("project_id", projectId).select("id").single();
+    if (error) throw error;
+    setCoverPath(path);
+    await qc.invalidateQueries({ queryKey: qk.entry(entry.id) }); invalidate();
+  }
+
+  const T = typeDef(draft.type);
+  const shape: EntryShape = { name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties };
+  const humanoid = isHumanoid(shape);
+  const sections = cultureSectionIds(shape);
+  const traitGroups = traitGroupsFor(shape);
+  const dossier = dossierFor(shape, T.label);
+  const { data: savedTemplate = [] } = useTemplate(projectId, draft.type);
+  const templateKeys = templateFields(draft.type, savedTemplate);
+  const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
+  const isOwnField = (k: string) => !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
+  const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
+  const years = yearsLabel(draft.start_year, draft.end_year);
+  const hasBody = extractText(draft.body).trim().length > 0;
+  const nav = [
+    { id: "story", label: reading ? "Story" : "Writing" },
+    ...((reading ? draft.properties.some((p) => p.value?.trim() && p.key !== FIGURE_KEY && !isBannerProperty(p.key) && !isTokenProperty(p.key) && !isClothingProperty(p.key) && !p.key.startsWith("_")) : templateKeys.length > 0) ? [{ id: "details", label: "Details" }] : []),
+    ...(!reading && (traitGroups.length || sections.length) ? [{ id: "attributes", label: "Attributes" }] : []),
+    { id: "connections", label: "Connections" },
+    { id: "appears", label: "Appears in" },
+    { id: "gallery", label: "Gallery" },
+    ...((reading ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length : packsFor(draft.type).length) ? [{ id: "deep-dive", label: "Deep dive" }] : []),
+  ];
+
+  return (
+    <div className="workspace-page">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <EntryBreadcrumbs projectId={projectId} entryId={entry.id} type={draft.type} name={draft.name} />
+        <div className="flex items-center gap-2">
+          {canEdit && <SaveStatus status={status} />}
+          {status === "error" && canEdit && <Button variant="outline" size="sm" onClick={() => save()}>Retry save</Button>}
+          {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => { if (!reading) void save(); setMode(reading ? "edit" : "read"); }}>
+            {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
+        </div>
+      </div>
+      <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
+        artwork={!reading ? <ArtworkCreator projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
+      {!reading && <div className="mt-4 flex flex-wrap items-center gap-2">
+        <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="h-9 w-auto gap-2" />
+        <button aria-label="Favourite" onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-9 w-9 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
+        <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
+        <LoreReviewPanel projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />
+      </div>}
+      <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><T.icon className="h-3.5 w-3.5" />{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
+      {reading ? <h1 className="mt-1 break-words font-display text-4xl md:text-5xl">{draft.name}</h1>
+        : <input value={draft.name} onChange={(e) => update({ name: e.target.value })} aria-label="Name"
+          className="mt-1 w-full bg-transparent font-display rounded-sm text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-5xl" />}
+      {reading ? (draft.summary && <p className="mt-2 text-base text-muted-foreground">{draft.summary}</p>)
+        : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
+          className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
+      <DossierVitals entry={shape} label={T.label} years={years} />
+      <SectionNav items={nav} />
+
+      <div className={cn("mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+        <div className="min-w-0 space-y-8 lg:col-start-1">
+          {!reading && hasBodyForm(draft.type) && <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />}
+          <section id="story" aria-label="Story" className="scroll-mt-20">
+            {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
+              onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
+              : <p className="text-sm text-muted-foreground">Nothing has been written about {draft.name || "this entry"} yet.</p>)
+              : <LoreEditor key="editor" projectId={projectId} content={draft.body} onChange={(body) => update({ body })} entries={lore.filter((e) => e.id !== entry.id)}
+                onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
+          </section>
+          <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} />
+          {reading ? <ReaderFacts entry={shape} properties={draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
+            <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} /></div>
+            <div id="attributes" className="scroll-mt-20 space-y-8">
+              <TraitChecklist projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
+              {sections.length > 0 && <CultureBlueprint entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={() => setOutfitRequest((n) => n + 1)}
+                sections={sections} humanoid={humanoid} title={humanoid ? (draft.type === "character" ? "Appearance & culture" : "Culture blueprint") : "Society & culture"} />}
+              {draft.type === "biome" && <BiomePicker entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} onChange={(properties) => update({ properties })} onBeforeSpark={flush} />}
+            </div>
+          </>}
+          <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} />
+        </div>
+        <aside className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-1">
+          {reading ? <ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /> : <>
+            {humanoid && CULTURE_TYPES.includes(draft.type) && <FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} />}
+            {BANNER_GROUPS.includes(draft.type) && <BannerCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} />}
+            <TokenCreator projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} />
+            <div>
+              <p className="eyebrow">{T.category === "History" ? "When" : "Active period"}</p>
+              <div className="mt-2 flex gap-2">
+                <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
+                <Input inputMode="numeric" aria-label="To year" placeholder="To year" value={draft.end_year ?? ""} onChange={(e) => update({ end_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
+              </div>
+            </div>
+          </>}
+          <TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} />
+          {!reading && ((T.geographic && !["landmark", "world", "continent"].includes(draft.type)) || ["faction", "civilisation"].includes(draft.type)) && (() => { const have = resourcesOf(draft.properties); return (
+          <div>
+            <p className="eyebrow">{["region", "biome", "territory"].includes(draft.type) ? "Natural resources & forage" : "Exports & trade"}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{["region", "biome", "territory"].includes(draft.type) ? "What the land yields — shown on the map's Economy view." : "What its markets sell — shown on the map's Economy & trade view."}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">{RESOURCES.map((r) => { const on = have.includes(r.id); return (
+              <button key={r.id} type="button" aria-pressed={on} onClick={() => update({ properties: toggleResource(draft.properties, r.id) })}
+                className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
+                <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
+          </div>); })()}
+          <div id="connections" className="scroll-mt-20"><RelationshipsPanel projectId={projectId} entryId={entry.id} readOnly={reading} /></div>
+          <EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} />
+          {!reading && <>
+            <div>
+              <p className="eyebrow">Your own fields</p>
+              <p className="mt-1 text-xs text-muted-foreground">Anything the guided fields don't cover. Save them as a template to offer them on every {T.label.toLowerCase()}.</p>
+              <div className="mt-2 space-y-2">
+                {draft.properties.map((p, i) => (
+                  (!p.key || isOwnField(p.key)) && <div key={i} className="flex gap-1.5">
+                    <Input value={p.key} placeholder="Field" aria-label="Field name" className="w-28 shrink-0 text-muted-foreground" onChange={(e) => update({ properties: draft.properties.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) })} />
+                    <Input value={p.value} placeholder="Value" aria-label={`${p.key || "Field"} value`} onChange={(e) => update({ properties: draft.properties.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })} />
+                    <button aria-label="Remove field" onClick={() => update({ properties: draft.properties.filter((_, j) => j !== i) })} className="px-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+                  </div>
+                ))}
+                <Button size="sm" variant="ghost" onClick={() => update({ properties: [...draft.properties, { key: "", value: "" }] })}>+ Add field</Button>
+              </div>
+            </div>
+            <Revisions entry={entry} onRestore={(s) => { setDraft((d) => ({ ...d, ...s })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 50); }} />
+            <AlertDialog>
+              <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-destructive"><Trash2 className="mr-1.5 h-4 w-4" />Delete entry</Button></AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader><AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>Its relationships are removed and map markers become unlinked notes. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+                <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </>}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/** Reader mode artwork: figure (with its clothing layer), heraldry and map token, read-only. */
+function ReaderArtwork({ name, properties, humanoid }: { name: string; properties: Property[]; humanoid: boolean }) {
+  const figure = humanoid ? properties.find((p) => p.key === FIGURE_KEY)?.value || null : null;
+  const { data: figureUrl } = useSignedUrl(figure);
+  const { data: clothingUrl } = useSignedUrl(humanoid ? outfitPath(properties) : null);
+  const { data: bannerUrl } = useSignedUrl(bannerPath(properties));
+  const { data: tokenUrl } = useSignedUrl(tokenPath(properties));
+  if (!figureUrl && !bannerUrl && !tokenUrl) return null;
+  return (
+    <div className="space-y-5">
+      {figureUrl && <div><p className="eyebrow">Figure</p><div className="relative mx-auto mt-2 h-64 w-fit max-w-full"><img src={figureUrl} alt={`${name} figure`} className="h-full w-auto max-w-full object-contain" />{clothingUrl && <img src={clothingUrl} alt="" className="absolute inset-0 h-full w-full object-contain" />}</div></div>}
+      {bannerUrl && <div><p className="eyebrow">Heraldry</p><img src={bannerUrl} alt={`${name} banner`} className="mx-auto mt-2 h-40 w-auto max-w-full object-contain" /></div>}
+      {tokenUrl && <div><p className="eyebrow">Map token</p><img src={tokenUrl} alt={`${name} map token`} className="mx-auto mt-2 h-16 w-16 object-contain" /></div>}
+    </div>
+  );
+}
+
+function SaveStatus({ status }: { status: string }) {
+  const map = {
+    saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved — name required or connection lost"],
+  } as const;
+  const [Icon, label] = map[status as keyof typeof map];
+  return <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5 text-xs", status === "error" ? "text-destructive" : "text-muted-foreground")}><Icon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{label}</span>;
+}
+
+function Cover({ projectId, entryId, path, onPath, readOnly, artwork }: { projectId: string; entryId: string; path: string | null; onPath: (p: string | null) => void; readOnly: boolean; artwork: React.ReactNode }) {
+  const qc = useQueryClient();
+  const { data: url } = useSignedUrl(path);
+  const input = useRef<HTMLInputElement>(null);
+  async function onFile(f?: File) {
+    if (!f) return;
+    if (!ALLOWED_IMAGE_TYPES.slice(0, 3).includes(f.type) || f.size > MAX_UPLOAD_BYTES) return toast.error("Use a PNG, JPG or WebP under 25 MB.");
+    const p = `${projectId}/covers/${entryId}-${Date.now()}.${f.type.split("/")[1]}`;
+    const up = await supabase.storage.from("project-files").upload(p, f, { contentType: f.type });
+    if (up.error) return toast.error(up.error.message);
+    await setCover(p);
+  }
+  async function setCover(p: string | null) {
+    const { error } = await supabase.from("lore_entries").update({ cover_path: p }).eq("id", entryId);
+    if (error) return toast.error(error.message);
+    onPath(p); qc.invalidateQueries({ queryKey: qk.entry(entryId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) }); qc.invalidateQueries({ queryKey: galleryKey(entryId) });
+  }
+  if (readOnly) return url ? <div className="mt-4 overflow-hidden rounded-lg border bg-muted/20"><img src={url} alt="" className="h-56 w-full object-contain md:h-72" /></div> : null;
+  return (
+    <div className="mt-4">
+      <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+      {url && <Button asChild variant="ghost" className="h-auto w-full overflow-hidden rounded-lg border bg-muted/20 p-0"><button aria-label="Replace cover image" onClick={() => input.current?.click()}><img src={url} alt="" className="h-48 w-full object-contain md:h-64" /></button></Button>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={() => input.current?.click()} className="text-muted-foreground"><ImagePlus />{url ? "Upload a different cover" : "Upload cover image"}</Button>
+        {artwork}
+        {url && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setCover(null)}><X />Remove cover</Button>}
+      </div>
+    </div>
+  );
+}
+
+function Revisions({ entry, onRestore }: { entry: LoreEntry; onRestore: (s: Partial<Draft>) => void }) {
+  const [open, setOpen] = useState(false);
+  const { data = [] } = useQuery({
+    queryKey: qk.revisions(entry.id), enabled: open,
+    queryFn: async () => (await supabase.from("revisions").select("*").eq("lore_entry_id", entry.id).order("created_at", { ascending: false }).limit(20)).data ?? [],
+  });
+  return (
+    <div>
+      <button onClick={() => setOpen(!open)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><History className="h-4 w-4" />Version history</button>
+      {open && <ul className="mt-2 space-y-1.5">
+        {data.length === 0 && <li className="text-sm text-muted-foreground">No earlier versions yet.</li>}
+        {data.map((r) => { const s = r.snapshot as Record<string, unknown>; return (
+          <li key={r.id} className="flex items-center justify-between gap-2 text-sm">
+            <span className="truncate">{new Date(r.created_at).toLocaleString()} · {String(s.name)}</span>
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => onRestore({ name: String(s.name), summary: (s.summary as string) ?? null, body: (s.body as JSONContent) ?? null, properties: (s.properties as Property[]) ?? [], tags: (s.tags as string[]) ?? [] })}>Restore</Button>
+          </li>); })}
+      </ul>}
+    </div>
+  );
+}

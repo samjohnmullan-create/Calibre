@@ -1,0 +1,120 @@
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Download, ImageIcon, Loader2, Save } from "lucide-react";
+import { SparkButton } from "@/components/ek/SparkButton";
+import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
+import { streamImage } from "@/lib/ek/ai/stream-image";
+import { artworkSpec, type EntryShape } from "@/lib/ek/archetypes";
+import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
+import { qk } from "@/lib/ek/api";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { ArtworkReferences } from "./ArtworkReferences";
+import { galleryKey } from "@/lib/ek/lore-gallery";
+
+/** Re-encode Spark's PNG as WebP, keeping transparency for creatures, plants, relics and emblems. */
+async function toWebp(src: string): Promise<Blob> {
+  const img = new Image(); img.src = src; await img.decode();
+  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext("2d"); if (!ctx) throw new Error("Image export is unavailable.");
+  ctx.drawImage(img, 0, 0);
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Could not export the image."))), "image/webp", 0.92));
+}
+
+/** Stable reference — usePreparedArtwork re-runs when this changes. */
+const asBlob = async (src: string) => (await fetch(src)).blob();
+
+const IDEAS: Record<string, string> = {
+  portrait: "Battle-worn, a scar across one brow, the house sigil on a cloak clasp…",
+  creature: "Coiled on a hoard, wings half-folded, embers glowing between its scales…",
+  botanical: "Night-blooming, petals glowing faintly blue, roots tangled around a bone…",
+  relic: "Blade notched near the hilt, runes along the fuller glowing faintly…",
+  divine: "Crowned in storm clouds, face hidden, lightning for hands…",
+  architecture: "Seen at dusk from the river, lanterns lit along the walls…",
+  landscape: "Morning fog in the valleys, snow on the far peaks…",
+  culture: "Market day under striped awnings, children chasing goats…",
+  scene: "The moment the gate falls, banners torn, smoke over the walls…",
+  emblem: "An anvil within a ring of flame, rendered in bronze…",
+  illustration: "Moody and mysterious, lit by a single lantern…",
+};
+
+/** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
+export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, onSaved }: {
+  projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
+}) {
+  const qc = useQueryClient();
+  const spec = artworkSpec(entry);
+  const [open, setOpen] = useState(false);
+  const [brief, setBrief] = useState("");
+  const [frame, setFrame] = useState<string>();
+  const [draft, setDraft] = useState<string>();
+  const [gen, setGen] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  const prepared = usePreparedArtwork(open ? draft : undefined, asBlob);
+  useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
+
+  async function generate() {
+    setGen(true); setError(""); setFrame(undefined);
+    try {
+      await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
+      const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
+      let final: string | undefined;
+      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      if (!final) throw new Error("Spark did not finish this artwork.");
+      setDraft(URL.createObjectURL(spec.transparent ? await toWebp(final) : await asBlob(final))); setFrame(undefined);
+    } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
+  }
+  async function save() {
+    if (!draft) return; setBusy(true); let up: string | undefined;
+    try {
+      const blob = await (await fetch(draft)).blob();
+      const extension = spec.transparent ? "webp" : "jpg";
+      up = `${projectId}/covers/${entryId}-${crypto.randomUUID()}.${extension}`;
+      const { error: upErr } = await supabase.storage.from("project-files").upload(up, blob, { contentType: spec.transparent ? "image/webp" : "image/jpeg" });
+      if (upErr) throw upErr;
+      const { error: dbErr } = await supabase.from("lore_entries").update({ cover_path: up }).eq("id", entryId).eq("project_id", projectId).select("id").single();
+      if (dbErr) throw dbErr;
+      onSaved(up);
+      qc.invalidateQueries({ queryKey: galleryKey(entryId) });
+      qc.invalidateQueries({ queryKey: qk.entry(entryId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) });
+      toast.success(`${spec.label} saved as the cover`); setOpen(false); setDraft(undefined);
+    } catch (e) { if (up) await supabase.storage.from("project-files").remove([up]); setError((e as Error).message); } finally { setBusy(false); }
+  }
+  async function download() {
+    if (!prepared?.value) return;
+    try { await deliverArtwork(prepared.value, `${entry.name.replace(/[^a-z0-9-]/gi, "-")}-${spec.kind}.${spec.transparent ? "webp" : "jpg"}`); } catch (e) { setError((e as Error).message); }
+  }
+  const preview = frame ?? draft;
+  const [w, h] = spec.size.split("x").map(Number);
+  return <>
+    <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" size="sm" onClick={() => { setError(""); setOpen(true); }}><Flame className="h-4 w-4" />{spec.label}</SparkButton>
+    <Dialog open={open} onOpenChange={(v) => { if (!gen && !busy) setOpen(v); }}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-auto">
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl">{spec.label} with Spark</DialogTitle>
+          <DialogDescription>{entry.name} · {spec.description} {spec.transparent ? "Transparent background." : ""}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-6 md:grid-cols-[1fr_260px]">
+          <div className={cn("relative grid min-h-72 place-items-center overflow-hidden rounded-md border", spec.transparent && "heraldry-preview")} style={{ aspectRatio: `${w} / ${h}` }}>
+            {preview ? <img src={preview} alt={`${spec.label} preview`} className={cn("max-h-[28rem] h-full w-full object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} /> : <ImageIcon className="h-14 w-14 text-muted-foreground" />}
+            {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 rounded bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
+          </div>
+          <div className="space-y-4">
+            {open && <ArtworkReferences projectId={projectId} entryId={entryId} />}
+            <p className="text-xs text-muted-foreground">Spark reads this entry's summary, story and every detail you've filled in{entry.type === "species" || entry.type === "fauna" || entry.type === "character" || entry.type === "ruler" || entry.type === "civilisation" ? ", including its body form" : ""}, so the result is specific to {entry.name}.</p>
+            <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
+              <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
+            <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
+          </div>
+        </div>
+        <div className="flex justify-end border-t pt-4"><Button disabled={busy || gen || !draft} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Use as cover</Button></div>
+      </DialogContent>
+    </Dialog>
+  </>;
+}

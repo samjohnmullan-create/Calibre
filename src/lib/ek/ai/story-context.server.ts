@@ -1,0 +1,44 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import type { StoryInput } from "@/lib/ek/story";
+import { readAllPages } from "@/lib/ek/pagination";
+import { boundDeepFacts, isDeepProperty, propertiesOf, resolvedDeepProperties } from "@/lib/ek/deep-dive";
+
+export async function storyContext(db: SupabaseClient<Database>, input: StoryInput) {
+  const { data: chapter, error } = await db.from("chapters").select("*").eq("id", input.chapterId).single();
+  if (error || !chapter) throw new Error("Chapter not found or access denied.");
+  const { data: edit, error: denied } = await db.rpc("can_edit_project", { _project: chapter.project_id });
+  if (denied || !edit) throw new Error("Only world editors can ask Spark to write.");
+  const read = async <T>(promise: PromiseLike<{ data: T | null; error: unknown }>) => { const result = await promise; if (result.error) throw new Error("The story context could not be loaded. No coins were charged."); return result.data; };
+  const [cast, beats, ideas, book, previous, lore, relationships] = await Promise.all([
+    input.context.cast ? read(db.from("chapter_cast").select("lore_entry_id").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
+    input.context.beats ? read(db.from("chapter_beats").select("text,note,done").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
+    input.context.ideas ? read(db.from("story_ideas").select("chapter_id,text").eq("manuscript_id", chapter.manuscript_id).eq("used", false).or(`chapter_id.eq.${chapter.id},chapter_id.is.null`).order("sort_order").limit(100)) : [],
+    read(db.from("manuscripts").select("title,synopsis").eq("id", chapter.manuscript_id).single()),
+    input.context.previous ? read(db.from("chapters").select("id,title,summary,recap,content_text,sort_order").eq("manuscript_id", chapter.manuscript_id).lt("sort_order", chapter.sort_order).order("sort_order", { ascending: false }).limit(12)) : [],
+    readAllPages(async (offset, size) => (await read(db.from("lore_entries").select("id,name,type,summary,body_text,properties,start_year,end_year").eq("project_id", chapter.project_id).order("id").range(offset, offset + size - 1))) ?? []),
+    input.context.lore || input.context.cast ? read(db.from("entity_relationships").select("source_id,target_id,rel_type,valid_from,valid_to,notes").eq("project_id", chapter.project_id).order("id").limit(500)) : [],
+  ]);
+  const ids = new Set([...(input.context.cast ? [chapter.pov_character_id, ...(cast ?? []).map(c => c.lore_entry_id)] : []), ...(input.context.setting ? [chapter.location_id] : []), ...(input.context.lore ? chapter.mentions : [])].filter(Boolean));
+  const terms = `${chapter.summary ?? ""} ${input.direction} ${input.selection}`.toLowerCase();
+  const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
+  const matching = lore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && terms.includes(l.name.toLowerCase())));
+  matching.sort((a,b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
+  const cleanProps = (v: unknown) => Array.isArray(v) ? v.filter((p: { key?: string; value?: string }) => p.value && !p.value.includes("/") && !/image|figure|token|banner|path|secret/i.test(p.key ?? "")).slice(0,40) : v;
+  return { chapter, names: lore.map(l => l.name), sources: matching.map(l => ({ id: l.id, name: l.name })), payload: {
+    book, chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
+    lore: matching.slice(0,30).map(l => ({ ...l, properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key))), deepDive: boundDeepFacts(resolvedDeepProperties(l, lore)), body_text: l.body_text?.slice(0,2000) })),
+    worldIndex: input.context.lore ? lore.map(l => ({ id:l.id, name:l.name, type:l.type, summary:l.summary?.slice(0,160) })).slice(0,250) : [],
+    relationships: (relationships ?? []).filter(r => ids.has(r.source_id) || ids.has(r.target_id)).filter(r => active(r.valid_from, r.valid_to)).slice(0,80),
+    beats: beats ?? [], ideas: ideas ?? [], previous: (previous ?? []).reverse().map(p => ({ title:p.title, recap:p.recap ?? p.summary, ending: p.content_text.slice(-1200) })),
+  } };
+}
+
+/** Bound actual UTF-8 input bytes, never cut a multi-byte character. Lore remains labelled as data. */
+export function boundedContext(value: unknown, bytes: number) {
+  const text = JSON.stringify(value), encoder = new TextEncoder();
+  if (encoder.encode(text).length <= bytes) return text;
+  let lo=0, hi=text.length;
+  while(lo<hi) { const mid=Math.ceil((lo+hi)/2); if(encoder.encode(text.slice(0,mid)).length<=bytes-80) lo=mid; else hi=mid-1; }
+  return text.slice(0,lo) + "\n[Context excerpt ends; omitted facts are unknown, not permission to contradict canon.]";
+}

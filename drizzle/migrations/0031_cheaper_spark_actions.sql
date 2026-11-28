@@ -1,0 +1,1 @@
+INSERT INTO public.coin_prices (action, coins, label) VALUES ('quick', 2, 'Quick Spark task (tags, names)'), ('assist', 5, 'Spark trait & outfit filling'), ('token', 4, 'Map token image') ON CONFLICT (action) DO UPDATE SET coins = EXCLUDED.coins, label = EXCLUDED.label;

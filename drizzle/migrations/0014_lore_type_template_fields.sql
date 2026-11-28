@@ -1,0 +1,1 @@
+ALTER TABLE public.lore_types ADD COLUMN IF NOT EXISTS fields text[] NOT NULL DEFAULT '{}';

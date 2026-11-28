@@ -1,0 +1,164 @@
+// Browser helpers for AI map generation: styles, cropping, streaming and carry-over.
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles";
+import { toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
+import type { Feature } from "@/lib/ek/api";
+import type { MapGrid } from "@/lib/ek/map-grid";
+import { streamImage } from "./stream-image";
+
+// Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
+// region maps stay at standard resolution unless the user picks high res.
+export const SIZE_OPTIONS = [
+  { size: "1536x1024", aspect: 1.5, label: "Landscape 3:2" },
+  { size: "1024x1024", aspect: 1, label: "Square" },
+  { size: "1024x1536", aspect: 2 / 3, label: "Portrait 2:3" },
+  { size: "3072x2048", aspect: 1.5, label: "Landscape 3:2 · High res" },
+  { size: "2048x2048", aspect: 1, label: "Square · High res" },
+  { size: "2048x3072", aspect: 2 / 3, label: "Portrait 2:3 · High res" },
+] as const;
+export function sizeForAspect(a: number) {
+  return [...SIZE_OPTIONS].sort((x, y) => Math.abs(Math.log(x.aspect / a)) - Math.abs(Math.log(y.aspect / a)))[0];
+}
+
+export function useStyles(projectId: string) {
+  return useQuery({
+    queryKey: ["mapStyles", projectId],
+    queryFn: async (): Promise<StyleDef[]> => {
+      const { data, error } = await supabase.from("map_styles").select("*").eq("project_id", projectId).order("created_at");
+      if (error) throw error;
+      const custom = (data ?? []).filter((r) => isStyleRules(r.rules)).map((r) => ({ ref: r.id, name: r.name, rules: r.rules as never, version: r.version, builtin: false }));
+      return [...custom, ...BUILTIN_STYLES];
+    },
+  });
+}
+
+export function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => res(i); i.onerror = () => rej(new Error("Couldn't read the map image.")); i.src = url; });
+}
+
+export async function downscale(url: string, max = 1024): Promise<string> {
+  const img = await loadImage(url);
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+export type MapAnnotation = {
+  grid: MapGrid;
+  /** Numbered outlines Spark is asked about (e.g. traced landmasses "L1"). */
+  marks?: { label: string; at: Pt; geometry: Pt[] }[];
+  /** Named outlines that show where something already is; dashed when only proposed. */
+  tags?: { text: string; at: Pt; geometry?: Pt[]; dashed?: boolean }[];
+};
+
+/** Draw the reference grid, numbered marks and name tags onto a 2D context sized w×h. */
+export function drawAnnotations(g: CanvasRenderingContext2D, w: number, h: number, a: MapAnnotation) {
+  const { cols, rows } = a.grid; const cw = w / cols, ch = h / rows;
+  const path = (geometry: Pt[]) => { g.beginPath(); geometry.forEach((p, i) => (i ? g.lineTo(p[0] * w, p[1] * h) : g.moveTo(p[0] * w, p[1] * h))); g.closePath(); };
+  const lines = () => { g.beginPath(); for (let i = 0; i <= cols; i++) { g.moveTo(i * cw, 0); g.lineTo(i * cw, h); } for (let j = 0; j <= rows; j++) { g.moveTo(0, j * ch); g.lineTo(w, j * ch); } g.stroke(); };
+  g.save();
+  g.lineJoin = "round";
+  g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = 3; lines();
+  g.strokeStyle = "rgba(255,255,255,.8)"; g.lineWidth = 1; lines();
+  const label = (text: string, x: number, y: number, size: number, fill = "#fff", align: CanvasTextAlign = "left", baseline: CanvasTextBaseline = "top") => {
+    g.font = `700 ${size}px ui-sans-serif, system-ui, sans-serif`; g.textAlign = align; g.textBaseline = baseline;
+    g.strokeStyle = "rgba(0,0,0,.85)"; g.lineWidth = Math.max(3, size / 3.5); g.strokeText(text, x, y); g.fillStyle = fill; g.fillText(text, x, y);
+  };
+  const cell = Math.max(9, Math.min(15, Math.min(cw, ch) * 0.24));
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) label(`${String.fromCharCode(65 + i)}${j + 1}`, i * cw + 3, j * ch + 3, cell);
+  for (const t of a.tags ?? []) {
+    if (t.geometry && t.geometry.length >= 3) {
+      path(t.geometry); g.setLineDash(t.dashed ? [8, 6] : []);
+      g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 5; g.stroke(); g.strokeStyle = "#00e5ff"; g.lineWidth = 2.5; g.stroke(); g.setLineDash([]);
+    }
+    label(t.text.slice(0, 28), t.at[0] * w, t.at[1] * h, 15, "#7ff3ff", "center", "middle");
+  }
+  for (const m of a.marks ?? []) {
+    path(m.geometry);
+    g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 5; g.stroke(); g.strokeStyle = "#ff2bd6"; g.lineWidth = 2.5; g.stroke();
+  }
+  for (const m of a.marks ?? []) {
+    const x = m.at[0] * w, y = m.at[1] * h; g.font = "700 20px ui-sans-serif, system-ui, sans-serif";
+    const tw = g.measureText(m.label).width + 14;
+    g.fillStyle = "#ff2bd6"; g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.roundRect(x - tw / 2, y - 14, tw, 28, 6); g.fill(); g.stroke();
+    g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(m.label, x, y + 1);
+  }
+  g.restore();
+}
+
+/** A downscaled copy of the map with the reference grid (and optional marks) drawn on, for Spark to read positions from. */
+export async function annotateMap(url: string, max: number, a: MapAnnotation): Promise<string> {
+  const img = await loadImage(url);
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const g = c.getContext("2d");
+  if (!g) throw new Error("Couldn't prepare the map image.");
+  g.drawImage(img, 0, 0, c.width, c.height);
+  drawAnnotations(g, c.width, c.height, a);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+/** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
+export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = []): Promise<{ file: File; preview: string }> {
+  const img = await loadImage(url);
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const c = document.createElement("canvas"); c.width = outW; c.height = outH;
+  const g = c.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, r.x0 * W, r.y0 * H, (r.x1 - r.x0) * W, (r.y1 - r.y0) * H, 0, 0, outW, outH);
+  const preview = c.toDataURL("image/jpeg", 0.9);
+  for (const geom of guides) {
+    g.strokeStyle = "rgba(220,40,40,.9)"; g.fillStyle = "rgba(220,40,40,.9)"; g.lineWidth = 3;
+    const pts = geom.map((p) => [((p[0] - r.x0) / (r.x1 - r.x0)) * outW, ((p[1] - r.y0) / (r.y1 - r.y0)) * outH]);
+    if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0], pts[0][1], 6, 0, Math.PI * 2); g.fill(); }
+    else { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+  }
+  const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));
+  return { file: new File([blob], "region.png", { type: "image/png" }), preview };
+}
+
+/** Re-encode a generated PNG as WebP so large maps load quickly. */
+export async function dataUrlToFile(dataUrl: string, name: string): Promise<File> {
+  const img = await loadImage(dataUrl);
+  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext("2d")!.drawImage(img, 0, 0);
+  const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/webp", 0.9));
+  if (blob && blob.type === "image/webp") return new File([blob], name.replace(/\.\w+$/, "") + ".webp", { type: "image/webp" });
+  const png = await (await fetch(dataUrl)).blob();
+  return new File([png], name, { type: "image/png" });
+}
+
+/** Stream a generated map from the server; onFrame gets blurred partials then the final image. */
+export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void) {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Please sign in again.");
+  await streamImage("/api/generate-map", form, onFrame, undefined, { Authorization: `Bearer ${token}` });
+}
+
+/** Parent features inside a child's region, re-expressed as placements of the same lore on the child map. */
+export function carryOver(parentFeatures: Feature[], m: Affine, childMapId: string, layerFallback: string | null): Feature[] {
+  const out: Feature[] = [];
+  const now = new Date().toISOString();
+  for (const f of parentFeatures) {
+    if (!f.lore_entry_id && !f.label) continue;
+    const g = toChildCoords(m, f.geometry); if (!g) continue;
+    const inside = g.some((p) => p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1);
+    if (!inside) continue;
+    if ((f.kind === "marker" || f.kind === "label") && !(g[0][0] >= 0 && g[0][0] <= 1 && g[0][1] >= 0 && g[0][1] <= 1)) continue;
+    out.push({ ...f, id: crypto.randomUUID(), map_id: childMapId, geometry: g, layer_id: f.layer_id ?? layerFallback, created_at: now, updated_at: now });
+  }
+  return out;
+}
+
+/** Outline landmasses on a map image in the browser (coastline trace on a ~720px copy for coast-hugging outlines). */
+export async function outlineLandmasses(file: Blob): Promise<[number, number][][]> {
+  const { landMask, smoothMask, traceLandmasses } = await import("@/lib/ek/landmass");
+  const bmp = await createImageBitmap(file); const w = 720, h = Math.max(1, Math.round((bmp.height / bmp.width) * 720));
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"); if (!g) return [];
+  g.drawImage(bmp, 0, 0, w, h); const px = g.getImageData(0, 0, w, h).data;
+  let m = landMask(px, w, h); m = smoothMask(smoothMask(m, w, h), w, h);
+  return traceLandmasses(m, w, h, { eps: 0.0015, minFrac: 0.0008, max: 40 });
+}

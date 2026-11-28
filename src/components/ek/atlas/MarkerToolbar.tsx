@@ -1,0 +1,31 @@
+import { useState } from 'react';
+import { Copy, Move, Scaling, Layers, BookOpen, Trash2, X, Image, Check, RotateCcw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Slider } from '@/components/ui/slider';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { Feature, Layer } from '@/lib/ek/api';
+import { markerScale, MIN_MARKER_SCALE, MAX_MARKER_SCALE } from '@/lib/ek/marker-editing';
+import { archetype } from '@/lib/ek/lenses';
+
+export function MarkerToolbar({ feature, name, editable, busy, moving, layers, onPreview, onResize, onCancel, onDuplicate, onLayer, onInspect, onArtwork, onDelete, onClose }: {
+  feature: Feature; name: string; editable: boolean; busy: boolean; moving: boolean; layers: Layer[];
+  onPreview: (scale: number) => void; onResize: (scale: number) => void; onCancel: () => void;
+  onDuplicate: () => void; onLayer: (id: string) => void; onInspect: () => void; onArtwork?: () => void; onDelete: () => void; onClose: () => void;
+}) {
+  const [panel, setPanel] = useState<'size' | 'layer' | null>(null);
+  const [size, setSize] = useState(markerScale(feature));
+  const action = (label: string, Icon: typeof Move, fn: () => void, disabled = false) => <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" title={label} aria-label={label} disabled={busy || disabled} onClick={fn}><Icon className="h-4 w-4" /></Button>;
+  return <div role="region" aria-label="Marker editing" className="absolute inset-x-2 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-sm rounded-md border bg-popover p-2 shadow-panel md:bottom-24">
+    <div className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-xs font-semibold">{name || 'Marker'}</span><span role="status" className="text-xs text-muted-foreground">{busy ? 'Saving…' : moving ? 'Moving' : editable ? 'Selected' : 'Read only'}</span>{action('Deselect marker', X, onClose)}</div>
+    <div className="flex justify-between">
+      {editable && <>{action('Move marker', Move, () => { setPanel(null); onCancel(); })}{action('Resize marker', Scaling, () => { setSize(markerScale(feature)); setPanel(panel === 'size' ? null : 'size'); })}{action('Duplicate marker', Copy, onDuplicate)}{onArtwork && action('Change symbol', Image, onArtwork)}{action('Change marker layer', Layers, () => setPanel(panel === 'layer' ? null : 'layer'))}</>}
+      {action('Open linked lore', BookOpen, onInspect)}{editable && action('Delete marker', Trash2, onDelete)}
+    </div>
+    {moving && <Button variant="outline" className="h-11 w-full" onClick={onCancel}>Cancel move</Button>}
+    {panel === 'size' && editable && <div className="space-y-3 border-t pt-3">
+      <Slider aria-label="Marker size" className="h-11" disabled={busy} value={[size]} min={MIN_MARKER_SCALE} max={MAX_MARKER_SCALE} step={0.05} onValueChange={([v]) => { setSize(v); onPreview(v); }} />
+      <div className="flex items-center justify-between"><span className="text-xs">{Math.round(size * 100)}%</span>{action('Reset size', RotateCcw, () => { setSize(1); onResize(1); setPanel(null); })}{action('Cancel resize', X, () => { onCancel(); setPanel(null); })}{action('Save size', Check, () => { onResize(size); setPanel(null); })}</div>
+    </div>}
+    {panel === 'layer' && editable && <Select value={feature.layer_id ?? ''} disabled={busy} onValueChange={id => { onLayer(id); setPanel(null); }}><SelectTrigger aria-label="Marker layer" className="h-11"><SelectValue placeholder="Choose layer" /></SelectTrigger><SelectContent>{layers.filter(l => l.visible && !l.locked && archetype(l.category).tools.includes('marker')).map(l => <SelectItem value={l.id} key={l.id}>{l.name}</SelectItem>)}</SelectContent></Select>}
+  </div>;
+}

@@ -1,0 +1,93 @@
+import { useState,useRef,useEffect,type ReactNode } from "react";
+import type { Editor } from "@tiptap/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Copy,Plus,Square,ChevronDown,ChevronUp,ArrowRight,Trash2,Check,Loader2,Coins } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select,SelectTrigger,SelectValue,SelectContent,SelectItem } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Sheet,SheetContent,SheetTitle,SheetDescription } from "@/components/ui/sheet";
+import { Tabs,TabsList,TabsTrigger,TabsContent } from "@/components/ui/tabs";
+import { SparkModeSwitch } from "@/components/ek/SparkModeSwitch";
+import { SparkButton } from "@/components/ek/SparkButton";
+import { SparkIcon } from "@/components/ek/SparkIcon";
+import { LoreDocket } from "./LoreDocket";
+import { StoryIdeas } from "./StoryNotes";
+import { CreateLinkedLore } from "@/components/ek/CreateLinkedLore";
+import { useStoryCast } from "@/lib/ek/studio-data";
+import type { LoreEntry } from "@/lib/ek/api";
+import { supabase } from "@/integrations/supabase/client";
+import { useSparkMode } from "@/lib/ek/prefs";
+import { useCoinAccess } from "@/lib/ek/beta";
+import { writingQuote } from "@/lib/ek/writing-pricing";
+import { type StoryAction,type StoryInput,isLongStory,proseDocument } from "@/lib/ek/story";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+
+export function StoryWorkbench({children,projectId,bookId,chapterId,povId,locationId,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
+ const qc=useQueryClient(),[mode]=useSparkMode(),{data:unlimited}=useCoinAccess();
+ const [tab,setTab]=useState("lore"),[mobile,setMobile]=useState(false),[words,setWords]=useState(800),[freedom,setFreedom]=useState(50),[direction,setDirection]=useState("");
+ const [context,setContext]=useState<StoryInput["context"]>({cast:true,setting:true,lore:true,events:true,beats:true,ideas:true,previous:true});
+ const [busy,setBusy]=useState(false),[hold,setHold]=useState<string|null>(null),[stopping,setStopping]=useState(false),[error,setError]=useState<string|null>(null);
+ const [result,setResult]=useState<{text:string;action:StoryAction;actual:number|null;refunded:number;stopped?:boolean;conservative?:boolean;names:string[]}|null>(null);
+ const [sources,setSources]=useState<{id:string;name:string}[]>([]),[accepted,setAccepted]=useState(false),[applying,setApplying]=useState(false),[createName,setCreateName]=useState<string|null>(null);
+ const {data:cast=[]}=useStoryCast(projectId),quote=writingQuote(words,mode),running=useRef(false),controller=useRef<AbortController|null>(null),savedSelection=useRef<{from:number;to:number;text:string}|null>(null);
+ useEffect(()=>()=>controller.current?.abort(),[]);
+ async function ask(action:StoryAction){
+  if(running.current)return;
+  const ed=editor.current;
+  if(ed){const {from,to}=ed.state.selection;savedSelection.current={from,to,text:ed.state.doc.textBetween(from,to,"\n")};}
+  if(["rewrite","show","sensory"].includes(action)&&!savedSelection.current?.text){toast.error("Select the passage you want to work on first.");return;}
+  running.current=true;setBusy(true);setError(null);setAccepted(false);setHold(null);setSources([]);setResult({text:"",action,actual:null,refunded:0,names:[]});
+  let partial="";
+  try {
+   if(!await beforeGenerate())throw new Error("Save the chapter before asking Spark. Your writing hasn't been changed.");
+   const {data}=await supabase.auth.getSession();if(!data.session)throw new Error("Please sign in again.");
+   const abort=new AbortController();controller.current=abort;
+   const response=await fetch("/api/write-stream",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},body:JSON.stringify({chapterId,action,direction,words,freedom,context,selection:savedSelection.current?.text??"",expectedMode:mode}),signal:abort.signal});
+   if(!response.ok)throw new Error(await response.text());
+   if(!response.body)throw new Error("Spark returned no writing stream.");
+   const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
+   const event=(line:string)=>{if(!line.trim())return;const e=JSON.parse(line);
+    if(e.type==="start"){setHold(e.hold);setSources(e.sources??[]);}
+    if(e.type==="delta"){partial+=e.text;setResult(r=>r?{...r,text:partial}:r);}
+    if(e.type==="done"){finished=true;setResult({text:e.text,action,actual:e.actual,refunded:e.refunded,stopped:e.stopped,conservative:e.conservative,names:e.names??[]});}
+    if(e.type==="error"){finished=true;setError(e.message);toast.error(e.message);}
+   };
+   while(true){const chunk=await reader.read();if(chunk.done)break;buffer+=decoder.decode(chunk.value,{stream:true});let nl;while((nl=buffer.indexOf("\n"))>=0){event(buffer.slice(0,nl));buffer=buffer.slice(nl+1);}}
+   if(buffer.trim())event(buffer);
+   if(!finished)throw new Error("The connection ended early. Your partial draft is preserved; its coin status is available when you reopen the studio.");
+  }catch(e){if(!(e instanceof DOMException&&e.name==="AbortError")){setError((e as Error).message);toast.error((e as Error).message);}}
+  finally{running.current=false;setBusy(false);setStopping(false);controller.current=null;void qc.invalidateQueries({queryKey:["wallet"]});}
+ }
+ async function stop(){if(!hold){controller.current?.abort();return;}setStopping(true);try{const {data}=await supabase.auth.getSession();if(!data.session)throw new Error("Please sign in again.");const r=await fetch("/api/write-stream",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},body:JSON.stringify({stop:hold})});if(!r.ok)throw new Error(await r.text());}catch(e){toast.error((e as Error).message);setStopping(false);}}
+ function stage(action:"draft"|"beats",text:string){setDirection(text);setTab("spark");setMobile(true);setDirector(true);}
+ function insert(kind:"cursor"|"append"|"replace"){
+  const ed=editor.current;if(!ed||!result)return;
+  if(kind==="replace"){
+   const range=savedSelection.current;
+   if(!range?.text||ed.state.doc.textBetween(range.from,Math.min(range.to,ed.state.doc.content.size),"\n")!==range.text)return toast.error("That selection has changed. Insert at cursor instead.");
+   ed.chain().focus().insertContentAt({from:range.from,to:range.to},proseDocument(result.text).content).run();
+  }else if(kind==="append")ed.chain().focus().insertContentAt(ed.state.doc.content.size,proseDocument(result.text).content).run();
+  else ed.chain().focus().insertContent(proseDocument(result.text).content).run();
+  setAccepted(true);
+ }
+ async function acceptStructure(){if(!result||applying||accepted)return;setApplying(true);
+  try{const lines=result.text.split("\n").map(l=>l.replace(/^\s*(?:\d+[.)]|[-*])\s*/,"").trim()).filter(Boolean);
+   if(result.action==="beats"){
+    const {count,error:countError}=await supabase.from("chapter_beats").select("id",{count:"exact",head:true}).eq("chapter_id",chapterId);if(countError)throw countError;
+    const {error}=await supabase.from("chapter_beats").insert(lines.map((text,i)=>({project_id:projectId,chapter_id:chapterId,text,sort_order:(count??0)+i})));if(error)throw error;void qc.invalidateQueries({queryKey:["storyBeats",chapterId]});
+   }else{
+    const {error}=await supabase.from("chapters").insert(lines.map((line,i)=>{const [title,...premise]=line.split("|");return{project_id:projectId,manuscript_id:bookId,title:title?.trim()||`Chapter ${chapters.length+i+1}`,summary:premise.join("|").trim(),sort_order:chapters.length+i};}));if(error)throw error;void qc.invalidateQueries({queryKey:["chapters",bookId]});
+   }setAccepted(true);toast.success(result.action==="beats"?"Beats added":"Chapters added");
+  }catch(e){toast.error((e as Error).message);}finally{setApplying(false);}
+ }
+ const contextList=Object.entries(context) as [keyof StoryInput["context"],boolean][];
+ const labels={cast:"POV & featured cast",setting:"Setting, biome & culture",lore:"World lore & mentions",events:"Events in this year",beats:"Outline & beats",ideas:"Chapter & book ideas",previous:"Earlier chapters & recaps"};
+ const review=result&&(result.text||busy||error)?<section className="mt-6 border-t pt-4" aria-label="Spark draft review"><div className="flex items-center justify-between gap-2"><h3 className="font-display text-xl">{busy?"Spark is writing…":"Draft for review"}</h3>{busy&&<Button variant="outline" size="sm" onClick={stop} disabled={stopping}><Square className="size-3"/>{stopping?"Stopping…":"Stop"}</Button>}</div>{error&&<p role="alert" className="my-2 text-sm text-destructive">{error}</p>}<Textarea aria-label="Review draft" className="mt-3 min-h-64 font-serif text-base" value={result.text} onChange={e=>setResult({...result,text:e.target.value})} readOnly={busy}/>{!busy&&result.actual!==null&&<p className="mt-2 text-xs text-muted-foreground">{unlimited?"Included · unlimited coins":`Used ${result.actual} coins · ${result.refunded} returned`}{result.stopped?" · Stopped":""}{result.conservative?" · Stop settled at the bounded usage ceiling for the unfinished scene":""}</p>}<div className="mt-3 flex flex-wrap gap-2">{["outline","beats"].includes(result.action)?<Button variant="outline" disabled={busy||accepted||applying} onClick={acceptStructure}>{accepted?<Check/>:<Plus/>}{result.action==="beats"?"Add reviewed beats":"Add reviewed chapters"}</Button>:result.action==="recap"?<Button variant="outline" disabled={busy||accepted} onClick={async()=>{const {error}=await supabase.from("chapters").update({recap:result.text}).eq("id",chapterId);if(error)toast.error(error.message);else{setAccepted(true);toast.success("Recap saved");}}}><Check/>Save reviewed recap</Button>:<><Button variant="outline" disabled={busy} onClick={()=>insert("cursor")}><Plus/>Insert at cursor</Button><Button variant="outline" disabled={busy} onClick={()=>insert("append")}><ArrowRight/>Append</Button><Button variant="outline" disabled={busy||!savedSelection.current?.text} onClick={()=>insert("replace")}>Replace selection</Button></>}<Button variant="ghost" disabled={busy} onClick={()=>{void navigator.clipboard.writeText(result.text).then(()=>toast.success("Copied")).catch(()=>toast.error("Copy was unavailable."));}}><Copy/>Copy</Button><Button variant="ghost" disabled={busy} onClick={()=>setResult(null)}><Trash2/>Discard</Button></div>{!!result.names.length&&!busy&&<details className="mt-3"><summary className="text-xs text-muted-foreground">Possible new names · review before creating lore</summary><div className="mt-2 flex flex-wrap gap-2">{result.names.map(name=><Button key={name} size="sm" variant="outline" onClick={()=>setCreateName(name)}><Plus/>{name}</Button>)}</div></details>}</section>:null;
+ const tools=<div className="space-y-4"><Textarea aria-label="Story direction" placeholder="Your premise, a scene idea or what should happen next…" value={direction} onChange={e=>setDirection(e.target.value)} rows={3}/><div className="flex flex-wrap gap-2">{([["outline","Outline book"],["beats","Suggest beats"],["atmosphere","Set the scene"],["voice","Character voice"],["continuity","Check continuity"],["recap","Chapter recap"],["rewrite","Rewrite selection"],["show","Show, don't tell"],["sensory","Deepen senses"],["dialogue","Dialogue pass"]] as [StoryAction,string][]).map(([action,label])=><SparkButton key={action} variant="outline" size="sm" actions={[action==="beats"?"quick":"write"]} disabled={busy} onClick={()=>ask(action)}><SparkIcon className="size-3"/>{label}</SparkButton>)}</div><details><summary className="text-sm text-muted-foreground">Spark context</summary><div className="mt-3 space-y-2">{contextList.map(([key,value])=><label key={key} className="flex items-center gap-2 text-sm"><Checkbox checked={value} onCheckedChange={v=>setContext({...context,[key]:v===true})}/>{labels[key]}</label>)}</div><p className="mt-2 text-xs text-muted-foreground">Long worlds are supplied as a bounded excerpt with relevant entries prioritised. Unknown facts remain unknown.</p>{sources.length>0&&<p className="mt-2 text-xs">Referenced: {sources.map(s=>s.name).join(", ")}</p>}</details></div>;
+ const side=<Tabs value={tab} onValueChange={setTab}><TabsList className="w-full"><TabsTrigger value="lore">Lore</TabsTrigger><TabsTrigger value="ideas">Ideas</TabsTrigger><TabsTrigger value="spark"><SparkIcon className="mr-1 size-3"/>Spark</TabsTrigger></TabsList><TabsContent value="lore"><LoreDocket projectId={projectId} chapterId={chapterId} povId={povId} locationId={locationId} lore={lore} featuredIds={cast.filter(c=>c.chapter_id===chapterId).map(c=>c.lore_entry_id)} showSpark={false}/></TabsContent><TabsContent value="ideas"><StoryIdeas projectId={projectId} bookId={bookId} chapterId={chapterId} chapters={chapters} onAsk={stage}/></TabsContent><TabsContent value="spark">{tools}</TabsContent></Tabs>;
+ const directorPanel=<section className="mt-6 border-y py-4" aria-label="Director mode"><Button variant="ghost" size="sm" onClick={()=>setDirector(!director)} aria-expanded={director}><SparkIcon/>{director?"Director":"Open Director"}{director?<ChevronUp/>:<ChevronDown/>}</Button>{director&&<div className="mt-3 space-y-3"><Textarea aria-label="What happens next" placeholder="What happens next?" rows={3} value={direction} onChange={e=>setDirection(e.target.value)}/><div className="grid gap-3 sm:grid-cols-2"><Select value={String(words)} onValueChange={v=>setWords(Number(v))}><SelectTrigger aria-label="Draft length"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="800">Short scene · about 800 words</SelectItem><SelectItem value="1500">Scene · about 1,500 words</SelectItem><SelectItem value="2500">Chapter · about 2,500 words</SelectItem><SelectItem value="4000">Epic chapter · about 4,000 words</SelectItem></SelectContent></Select><div><div className="mb-2 flex justify-between text-xs text-muted-foreground"><span>Faithful</span><span>Creative freedom · {freedom}%</span><span>Free</span></div><Slider aria-label="Creative freedom" min={0} max={100} step={10} value={[freedom]} onValueChange={v=>setFreedom(v[0]??50)}/></div></div><div className="flex flex-wrap items-center gap-2"><SparkModeSwitch disabled={busy}/><Button variant="spark" disabled={busy} onClick={()=>ask("draft")}><SparkIcon/>Draft prose</Button><Button variant="outline" disabled={busy} onClick={()=>ask("continue")}><ArrowRight/>Continue writing</Button>{busy&&<Button variant="outline" onClick={stop} disabled={stopping}><Square/>Stop</Button>}</div><p className="flex items-center gap-1 text-xs text-muted-foreground"><Coins className="size-3"/>{unlimited?"Included · unlimited coins":`Estimate ≈ ${quote.estimate} coins · maximum hold ${quote.maximum}`}</p><p className="text-xs text-muted-foreground">Final coins reflect actual input and output length, including thinking, plus service costs. Unused coins return after completion. Stopping may use a conservative ceiling when usage is unavailable.</p></div>}</section>;
+ return <div className={cn("grid min-w-0 gap-0",dock&&!zen?"lg:grid-cols-[minmax(0,1fr)_320px]":"grid-cols-1")}><div className="min-w-0 px-4 py-6 md:px-8"><div className="mx-auto max-w-3xl">{children}{!zen&&<><div className="mt-4 flex gap-1 lg:hidden"><Button variant="outline" size="sm" onClick={()=>{setTab("lore");setMobile(true);}}>Lore</Button><Button variant="outline" size="sm" onClick={()=>{setTab("ideas");setMobile(true);}}>Ideas</Button><Button variant="outline" size="sm" onClick={()=>{setTab("spark");setMobile(true);}}><SparkIcon/>Spark</Button></div>{directorPanel}</>}{review}</div></div>{dock&&!zen&&<aside className="hidden min-w-0 border-l px-4 py-6 lg:block" aria-label="Writing side dock">{side}</aside>}<Sheet open={mobile} onOpenChange={setMobile}><SheetContent side="bottom" className="max-h-[88dvh] overflow-y-auto"><SheetTitle>Chapter desk</SheetTitle><SheetDescription className="sr-only">Lore, ideas and Spark</SheetDescription><div className="mt-4">{side}</div></SheetContent></Sheet>{createName&&<CreateLinkedLore projectId={projectId} initialName={createName} entries={lore} onCancel={()=>setCreateName(null)} onLink={()=>{setCreateName(null);toast.success("Lore entry created");}}/>}</div>;
+}

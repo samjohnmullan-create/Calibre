@@ -1,0 +1,1 @@
+ALTER TABLE public.maps ADD COLUMN IF NOT EXISTS span_km numeric;
