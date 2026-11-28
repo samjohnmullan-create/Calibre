@@ -146,7 +146,10 @@ function SparkControlCentre() {
   </section>;
 }
 
-const runpodLabModel = { id: "runpod:sdxl", name: "Runpod · SDXL" };
+const runpodLabModels = [
+  { id: "runpod:sdxl", name: "Runpod · SDXL", description: "Stable Diffusion XL 1.0", waitMinutes: 12 },
+  { id: "runpod:flux-schnell", name: "Runpod · FLUX.1 Schnell", description: "Black Forest Labs · FLUX.1 Schnell", waitMinutes: 22 },
+] as const;
 
 function ImageLab({ models, runpodConfigured, loading, imageError }: {
   models: { id: string; name: string }[];
@@ -155,24 +158,26 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
   imageError: string;
 }) {
   const run=useServerFn(sparkImageTrial);
-  const runSdxl = useServerFn(sparkRunpodTrial);
+  const runRunpod = useServerFn(sparkRunpodTrial);
   const [selection, setSelected] = useState<string[]>([]);
-  const selected = selection.filter(id => id === runpodLabModel.id
-    ? runpodConfigured === true
-    : models.some(model => model.id === id));
+  const choices = [
+    ...runpodLabModels.map(model => ({ ...model, enabled: runpodConfigured === true })),
+    ...models.map(model => ({ ...model, description: "OpenRouter · " + model.id, enabled: true })),
+  ];
+  const selected = selection.filter(id => choices.some(model => model.id === id && model.enabled));
   const [prompt,setPrompt]=useState("");
   const [ratio,setRatio]=useState<"1:1"|"2:3"|"3:2">("1:1");
   const [busy,setBusy]=useState(false);
   const [confirmed,setConfirmed]=useState(false);
   const [results,setResults]=useState<{model:string;image:string;error:string;cost:number|null;ms:number}[]>([]);
-  async function generateSdxl() {
-    let trial = await runSdxl({ data: { action: "start", prompt, ratio, confirmed: true } });
-    const deadline = Date.now() + 12 * 60 * 1000;
+  async function generateRunpod(model: typeof runpodLabModels[number]) {
+    let trial = await runRunpod({ data: { action: "start", model: model.id, prompt, ratio, confirmed: true } });
+    const deadline = Date.now() + model.waitMinutes * 60 * 1000;
     while (trial.status === "pending" && Date.now() < deadline) {
       const jobId = trial.jobId;
       await new Promise(resolve => setTimeout(resolve, 3000));
       try {
-        trial = await runSdxl({ data: { action: "status", jobId } });
+        trial = await runRunpod({ data: { action: "status", model: model.id, jobId } });
       } catch {
         trial = { status: "pending", jobId };
       }
@@ -189,8 +194,9 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
     try{for(const model of selected){
       const start=Date.now();
       try {
-        const result = model === runpodLabModel.id
-          ? { ...await generateSdxl(), cost: null, ms: Date.now() - start }
+        const runpodChoice = runpodLabModels.find(choice => choice.id === model);
+        const result = runpodChoice
+          ? { ...await generateRunpod(runpodChoice), cost: null, ms: Date.now() - start }
           : await run({ data: { model, prompt, ratio, confirmed: true } });
         setResults(old => [...old, { model, ...result }]);
       }
@@ -209,12 +215,12 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
       <Label htmlFor="lab-ratio">Aspect ratio</Label><select id="lab-ratio" className="ml-2 rounded-md border bg-background p-2" value={ratio} onChange={e=>{setRatio(e.target.value as typeof ratio);setConfirmed(false);}}><option value="1:1">Square</option><option value="2:3">Portrait</option><option value="3:2">Landscape</option></select>
       <p className="text-sm font-medium">Choose models ({selected.length}/3)</p>
       <div className="max-h-56 space-y-2 overflow-auto rounded-md border p-3">
-        {[runpodLabModel, ...models].map(model => (
+        {choices.map(model => (
           <label key={model.id} className="flex items-start gap-2 text-sm">
             <input
               type="checkbox"
               checked={selected.includes(model.id)}
-              disabled={(model.id === runpodLabModel.id && runpodConfigured !== true) || (!selected.includes(model.id) && selected.length >= 3)}
+              disabled={!model.enabled || (!selected.includes(model.id) && selected.length >= 3)}
               onChange={event => {
                 const checked = event.target.checked;
                 setSelected(checked ? [...selected, model.id] : selected.filter(id => id !== model.id));
@@ -223,7 +229,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
             />
             <span className="break-words">
               {model.name}
-              <span className="block text-xs text-muted-foreground">{model.id === runpodLabModel.id ? "Stable Diffusion XL 1.0" : "OpenRouter · " + model.id}</span>
+              <span className="block text-xs text-muted-foreground">{model.description}</span>
             </span>
           </label>
         ))}
@@ -232,7 +238,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
       <Button disabled={busy||!confirmed||!selected.length||!prompt.trim()} onClick={compare}>{busy?"Generating…":"Generate comparison"}</Button>
     </fieldset>
     <p role="status" className="text-sm">{busy?"Completed "+results.length+" of "+selected.length:results.length ? (results.every(result => !result.image) ? "No images generated" : "Comparison finished") : ""}</p>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{results.map(r=><div key={r.model} className="space-y-2 rounded-lg border p-3"><p className="break-all text-xs font-medium">{r.model === runpodLabModel.id ? runpodLabModel.name : r.model}</p>{r.image&&<img src={r.image} alt={"Trial generated by "+r.model} className="w-full rounded-md" referrerPolicy="no-referrer"/>}{r.error&&<p className="text-sm text-destructive">{r.error}</p>}<p className="text-xs">{(r.ms/1000).toFixed(1)} s · {r.cost===null?"Cost unavailable":"US$"+r.cost.toFixed(4)}</p></div>)}</div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{results.map(r=><div key={r.model} className="space-y-2 rounded-lg border p-3"><p className="break-all text-xs font-medium">{choices.find(model => model.id === r.model)?.name ?? r.model}</p>{r.image&&<img src={r.image} alt={"Trial generated by "+r.model} className="w-full rounded-md" referrerPolicy="no-referrer"/>}{r.error&&<p className="text-sm text-destructive">{r.error}</p>}<p className="text-xs">{(r.ms/1000).toFixed(1)} s · {r.cost===null?"Cost unavailable":"US$"+r.cost.toFixed(4)}</p></div>)}</div>
     {results.length>0&&<p className="text-sm">Reported total: US${results.reduce((n,r)=>n+(r.cost??0),0).toFixed(4)}{results.some(r=>r.cost===null)?" (excludes unknown costs)":""}. Previews are temporary; signed URLs may expire within 24 hours.</p>}
   </div>;
 }

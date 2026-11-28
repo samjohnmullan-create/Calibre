@@ -110,20 +110,70 @@ export const sparkImageTrial = createServerFn({ method: "POST" })
     }catch{return fail("Request failed or timed out. Check OpenRouter activity before retrying.");}
   });
 
-const runpodEndpoint = "https://api.runpod.ai/v2/m7qp1e8j19141l";
+const runpodModels = {
+  "runpod:sdxl": { endpointId: "m7qp1e8j19141l", endpointName: "calibre-spark-studio", ttl: 1200000 },
+  "runpod:flux-schnell": { endpointId: "h9kdaok8xww8x2", endpointName: "calibre-spark-flux-schnell", ttl: 1800000 },
+} as const;
+const runpodModel = z.enum(["runpod:sdxl", "runpod:flux-schnell"]).default("runpod:sdxl");
 const runpodJobId = z.string().regex(/^[a-zA-Z0-9-]{1,100}$/);
-const sdxlDimensions = { "1:1": [1024, 1024], "2:3": [832, 1248], "3:2": [1248, 832] } as const;
+const imageDimensions = { "1:1": [1024, 1024], "2:3": [832, 1248], "3:2": [1248, 832] } as const;
+
+function sdxlWorkflow(prompt: string, width: number, height: number, seed: number) {
+  return {
+    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "sd_xl_base_1.0.safetensors" } },
+    "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
+    "3": { class_type: "CLIPTextEncode", inputs: { text: "watermark, blur", clip: ["1", 1] } },
+    "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+    "5": {
+      class_type: "KSampler",
+      inputs: {
+        seed: seed, steps: 20, cfg: 7,
+        sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1,
+        model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0],
+      },
+    },
+    "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
+    "7": { class_type: "SaveImage", inputs: { filename_prefix: "calibre-spark", images: ["6", 0] } },
+  };
+}
+
+function fluxSchnellWorkflow(prompt: string, width: number, height: number, seed: number) {
+  return {
+    "5": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+    "6": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["11", 0] } },
+    "8": { class_type: "VAEDecode", inputs: { samples: ["13", 0], vae: ["10", 0] } },
+    "9": { class_type: "SaveImage", inputs: { filename_prefix: "calibre-flux", images: ["8", 0] } },
+    "10": { class_type: "VAELoader", inputs: { vae_name: "ae.safetensors" } },
+    "11": {
+      class_type: "DualCLIPLoader",
+      inputs: { clip_name1: "t5xxl_fp8_e4m3fn.safetensors", clip_name2: "clip_l.safetensors", type: "flux" },
+    },
+    "12": {
+      class_type: "UNETLoader",
+      inputs: { unet_name: "flux1-schnell.safetensors", weight_dtype: "fp8_e4m3fn" },
+    },
+    "13": {
+      class_type: "SamplerCustomAdvanced",
+      inputs: { noise: ["25", 0], guider: ["22", 0], sampler: ["16", 0], sigmas: ["17", 0], latent_image: ["5", 0] },
+    },
+    "16": { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
+    "17": { class_type: "BasicScheduler", inputs: { scheduler: "sgm_uniform", steps: 4, denoise: 1, model: ["12", 0] } },
+    "22": { class_type: "BasicGuider", inputs: { model: ["12", 0], conditioning: ["6", 0] } },
+    "25": { class_type: "RandomNoise", inputs: { noise_seed: seed } },
+  };
+}
 
 export const sparkRunpodTrial = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value: unknown) => z.discriminatedUnion("action", [
     z.object({
       action: z.literal("start"),
+      model: runpodModel,
       prompt: z.string().trim().min(1).max(3000),
       ratio: z.enum(["1:1", "2:3", "3:2"]),
       confirmed: z.literal(true),
     }),
-    z.object({ action: z.literal("status"), jobId: runpodJobId }),
+    z.object({ action: z.literal("status"), model: runpodModel, jobId: runpodJobId }),
   ]).parse(value))
   .handler(async ({ context, data }) => {
     const { data: admin, error } = await context.supabase.rpc("has_role", {
@@ -137,37 +187,29 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
     if (!key) return fail("Add RUNPOD_API_KEY to the calibre-app environment in cPanel and restart the app.");
     const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
     const signal = AbortSignal.timeout(15000);
+    const config = runpodModels[data.model];
+    const endpoint = "https://api.runpod.ai/v2/" + config.endpointId;
     const jobId = data.action === "status" ? data.jobId : "";
     try {
       let response: Response;
       if (data.action === "start") {
-        const [width, height] = sdxlDimensions[data.ratio];
-        const workflow = {
-          "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "sd_xl_base_1.0.safetensors" } },
-          "2": { class_type: "CLIPTextEncode", inputs: { text: data.prompt, clip: ["1", 1] } },
-          "3": { class_type: "CLIPTextEncode", inputs: { text: "watermark, blur", clip: ["1", 1] } },
-          "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
-          "5": {
-            class_type: "KSampler",
-            inputs: {
-              seed: Math.floor(Math.random() * 2 ** 32), steps: 20, cfg: 7,
-              sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1,
-              model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0],
-            },
-          },
-          "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
-          "7": { class_type: "SaveImage", inputs: { filename_prefix: "calibre-spark", images: ["6", 0] } },
-        };
-        response = await fetch(runpodEndpoint + "/run", {
+        const [width, height] = imageDimensions[data.ratio];
+        const seed = Math.floor(Math.random() * 2 ** 32);
+        const buildWorkflow = data.model === "runpod:flux-schnell" ? fluxSchnellWorkflow : sdxlWorkflow;
+        const workflow = buildWorkflow(data.prompt, width, height, seed);
+        response = await fetch(endpoint + "/run", {
           method: "POST", headers, signal,
-          body: JSON.stringify({ input: { workflow }, policy: { ttl: 1200000 } }),
+          body: JSON.stringify({ input: { workflow }, policy: { ttl: config.ttl } }),
         });
       } else {
-        response = await fetch(runpodEndpoint + "/status/" + jobId, { headers, signal });
+        response = await fetch(endpoint + "/status/" + jobId, { headers, signal });
       }
 
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
+        if (response.status === 401 || response.status === 403) {
+          return fail("Check that the Calibre key has Read/Write access to " + config.endpointName + " in Runpod Credentials.");
+        }
         if (jobId && (response.status === 429 || response.status >= 500)) {
           return { status: "pending" as const, jobId };
         }
