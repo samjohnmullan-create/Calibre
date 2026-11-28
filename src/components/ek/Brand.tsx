@@ -1,19 +1,12 @@
-import lockupOnDark from "@/assets/brand/horizontal_compact_white.svg.asset.json";
-import lockupOnLight from "@/assets/brand/horizontal_compact_black.svg.asset.json";
-import iconOnDark from "@/assets/brand/symbol_small_white.svg.asset.json";
-import iconOnLight from "@/assets/brand/symbol_small_black.svg.asset.json";
-
-/** Forge & Ink lockup. `night` forces the on-dark artwork (landing page); otherwise follows the theme mode. */
+/** Independent Calibre identity; inherits the current theme. */
 export function Brand({ small, night }: { small?: boolean; night?: boolean }) {
-  const [dark, light] = small ? [iconOnDark, iconOnLight] : [lockupOnDark, lockupOnLight];
-  const [w, h] = small ? [36, 36] : [117.34, 36];
-  const cls = small ? "h-9 w-9 object-contain" : "h-9 w-auto object-contain";
   return (
-    <span className="inline-flex shrink-0 items-center" aria-label="Forge & Ink">
-      {night ? <img src={dark.url} alt="" width={w} height={h} className={cls} /> : <>
-        <img src={light.url} alt="" width={w} height={h} className={`${cls} dark:hidden`} />
-        <img src={dark.url} alt="" width={w} height={h} className={`${cls} hidden dark:block`} />
-      </>}
+    <span className={`inline-flex shrink-0 items-center gap-2 ${night ? "text-white" : "text-foreground"}`} aria-label="Calibre">
+      <svg viewBox="0 0 36 36" width="36" height="36" fill="none" aria-hidden="true">
+        <path d="M18 2 32 10v16L18 34 4 26V10Z" stroke="currentColor" strokeWidth="1.5"/>
+        <path d="M25 11a10 10 0 1 0 0 14M18 6v4m0 16v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+      </svg>
+      {!small && <span className="font-display text-2xl font-semibold tracking-[0.14em] uppercase">Calibre</span>}
     </span>
   );
 }
