@@ -1,0 +1,69 @@
+name: Calibre cPanel release
+on:
+  push:
+    branches: [calibre-import]
+    paths:
+      - 'src/**'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - 'app.cjs'
+      - '.github/workflows/calibre-cpanel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NITRO_PRESET: node-server
+      VITE_SUPABASE_PROJECT_ID: jdeqnboljrgrpnvkfthx
+      VITE_SUPABASE_URL: https://jdeqnboljrgrpnvkfthx.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fWijlFfBeTw4Ku8EPkno7w_BgOARn0j
+      SUPABASE_URL: https://jdeqnboljrgrpnvkfthx.supabase.co
+      SUPABASE_PUBLISHABLE_KEY: sb_publishable_fWijlFfBeTw4Ku8EPkno7w_BgOARn0j
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build Node.js application
+        run: bun run build
+      - name: Verify expected Node.js bundle
+        run: |
+          test -f .output/server/index.mjs
+          test -d .output/public
+          node --check app.cjs
+      - name: Smoke test Node startup and HTTP response
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=4173 HOST=127.0.0.1 node app.cjs > /tmp/calibre-start.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/calibre-start.log' EXIT
+          for attempt in $(seq 1 25); do
+            if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:4173/ -o /tmp/calibre-home.html; then
+              test -s /tmp/calibre-home.html
+              exit 0
+            fi
+            kill -0 "$pid"
+            sleep 2
+          done
+          exit 1
+      - name: Package compiled application
+        run: |
+          mkdir -p release
+          tar -czf release/calibre-cpanel.tar.gz app.cjs .output
+          sha256sum release/calibre-cpanel.tar.gz > release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibre-cpanel-release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
