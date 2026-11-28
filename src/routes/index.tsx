@@ -9,8 +9,7 @@ import { Founding50Invitation } from "@/components/ek/Founding50";
 import { ArtFigure, Comparison, Showcase } from "@/components/ek/LandingExtras";
 import { COIN_PACKS } from "@/lib/ek/coin-packs";
 import { PLANS } from "@/lib/ek/plans";
-import heroImg from "@/assets/market_city_dusk.webp";
-const heroAsset = { url: heroImg };
+const heroAsset = { url: "/calibre-hero.png" };
 import moonImg from "@/assets/blood_moon_stones.webp";
 const moonAsset = { url: moonImg };
 import archerImg from "@/assets/forest_archer.webp";
@@ -50,8 +49,7 @@ const faqs = [
 
 function Landing() {
   return <div className="landing-night min-h-screen bg-night text-night-text">
-    <section className="night-hero relative isolate overflow-hidden">
-      <img src={hero} alt="A bustling fantasy market at dusk beneath a white castle, with dwarves, elves and travellers on a balcony" width={1672} height={941} fetchPriority="high" className="absolute inset-0 -z-10 h-full w-full object-cover" />
+    <section className="relative isolate overflow-hidden bg-night">
       <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 md:px-10 md:py-7">
         <Link to="/" aria-label="Calibre home"><Brand night /></Link>
         <nav aria-label="Main navigation" className="hidden items-center gap-7 text-sm text-night-text/85 md:flex">
@@ -67,12 +65,10 @@ function Landing() {
           <Button asChild variant="outline" className="hidden border-starlight/50 bg-night/25 text-starlight sm:inline-flex"><Link to="/auth">Begin your world <ArrowRight /></Link></Button>
         </div>
       </header>
-      <div className="hero-copy relative z-10 mx-auto flex h-[calc(100%-100px)] max-w-7xl flex-col justify-center px-6 pb-14 md:px-10">
+      <img src={hero} alt="Calibre — Build the world. Tell the story. A fantasy kingdom beneath a celestial sky." width={1536} height={864} fetchPriority="high" className="block h-auto w-full" />
+      <div className="relative z-10 mx-auto flex max-w-7xl flex-col items-center px-6 py-8 text-center md:px-10">
         <p className="mb-4 flex items-center gap-2.5 text-xs font-medium uppercase text-starlight"><span className="h-px w-8 bg-starlight/60" />A home for worlds yet unwritten</p>
-        <h1 className="w-full max-w-[640px]">
-          <img src="/calibre-mark.svg" alt="" width={96} height={96} className="mb-4 h-20 w-20 sm:h-24 sm:w-24" /><span className="calibre-hero-title block font-display text-6xl font-semibold uppercase sm:text-8xl">Calibre</span>
-        </h1>
-        <p className="mt-3 max-w-xl font-display text-[32px] leading-[1.15] text-night-text sm:text-[44px]">Build the world.<br className="hidden sm:block" /> Tell the story.</p>
+        <h1 className="sr-only">Calibre — Build the world. Tell the story.</h1>
         <p className="mt-5 max-w-[440px] text-[15px] leading-relaxed text-night-text/80 sm:text-base">Lore, maps, history and your manuscript — linked in one living world. Change a name once and it changes everywhere. No more scattered documents.</p>
         <div className="mt-7 flex flex-wrap items-center gap-4">
           <Button asChild size="lg"><Link to="/auth">Begin your world <ArrowRight /></Link></Button>
@@ -80,7 +76,6 @@ function Landing() {
         </div>
         <p className="mt-5 text-xs text-night-text/65">Your imagination. Your world. Your canon.</p>
       </div>
-      <div className="absolute bottom-5 right-6 z-10 hidden items-center gap-2 text-xs text-night-text/60 sm:flex"><Compass className="h-3.5 w-3.5" />Let your imagination wander.</div>
     </section>
 
     <main>
