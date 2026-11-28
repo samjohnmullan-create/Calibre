@@ -10,12 +10,19 @@ export const sparkCatalogue = createServerFn({ method: "GET" })
     if (!key) return { connected: false, models: [], error: "OpenRouter key is not configured on the server." };
     try {
       const headers = { Authorization: "Bearer " + key };
-      const [account, catalogue] = await Promise.all([
+      const [account, catalogue, images] = await Promise.all([
         fetch("https://openrouter.ai/api/v1/key", { headers, signal: AbortSignal.timeout(15000) }),
-        fetch("https://openrouter.ai/api/v1/models", { headers, signal: AbortSignal.timeout(15000) }),
+        fetch("https://openrouter.ai/api/v1/models?output_modalities=all", { headers, signal: AbortSignal.timeout(15000) }),
+        fetch("https://openrouter.ai/api/v1/images/models", { headers, signal: AbortSignal.timeout(15000) }).catch(() => null),
       ]);
       if (!account.ok || !catalogue.ok) return { connected: false, models: [], error: "OpenRouter connection check failed (" + account.status + "/" + catalogue.status + ")." };
       const body = await catalogue.json() as { data?: Array<{ id: string; name: string; pricing?: { prompt?: string; completion?: string }; architecture?: { input_modalities?: string[]; output_modalities?: string[] } }> };
-      return { connected: true, error: "", models: (body.data ?? []).filter(m => typeof m.id === "string").map(m => ({ id: m.id, name: m.name || m.id, input: m.architecture?.input_modalities ?? [], output: m.architecture?.output_modalities ?? [], prompt: m.pricing?.prompt ?? "", completion: m.pricing?.completion ?? "" })) };
+      const imageBody = images?.ok ? await images.json().catch(() => null) as typeof body : null;
+      const merged = new Map((body.data ?? []).map(m => [m.id, m]));
+      for (const m of imageBody?.data ?? []) {
+        const previous = merged.get(m.id);
+        merged.set(m.id, { ...previous, ...m, pricing: m.pricing ?? previous?.pricing, architecture: { input_modalities: [...new Set([...(previous?.architecture?.input_modalities ?? []), ...(m.architecture?.input_modalities ?? [])])], output_modalities: [...new Set([...(previous?.architecture?.output_modalities ?? []), ...(m.architecture?.output_modalities ?? []), "image"])] } });
+      }
+      return { connected: true, error: imageBody ? "" : "Dedicated image catalogue unavailable; showing general models.", models: [...merged.values()].filter(m => typeof m.id === "string").map(m => ({ id: m.id, name: m.name || m.id, input: m.architecture?.input_modalities ?? [], output: m.architecture?.output_modalities ?? [], prompt: m.pricing?.prompt ?? "", completion: m.pricing?.completion ?? "" })) };
     } catch { return { connected: false, models: [], error: "OpenRouter could not be reached." }; }
   });
