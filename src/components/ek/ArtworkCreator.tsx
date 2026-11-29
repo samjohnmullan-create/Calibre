@@ -58,6 +58,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [pose, setPose] = useState("automatic");
   const [expression, setExpression] = useState("automatic");
   const [stage, setStage] = useState("");
+  const [identityStrength, setIdentityStrength] = useState(75);
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
   const [gen, setGen] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -70,7 +71,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
       setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -133,6 +134,11 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 </div>)}
                 <div className="space-y-1"><Label htmlFor="art-stage">Stage or setting (optional)</Label>
                   <Textarea id="art-stage" value={stage} maxLength={400} onChange={e => setStage(e.target.value)} placeholder="Leave blank to use character lore" />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="art-identity">Reference strength · {identityStrength}%</Label>
+                  <input id="art-identity" className="w-full" type="range" min={20} max={100} step={5} value={identityStrength} onChange={e => setIdentityStrength(Number(e.target.value))} />
+                  <p className="text-xs text-muted-foreground">Controls reference influence when the Runpod portrait workflow is available. The alternate provider uses its own reference handling. Higher strength can carry over some reference style or composition.</p>
                 </div>
                 <p className="text-xs text-muted-foreground">Spark compiles the photography prompt automatically, includes connected world lore and uses existing profile artwork as visual references.</p>
               </>}
