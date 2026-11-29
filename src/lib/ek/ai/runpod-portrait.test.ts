@@ -8,6 +8,12 @@ afterEach(() => vi.unstubAllEnvs());
 const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
 
 describe("RealVisXL portrait workflow", () => {
+  it("uses reduced draft dimensions and SDXL sampling steps without changing standard defaults",()=>{
+    const draft=buildPortraitWorkflow("portrait",[],50,42,"realvisxl",false,[],"draft");
+    expect(draft["4"].inputs.width).toBe(640);expect(draft["4"].inputs.height).toBe(960);expect(draft["5"].inputs.steps).toBe(16);
+    const normal=buildPortraitWorkflow("portrait",[],50,42);expect(normal["5"].inputs.steps).toBe(30);
+    const flux=buildPortraitWorkflow("portrait",[],50,42,"flux-schnell",false,[],"draft");expect(flux["5"].inputs.steps).toBe(4);
+  });
   it("builds a separate Qwen edit graph from the source image and two optional references", () => {
     const graph = buildQwenEditWorkflow("Change the coat to blue", ["cover.png","profile.png","detail.png"], 42);
     expect(graph["1"].inputs.unet_name).toBe(qwenEditAssets.diffusion.filename);
