@@ -4,6 +4,13 @@ import { ArtworkProviderError } from "./openrouter-artwork.server";
 
 type NodeRef = [string, number];
 type Workflow = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+export const portraitCheckpoints = {
+  realvisxl: "RealVisXL_V5.0_fp16.safetensors",
+  cyberrealistic: "CyberRealisticXLPlay_V5.7.safetensors",
+  nightvision: "nightvisionxl_V900.safetensors",
+  albedobase: "albedobaseXL_v12.safetensors",
+} as const;
+export type PortraitModel = keyof typeof portraitCheckpoints;
 const MAX_REFERENCE_BYTES = 6 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137,80,78,71,13,10,26,10]);
 
@@ -17,9 +24,9 @@ export function portraitRunpodAvailable(refs: LoadedReference[]): boolean {
     refs.reduce((sum, ref) => sum + ref.image.size, 0) <= MAX_REFERENCE_BYTES;
 }
 
-export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number): Workflow {
+export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Workflow {
   const workflow: Workflow = {
-    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "RealVisXL_V5.0_fp16.safetensors" } },
+    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
     "3": { class_type: "CLIPTextEncode", inputs: { text: "waxy surfaces, plastic textures, unintended anatomical distortion, inconsistent lighting, watermark, unwanted text", clip: ["1", 1] } },
     "4": { class_type: "EmptyLatentImage", inputs: { width: 832, height: 1248, batch_size: 1 } },
@@ -34,7 +41,7 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   filenames.forEach((filename, index) => {
     const load = String(30 + index * 2), apply = String(31 + index * 2);
     workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
-    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: Math.max(0.05, Math.min(1, strength / 100)) * (index === 0 ? 1 : 0.6) / Math.sqrt(filenames.length), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: 0.65, embeds_scaling: "V only" } };
+    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: Math.max(0.05, Math.min(wardrobeOverride ? 0.35 : 1, strength / 100)) * (index === 0 ? 1 : 0.6) / Math.sqrt(filenames.length), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: wardrobeOverride ? 0.45 : 0.65, embeds_scaling: "V only" } };
     model = [apply, 0];
   });
   workflow["5"].inputs.model = model;
@@ -42,7 +49,7 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
 }
 
 type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
-export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal): Promise<Response> {
+export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Promise<Response> {
   if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
   const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
   const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
@@ -51,11 +58,11 @@ export async function generateRunpodPortrait(prompt: string, refs: LoadedReferen
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32));
-  const payload = JSON.stringify({ input: { workflow, images }, policy: { ttl: 600000 } });
+  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride);
+  const payload = JSON.stringify({ input: { workflow, images }, policy: { ttl: 900000, executionTimeout: 720000 } });
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Portrait reference payload is too large.", 400);
   let jobId: string | undefined;
-  const deadline = Date.now() + 240000;
+  const deadline = Date.now() + 540000;
   const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   try {
     const submitted = await fetch(endpoint + "/run", { method: "POST", headers, body: payload, signal: requestSignal() });
@@ -77,7 +84,7 @@ export async function generateRunpodPortrait(prompt: string, refs: LoadedReferen
     if (job.status !== "COMPLETED" || image?.type !== "base64" || typeof b64 !== "string" || b64.length > 16 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || !Buffer.from(b64.slice(0, 16), "base64").subarray(0,8).equals(PNG_SIGNATURE)) {
       throw new ArtworkProviderError("Runpod portrait failed or returned an invalid image. Job " + jobId + ".");
     }
-    return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": "png", "X-Image-Replay": "disabled", "X-Spark-Provider": "runpod-realvisxl" } });
+    return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": "png", "X-Image-Replay": "disabled", "X-Spark-Provider": "runpod-" + portraitModel } });
   } catch (error) {
     if (jobId) await fetch(endpoint + "/cancel/" + jobId, { method: "POST", headers, signal: AbortSignal.timeout(5000) }).then(r => r.body?.cancel()).catch(() => {});
     throw error instanceof ArtworkProviderError ? error : new ArtworkProviderError("Runpod portrait request interrupted. Check provider activity before retrying.");
