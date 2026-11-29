@@ -320,3 +320,23 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
       return fail("Runpod did not confirm submission. Check endpoint activity before retrying.");
     }
   });
+
+export const sparkModelLibrary = createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async ({context})=>{
+  const {data:admin,error}=await context.supabase.rpc("has_role",{_user_id:context.userId,_role:"admin"});
+  if(error||!admin) throw new Error("Administrator access required.");
+  const {activePortraitLibrary,listCandidates}=await import("./portrait-library.server");
+  return {loras:await activePortraitLibrary(),candidates:await listCandidates()};
+});
+export const sparkModelLibraryAction=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>z.discriminatedUnion("action",[
+  z.object({action:z.literal("settings"),id:z.string().max(80),enabled:z.boolean(),strength:z.number().min(0.1).max(1)}),
+  z.object({action:z.literal("submit"),label:z.string().trim().min(1).max(120),source_url:z.string().url().max(1000),family:z.enum(["sdxl","flux","qwen"]),notes:z.string().max(1000)}),
+  z.object({action:z.literal("remove"),id:z.string().uuid()})
+]).parse(v)).handler(async ({context,data})=>{
+  const {data:admin,error}=await context.supabase.rpc("has_role",{_user_id:context.userId,_role:"admin"});
+  if(error||!admin) throw new Error("Administrator access required.");
+  const lib=await import("./portrait-library.server");
+  if(data.action==="settings") await lib.savePortraitSetting(data.id,data.enabled,data.strength);
+  else if(data.action==="submit"){const {action,...candidate}=data; await lib.submitCandidate(candidate);}
+  else await lib.removeCandidate(data.id);
+  return {ok:true};
+});

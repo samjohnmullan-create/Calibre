@@ -65,6 +65,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const capabilities = getPortraitModel(portraitModel);
   const [loras, setLoras] = useState<PortraitLoraSelection[]>([]);
   const [wardrobe, setWardrobe] = useState("");
+  const [quality,setQuality] = useState<"draft"|"standard">("draft");
   const [framing, setFraming] = useState("head and shoulders");
   const [pose, setPose] = useState("automatic");
   const [expression, setExpression] = useState("automatic");
@@ -80,7 +81,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const queue = useQuery({
     queryKey: queueKey, enabled: open && spec.kind === "portrait",
     refetchInterval: 8000, refetchOnWindowFocus: true,
-    queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean}> => {
+    queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean;library?:{id:string;strength:number}[]}> => {
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("Sign in again.");
       const response = await fetch("/api/generate-artwork?" + new URLSearchParams({project_id:projectId,entry_id:entryId}), {headers:{Authorization:"Bearer " + data.session.access_token},cache:"no-store"});
@@ -105,7 +106,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     try {
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras, mode } } : {}) };
+      if (loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras, mode, quality } } : {}) };
       if (spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -185,7 +187,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                   <p className="text-xs text-muted-foreground">Shared photography controls and lore. Reference support depends on the model. First use of a checkpoint may take longer.</p>
                 </div>
                 {family === "qwen" && <p className="text-xs text-muted-foreground">Uses the cover first (or the first available profile image), plus up to two other references. Describe the exact changes in Clothing or Extra Direction.</p>}
-                {capabilities?.loras && <details className="rounded-md border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Model enhancements ({loras.length}/3)</summary><p className="text-xs text-muted-foreground">Optional {family.toUpperCase()} LoRAs. Stack up to three; first use may take longer. Mature themes are opt-in.</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={showMature} onChange={e=>{setShowMature(e.target.checked); if(!e.target.checked)setLoras(old=>old.filter(x=>portraitLoras.find(l=>l.id===x.id)?.category!=="Mature themes"));}}/>Show mature art themes</label>{lorasForFamily(family).filter(item=>showMature || item.category!=="Mature themes").map(item => { const selected = loras.find(l => l.id === item.id); return <div key={item.id} className="space-y-1 py-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!selected} disabled={!selected && loras.length >= MAX_PORTRAIT_LORAS} onChange={e => setLoras(old => e.target.checked ? [...old,{id:item.id,strength:item.strength}] : old.filter(x=>x.id!==item.id))}/>{item.label}</label>{item.category === "Mature themes" && <p className="text-xs text-muted-foreground">Mature / artistic themes</p>}{selected && <><label className="text-xs">Strength {Math.round(selected.strength*100)}%</label><input aria-label={item.label + " strength"} type="range" min={0.1} max={1} step={0.05} value={selected.strength} onChange={e=>setLoras(old=>old.map(x=>x.id===item.id?{...x,strength:Number(e.target.value)}:x))} className="w-full"/></>}</div>;})}</details>}
+                {family !== "qwen" && <div className="space-y-1"><Label htmlFor="art-quality">Generation quality</Label><select id="art-quality" className="w-full rounded-md border bg-background p-2 text-sm" value={quality} onChange={e=>setQuality(e.target.value as typeof quality)}><option value="draft">Fast draft · 640 × 960</option><option value="standard">Standard · 832 × 1248</option></select><p className="text-xs text-muted-foreground">Draft uses fewer pixels and, on SDXL, fewer sampling steps. Use Standard for final artwork.</p></div>}
+                {capabilities?.loras && <details className="rounded-md border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Model enhancements ({loras.length}/3)</summary><p className="text-xs text-muted-foreground">Optional {family.toUpperCase()} LoRAs. Stack up to three; first use may take longer. Mature themes are opt-in.</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={showMature} onChange={e=>{setShowMature(e.target.checked); if(!e.target.checked)setLoras(old=>old.filter(x=>portraitLoras.find(l=>l.id===x.id)?.category!=="Mature themes"));}}/>Show mature art themes</label>{lorasForFamily(family).filter(item=>queue.data?.library?.some(x=>x.id===item.id) && (showMature || item.category!=="Mature themes")).map(item => { const selected = loras.find(l => l.id === item.id); return <div key={item.id} className="space-y-1 py-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!selected} disabled={!selected && loras.length >= MAX_PORTRAIT_LORAS} onChange={e => setLoras(old => e.target.checked ? [...old,{id:item.id,strength:queue.data?.library?.find(x=>x.id===item.id)?.strength ?? item.strength}] : old.filter(x=>x.id!==item.id))}/>{item.label}</label>{item.category === "Mature themes" && <p className="text-xs text-muted-foreground">Mature / artistic themes</p>}{selected && <><label className="text-xs">Strength {Math.round(selected.strength*100)}%</label><input aria-label={item.label + " strength"} type="range" min={0.1} max={1} step={0.05} value={selected.strength} onChange={e=>setLoras(old=>old.map(x=>x.id===item.id?{...x,strength:Number(e.target.value)}:x))} className="w-full"/></>}</div>;})}</details>}
                 {[
                   { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
                   { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up", "full body"] },

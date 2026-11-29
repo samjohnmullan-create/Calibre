@@ -14,6 +14,7 @@ const photography = {
   "low-key": "low-key lighting, deep shadows and selective highlights",
 } as const;
 const portraitSchema = z.object({
+  quality: z.enum(["draft","standard"]).default("standard"),
   mode: z.enum(["reference","generate","edit"]).default("reference"),
   loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","flux-historic","flux-nsfw-unlock","flux-lustly-uncensored","flux-uncensored-v2"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell", "qwen-edit-2509"]).default("auto"),
@@ -67,6 +68,11 @@ export const Route = createFileRoute("/api/generate-artwork")({
     }
     const capability = portrait && getPortraitModel(portrait.model);
     if (portrait && (!capability || (portrait.mode === "reference" && !capability.references) || (portrait.loras.length && (!capability.loras || portrait.loras.some(l => !lorasForFamily(capability.family).some(x => x.id === l.id)))))) return new Response("Select a compatible model, reference mode and enhancements.",{status:400});
+    if(portrait?.loras.length){
+      const {activePortraitLibrary}=await import("@/lib/ek/ai/portrait-library.server");
+      const library=await activePortraitLibrary().catch(()=>[]);
+      if(portrait.loras.some(l=>!library.some(x=>x.id===l.id&&x.enabled))) return new Response("An enhancement is disabled or unavailable. Refresh the library.",{status:409});
+    }
     const editing = portrait?.model === "qwen-edit-2509";
     if (portrait && (editing !== (portrait.mode === "edit"))) return new Response("Choose the correct generation mode for this model.",{status:400});
     if (editing) {
@@ -161,9 +167,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? "Edit the first source image. Preserve the character identity and all unrequested details. " + (portrait.wardrobe ? "Requested clothing: " + portrait.wardrobe + ". " : "") + (brief.trim() ? "Requested changes: " + brief.trim() + ". " : "") + "Character and world context: " + prompt : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? "Edit the first source image. Preserve the character identity and all unrequested details. " + (portrait.wardrobe ? "Requested clothing: " + portrait.wardrobe + ". " : "") + (brief.trim() ? "Requested changes: " + brief.trim() + ". " : "") + "Character and world context: " + prompt : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
-      if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras);
+      if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");
       return response;
