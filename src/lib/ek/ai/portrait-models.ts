@@ -1,7 +1,7 @@
 export const portraitFamilies = [
   { id: "sdxl", label: "SDXL", status: "available", description: "Character portraits with profile references and SDXL enhancements." },
   { id: "flux", label: "FLUX", status: "available", description: "Fast text-to-image generation; visual reference conditioning is not yet supported." },
-  { id: "qwen", label: "Qwen", status: "planned", description: "Edit an existing character image; requires a verified Qwen worker." },
+  { id: "qwen", label: "Qwen", status: "available", description: "Edit an existing character image using the verified Qwen worker." },
 ] as const;
 export type PortraitFamily = typeof portraitFamilies[number]["id"];
 export const portraitModels = [
