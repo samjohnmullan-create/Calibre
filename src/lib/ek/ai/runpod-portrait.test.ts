@@ -1,4 +1,4 @@
-import { buildQwenEditWorkflow, qwenEditAssets, qwenEditPayload } from "./qwen-edit.server";
+import { buildQwenEditWorkflow, qwenEditAssets, qwenEditInstruction, qwenEditPayload } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError, fluxReduxAssets, referenceWeight } from "./runpod-portrait.server";
@@ -42,6 +42,11 @@ describe("RealVisXL portrait workflow", () => {
     expect(() => buildQwenEditWorkflow("Change clothing", [], 42)).toThrow();
     expect(() => buildQwenEditWorkflow("Change clothing", ["../other.png"], 42)).toThrow();
     expect(() => buildQwenEditWorkflow(" ", ["cover.png"], 42)).toThrow();
+  });
+  it("sends Qwen only the requested edit, not the lore or portrait rules", () => {
+    expect(qwenEditInstruction("", "Change the coat to blue")).toBe("Change the coat to blue. Keep the character's identity, face and anything not mentioned unchanged.");
+    expect(qwenEditInstruction(" red silk gown ", "Make her smile.")).toBe("Change the clothing to: red silk gown. Make her smile. Keep the character's identity, face and anything not mentioned unchanged.");
+    expect(qwenEditInstruction("leather armour", "")).toMatch(/^Change the clothing to: leather armour\. Keep/);
   });
   it("chains selected Qwen LoRAs after Lightning and appends their triggers", () => {
     const graph = buildQwenEditWorkflow("Change the coat to blue", ["cover.png"], 42, [{id:"qwen-skin-detail",strength:0.9},{id:"qwen-nsfw-unlock",strength:0.8}]);

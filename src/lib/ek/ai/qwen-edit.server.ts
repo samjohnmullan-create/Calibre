@@ -16,6 +16,14 @@ export const qwenEditAssets = {
   lightning: { filename: "Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors", directory: "loras", url: "https://huggingface.co/lightx2v/Qwen-Image-Lightning/resolve/main/Qwen-Image-Edit-2509/Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors" },
 } as const;
 
+// Qwen edit follows a short instruction. Lore, connected world context and the full portrait rules bury the
+// requested change (thousands of tokens, including "without using existing visual references"), so the model
+// returns the source almost unchanged. Send only the requested change plus a preservation clause.
+export function qwenEditInstruction(wardrobe: string, brief: string): string {
+  const changes = [wardrobe.trim() ? "Change the clothing to: " + wardrobe.trim() : "", brief.trim()].filter(Boolean).join(". ");
+  return changes.replace(/\.?$/, ". ") + "Keep the character's identity, face and anything not mentioned unchanged.";
+}
+
 export function buildQwenEditWorkflow(direction: string, filenames: string[], seed: number, loras: PortraitLoraSelection[] = []): Workflow {
   if (!direction.trim()) throw new ArtworkProviderError("Describe what should change in the existing image.", 400);
   if (!filenames.length || filenames.length > 3) throw new ArtworkProviderError("Qwen edit requires one source image and up to two additional references.", 400);
