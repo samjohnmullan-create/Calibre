@@ -58,7 +58,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [pose, setPose] = useState("automatic");
   const [expression, setExpression] = useState("automatic");
   const [stage, setStage] = useState("");
-  const [identityStrength, setIdentityStrength] = useState(75);
+  const [identityStrength, setIdentityStrength] = useState(50);
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
   const [gen, setGen] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
