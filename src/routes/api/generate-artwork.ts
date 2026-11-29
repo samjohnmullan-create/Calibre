@@ -15,7 +15,7 @@ const photography = {
 } as const;
 const portraitSchema = z.object({
   mode: z.enum(["reference","generate","edit"]).default("reference"),
-  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
+  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","flux-historic"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell", "qwen-edit-2509"]).default("auto"),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
