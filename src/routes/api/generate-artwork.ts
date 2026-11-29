@@ -12,6 +12,7 @@ const photography = {
   "low-key": "low-key lighting, deep shadows and selective highlights",
 } as const;
 const portraitSchema = z.object({
+  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase"]).default("auto"),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
@@ -131,6 +132,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const referenceStrength = portrait?.framing === "full body" ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
     const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && portraitRunpodAvailable(references));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
+    if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
     if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
     if (!useRunpod && !key) return new Response("No compatible portrait provider is configured on the server.", { status: 503 });
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
@@ -145,9 +147,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,requestId:request_id});
       }
-      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride);
+      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");
       return response;
