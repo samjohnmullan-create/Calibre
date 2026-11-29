@@ -33,7 +33,7 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   filenames.forEach((filename, index) => {
     const load = String(30 + index * 2), apply = String(31 + index * 2);
     workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
-    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: Math.max(0.05, Math.min(1, strength / 100)) * (index === 0 ? 1 : 0.6) / Math.sqrt(filenames.length), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: 0.85, embeds_scaling: "V only" } };
+    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: Math.max(0.05, Math.min(1, strength / 100)) * (index === 0 ? 1 : 0.6) / Math.sqrt(filenames.length), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: 0.65, embeds_scaling: "V only" } };
     model = [apply, 0];
   });
   workflow["5"].inputs.model = model;
