@@ -15,7 +15,7 @@ const portraitSchema = z.object({
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase"]).default("auto"),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
-  framing: z.enum(["headshot", "head and shoulders", "chest up", "waist up"]),
+  framing: z.enum(["headshot", "head and shoulders", "chest up", "waist up", "full body"]),
   pose: z.enum(["automatic", "facing forward", "three-quarter view", "side profile", "looking over shoulder"]),
   expression: z.enum(["automatic", "neutral", "confident", "happy", "angry", "sad", "determined", "mysterious"]),
   stage: z.string().trim().max(400).default(""),
@@ -75,7 +75,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     let prompt = artworkPrompt(entry, brief);
     if (portrait && spec.kind === "portrait") {
+      const fullBody = portrait.framing === "full body";
       const rules = [
+        ...(fullBody ? ["Full-length photographic shot, entire subject visible from top of head to feet or species-appropriate extremities, wide enough camera distance, complete silhouette, generous space above and below the subject, all visible limbs and footwear inside the frame, no cropped head or feet."] : []),
         ...(portrait.wardrobe ? ["Requested outfit: " + portrait.wardrobe + ". Replace previous clothing entirely; preserve the character, not the old outfit."] : []),
         ...(brief.trim() ? ["Current image direction: " + brief.trim()] : []),
         ...(wardrobeOverride ? ["Current clothing direction overrides clothing in references and lore. Preserve facial identity, age, species and distinctive physical features only."] : []),
@@ -125,6 +127,8 @@ export const Route = createFileRoute("/api/generate-artwork")({
       }
     }
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
+    // A close-up reference can otherwise pull a full-length composition back into a headshot.
+    const referenceStrength = portrait?.framing === "full body" ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
     const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && portraitRunpodAvailable(references));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
@@ -141,9 +145,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:portrait.identityStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,requestId:request_id});
       }
-      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, portrait.identityStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride);
+      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");
       return response;
