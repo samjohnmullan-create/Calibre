@@ -47,7 +47,15 @@ for name, points in poses.items():
 PY
 cat > /calibre_checkpoint_loader.py <<'CALIBRE_PY'
 from pathlib import Path
+import fcntl
+import hashlib
+import os
+import struct
 import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 CHECKPOINTS = {
     "CyberRealisticXLPlay_V5.7.safetensors": "https://huggingface.co/cyberdelia/CyberRealisticXL/resolve/main/CyberRealisticXLPlay_V5.7.safetensors",
@@ -57,6 +65,147 @@ CHECKPOINTS = {
     "animagine-xl-3.1.safetensors": "https://huggingface.co/cagliostrolab/animagine-xl-3.1/resolve/main/animagine-xl-3.1.safetensors"
 }
 ROOT = Path("/comfyui/models/checkpoints")
+
+# Fallback URL map from src/lib/ek/ai/portrait-loras.ts. Payload input.loras [{name,url,sha256?}] is preferred.
+# Saved as the workflow lora_name, which may differ from the upstream filename.
+LORAS = {
+    'spark-detail.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.extremely-detailed/resolve/main/extremely%20detailed.safetensors', None),
+    'spark-lighting.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cinematic-lighting/resolve/main/cinematic%20lighting.safetensors', None),
+    'spark-fantasy.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.fantasy/resolve/main/fantasy.safetensors', None),
+    'spark-anatomy.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.dynamic-anatomy/resolve/main/dynamic%20anatomy.safetensors', None),
+    'spark-costume.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosplay-outfit/resolve/main/cosplay%20outfit.safetensors', None),
+    'spark-horror.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosmic-horror/resolve/main/cosmic%20horror.safetensors', None),
+    'spark-figure.safetensors': ('https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs/resolve/main/10mb_bodyproportion.safetensors', None),
+    'spark-flux-realism.safetensors': ('https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors', None),
+    'spark-chiaroscuro.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.Chiaroscuro/resolve/115d4a4811f060bb4f26ee7760e011e4bb8b5a2a/Chiaroscuro.safetensors', None),
+    'spark-editorial.safetensors': ('https://huggingface.co/ntc-ai/SDXL-LoRA-slider.stylish-photoshoot/resolve/aa496a8/stylish%20photoshoot.safetensors', None),
+    'spark-flux-historic.safetensors': ('https://huggingface.co/AlekseyCalvin/historic_color_schnell/resolve/909a072cf36e4750bf878c37a1b602d6cd9c344d/HST_Color_Schnell.safetensors', None),
+    'aidmaNSFWunlock.safetensors': ('https://huggingface.co/Drockdgd/aidmaNSFWunlock-FLUX-V0.2/resolve/d9ddca975cc1cc5411d836a772948cdfaffd7b4f/aidmaNSFWunlock-FLUX-V0.2.safetensors', '7d3408f4a7b7890f470c1cce7f7255b6d8e03ea770a2829066c1ce41145562ec'),
+    'lustly-uncensored-v1.safetensors': ('https://huggingface.co/lustlyai/Flux_Lustly.ai_Uncensored_nsfw_v1/resolve/f3d088d9b3ecbcb7fd24dac5154b7d8391fbd309/flux_lustly-ai_v1.safetensors', 'b1470828b182a72ac2c1b75eed8f20b21a096555bf3a6cdac29f5ed530ca5ebe'),
+    'flux-uncensored-v2.safetensors': ('https://huggingface.co/longlong1988/Flux-Uncensored-V2/resolve/ace06ccd7b358989198482e4cfba1d497f1e709e/lora.safetensors', '5266abdf521187efbb37f93f3c0f583e576056daf9bc689d9e49e8cf76f28068'),
+}
+LORA_ROOT = Path("/comfyui/models/loras")
+ALLOWED_HOSTS = {"huggingface.co", "www.huggingface.co", "civitai.com", "www.civitai.com"}
+MIN_LORA_BYTES = 1_000_000
+LORA_FETCH_SECONDS = 550
+
+def _lora_name_ok(name):
+    return isinstance(name, str) and name == Path(name).name and name.endswith(".safetensors") and ".." not in name
+
+def _url_ok(url):
+    if not isinstance(url, str):
+        return False
+    parsed = urllib.parse.urlparse(url)
+    return parsed.scheme == "https" and parsed.hostname in ALLOWED_HOSTS
+
+def _looks_safetensors(path):
+    with open(path, "rb") as handle:
+        header = handle.read(9)
+    if len(header) < 9:
+        return False
+    length = struct.unpack("<Q", header[:8])[0]
+    return header[8:9] == b"{" and length < 100_000_000
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def _auth_headers(url):
+    host = urllib.parse.urlparse(url).hostname or ""
+    headers = {"User-Agent": "calibre-worker"}
+    token = ""
+    if host.endswith("huggingface.co"):
+        token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    elif host.endswith("civitai.com"):
+        token = (os.environ.get("CIVITAI_API_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+def _download_lora(filename, url, sha256=None):
+    if not _lora_name_ok(filename):
+        return {"error": "Calibre LoRA download rejected an invalid LoRA filename."}
+    path = LORA_ROOT / filename
+    LORA_ROOT.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    lock_path.touch(exist_ok=True)
+    expected = sha256.lower() if isinstance(sha256, str) and sha256 else None
+    with open(lock_path, "r+") as lockf:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+        try:
+            if path.exists() and path.stat().st_size >= MIN_LORA_BYTES and _looks_safetensors(path):
+                if expected and _sha256(path) != expected:
+                    print("calibre-worker - LoRA hash mismatch, re-fetching " + filename, flush=True)
+                    path.unlink()
+                else:
+                    return None
+            if not _url_ok(url):
+                return {"error": "Calibre LoRA download rejected an untrusted URL for " + filename + "."}
+            temporary = path.with_name(path.name + ".part")
+            temporary.unlink(missing_ok=True)
+            try:
+                print("calibre-worker - Fetching LoRA " + filename, flush=True)
+                request = urllib.request.Request(url, headers=_auth_headers(url))
+                deadline = time.monotonic() + LORA_FETCH_SECONDS
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    ctype = (response.headers.get("content-type") or "").lower()
+                    if "html" in ctype or "text/html" in ctype:
+                        return {"error": "Calibre LoRA download returned a web page instead of a file for " + filename + "."}
+                    with open(temporary, "wb") as out:
+                        while True:
+                            if time.monotonic() > deadline:
+                                return {"error": "Calibre LoRA download timed out for " + filename + "."}
+                            chunk = response.read(1 << 20)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                if temporary.stat().st_size < MIN_LORA_BYTES or not _looks_safetensors(temporary):
+                    return {"error": "Calibre LoRA download was incomplete or not a safetensors file for " + filename + "."}
+                if expected and _sha256(temporary) != expected:
+                    return {"error": "Calibre LoRA download hash did not match for " + filename + "."}
+                temporary.replace(path)
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 403):
+                    return {"error": "Calibre LoRA download was unauthorized for " + filename + ". Set HF_TOKEN or CIVITAI_API_TOKEN on the worker if this file is gated."}
+                print(f"calibre-worker - Could not fetch LoRA {filename}: {error}", flush=True)
+                return {"error": "Calibre LoRA download failed for " + filename + "."}
+            except (OSError, urllib.error.URLError) as error:
+                print(f"calibre-worker - Could not fetch LoRA {filename}: {error}", flush=True)
+                return {"error": "Calibre LoRA download failed for " + filename + "."}
+            finally:
+                temporary.unlink(missing_ok=True)
+            return None
+        finally:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
+
+def _wanted_loras(job):
+    wanted = {}
+    payload = (job.get("input") or {}).get("loras")
+    if isinstance(payload, list):
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            name, url, sha = item.get("name"), item.get("url"), item.get("sha256")
+            if _lora_name_ok(name) and _url_ok(url):
+                wanted[name] = (url, sha if isinstance(sha, str) else None)
+    workflow = (job.get("input") or {}).get("workflow")
+    if not isinstance(workflow, dict):
+        return wanted, None
+    for node in workflow.values():
+        if not isinstance(node, dict) or node.get("class_type") not in ("LoraLoader", "LoraLoaderModelOnly"):
+            continue
+        filename = (node.get("inputs") or {}).get("lora_name")
+        if not _lora_name_ok(filename):
+            return None, {"error": "Calibre LoRA download rejected an invalid LoRA filename."}
+        if filename not in wanted:
+            mapped = LORAS.get(filename)
+            if not mapped:
+                return None, {"error": "Calibre LoRA download has no URL for " + filename + "."}
+            wanted[filename] = mapped
+    return wanted, None
 
 def with_checkpoints(handler):
     def load_and_render(job):
@@ -87,6 +236,13 @@ def with_checkpoints(handler):
                     return {"error": "Calibre checkpoint download failed."}
                 finally:
                     temporary.unlink(missing_ok=True)
+        wanted, problem = _wanted_loras(job)
+        if problem:
+            return problem
+        for filename, (url, sha256) in wanted.items():
+            error = _download_lora(filename, url, sha256)
+            if error:
+                return error
         return handler(job)
     return load_and_render
 CALIBRE_PY

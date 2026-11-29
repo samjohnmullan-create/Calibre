@@ -1,7 +1,10 @@
 import { buildQwenEditWorkflow, qwenEditAssets } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload } from "./runpod-portrait.server";
+import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError } from "./runpod-portrait.server";
+import { portraitLoras } from "./portrait-loras";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { LoadedReference } from "./artwork-reference.server";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -12,7 +15,11 @@ describe("RealVisXL portrait workflow", () => {
     const draft=buildPortraitWorkflow("portrait",[],50,42,"realvisxl",false,[],"draft");
     expect(draft["4"].inputs.width).toBe(640);expect(draft["4"].inputs.height).toBe(960);expect(draft["5"].inputs.steps).toBe(16);
     const normal=buildPortraitWorkflow("portrait",[],50,42);expect(normal["5"].inputs.steps).toBe(30);
-    const flux=buildPortraitWorkflow("portrait",[],50,42,"flux-schnell",false,[],"draft");expect(flux["5"].inputs.steps).toBe(4);
+    const flux=buildPortraitWorkflow("portrait",[],50,42,"flux-dev",false,[],"draft");
+    expect(flux["5"].inputs.width).toBe(640);expect(flux["5"].inputs.height).toBe(960);
+    expect(flux["17"].inputs.steps).toBe(10);expect(flux["30"].inputs.width).toBe(640);expect(flux["30"].inputs.height).toBe(960);
+    const fluxStd=buildPortraitWorkflow("portrait",[],50,42,"flux-dev");
+    expect(fluxStd["5"].inputs.width).toBe(832);expect(fluxStd["5"].inputs.height).toBe(1248);expect(fluxStd["17"].inputs.steps).toBe(10);
   });
   it("builds a separate Qwen edit graph from the source image and two optional references", () => {
     const graph = buildQwenEditWorkflow("Change the coat to blue", ["cover.png","profile.png","detail.png"], 42);
@@ -27,18 +34,44 @@ describe("RealVisXL portrait workflow", () => {
     expect(() => buildQwenEditWorkflow(" ", ["cover.png"], 42)).toThrow();
   });
   it("keeps FLUX model settings separate from SDXL reference and LoRA paths", () => {
-    const graph = buildPortraitWorkflow("fantasy librarian", [], 50, 42, "flux-schnell");
-    expect(graph["1"].inputs.ckpt_name).toBe("flux1-schnell-fp8.safetensors");
-    expect(graph["4"].class_type).toBe("EmptySD3LatentImage");
-    expect(graph["5"].inputs.steps).toBe(4);
-    expect(graph["5"].inputs.cfg).toBe(1);
+    const graph = buildPortraitWorkflow("fantasy librarian", [], 50, 42, "flux-dev");
+    expect(graph["12"].inputs.unet_name).toBe("flux1-dev.safetensors");
+    expect(graph["12"].inputs.weight_dtype).toBe("fp8_e4m3fn");
+    expect(graph["11"].class_type).toBe("DualCLIPLoader");
+    expect(graph["11"].inputs.clip_name1).toBe("t5xxl_fp8_e4m3fn.safetensors");
+    expect(graph["11"].inputs.clip_name2).toBe("clip_l.safetensors");
+    expect(graph["10"].inputs.vae_name).toBe("ae.safetensors");
+    expect(graph["13"].class_type).toBe("SamplerCustomAdvanced");
+    expect(graph["16"].inputs.sampler_name).toBe("euler");
+    expect(graph["17"].inputs.scheduler).toBe("simple");
+    expect(graph["17"].inputs.steps).toBe(10);
+    expect(graph["17"].inputs.denoise).toBe(1);
+    expect(graph["26"].class_type).toBe("FluxGuidance");
+    expect(graph["26"].inputs.guidance).toBe(3.5);
+    expect(graph["26"].inputs.conditioning).toEqual(["6",0]);
+    expect(graph["22"].inputs.conditioning).toEqual(["26",0]);
+    expect(graph["30"].class_type).toBe("ModelSamplingFlux");
+    expect(graph["30"].inputs.model).toEqual(["12",0]);
+    expect(graph["30"].inputs.width).toBe(832);
+    expect(graph["30"].inputs.height).toBe(1248);
+    expect(graph["17"].inputs.model).toEqual(["30",0]);
+    expect(graph["22"].inputs.model).toEqual(["30",0]);
+    expect(graph["6"].inputs.clip).toEqual(["11",0]);
+    expect(getPortraitModel("flux-dev")?.checkpoint).toBe("flux1-dev.safetensors");
+    expect(getPortraitModel("flux-dev")?.label).toBe("FLUX.1-dev");
+    expect(graph["1"]).toBeUndefined();
     expect(graph["20"]).toBeUndefined();
-    expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-schnell")).toThrow();
-    expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"detail",strength:0.6}])).toThrow();
-    const enhanced = buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"flux-realism",strength:0.65}]);
+    expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-dev")).toThrow();
+    expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-dev", false, [{id:"detail",strength:0.6}])).toThrow();
+    const enhanced = buildPortraitWorkflow("portrait", [], 50, 42, "flux-dev", false, [{id:"flux-realism",strength:0.65},{id:"flux-nsfw-unlock",strength:0.7}]);
     expect(enhanced["100"].class_type).toBe("LoraLoaderModelOnly");
-    expect(enhanced["5"].inputs.model).toEqual(["100",0]);
-    expect(enhanced["2"].inputs.clip).toEqual(["1",1]);
+    expect(enhanced["100"].inputs.model).toEqual(["12",0]);
+    expect(enhanced["101"].inputs.model).toEqual(["100",0]);
+    expect(enhanced["101"].inputs.lora_name).toBe("aidmaNSFWunlock.safetensors");
+    expect(enhanced["30"].inputs.model).toEqual(["101",0]);
+    expect(enhanced["17"].inputs.model).toEqual(["30",0]);
+    expect(enhanced["22"].inputs.model).toEqual(["30",0]);
+    expect(enhanced["6"].inputs.text).toBe("portrait, aidmaNSFWunlock");
     expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "realvisxl", false, [{id:"flux-realism",strength:0.65}])).toThrow();
     expect(modelsForFamily("qwen")[0]?.id).toBe("qwen-edit-2509");
     expect(getPortraitModel("realvisxl")?.references).toBe(true);
@@ -64,6 +97,8 @@ describe("RealVisXL portrait workflow", () => {
     expect(graph["2"].inputs.text).toBe("silver-haired elf");
     expect(graph["5"].inputs.model).toEqual(["1", 0]);
     expect(graph["20"]).toBeUndefined();
+    expect(graph["3"].inputs.text).toBe(PORTRAIT_NEGATIVE);
+    expect(PORTRAIT_NEGATIVE).toMatch(/painting.*illustration/);
   });
 
   it("connects every reference to the sampler and weights the primary image more strongly", () => {
@@ -104,5 +139,59 @@ describe("RealVisXL portrait workflow", () => {
     expect(portraitRunpodAvailable([ref(10)])).toBe(true);
     expect(portraitRunpodAvailable(Array.from({length: 5}, () => ref(1)))).toBe(false);
     expect(portraitRunpodAvailable([ref(7 * 1024 * 1024)])).toBe(false);
+    expect(portraitEndpoint()).toBe("qivsl84stixz8x");
+    expect(portraitEndpoint("realvisxl")).toBe("qivsl84stixz8x");
+    expect(portraitEndpoint("flux-dev")).toBe("h9kdaok8xww8x2");
+    vi.stubEnv("SPARK_RUNPOD_FLUX_ENDPOINT", "flux-test");
+    expect(portraitEndpoint("flux-dev")).toBe("flux-test");
+    expect(portraitEndpoint("realvisxl")).toBe("qivsl84stixz8x");
+  });
+
+  it("passes registry LoRA download URLs in the Runpod payload and lengthens the worker timeout", async () => {
+    const none = JSON.parse(await portraitPayload("portrait", [], 50, "flux-dev", false));
+    expect(none.input.loras).toBeUndefined();
+    expect(none.policy.executionTimeout).toBe(720000);
+    const body = JSON.parse(await portraitPayload("portrait", [], 50, "flux-dev", false, undefined, [
+      {id: "flux-nsfw-unlock", strength: 0.7},
+      {id: "flux-lustly-uncensored", strength: 0.8},
+      {id: "flux-uncensored-v2", strength: 0.75},
+    ]));
+    expect(body.input.workflow["12"].inputs.unet_name).toBe("flux1-dev.safetensors");
+    expect(body.input.workflow["100"].inputs.model).toEqual(["12", 0]);
+    expect(body.input.workflow["100"].inputs.lora_name).toBe("aidmaNSFWunlock.safetensors");
+    expect(body.input.workflow["30"].inputs.model).toEqual(["102", 0]);
+    expect(body.input.workflow["17"].inputs.model).toEqual(["30", 0]);
+    expect(body.input.workflow["22"].inputs.model).toEqual(["30", 0]);
+    expect(body.input.loras).toEqual([
+      { name: "aidmaNSFWunlock.safetensors", url: "https://huggingface.co/Drockdgd/aidmaNSFWunlock-FLUX-V0.2/resolve/d9ddca975cc1cc5411d836a772948cdfaffd7b4f/aidmaNSFWunlock-FLUX-V0.2.safetensors", sha256: "7d3408f4a7b7890f470c1cce7f7255b6d8e03ea770a2829066c1ce41145562ec" },
+      { name: "lustly-uncensored-v1.safetensors", url: "https://huggingface.co/lustlyai/Flux_Lustly.ai_Uncensored_nsfw_v1/resolve/f3d088d9b3ecbcb7fd24dac5154b7d8391fbd309/flux_lustly-ai_v1.safetensors", sha256: "b1470828b182a72ac2c1b75eed8f20b21a096555bf3a6cdac29f5ed530ca5ebe" },
+      { name: "flux-uncensored-v2.safetensors", url: "https://huggingface.co/longlong1988/Flux-Uncensored-V2/resolve/ace06ccd7b358989198482e4cfba1d497f1e709e/lora.safetensors", sha256: "5266abdf521187efbb37f93f3c0f583e576056daf9bc689d9e49e8cf76f28068" },
+    ]);
+    expect(body.policy.executionTimeout).toBe(1800000);
+    expect(loraDownloads([{id: "flux-realism", strength: 0.65}])[0]).toEqual({
+      name: "spark-flux-realism.safetensors",
+      url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors",
+    });
+  });
+
+  it("surfaces Calibre LoRA and checkpoint download errors from the worker", () => {
+    expect(workerError({ error: "Calibre LoRA download was unauthorized for flux-uncensored-v2.safetensors. Set HF_TOKEN or CIVITAI_API_TOKEN on the worker if this file is gated." }))
+      .toMatch(/^Calibre LoRA download was unauthorized/);
+    expect(workerError({ output: { error: "Calibre checkpoint download failed." } })).toBe("Calibre checkpoint download failed.");
+    expect(workerError({ output: { error: "Value not in list" } })).toBe("Value not in list");
+    expect(workerError({ output: { error: { message: "lora_name not in list" } } })).toBe("lora_name not in list");
+  });
+
+  it("keeps the worker LoRA URL map in sync with the portrait registry", () => {
+    for (const name of ["character-art-start.sh", "flux-dev-start.sh"]) {
+      const script = readFileSync(join(process.cwd(), "ops/runpod", name), "utf8");
+      expect(script).toContain("LoraLoaderModelOnly");
+      expect(script).toContain("/comfyui/models/loras");
+      for (const item of portraitLoras) {
+        expect(script).toContain(item.file);
+        expect(script).toContain(item.url);
+        if ("sha256" in item) expect(script).toContain(item.sha256);
+      }
+    }
   });
 });

@@ -4,11 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { refundCoins } from "./coins.server";
 import { qwenEditEndpoint, qwenEditPayload } from "./qwen-edit.server";
-import { portraitEndpoint, portraitPayload, type PortraitModel } from "./runpod-portrait.server";
+import { portraitEndpoint, portraitPayload, workerError, type PortraitModel } from "./runpod-portrait.server";
 import type { LoadedReference } from "./artwork-reference.server";
 
 type JobRow = { id: string; user_id: string; project_id: string; entry_id: string; model: string; status: string; provider_endpoint: string; provider_job_id: string | null; callback_hash: string; coin_ledger_id: string; result_path: string | null; error_message: string | null; created_at: string; updated_at: string };
-type ProviderJob = { id?: string; status?: string; output?: { images?: {type?: string; data?: string}[] } };
+type ProviderJob = { id?: string; status?: string; error?: unknown; output?: { images?: {type?: string; data?: string}[]; error?: unknown } };
 const db = () => supabaseAdmin as unknown as SupabaseClient;
 const table = () => db().from("spark_image_jobs");
 const bucket = () => db().storage.from("spark-job-results");
@@ -35,7 +35,11 @@ async function reconcile(row: JobRow, providerId: string): Promise<void> {
   if (job.status === "COMPLETED") {
     const img = job.output?.images?.[0];
     const b64 = img?.data;
-    if (img?.type !== "base64" || typeof b64 !== "string" || b64.length > 16777216 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) { await fail(row, "Provider returned an invalid image."); return; }
+    if (img?.type !== "base64" || typeof b64 !== "string" || b64.length > 16777216 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+      const detail = workerError(job);
+      await fail(row, detail ? detail.replace(/\.?$/, ". ") : "Provider returned an invalid image.");
+      return;
+    }
     const png = Buffer.from(b64, "base64");
     if (!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) { await fail(row, "Provider returned an invalid PNG."); return; }
     const path = row.user_id + "/" + row.id + ".png";
@@ -44,7 +48,8 @@ async function reconcile(row: JobRow, providerId: string): Promise<void> {
     const { error } = await table().update({ status: "completed", result_path: path, provider_job_id: providerId, updated_at: now }).eq("id", row.id).in("status", ["submitting","unknown","queued","running"]);
     if (error) throw new Error("Could not record completed job.");
   } else if (["FAILED","CANCELLED","TIMED_OUT"].includes(job.status ?? "")) {
-    await fail(row, "Runpod " + job.status!.toLowerCase() + ". Coins refunded.");
+    const detail = workerError(job);
+    await fail(row, (detail ? detail.replace(/\.?$/, ". ") : "Runpod " + job.status!.toLowerCase() + ". ") + "Coins refunded.");
   } else if (job.status === "IN_QUEUE" || job.status === "IN_PROGRESS") {
     const { error } = await table().update({ status: job.status === "IN_QUEUE" ? "queued" : "running", provider_job_id: providerId, updated_at: now }).eq("id", row.id).in("status", ["submitting","unknown","queued","running"]);
     if (error) throw new Error("Could not record provider status.");
@@ -54,7 +59,7 @@ async function reconcile(row: JobRow, providerId: string): Promise<void> {
 export async function startImageJob(args: { userId: string; projectId: string; entryId: string; coinId: string; prompt: string; refs: LoadedReference[]; strength: number; model: PortraitModel | "qwen-edit-2509"; wardrobe: boolean; loras?: PortraitLoraSelection[]; quality?: "draft" | "standard"; requestId: string }): Promise<Response> {
   const id = args.requestId;
   const token = randomBytes(32).toString("hex");
-  const endpoint = args.model === "qwen-edit-2509" ? qwenEditEndpoint() : portraitEndpoint();
+  const endpoint = args.model === "qwen-edit-2509" ? qwenEditEndpoint() : portraitEndpoint(args.model);
   if (!endpoint) throw new Error("Qwen editing is not enabled.");
   const webhook = "https://calibreco.com.au/api/generate-artwork?job=" + id + "&token=" + token;
   const payload = args.model === "qwen-edit-2509" ? await qwenEditPayload(args.prompt,args.refs,webhook) : await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras, args.quality);

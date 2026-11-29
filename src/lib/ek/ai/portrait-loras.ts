@@ -97,7 +97,9 @@ export const portraitLoras = [
     "strength": 0.7,
     "category": "Mature themes",
     "source": "Civitai aidmaNSFWunlock",
-    "url": "https://civitai.com/models/674027",
+    // Civitai API download for v0.2 (models/780667) returned 401 without CIVITAI_API_TOKEN. This public HF copy has the same SHA256 as Civitai's published file, so the worker does not need a Civitai token for the current URL.
+    "url": "https://huggingface.co/Drockdgd/aidmaNSFWunlock-FLUX-V0.2/resolve/d9ddca975cc1cc5411d836a772948cdfaffd7b4f/aidmaNSFWunlock-FLUX-V0.2.safetensors",
+    "sha256": "7d3408f4a7b7890f470c1cce7f7255b6d8e03ea770a2829066c1ce41145562ec",
     "license": "check Civitai"
   },
   {
@@ -109,7 +111,8 @@ export const portraitLoras = [
     "strength": 0.8,
     "category": "Mature themes",
     "source": "Lustly.ai",
-    "url": "https://huggingface.co/lustlyai/Flux_Lustly.ai_Uncensored_nsfw_v1",
+    "url": "https://huggingface.co/lustlyai/Flux_Lustly.ai_Uncensored_nsfw_v1/resolve/f3d088d9b3ecbcb7fd24dac5154b7d8391fbd309/flux_lustly-ai_v1.safetensors",
+    "sha256": "b1470828b182a72ac2c1b75eed8f20b21a096555bf3a6cdac29f5ed530ca5ebe",
     "license": "OpenRAIL-M or as stated"
   },
   {
@@ -121,7 +124,10 @@ export const portraitLoras = [
     "strength": 0.75,
     "category": "Mature themes",
     "source": "enhanceaiteam / community",
-    "url": "https://huggingface.co/enhanceaiteam/Flux-uncensored-v2",
+    // Canonical kenerateai/Flux-Uncensored-V2/resolve/main/lora.safetensors returns 401 without HF_TOKEN.
+    // Public copy below is the same byte size (687476088) and a valid safetensors; worker still sends HF_TOKEN when set.
+    "url": "https://huggingface.co/longlong1988/Flux-Uncensored-V2/resolve/ace06ccd7b358989198482e4cfba1d497f1e709e/lora.safetensors",
+    "sha256": "5266abdf521187efbb37f93f3c0f583e576056daf9bc689d9e49e8cf76f28068",
     "license": "check HF"
   }
 ] as const;

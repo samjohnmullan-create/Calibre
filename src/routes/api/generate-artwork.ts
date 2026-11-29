@@ -3,7 +3,7 @@ import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { artworkPrompt, artworkSpec, describingFacts } from "@/lib/ek/archetypes";
+import { artworkPrompt, artworkSpec, describingFacts, loreClothing } from "@/lib/ek/archetypes";
 
 const photography = {
   studio: "soft controlled studio illumination, natural shadows",
@@ -17,7 +17,7 @@ const portraitSchema = z.object({
   quality: z.enum(["draft","standard"]).default("standard"),
   mode: z.enum(["reference","generate","edit"]).default("reference"),
   loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","flux-historic","flux-nsfw-unlock","flux-lustly-uncensored","flux-uncensored-v2"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
-  model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell", "qwen-edit-2509"]).default("auto"),
+  model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-dev", "flux-schnell", "qwen-edit-2509"]).default("auto").transform(m => m === "flux-schnell" ? "flux-dev" : m),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
   framing: z.enum(["headshot", "head and shoulders", "chest up", "waist up", "full body"]),
@@ -97,11 +97,14 @@ export const Route = createFileRoute("/api/generate-artwork")({
     let prompt = artworkPrompt(entry, brief);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
+      const recordedClothing = loreClothing(entry.properties);
       const rules = [
+        "Real camera photograph of ONE specified subject, not a painting, illustration, drawing, digital art, concept art or 3D render",
         ...(fullBody ? ["Full-length photographic shot, entire subject visible from top of head to feet or species-appropriate extremities, wide enough camera distance, complete silhouette, generous space above and below the subject, all visible limbs and footwear inside the frame, no cropped head or feet."] : []),
         ...(portrait.wardrobe ? ["Requested outfit: " + portrait.wardrobe + ". Replace previous clothing entirely; preserve the character, not the old outfit."] : []),
         ...(brief.trim() ? ["Current image direction: " + brief.trim()] : []),
         ...(wardrobeOverride ? ["Current clothing direction overrides clothing in references and lore. Preserve facial identity, age, species and distinctive physical features only."] : []),
+        ...(wardrobeOverride ? [] : ["Clothing: only as THIS entry explicitly describes in its own facts, lore text" + (recordedClothing ? " and recorded wardrobe (" + recordedClothing + ")" : "") + ". Do not invent clothing from station, culture or era, connected world lore or reference images. If this entry describes no clothing, simple, plain, neutral clothing with no costume, armour, jewellery, weapons or gear."]),
         "Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion.",
         ...(portrait.stage ? ["Creator’s chosen setting: " + portrait.stage] : []),
         photography[portrait.preset],
@@ -109,7 +112,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
         portrait.pose === "automatic" ? "" : "Head position: " + portrait.pose,
         portrait.expression === "automatic" ? "" : "Expression: " + portrait.expression,
         portrait.stage ? "" : "Setting consistent with character lore.",
-        portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting." : "Generate a new image faithful to the subject lore, without using existing visual references.",
+        portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
       prompt = artworkPrompt(entry, brief, rules);
       // Follow caller-readable world links only. Direct connections take priority.

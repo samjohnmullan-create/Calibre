@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artworkKind, artworkPrompt, artworkSpec, bodyForm, describingFacts, dossierFor, isHumanoid, vitals } from "@/lib/ek/archetypes";
+import { artworkKind, artworkPrompt, artworkSpec, bodyForm, describingFacts, dossierFor, isHumanoid, loreClothing, vitals } from "@/lib/ek/archetypes";
 import { cultureSectionIds, traitGroupsFor, traitKeys } from "@/lib/ek/traits";
 
 const dragon = { name: "Vermithrax", type: "species", summary: "Great red dragons of the Ash Peaks", properties: [] };
@@ -60,5 +60,19 @@ describe("archetypes", () => {
     expect(dossierFor(dragon, "Species").title).toBe("Creature dossier");
     expect(dossierFor({ name: "Ashford", type: "settlement", summary: null, properties: [] }, "Town").title).toBe("Town record");
     expect(vitals({ ...dragon, properties: [{ key: "Size", value: "Colossal" }] }, "Species")).toEqual([{ key: "Body form", value: "Dragon / wyrm" }, { key: "Size", value: "Colossal" }]);
+  });
+});
+
+describe("photoreal portrait clothing", () => {
+  const person = { name: "Mara", type: "character", summary: "A ferry pilot", properties: [] as { key: string; value: string }[] };
+  it("reads clothing only from the entry's own wardrobe design", () => {
+    expect(loreClothing(person.properties)).toBe("");
+    const properties = [{ key: "Wardrobe design", value: JSON.stringify({ slots: { torso: "grey wool sweater", feet: "rubber boots" }, brief: "worn and practical" }) }];
+    expect(loreClothing(properties)).toBe("Torso: grey wool sweater; Feet: rubber boots; worn and practical");
+  });
+  it("drops the fantasy stock wording only when photo rules are supplied", () => {
+    expect(artworkPrompt(person)).toContain("generic fantasy stock");
+    expect(artworkPrompt(person, "", "Real camera photograph")).toContain("generic stock imagery");
+    expect(artworkPrompt(person, "", "Real camera photograph")).not.toContain("Painted fantasy");
   });
 });

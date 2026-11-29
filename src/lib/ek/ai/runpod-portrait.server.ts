@@ -11,48 +11,94 @@ export const portraitCheckpoints = {
   cyberrealistic: "CyberRealisticXLPlay_V5.7.safetensors",
   nightvision: "nightvisionxl_V900.safetensors",
   albedobase: "albedobaseXL_v12.safetensors",
-  "flux-schnell": "flux1-schnell-fp8.safetensors",
+  "flux-dev": "flux1-dev.safetensors",
 } as const;
 export type PortraitModel = keyof typeof portraitCheckpoints;
+// Photoreal path only: steer away from painted and illustrated renderings as well as artefacts.
+export const PORTRAIT_NEGATIVE = "painting, painterly, illustration, drawing, digital art, concept art, brush strokes, cartoon, anime, 3d render, waxy surfaces, plastic textures, unintended anatomical distortion, inconsistent lighting, watermark, unwanted text";
 const MAX_REFERENCE_BYTES = 6 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137,80,78,71,13,10,26,10]);
 
 // Calibre worker passed reference-conditioning smoke tests. Explicit false disables routing.
-const portraitEndpoint = () => (process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT ?? "qivsl84stixz8x").trim();
+const ENDPOINT_ID = /^[a-zA-Z0-9_-]+$/;
+const portraitEndpoint = (model: PortraitModel = "realvisxl") => (
+  model === "flux-dev"
+    ? (process.env.SPARK_RUNPOD_FLUX_ENDPOINT ?? "h9kdaok8xww8x2")
+    : (process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT ?? "qivsl84stixz8x")
+).trim();
 export function portraitRunpodAvailable(refs: LoadedReference[]): boolean {
   return process.env.SPARK_RUNPOD_PORTRAITS !== "false" &&
     Boolean(process.env.RUNPOD_API_KEY?.trim()) &&
-    /^[a-zA-Z0-9_-]+$/.test(portraitEndpoint()) &&
+    ENDPOINT_ID.test(portraitEndpoint()) &&
+    ENDPOINT_ID.test(portraitEndpoint("flux-dev")) &&
     refs.length <= 4 &&
     refs.reduce((sum, ref) => sum + ref.image.size, 0) <= MAX_REFERENCE_BYTES;
 }
 
-export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: "draft" | "standard" = "standard"): Workflow {
-  const capability = getPortraitModel(portraitModel);
-  if (!capability || (filenames.length && !capability.references) || (loras.length && !capability.loras)) throw new ArtworkProviderError("The selected model does not support these references or enhancements.",400);
-  const flux = capability.family === "flux";
-  const workflow: Workflow = {
-    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
-    "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
-    "3": { class_type: "CLIPTextEncode", inputs: { text: "waxy surfaces, plastic textures, unintended anatomical distortion, inconsistent lighting, watermark, unwanted text", clip: ["1", 1] } },
-    "4": { class_type: flux ? "EmptySD3LatentImage" : "EmptyLatentImage", inputs: { width: quality === "draft" ? 640 : 832, height: quality === "draft" ? 960 : 1248, batch_size: 1 } },
-    "5": { class_type: "KSampler", inputs: { seed, steps: flux ? 4 : quality === "draft" ? 16 : 30, cfg: flux ? 1 : 5.5, sampler_name: flux ? "euler" : "dpmpp_2m", scheduler: flux ? "simple" : "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
-    "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
-    "7": { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "spark-portrait" } },
-  };
-  if (flux) workflow["3"].inputs.text = "";
-  let baseModel: NodeRef = ["1", 0], clip: NodeRef = ["1", 1];
+function applyPortraitLoras(workflow: Workflow, capability: NonNullable<ReturnType<typeof getPortraitModel>>, loras: PortraitLoraSelection[], model: NodeRef, clip: NodeRef, promptNode: string) {
+  let baseModel = model, baseClip = clip;
   loras.forEach((selected, i) => {
     const item = portraitLoras.find(l => l.id === selected.id);
     if (!item || item.family !== capability.family || !Number.isFinite(selected.strength) || selected.strength < 0.1 || selected.strength > 1) throw new Error("Invalid portrait LoRA");
     const id = String(100 + i);
-    workflow[id] = flux ? { class_type: "LoraLoaderModelOnly", inputs: { model: baseModel, lora_name: item.file, strength_model: selected.strength } } : { class_type: "LoraLoader", inputs: { model: baseModel, clip, lora_name: item.file, strength_model: selected.strength, strength_clip: selected.strength } };
-    baseModel = [id, 0]; if (!flux) clip = [id, 1];
-    if (item.trigger) workflow["2"].inputs.text = String(workflow["2"].inputs.text) + ", " + item.trigger;
+    workflow[id] = capability.family === "flux"
+      ? { class_type: "LoraLoaderModelOnly", inputs: { model: baseModel, lora_name: item.file, strength_model: selected.strength } }
+      : { class_type: "LoraLoader", inputs: { model: baseModel, clip: baseClip, lora_name: item.file, strength_model: selected.strength, strength_clip: selected.strength } };
+    baseModel = [id, 0];
+    if (capability.family !== "flux") baseClip = [id, 1];
+    if (item.trigger) workflow[promptNode].inputs.text = String(workflow[promptNode].inputs.text) + ", " + item.trigger;
   });
-  workflow["2"].inputs.clip = clip; workflow["3"].inputs.clip = clip; workflow["5"].inputs.model = baseModel;
+  return { model: baseModel, clip: baseClip };
+}
+
+// FLUX.1-dev text-to-image graph (ComfyUI's UNET-based dev example) on the dedicated FLUX worker.
+// Differs from spark-admin.functions.ts fluxSchnellWorkflow: dev weights, ModelSamplingFlux, FluxGuidance 3.5,
+// "simple" scheduler and 10 steps instead of Schnell's 4. Selected LoRAs chain onto the UNET before ModelSamplingFlux,
+// whose output feeds both the guider and the scheduler. The NSFW FLUX LoRAs are trained on FLUX.1-dev.
+export type PortraitQuality = "draft" | "standard";
+
+// Draft quality only reduces the latent to 640×960, matching the SDXL draft size; steps stay at 10.
+function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: NonNullable<ReturnType<typeof getPortraitModel>>, loras: PortraitLoraSelection[], quality: PortraitQuality = "standard"): Workflow {
+  const width = quality === "draft" ? 640 : 832;
+  const height = quality === "draft" ? 960 : 1248;
+  const workflow: Workflow = {
+    "5": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+    "6": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["11", 0] } },
+    "8": { class_type: "VAEDecode", inputs: { samples: ["13", 0], vae: ["10", 0] } },
+    "9": { class_type: "SaveImage", inputs: { filename_prefix: "spark-portrait", images: ["8", 0] } },
+    "10": { class_type: "VAELoader", inputs: { vae_name: "ae.safetensors" } },
+    "11": { class_type: "DualCLIPLoader", inputs: { clip_name1: "t5xxl_fp8_e4m3fn.safetensors", clip_name2: "clip_l.safetensors", type: "flux" } },
+    "12": { class_type: "UNETLoader", inputs: { unet_name: portraitCheckpoints["flux-dev"], weight_dtype: "fp8_e4m3fn" } },
+    "13": { class_type: "SamplerCustomAdvanced", inputs: { noise: ["25", 0], guider: ["22", 0], sampler: ["16", 0], sigmas: ["17", 0], latent_image: ["5", 0] } },
+    "16": { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
+    "17": { class_type: "BasicScheduler", inputs: { scheduler: "simple", steps: 10, denoise: 1, model: ["30", 0] } },
+    "22": { class_type: "BasicGuider", inputs: { model: ["30", 0], conditioning: ["26", 0] } },
+    "25": { class_type: "RandomNoise", inputs: { noise_seed: seed } },
+    "26": { class_type: "FluxGuidance", inputs: { guidance: 3.5, conditioning: ["6", 0] } },
+    "30": { class_type: "ModelSamplingFlux", inputs: { model: ["12", 0], max_shift: 1.15, base_shift: 0.5, width, height } },
+  };
+  const chained = applyPortraitLoras(workflow, capability, loras, ["12", 0], ["11", 0], "6");
+  workflow["30"].inputs.model = chained.model;
+  return workflow;
+}
+
+export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard"): Workflow {
+  const capability = getPortraitModel(portraitModel);
+  if (!capability || (filenames.length && !capability.references) || (loras.length && !capability.loras)) throw new ArtworkProviderError("The selected model does not support these references or enhancements.",400);
+  if (capability.family === "flux") return buildFluxPortraitWorkflow(prompt, seed, capability, loras, quality);
+  const workflow: Workflow = {
+    "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
+    "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
+    "3": { class_type: "CLIPTextEncode", inputs: { text: PORTRAIT_NEGATIVE, clip: ["1", 1] } },
+    "4": { class_type: "EmptyLatentImage", inputs: { width: quality === "draft" ? 640 : 832, height: quality === "draft" ? 960 : 1248, batch_size: 1 } },
+    "5": { class_type: "KSampler", inputs: { seed, steps: quality === "draft" ? 16 : 30, cfg: 5.5, sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
+    "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
+    "7": { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "spark-portrait" } },
+  };
+  const chained = applyPortraitLoras(workflow, capability, loras, ["1", 0], ["1", 1], "2");
+  workflow["2"].inputs.clip = chained.clip; workflow["3"].inputs.clip = chained.clip; workflow["5"].inputs.model = chained.model;
   if (!filenames.length) return workflow;
-  workflow["20"] = { class_type: "IPAdapterUnifiedLoader", inputs: { model: baseModel, preset: "PLUS (high strength)" } };
+  workflow["20"] = { class_type: "IPAdapterUnifiedLoader", inputs: { model: chained.model, preset: "PLUS (high strength)" } };
   let model: NodeRef = ["20", 0];
   // Apply each reference independently so full-body and portrait images need not be cropped to a common aspect ratio.
   filenames.forEach((filename, index) => {
@@ -65,27 +111,63 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   return workflow;
 }
 
-export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string, loras: PortraitLoraSelection[] = [], quality: "draft" | "standard" = "standard") {
+// The worker fetches missing LoRA weights into /comfyui/models/loras/<file> before ComfyUI runs.
+// SDXL: ops/runpod/character-art-start.sh. FLUX.1-dev: ops/runpod/flux-dev-start.sh on the dedicated FLUX worker.
+export type LoraDownload = { name: string; url: string; sha256?: string };
+export function loraDownloads(loras: PortraitLoraSelection[]): LoraDownload[] {
+  return loras.flatMap(selected => {
+    const item = portraitLoras.find(l => l.id === selected.id);
+    if (!item) return [];
+    const sha256 = "sha256" in item ? item.sha256 : undefined;
+    return [{ name: item.file, url: item.url, ...(sha256 ? { sha256 } : {}) }];
+  });
+}
+// Worker download failures start with "Calibre"; show them instead of a generic failure.
+function errorText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const key of ["error", "message", "detail"]) {
+      if (typeof record[key] === "string" && record[key].trim()) return record[key];
+    }
+    try { return JSON.stringify(value); } catch { return ""; }
+  }
+  return "";
+}
+export function workerError(job: { error?: unknown; output?: { error?: unknown } }): string | null {
+  for (const value of [job.output?.error, job.error]) {
+    const text = errorText(value).replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const match = /Calibre (?:LoRA|checkpoint) [^\n"]{0,300}/.exec(text);
+    if (match) return match[0];
+    return text.slice(0, 300);
+  }
+  return null;
+}
+
+export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard") {
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (ref, i) => ({
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
   const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras, quality);
-  const payload = JSON.stringify({ input: { workflow, images }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: 720000 } });
+  const downloads = loraDownloads(loras);
+  // First-time LoRA fetches run inside the worker handler (up to ~550s each); give the job and the poller room.
+  const payload = JSON.stringify({ input: { workflow, images, ...(downloads.length ? { loras: downloads } : {}) }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: downloads.length ? 1800000 : 720000 } });
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Portrait reference payload is too large.", 400);
   return payload;
 }
 export { portraitEndpoint };
 
-type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
-export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: "draft" | "standard" = "standard"): Promise<Response> {
+type Job = { id?: string; status?: string; error?: unknown; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
+export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard"): Promise<Response> {
   if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
-  const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
+  const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint(portraitModel);
   const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
   const payload = await portraitPayload(prompt, refs, strength, portraitModel, wardrobeOverride, undefined, loras, quality);
   let jobId: string | undefined;
-  const deadline = Date.now() + 540000;
+  const deadline = Date.now() + (loras.length ? 1500000 : 540000);
   const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   try {
     const submitted = await fetch(endpoint + "/run", { method: "POST", headers, body: payload, signal: requestSignal() });
@@ -105,7 +187,8 @@ export async function generateRunpodPortrait(prompt: string, refs: LoadedReferen
     const image = job.output?.images?.[0];
     const b64 = image?.data;
     if (job.status !== "COMPLETED" || image?.type !== "base64" || typeof b64 !== "string" || b64.length > 16 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || !Buffer.from(b64.slice(0, 16), "base64").subarray(0,8).equals(PNG_SIGNATURE)) {
-      throw new ArtworkProviderError("Runpod portrait failed or returned an invalid image. Job " + jobId + ".");
+      const detail = workerError(job);
+      throw new ArtworkProviderError((detail ? detail.replace(/\.?$/, ". ") : "Runpod portrait failed or returned an invalid image. ") + "Job " + jobId + ".");
     }
     return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": "png", "X-Image-Replay": "disabled", "X-Spark-Provider": "runpod-" + portraitModel } });
   } catch (error) {
