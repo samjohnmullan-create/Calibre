@@ -1,3 +1,4 @@
+import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload } from "./runpod-portrait.server";
 import type { LoadedReference } from "./artwork-reference.server";
@@ -6,6 +7,18 @@ afterEach(() => vi.unstubAllEnvs());
 const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
 
 describe("RealVisXL portrait workflow", () => {
+  it("keeps FLUX model settings separate from SDXL reference and LoRA paths", () => {
+    const graph = buildPortraitWorkflow("fantasy librarian", [], 50, 42, "flux-schnell");
+    expect(graph["1"].inputs.ckpt_name).toBe("flux1-schnell-fp8.safetensors");
+    expect(graph["4"].class_type).toBe("EmptySD3LatentImage");
+    expect(graph["5"].inputs.steps).toBe(4);
+    expect(graph["5"].inputs.cfg).toBe(1);
+    expect(graph["20"]).toBeUndefined();
+    expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-schnell")).toThrow();
+    expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"detail",strength:0.6}])).toThrow();
+    expect(modelsForFamily("qwen")).toHaveLength(0);
+    expect(getPortraitModel("realvisxl")?.references).toBe(true);
+  });
   it("chains curated LoRAs before reference conditioning and updates CLIP", () => {
     const graph = buildPortraitWorkflow("portrait", ["cover.png"], 50, 42, "realvisxl", false, [{id:"detail",strength:0.6},{id:"lighting",strength:0.5}]);
     expect(graph["100"].class_type).toBe("LoraLoader");
