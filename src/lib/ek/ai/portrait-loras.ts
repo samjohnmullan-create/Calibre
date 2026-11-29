@@ -84,7 +84,7 @@ export const portraitLoras = [
     "url": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs/resolve/main/10mb_bodyproportion.safetensors",
     "license": "CreativeML OpenRAIL-M; publisher usage terms apply"
   },
-  { family: "flux", id: "flux-realism", label: "FLUX Natural realism", file: "spark-flux-realism.safetensors", trigger: "", strength: 0.65, category: "General", source: "https://huggingface.co/hugovntr/flux-schnell-realism", url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/main/schnell-realism_v2.3.safetensors", license: "Apache-2.0" }
+  { family: "flux", id: "flux-realism", label: "FLUX Natural realism", file: "spark-flux-realism.safetensors", trigger: "", strength: 0.65, category: "General", source: "https://huggingface.co/hugovntr/flux-schnell-realism", url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors", license: "Apache-2.0" }
 ] as const;
 export type PortraitLoraId = typeof portraitLoras[number]["id"];
 export type PortraitLoraSelection = { id: PortraitLoraId; strength: number };
