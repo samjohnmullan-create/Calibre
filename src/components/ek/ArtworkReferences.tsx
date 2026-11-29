@@ -2,21 +2,37 @@ import { useEntry, useSignedUrl } from "@/lib/ek/api";
 import { artworkSources, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
 
-function Reference({ source }: { source: ArtworkSource }) {
+function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource; rank?: number; onToggle?: () => void; disabled?: boolean }) {
   const { data: url } = useSignedUrl(source.path);
-  return <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-md border bg-muted/20" title={source.label}>
+  const tile = <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md border bg-muted/20">
     {url && <img src={url} alt={source.label} className="h-full w-full object-contain" />}
+    {rank !== undefined && <span className="absolute left-0 top-0 rounded-br bg-primary px-1.5 text-xs font-bold text-primary-foreground">{rank}</span>}
   </div>;
+  if (!onToggle) return <div title={source.label}>{tile}</div>;
+  return <button type="button" disabled={disabled} onClick={onToggle} aria-pressed={rank !== undefined} aria-label={source.label + (rank ? ", selected " + rank : ", not selected")} className="flex w-20 shrink-0 flex-col items-center gap-1 rounded border p-1 text-xs disabled:opacity-50">
+    {tile}<span className="w-full truncate">{source.label}</span>
+  </button>;
 }
 
-export function ArtworkReferences({ projectId, entryId }: { projectId: string; entryId: string }) {
-  const { data: entry } = useEntry(entryId);
-  const { data: gallery = [], error } = useLoreGallery(projectId, entryId);
+export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean }) {
+  const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
+  const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
   const sources = artworkSources(entry ?? {}, gallery);
-  if (error) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
-  if (!sources.length) return null;
+  if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
+  if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
+  if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
+  const picked = selection ?? sources.slice(0, limit).map(s => s.path);
   return <div className="space-y-2">
-    <p className="eyebrow">References · {sources.length}</p>
-    <div className="flex gap-2 overflow-x-auto pb-1">{sources.map((source) => <Reference key={source.path} source={source} />)}</div>
+    <p className="eyebrow">References · {onSelection ? picked.length + "/" + limit : sources.length}</p>
+    {onSelection && <>
+      <p className="text-xs text-muted-foreground">Tap images to choose references. Selection 1 is primary; remove and reselect an image to change its order.</p>
+      <button type="button" disabled={disabled} className="text-xs underline" onClick={() => onSelection(undefined)}>Reset to automatic</button>
+      {selection?.some(path => !sources.some(s => s.path === path)) && <p role="alert" className="text-xs text-destructive">A selected image is missing. Reset or select again.</p>}
+    </>}
+    <div className="flex gap-2 overflow-x-auto pb-1">{sources.map(source => {
+      const index = picked.indexOf(source.path);
+      return <Reference key={source.path} source={source} rank={onSelection && index >= 0 ? index + 1 : undefined} disabled={disabled || (index < 0 && picked.length >= limit)} onToggle={onSelection ? () => onSelection(index >= 0 ? picked.filter(p => p !== source.path) : [...picked, source.path]) : undefined} />;
+    })}</div>
+    {onSelection && picked.length === 0 && <p role="alert" className="text-xs text-destructive">Select at least one image, or switch to lore-only generation.</p>}
   </div>;
 }
