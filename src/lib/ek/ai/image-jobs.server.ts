@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { refundCoins } from "./coins.server";
+import { qwenEditEndpoint, qwenEditPayload } from "./qwen-edit.server";
 import { portraitEndpoint, portraitPayload, type PortraitModel } from "./runpod-portrait.server";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -50,12 +51,13 @@ async function reconcile(row: JobRow, providerId: string): Promise<void> {
   } else throw new Error("Unknown provider status.");
 }
 
-export async function startImageJob(args: { userId: string; projectId: string; entryId: string; coinId: string; prompt: string; refs: LoadedReference[]; strength: number; model: PortraitModel; wardrobe: boolean; loras?: PortraitLoraSelection[]; requestId: string }): Promise<Response> {
+export async function startImageJob(args: { userId: string; projectId: string; entryId: string; coinId: string; prompt: string; refs: LoadedReference[]; strength: number; model: PortraitModel | "qwen-edit-2509"; wardrobe: boolean; loras?: PortraitLoraSelection[]; requestId: string }): Promise<Response> {
   const id = args.requestId;
   const token = randomBytes(32).toString("hex");
-  const endpoint = portraitEndpoint();
+  const endpoint = args.model === "qwen-edit-2509" ? qwenEditEndpoint() : portraitEndpoint();
+  if (!endpoint) throw new Error("Qwen editing is not enabled.");
   const webhook = "https://calibreco.com.au/api/generate-artwork?job=" + id + "&token=" + token;
-  const payload = await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras);
+  const payload = args.model === "qwen-edit-2509" ? await qwenEditPayload(args.prompt,args.refs,webhook) : await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras);
   const { error: inserted } = await table().insert({ id, user_id: args.userId, project_id: args.projectId, entry_id: args.entryId, model: args.model, provider_endpoint: endpoint, callback_hash: hash(token), coin_ledger_id: args.coinId });
   if (inserted) throw new Error("Could not create background job.");
   // Once the durable row exists, do not tie submission to the browser AbortSignal.
@@ -117,5 +119,5 @@ export async function listImageJobs(userId: string, projectId: string, entryId: 
     const signed = r.result_path ? await bucket().createSignedUrl(r.result_path,600) : null;
     return {id:r.id, model:r.model, status:r.status, createdAt:r.created_at, error:r.error_message, imageUrl:signed?.data?.signedUrl ?? null};
   }));
-  return json({jobs});
+  return json({jobs, qwenReady: Boolean(qwenEditEndpoint())});
 }
