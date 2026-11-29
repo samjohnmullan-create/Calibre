@@ -1,11 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { artworkSources, isWorldArtworkPath, type ArtworkEntry, type ArtworkSource } from "@/lib/ek/artwork-reference";
+import { artworkSources, selectArtworkSources, isWorldArtworkPath, type ArtworkEntry, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { readAllPages } from "@/lib/ek/pagination";
 
 export type LoadedReference = ArtworkSource & { image: Blob };
 /** Resolve exclusively from caller-readable canonical data and storage, never caller URLs or an admin client. */
-export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry, excludePath?: string): Promise<LoadedReference[]> {
+export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry, excludePath?: string, selection?: { paths?: string[]; limit: number }): Promise<LoadedReference[]> {
   const { data: allowed, error: roleError } = await db.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) throw new Error("Only world owners and editors can create artwork.");
   const gallery = await readAllPages(async (offset, size) => {
@@ -13,7 +13,7 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
     if (error) throw new Error("The entry's reference artwork could not be checked. Please try again.");
     return data ?? [];
   });
-  const sources = artworkSources(entry, gallery).filter((s) => s.path !== excludePath);
+  const sources = selectArtworkSources(artworkSources(entry, gallery).filter((s) => s.path !== excludePath), selection?.paths, selection?.limit);
   const loaded: LoadedReference[] = [];
   let bytes = 0;
   for (const source of sources) {

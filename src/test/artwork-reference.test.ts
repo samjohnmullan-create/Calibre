@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { artworkSources, isWorldArtworkPath, referenceDirection } from "@/lib/ek/artwork-reference";
+import { artworkSources, isWorldArtworkPath, referenceDirection, selectArtworkSources } from "@/lib/ek/artwork-reference";
 import { generateArtwork, generateBanner, generateFigure, generateToken } from "@/lib/ek/ai/banner-gateway.server";
 import { generateClothing } from "@/lib/ek/ai/clothing-gateway.server";
 import { remapBackup } from "@/lib/ek/transfer";
@@ -65,5 +65,14 @@ describe("automatic same-entry image references", () => {
   it("does not restore gallery references to unreadable source-world files in a new world", () => {
     const out = remapBackup({ schema: "forgeandink.project", schema_version: 2, lore_gallery_images: [{ id: "g", lore_entry_id: "e", project_id: "old", storage_path: "old/gallery/e/1.png" }] }, "new");
     expect(out.lore_gallery_images).toEqual([]);
+  });
+});
+
+describe("manual portrait references", () => {
+  const sources = [{path:"world/a.png",label:"Cover"},{path:"world/b.png",label:"Gallery"},{path:"world/c.png",label:"Figure"}];
+  it("preserves selected primary and secondary order", () => expect(selectArtworkSources(sources, ["world/c.png","world/a.png"], 2)).toEqual([sources[2], sources[0]]));
+  it("caps automatic selection before downloading", () => expect(selectArtworkSources(sources, undefined, 2)).toEqual(sources.slice(0,2)));
+  it("rejects stale paths, other entries, empty, duplicated or oversized selection", () => {
+    for (const paths of [[], ["world/other.png"], ["world/a.png","world/a.png"], ["world/a.png","world/b.png","world/c.png"]]) expect(() => selectArtworkSources(sources,paths,2)).toThrow();
   });
 });
