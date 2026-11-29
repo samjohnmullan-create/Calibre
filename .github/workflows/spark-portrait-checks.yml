@@ -2,6 +2,8 @@ name: Spark portrait validation
 on:
   push:
     branches: [calibre-character-art]
+  pull_request:
+    branches: [calibre-import]
   workflow_dispatch:
 permissions:
   contents: read
