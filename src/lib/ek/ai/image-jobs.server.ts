@@ -1,3 +1,4 @@
+import type { PortraitLoraSelection } from "./portrait-loras";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -49,12 +50,12 @@ async function reconcile(row: JobRow, providerId: string): Promise<void> {
   } else throw new Error("Unknown provider status.");
 }
 
-export async function startImageJob(args: { userId: string; projectId: string; entryId: string; coinId: string; prompt: string; refs: LoadedReference[]; strength: number; model: PortraitModel; wardrobe: boolean; requestId: string }): Promise<Response> {
+export async function startImageJob(args: { userId: string; projectId: string; entryId: string; coinId: string; prompt: string; refs: LoadedReference[]; strength: number; model: PortraitModel; wardrobe: boolean; loras?: PortraitLoraSelection[]; requestId: string }): Promise<Response> {
   const id = args.requestId;
   const token = randomBytes(32).toString("hex");
   const endpoint = portraitEndpoint();
   const webhook = "https://calibreco.com.au/api/generate-artwork?job=" + id + "&token=" + token;
-  const payload = await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook);
+  const payload = await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras);
   const { error: inserted } = await table().insert({ id, user_id: args.userId, project_id: args.projectId, entry_id: args.entryId, model: args.model, provider_endpoint: endpoint, callback_hash: hash(token), coin_ledger_id: args.coinId });
   if (inserted) throw new Error("Could not create background job.");
   // Once the durable row exists, do not tie submission to the browser AbortSignal.
