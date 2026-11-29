@@ -12,6 +12,8 @@ const photography = {
   "low-key": "low-key lighting, deep shadows and selective highlights",
 } as const;
 const portraitSchema = z.object({
+  model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase"]).default("auto"),
+  wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
   framing: z.enum(["headshot", "head and shoulders", "chest up", "waist up"]),
   pose: z.enum(["automatic", "facing forward", "three-quarter view", "side profile", "looking over shoulder"]),
@@ -48,9 +50,13 @@ export const Route = createFileRoute("/api/generate-artwork")({
       references = await loadArtworkReferences(caller.supabase, project_id, entry_id, entry);
       checkArtworkReferences(references);
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
+    const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     let prompt = artworkPrompt(entry, brief);
     if (portrait && spec.kind === "portrait") {
       const rules = [
+        ...(portrait.wardrobe ? ["Requested outfit: " + portrait.wardrobe + ". Replace previous clothing entirely; preserve the character, not the old outfit."] : []),
+        ...(brief.trim() ? ["Current image direction: " + brief.trim()] : []),
+        ...(wardrobeOverride ? ["Current clothing direction overrides clothing in references and lore. Preserve facial identity, age, species and distinctive physical features only."] : []),
         "Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion.",
         ...(portrait.stage ? ["Creator’s chosen setting: " + portrait.stage] : []),
         photography[portrait.preset],
@@ -98,6 +104,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     }
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && portraitRunpodAvailable(references));
+    if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (!useRunpod && !key) return new Response("No compatible portrait provider is configured on the server.", { status: 503 });
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     let coinId: string | null;
@@ -109,8 +116,8 @@ export const Route = createFileRoute("/api/generate-artwork")({
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
       // Choose fallback before submission only. Never silently launch a second paid job.
-      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, portrait.identityStrength, request.signal);
-      const response = await generateOpenRouterArtwork(key!, prompt, spec.size, spec.transparent, references, request.signal);
+      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, portrait.identityStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride);
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");
       return response;
     } catch (e) {
