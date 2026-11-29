@@ -1,3 +1,5 @@
+import { randomInt, randomUUID } from "node:crypto";
+import type { LoadedReference } from "./artwork-reference.server";
 import { ArtworkProviderError } from "./openrouter-artwork.server";
 
 type Node = { class_type: string; inputs: Record<string, unknown> };
@@ -39,4 +41,22 @@ export function buildQwenEditWorkflow(direction: string, filenames: string[], se
     }
   });
   return w;
+}
+
+export function qwenEditEndpoint(): string | null {
+  const endpoint = process.env.SPARK_RUNPOD_QWEN_EDIT_ENDPOINT?.trim() ?? "";
+  return process.env.SPARK_QWEN_EDIT_VERIFIED === "true" && /^[a-zA-Z0-9_-]+$/.test(endpoint) && !!process.env.RUNPOD_API_KEY?.trim() ? endpoint : null;
+}
+
+export async function qwenEditPayload(direction: string, refs: LoadedReference[], webhook: string) {
+  if (!refs.length || refs.length > 3 || refs.reduce((n, r) => n + r.image.size, 0) > 6 * 1024 * 1024) throw new ArtworkProviderError("Qwen edit needs one to three images totaling no more than 6 MB.",400);
+  const prefix = randomUUID();
+  const images = await Promise.all(refs.map(async (r,i) => ({
+    name: prefix + "-" + i + (r.image.type === "image/jpeg" ? ".jpg" : r.image.type === "image/webp" ? ".webp" : ".png"),
+    image: Buffer.from(await r.image.arrayBuffer()).toString("base64"),
+  })));
+  const workflow = buildQwenEditWorkflow(direction,images.map(i=>i.name),randomInt(0,2**32));
+  const payload = JSON.stringify({input:{workflow,images},webhook,policy:{ttl:86400000,executionTimeout:720000}});
+  if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Qwen edit payload too large.",400);
+  return payload;
 }
