@@ -129,6 +129,39 @@ export const portraitLoras = [
     "url": "https://huggingface.co/longlong1988/Flux-Uncensored-V2/resolve/ace06ccd7b358989198482e4cfba1d497f1e709e/lora.safetensors",
     "sha256": "5266abdf521187efbb37f93f3c0f583e576056daf9bc689d9e49e8cf76f28068",
     "license": "check HF"
+  },
+  // Qwen Image Edit 2509 (family "qwen"). Chained after the baked Lightning 4-step LoRA by buildQwenEditWorkflow.
+  // Pinned HF revisions; sha256 is the HF LFS hash (x-linked-etag), verified 2026-11-29. Worker: ops/runpod/qwen-edit-start.sh.
+  {
+    // Trained on Qwen-Image-Edit-2509; card recommends strength 1-1.5 (UI max 1).
+    "family": "qwen",
+    "id": "qwen-skin-detail",
+    "label": "Qwen Natural skin detail",
+    "file": "spark-qwen-skin.safetensors",
+    "trigger": "make the subjects skin details more prominent and natural",
+    "strength": 1,
+    "category": "General",
+    "source": "https://huggingface.co/tlennon-ie/qwen-edit-skin",
+    "url": "https://huggingface.co/tlennon-ie/qwen-edit-skin/resolve/60fb653d46045074449f45068d91ce27f11eb1ca/qwen-edit-skin.safetensors",
+    "sha256": "e4efd5ee1e5555eb438c214aa0ee6009f0215f13dbe817128615909871eed4b1",
+    "license": "Apache-2.0"
+  },
+  {
+    // "Qwen-Image NSFW" v0.3 BETA by sweetmax797 (Civitai 1896397), mirrored as wiikoo/Qwen-lora-nsfw loras/Qwen-NSFW-Beta4.safetensors.
+    // Card: base model "Qwen" (Qwen-Image), realistic-only adult dataset, no trigger word, weight 0.6-1.0, FP8 + Lightning recommended.
+    // The card does not claim Qwen-Image-Edit-2509; the jt65/Onise "Qwen-Image-Edit-2509-LoRAs-Fast2" spaces load it on Edit 2509.
+    // Picked over v0.4 (Beta5) because the author reports more overfitting / deformed anatomy in v0.4.
+    "family": "qwen",
+    "id": "qwen-nsfw-unlock",
+    "label": "Qwen NSFW Unlock",
+    "file": "spark-qwen-nsfw.safetensors",
+    "trigger": "",
+    "strength": 0.8,
+    "category": "Mature themes",
+    "source": "https://huggingface.co/wiikoo/Qwen-lora-nsfw (mirror of Civitai 1896397 v0.3 BETA)",
+    "url": "https://huggingface.co/wiikoo/Qwen-lora-nsfw/resolve/6b01c0a1a863b6641fe274d2ef85dc6eb07958f5/loras/Qwen-NSFW-Beta4.safetensors",
+    "sha256": "ddfa427e14f7637fc38a555265dcb60a85e0f7975eded6ed3443f9ec029551ee",
+    "license": "Apache-2.0 (mirror metadata); check Civitai"
   }
 ] as const;
 export type PortraitLoraId = typeof portraitLoras[number]["id"];

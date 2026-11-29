@@ -1,6 +1,8 @@
 import { randomInt, randomUUID } from "node:crypto";
 import type { LoadedReference } from "./artwork-reference.server";
 import { ArtworkProviderError } from "./openrouter-artwork.server";
+import { portraitLoras, MAX_PORTRAIT_LORAS, type PortraitLoraSelection } from "./portrait-loras";
+import { loraDownloads } from "./runpod-portrait.server";
 
 type Node = { class_type: string; inputs: Record<string, unknown> };
 type Workflow = Record<string, Node>;
@@ -14,7 +16,7 @@ export const qwenEditAssets = {
   lightning: { filename: "Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors", directory: "loras", url: "https://huggingface.co/lightx2v/Qwen-Image-Lightning/resolve/main/Qwen-Image-Edit-2509/Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors" },
 } as const;
 
-export function buildQwenEditWorkflow(direction: string, filenames: string[], seed: number): Workflow {
+export function buildQwenEditWorkflow(direction: string, filenames: string[], seed: number, loras: PortraitLoraSelection[] = []): Workflow {
   if (!direction.trim()) throw new ArtworkProviderError("Describe what should change in the existing image.", 400);
   if (!filenames.length || filenames.length > 3) throw new ArtworkProviderError("Qwen edit requires one source image and up to two additional references.", 400);
   if (filenames.some(f => !/^[a-zA-Z0-9_.-]+$/.test(f) || f.includes(".."))) throw new ArtworkProviderError("Invalid reference filename.", 400);
@@ -32,6 +34,19 @@ export function buildQwenEditWorkflow(direction: string, filenames: string[], se
     "11": { class_type: "VAEDecode", inputs: { samples: ["10",0], vae: ["3",0] } },
     "12": { class_type: "SaveImage", inputs: { images: ["11",0], filename_prefix: "spark-qwen-edit" } },
   };
+  // Selected Qwen-family LoRAs chain after the baked-in Lightning LoRA (node 4) and before ModelSamplingAuraFlow (node 5).
+  // FLUX and SDXL LoRAs use different architectures and are rejected here.
+  if (loras.length > MAX_PORTRAIT_LORAS) throw new ArtworkProviderError("Select up to three enhancements.", 400);
+  let model: [string, number] = ["4", 0];
+  loras.forEach((selected, i) => {
+    const item = portraitLoras.find(l => l.id === selected.id);
+    if (!item || (item.family as string) !== "qwen" || !Number.isFinite(selected.strength) || selected.strength < 0.1 || selected.strength > 1) throw new ArtworkProviderError("The selected enhancement is not compatible with Qwen.", 400);
+    const id = String(100 + i);
+    w[id] = { class_type: "LoraLoaderModelOnly", inputs: { model, lora_name: item.file, strength_model: selected.strength } };
+    model = [id, 0];
+    if (item.trigger) w["8"].inputs.prompt = String(w["8"].inputs.prompt) + ", " + item.trigger;
+  });
+  w["5"].inputs.model = model;
   filenames.forEach((filename,i) => {
     const node = String(20+i);
     w[node] = { class_type: "LoadImage", inputs: { image: filename } };
@@ -50,15 +65,17 @@ export function qwenEditEndpoint(): string | null {
   return verified && /^[a-zA-Z0-9_-]+$/.test(endpoint) && !!process.env.RUNPOD_API_KEY?.trim() ? endpoint : null;
 }
 
-export async function qwenEditPayload(direction: string, refs: LoadedReference[], webhook: string) {
+export async function qwenEditPayload(direction: string, refs: LoadedReference[], webhook: string, loras: PortraitLoraSelection[] = []) {
   if (!refs.length || refs.length > 3 || refs.reduce((n, r) => n + r.image.size, 0) > 6 * 1024 * 1024) throw new ArtworkProviderError("Qwen edit needs one to three images totaling no more than 6 MB.",400);
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (r,i) => ({
     name: prefix + "-" + i + (r.image.type === "image/jpeg" ? ".jpg" : r.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await r.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildQwenEditWorkflow(direction,images.map(i=>i.name),randomInt(0,2**32));
-  const payload = JSON.stringify({input:{workflow,images},webhook,policy:{ttl:86400000,executionTimeout:720000}});
+  const workflow = buildQwenEditWorkflow(direction,images.map(i=>i.name),randomInt(0,2**32),loras);
+  // Same input.loras contract as portraitPayload; the worker must run the Calibre on-demand LoRA loader.
+  const downloads = loraDownloads(loras);
+  const payload = JSON.stringify({input:{workflow,images,...(downloads.length ? {loras:downloads} : {})},webhook,policy:{ttl:86400000,executionTimeout:downloads.length ? 1800000 : 720000}});
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Qwen edit payload too large.",400);
   return payload;
 }

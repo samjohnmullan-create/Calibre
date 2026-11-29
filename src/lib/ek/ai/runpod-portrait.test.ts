@@ -1,8 +1,8 @@
-import { buildQwenEditWorkflow, qwenEditAssets } from "./qwen-edit.server";
+import { buildQwenEditWorkflow, qwenEditAssets, qwenEditPayload } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError } from "./runpod-portrait.server";
-import { portraitLoras } from "./portrait-loras";
+import { portraitLoras, lorasForFamily } from "./portrait-loras";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LoadedReference } from "./artwork-reference.server";
@@ -29,9 +29,60 @@ describe("RealVisXL portrait workflow", () => {
     expect(graph["8"].inputs.image3).toEqual(["22",0]);
     expect(graph["8"].inputs.prompt).toBe("Change the coat to blue");
     expect(graph["10"].inputs.steps).toBe(4);
+    expect(graph["4"].inputs.lora_name).toBe(qwenEditAssets.lightning.filename);
+    expect(graph["4"].inputs.model).toEqual(["1",0]);
+    expect(graph["5"].inputs.model).toEqual(["4",0]);
+    expect(graph["100"]).toBeUndefined();
+    expect(getPortraitModel("qwen-edit-2509")?.loras).toBe(true);
+    expect(lorasForFamily("qwen").map(l => l.id)).toEqual(["qwen-skin-detail","qwen-nsfw-unlock"]);
+    expect(lorasForFamily("qwen").filter(l => l.category === "Mature themes").map(l => l.id)).toEqual(["qwen-nsfw-unlock"]);
+    expect(lorasForFamily("flux").some(l => l.id.startsWith("qwen-"))).toBe(false);
+    expect(() => buildQwenEditWorkflow("Change clothing", ["cover.png"], 42, [{id:"flux-nsfw-unlock",strength:0.7}])).toThrow(/not compatible with Qwen/);
+    expect(() => buildQwenEditWorkflow("Change clothing", ["cover.png"], 42, [{id:"detail",strength:0.6}])).toThrow(/not compatible with Qwen/);
     expect(() => buildQwenEditWorkflow("Change clothing", [], 42)).toThrow();
     expect(() => buildQwenEditWorkflow("Change clothing", ["../other.png"], 42)).toThrow();
     expect(() => buildQwenEditWorkflow(" ", ["cover.png"], 42)).toThrow();
+  });
+  it("chains selected Qwen LoRAs after Lightning and appends their triggers", () => {
+    const graph = buildQwenEditWorkflow("Change the coat to blue", ["cover.png"], 42, [{id:"qwen-skin-detail",strength:0.9},{id:"qwen-nsfw-unlock",strength:0.8}]);
+    expect(graph["4"].inputs.lora_name).toBe(qwenEditAssets.lightning.filename);
+    expect(graph["4"].inputs.model).toEqual(["1",0]);
+    expect(graph["100"]).toEqual({ class_type: "LoraLoaderModelOnly", inputs: { model: ["4",0], lora_name: "spark-qwen-skin.safetensors", strength_model: 0.9 } });
+    expect(graph["101"]).toEqual({ class_type: "LoraLoaderModelOnly", inputs: { model: ["100",0], lora_name: "spark-qwen-nsfw.safetensors", strength_model: 0.8 } });
+    expect(graph["102"]).toBeUndefined();
+    expect(graph["5"].inputs.model).toEqual(["101",0]);
+    expect(graph["8"].inputs.prompt).toBe("Change the coat to blue, make the subjects skin details more prominent and natural");
+    expect(graph["9"].inputs.prompt).toBe("");
+    expect(() => buildQwenEditWorkflow("Change clothing", ["cover.png"], 42, [{id:"qwen-skin-detail",strength:0.6},{id:"flux-lustly-uncensored",strength:0.8}])).toThrow(/not compatible with Qwen/);
+    expect(() => buildQwenEditWorkflow("Change clothing", ["cover.png"], 42, [{id:"qwen-skin-detail",strength:1.5}])).toThrow(/not compatible with Qwen/);
+    expect(() => buildQwenEditWorkflow("Change clothing", ["cover.png"], 42, [{id:"qwen-skin-detail",strength:1},{id:"qwen-nsfw-unlock",strength:0.6},{id:"detail",strength:0.5},{id:"lighting",strength:0.5}])).toThrow(/up to three/);
+  });
+  it("sends selected Qwen LoRAs as input.loras for the on-demand worker loader", async () => {
+    const image = { type: "image/png", size: 12, arrayBuffer: async () => new Uint8Array(12).buffer } as unknown as Blob;
+    const payload = JSON.parse(await qwenEditPayload("Change the coat to blue", [{ path: "test/reference.png", label: "Cover", image }], "https://example.test/callback", [{id:"qwen-nsfw-unlock",strength:0.8}]));
+    expect(payload.input.workflow["100"].inputs.lora_name).toBe("spark-qwen-nsfw.safetensors");
+    expect(payload.input.workflow["5"].inputs.model).toEqual(["100",0]);
+    expect(payload.input.loras).toEqual([{ name: "spark-qwen-nsfw.safetensors", url: "https://huggingface.co/wiikoo/Qwen-lora-nsfw/resolve/6b01c0a1a863b6641fe274d2ef85dc6eb07958f5/loras/Qwen-NSFW-Beta4.safetensors", sha256: "ddfa427e14f7637fc38a555265dcb60a85e0f7975eded6ed3443f9ec029551ee" }]);
+    expect(payload.policy.executionTimeout).toBe(1800000);
+  });
+  it("accepts every registry LoRA id in the generate-artwork allow-list", () => {
+    const route = readFileSync(join(process.cwd(), "src/routes/api/generate-artwork.ts"), "utf8");
+    const allowList = route.match(/loras: z\.array\(z\.object\(\{id:z\.enum\(\[([^\]]*)\]/)?.[1] ?? "";
+    const ids = [...allowList.matchAll(/"([^"]+)"/g)].map(m => m[1]);
+    expect(ids.sort()).toEqual(portraitLoras.map(l => l.id).sort());
+    for (const item of portraitLoras) {
+      expect(item.url).toMatch(/^https:\/\/huggingface\.co\/.+\.safetensors$/);
+      expect(item.file).toMatch(/^[A-Za-z0-9_.-]+\.safetensors$/);
+    }
+  });
+  it("keeps the Lightning LoRA and omits input.loras when no Qwen LoRA is selected", async () => {
+    const image = { type: "image/png", size: 12, arrayBuffer: async () => new Uint8Array(12).buffer } as unknown as Blob;
+    const payload = JSON.parse(await qwenEditPayload("Change the coat to blue", [{ path: "test/reference.png", label: "Cover", image }], "https://example.test/callback"));
+    expect(payload.input.workflow["4"].inputs.lora_name).toBe(qwenEditAssets.lightning.filename);
+    expect(payload.input.workflow["5"].inputs.model).toEqual(["4",0]);
+    expect(payload.input.loras).toBeUndefined();
+    expect(payload.policy.executionTimeout).toBe(720000);
+    expect(payload.webhook).toBe("https://example.test/callback");
   });
   it("keeps FLUX model settings separate from SDXL reference and LoRA paths", () => {
     const graph = buildPortraitWorkflow("fantasy librarian", [], 50, 42, "flux-dev");
@@ -183,11 +234,15 @@ describe("RealVisXL portrait workflow", () => {
   });
 
   it("keeps the worker LoRA URL map in sync with the portrait registry", () => {
-    for (const name of ["character-art-start.sh", "flux-dev-start.sh"]) {
+    // SDXL and FLUX workers share one map; the Qwen worker maps Qwen LoRAs plus its baked Lightning LoRA.
+    const workers: [string, string[]][] = [["character-art-start.sh", ["sdxl","flux"]], ["flux-dev-start.sh", ["sdxl","flux"]], ["qwen-edit-start.sh", ["qwen"]]];
+    for (const [name, families] of workers) {
       const script = readFileSync(join(process.cwd(), "ops/runpod", name), "utf8");
       expect(script).toContain("LoraLoaderModelOnly");
       expect(script).toContain("/comfyui/models/loras");
-      for (const item of portraitLoras) {
+      expect(script).toContain("input.loras");
+      if (name === "qwen-edit-start.sh") { expect(script).toContain(qwenEditAssets.lightning.filename); expect(script).toContain(qwenEditAssets.lightning.url); }
+      for (const item of portraitLoras.filter(l => families.includes(l.family))) {
         expect(script).toContain(item.file);
         expect(script).toContain(item.url);
         if ("sha256" in item) expect(script).toContain(item.sha256);

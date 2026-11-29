@@ -11,7 +11,7 @@ export const portraitModels = [
   { id: "nightvision", family: "sdxl", label: "NightVision XL · Cinematic realism", references: true, loras: true, checkpoint: "nightvisionxl_V900.safetensors" },
   { id: "albedobase", family: "sdxl", label: "AlbedoBase XL · Fantasy realism", references: true, loras: true, checkpoint: "albedobaseXL_v12.safetensors" },
   { id: "flux-dev", family: "flux", label: "FLUX.1-dev", references: false, loras: true, checkpoint: "flux1-dev.safetensors" },
-  { id: "qwen-edit-2509", family: "qwen", label: "Qwen Image Edit 2509", references: true, loras: false, checkpoint: null },
+  { id: "qwen-edit-2509", family: "qwen", label: "Qwen Image Edit 2509", references: true, loras: true, checkpoint: null },
 ] as const;
 export type PortraitModelId = typeof portraitModels[number]["id"];
 export type PortraitMode = "reference" | "generate" | "edit";

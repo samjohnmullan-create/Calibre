@@ -62,7 +62,7 @@ export async function startImageJob(args: { userId: string; projectId: string; e
   const endpoint = args.model === "qwen-edit-2509" ? qwenEditEndpoint() : portraitEndpoint(args.model);
   if (!endpoint) throw new Error("Qwen editing is not enabled.");
   const webhook = "https://calibreco.com.au/api/generate-artwork?job=" + id + "&token=" + token;
-  const payload = args.model === "qwen-edit-2509" ? await qwenEditPayload(args.prompt,args.refs,webhook) : await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras, args.quality);
+  const payload = args.model === "qwen-edit-2509" ? await qwenEditPayload(args.prompt,args.refs,webhook,args.loras) : await portraitPayload(args.prompt, args.refs, args.strength, args.model, args.wardrobe, webhook, args.loras, args.quality);
   const { error: inserted } = await table().insert({ id, user_id: args.userId, project_id: args.projectId, entry_id: args.entryId, model: args.model, provider_endpoint: endpoint, callback_hash: hash(token), coin_ledger_id: args.coinId });
   if (inserted) throw new Error("Could not create background job.");
   // Once the durable row exists, do not tie submission to the browser AbortSignal.
