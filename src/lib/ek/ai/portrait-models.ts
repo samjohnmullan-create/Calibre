@@ -10,7 +10,7 @@ export const portraitModels = [
   { id: "cyberrealistic", family: "sdxl", label: "CyberRealistic XL · Realistic people", references: true, loras: true, checkpoint: "CyberRealisticXLPlay_V5.7.safetensors" },
   { id: "nightvision", family: "sdxl", label: "NightVision XL · Cinematic realism", references: true, loras: true, checkpoint: "nightvisionxl_V900.safetensors" },
   { id: "albedobase", family: "sdxl", label: "AlbedoBase XL · Fantasy realism", references: true, loras: true, checkpoint: "albedobaseXL_v12.safetensors" },
-  { id: "flux-schnell", family: "flux", label: "FLUX.1 Schnell", references: false, loras: false, checkpoint: "flux1-schnell-fp8.safetensors" },
+  { id: "flux-schnell", family: "flux", label: "FLUX.1 Schnell", references: false, loras: true, checkpoint: "flux1-schnell-fp8.safetensors" },
   { id: "qwen-edit-2509", family: "qwen", label: "Qwen Image Edit 2509", references: true, loras: false, checkpoint: null },
 ] as const;
 export type PortraitModelId = typeof portraitModels[number]["id"];
