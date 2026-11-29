@@ -16,6 +16,7 @@ const photography = {
 const portraitSchema = z.object({
   quality: z.enum(["draft","standard"]).default("standard"),
   mode: z.enum(["reference","generate","edit"]).default("reference"),
+  referencePaths: z.array(z.string().min(1).max(1024)).min(1).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional(),
   loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","photoreal","sharp-focus","looking-at-viewer","view-from-behind","confident-pose","sexy","flux-historic","flux-nsfw-unlock","flux-lustly-uncensored","flux-uncensored-v2","qwen-skin-detail","qwen-nsfw-unlock"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-dev", "flux-schnell", "qwen-edit-2509"]).default("auto").transform(m => m === "flux-schnell" ? "flux-dev" : m),
   wardrobe: z.string().trim().max(500).default(""),
@@ -88,8 +89,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry);
-      if (editing) references = references.slice(0,3);
+      references = portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4 } : undefined);
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
