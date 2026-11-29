@@ -1,0 +1,83 @@
+// Curated, opt-in SDXL adapters. All weights must be verified in a worker smoke test.
+export const portraitLoras = [
+  {
+    "id": "detail",
+    "label": "Fine detail",
+    "file": "spark-detail.safetensors",
+    "trigger": "extremely detailed",
+    "strength": 0.65,
+    "category": "General",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.extremely-detailed",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.extremely-detailed/resolve/main/extremely%20detailed.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "lighting",
+    "label": "Cinematic lighting",
+    "file": "spark-lighting.safetensors",
+    "trigger": "cinematic lighting",
+    "strength": 0.65,
+    "category": "General",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cinematic-lighting",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cinematic-lighting/resolve/main/cinematic%20lighting.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "fantasy",
+    "label": "Fantasy character styling",
+    "file": "spark-fantasy.safetensors",
+    "trigger": "fantasy",
+    "strength": 0.6,
+    "category": "General",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.fantasy",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.fantasy/resolve/main/fantasy.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "anatomy",
+    "label": "Dynamic anatomy",
+    "file": "spark-anatomy.safetensors",
+    "trigger": "dynamic anatomy",
+    "strength": 0.55,
+    "category": "General",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.dynamic-anatomy",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.dynamic-anatomy/resolve/main/dynamic%20anatomy.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "costume",
+    "label": "Costume styling",
+    "file": "spark-costume.safetensors",
+    "trigger": "cosplay outfit",
+    "strength": 0.55,
+    "category": "General",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosplay-outfit",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosplay-outfit/resolve/main/cosplay%20outfit.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "horror",
+    "label": "Cosmic horror",
+    "file": "spark-horror.safetensors",
+    "trigger": "cosmic horror",
+    "strength": 0.55,
+    "category": "Mature themes",
+    "source": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosmic-horror",
+    "url": "https://huggingface.co/ntc-ai/SDXL-LoRA-slider.cosmic-horror/resolve/main/cosmic%20horror.safetensors",
+    "license": "MIT (publisher metadata)"
+  },
+  {
+    "id": "figure",
+    "label": "Fine-art figure proportions",
+    "file": "spark-figure.safetensors",
+    "trigger": "",
+    "strength": 0.65,
+    "category": "Mature themes",
+    "source": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs",
+    "url": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs/resolve/main/10mb_bodyproportion.safetensors",
+    "license": "CreativeML OpenRAIL-M; publisher usage terms apply"
+  }
+] as const;
+export type PortraitLoraId = typeof portraitLoras[number]["id"];
+export type PortraitLoraSelection = { id: PortraitLoraId; strength: number };
+export const MAX_PORTRAIT_LORAS = 3;
