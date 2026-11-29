@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ImageIcon, Loader2, Save } from "lucide-react";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
@@ -30,6 +30,7 @@ async function toArtworkBlob(src: string, transparent: boolean): Promise<Blob> {
 /** Stable reference — usePreparedArtwork re-runs when this changes. */
 const asBlob = async (src: string) => (await fetch(src)).blob();
 
+type ImageJob = { id: string; model: string; status: string; createdAt: string; error: string | null; imageUrl: string | null };
 const IDEAS: Record<string, string> = {
   portrait: "Battle-worn, a scar across one brow, the house sigil on a cloak clasp…",
   creature: "Coiled on a hoard, wings half-folded, embers glowing between its scales…",
@@ -53,6 +54,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
   const [photo, setPhoto] = useState(false);
+  const [background, setBackground] = useState(true);
   const [preset, setPreset] = useState("studio");
   const [portraitModel, setPortraitModel] = useState("auto");
   const [wardrobe, setWardrobe] = useState("");
@@ -67,13 +69,48 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const prepared = usePreparedArtwork(open ? draft : undefined, asBlob);
   useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
 
+  const queueKey = ["spark-image-jobs", projectId, entryId];
+  const queue = useQuery({
+    queryKey: queueKey, enabled: open && spec.kind === "portrait",
+    refetchInterval: 8000, refetchOnWindowFocus: true,
+    queryFn: async (): Promise<ImageJob[]> => {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) throw new Error("Sign in again.");
+      const response = await fetch("/api/generate-artwork?" + new URLSearchParams({project_id:projectId,entry_id:entryId}), {headers:{Authorization:"Bearer " + data.session.access_token},cache:"no-store"});
+      if (!response.ok) throw new Error("Queue could not be loaded.");
+      return (await response.json()).jobs;
+    },
+  });
+  async function viewJob(job: ImageJob) {
+    if (!job.imageUrl) return;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(job.imageUrl);
+      if (!response.ok) throw new Error("Preview expired. Refresh the queue and try again.");
+      const source = URL.createObjectURL(await response.blob());
+      try { setDraft(URL.createObjectURL(await toArtworkBlob(source, spec.transparent))); }
+      finally { URL.revokeObjectURL(source); }
+      setFrame(undefined);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
   async function generate() {
     setGen(true); setError(""); setFrame(undefined);
     try {
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe } } : {}) };
+      if (spec.kind === "portrait" && photo && background) {
+        const requestId = crypto.randomUUID();
+        try {
+          const response = await fetch("/api/generate-artwork", {method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer " + data.session.access_token},body:JSON.stringify({...payload,background:true,request_id:requestId})});
+          if (!response.ok) { const msg = await response.text(); setError(msg); return; }
+          toast.success("Portrait queued. You can close this window or lock your phone.");
+        } catch { setError("Connection interrupted. Check your queue before submitting again; the job may already be running."); }
+        finally { void qc.invalidateQueries({queryKey:queueKey}); }
+        return;
+      }
       let final: string | undefined;
-      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-artwork", payload, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
       setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -114,6 +151,13 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 rounded bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
           </div>
           <div className="space-y-4">
+            {spec.kind === "portrait" && <section className="space-y-2 rounded-md border p-3">
+              <div className="flex items-center justify-between"><strong className="text-sm">Generation queue</strong><Button variant="ghost" size="sm" onClick={() => void queue.refetch()} disabled={queue.isFetching}>Refresh</Button></div>
+              <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Return to this character to view finished artwork.</p>
+              {queue.isError && <p className="text-xs text-destructive">Queue unavailable. Refresh to try again.</p>}
+              {!queue.isError && !queue.data?.length && <p className="text-xs text-muted-foreground">{queue.isPending ? "Loading…" : "No background jobs yet."}</p>}
+              <div className="max-h-56 space-y-2 overflow-y-auto">{queue.data?.map(job => <div key={job.id} className="rounded border p-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="capitalize">{job.model} · {job.status}</span>{job.status === "completed" && <Button size="sm" variant="outline" disabled={busy || gen || !job.imageUrl} onClick={() => void viewJob(job)}>View</Button>}</div><p className="text-muted-foreground">{new Date(job.createdAt).toLocaleString()}</p>{job.error && job.status !== "completed" && <p className="text-muted-foreground">{job.error}</p>}</div>)}</div>
+            </section>}
             {open && <ArtworkReferences projectId={projectId} entryId={entryId} />}
             <p className="text-xs text-muted-foreground">Spark reads this entry's summary, story and every detail you've filled in{entry.type === "species" || entry.type === "fauna" || entry.type === "character" || entry.type === "ruler" || entry.type === "civilisation" ? ", including its body form" : ""}, so the result is specific to {entry.name}.</p>
             {spec.kind === "portrait" && <fieldset disabled={gen || busy} className="space-y-3 rounded-md border p-3">
@@ -123,6 +167,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="photo">Photorealistic</option>
               </select>
               {photo && <>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={background} onChange={e => setBackground(e.target.checked)} /> Generate in background</label>
+                <p className="text-xs text-muted-foreground">Keep this on for Runpod. Turn off only if you need the original foreground fallback.</p>
                 <div className="space-y-1"><Label htmlFor="art-model">Portrait model</Label>
                   <select id="art-model" className="w-full rounded-md border bg-background p-2 text-sm" value={portraitModel} onChange={e => setPortraitModel(e.target.value)}>
                     <option value="auto">Automatic · RealVisXL</option>
@@ -161,7 +207,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>

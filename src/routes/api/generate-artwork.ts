@@ -21,24 +21,46 @@ const portraitSchema = z.object({
   stage: z.string().trim().max(400).default(""),
   identityStrength: z.number().int().min(20).max(100).default(50),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), portrait: portraitSchema.optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export const Route = createFileRoute("/api/generate-artwork")({
   staticData: { sitemap: false },
-  server: { handlers: { POST: async ({ request }) => {
+  server: { handlers: { GET: async ({ request }) => {
+    const { clientFromRequest } = await import("@/lib/ek/ai/user-client.server");
+    const caller = await clientFromRequest(request);
+    if (!caller) return new Response("Sign in again.", { status: 401 });
+    const q = new URL(request.url).searchParams;
+    const parsed = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid() }).safeParse({project_id:q.get("project_id"),entry_id:q.get("entry_id")});
+    if (!parsed.success) return new Response("Invalid entry.", {status:400});
+    const {project_id,entry_id} = parsed.data;
+    const {data:allowed,error} = await caller.supabase.rpc("can_edit_project",{_project:project_id});
+    if (error || !allowed) return new Response("Access denied.",{status:403});
+    const {listImageJobs} = await import("@/lib/ek/ai/image-jobs.server");
+    return listImageJobs(caller.userId,project_id,entry_id);
+  }, POST: async ({ request }) => {
+    if (new URL(request.url).searchParams.has("job")) {
+      const { imageJobCallback } = await import("@/lib/ek/ai/image-jobs.server");
+      return imageJobCallback(request);
+    }
     const { clientFromRequest } = await import("@/lib/ek/ai/user-client.server");
     const caller = await clientFromRequest(request);
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id } = parsed.data;
+    if (background && !request_id) return new Response("Missing queue request ID.",{status:400});
     const { data: isAdmin, error: roleError } = await caller.supabase.rpc("has_role", { _user_id: caller.userId, _role: "admin" });
     if (roleError || !isAdmin) return new Response("Independent Spark artwork is currently an administrator-only trial.", { status: 403 });
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
     if (permissionError || !canEdit) return new Response("Only the world's owner and editors can create artwork.", { status: 403 });
     const { data: entry, error: entryError } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry not found or access denied.", { status: 403 });
+    if (background && request_id) {
+      const { existingImageJob } = await import("@/lib/ek/ai/image-jobs.server");
+      const existing = await existingImageJob(request_id,caller.userId,project_id,entry_id);
+      if (existing) return Response.json(existing,{status:202});
+    }
     const key = process.env.OPENROUTER_API_KEY;
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
@@ -105,6 +127,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && portraitRunpodAvailable(references));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
+    if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
     if (!useRunpod && !key) return new Response("No compatible portrait provider is configured on the server.", { status: 503 });
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     let coinId: string | null;
@@ -116,6 +139,10 @@ export const Route = createFileRoute("/api/generate-artwork")({
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
       // Choose fallback before submission only. Never silently launch a second paid job.
+      if (background && useRunpod && portrait && request_id) {
+        const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:portrait.identityStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,requestId:request_id});
+      }
       if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, portrait.identityStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");

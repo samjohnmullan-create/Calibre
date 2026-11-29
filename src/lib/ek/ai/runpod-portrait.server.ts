@@ -48,19 +48,25 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   return workflow;
 }
 
-type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
-export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Promise<Response> {
-  if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
-  const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
-  const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
+export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string) {
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (ref, i) => ({
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
   const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride);
-  const payload = JSON.stringify({ input: { workflow, images }, policy: { ttl: 900000, executionTimeout: 720000 } });
+  const payload = JSON.stringify({ input: { workflow, images }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: 720000 } });
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Portrait reference payload is too large.", 400);
+  return payload;
+}
+export { portraitEndpoint };
+
+type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
+export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Promise<Response> {
+  if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
+  const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
+  const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
+  const payload = await portraitPayload(prompt, refs, strength, portraitModel, wardrobeOverride);
   let jobId: string | undefined;
   const deadline = Date.now() + 540000;
   const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(15000)]);
