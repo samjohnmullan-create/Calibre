@@ -17,7 +17,8 @@ function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource
 export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean }) {
   const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
   const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
-  const sources = artworkSources(entry ?? {}, gallery);
+  const orderedGallery = onSelection ? [...gallery].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : gallery;
+  const sources = artworkSources(entry ?? {}, orderedGallery);
   if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
