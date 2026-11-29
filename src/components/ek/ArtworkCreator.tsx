@@ -1,3 +1,4 @@
+import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -57,7 +58,11 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [photo, setPhoto] = useState(false);
   const [background, setBackground] = useState(true);
   const [preset, setPreset] = useState("studio");
-  const [portraitModel, setPortraitModel] = useState("auto");
+  const [family,setFamily] = useState<PortraitFamily>("sdxl");
+  const [mode,setMode] = useState<PortraitMode>("reference");
+  const [portraitModel, setPortraitModel] = useState<PortraitModelId>("auto");
+  const [showMature,setShowMature] = useState(false);
+  const capabilities = getPortraitModel(portraitModel);
   const [loras, setLoras] = useState<PortraitLoraSelection[]>([]);
   const [wardrobe, setWardrobe] = useState("");
   const [framing, setFraming] = useState("head and shoulders");
@@ -100,7 +105,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     try {
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras, mode } } : {}) };
       if (spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -171,17 +176,15 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
               {photo && <>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={background} onChange={e => setBackground(e.target.checked)} /> Generate in background</label>
                 <p className="text-xs text-muted-foreground">Keep this on for Runpod. Turn off only if you need the original foreground fallback.</p>
+                <div className="space-y-1"><Label htmlFor="art-family">Model family</Label><select id="art-family" className="w-full rounded-md border bg-background p-2 text-sm" value={family} onChange={e => { const next = e.target.value as PortraitFamily; setFamily(next); setPortraitModel(modelsForFamily(next)[0]?.id ?? "auto"); setLoras([]); setMode(next === "sdxl" ? "reference" : "generate"); }}>{portraitFamilies.map(f => <option key={f.id} value={f.id} disabled={f.status === "planned"}>{f.label}{f.status === "planned" ? " · Coming later" : f.status === "experimental" ? " · Experimental" : ""}</option>)}</select><p className="text-xs text-muted-foreground">{portraitFamilies.find(f=>f.id===family)?.description}</p></div>
+                <div className="space-y-1"><Label htmlFor="art-mode">Generation mode</Label><select id="art-mode" className="w-full rounded-md border bg-background p-2 text-sm" value={mode} onChange={e=>setMode(e.target.value as PortraitMode)}><option value="reference" disabled={!capabilities?.references}>Use profile references</option><option value="generate">Generate new (lore only)</option></select></div>
                 <div className="space-y-1"><Label htmlFor="art-model">Portrait model</Label>
-                  <select id="art-model" className="w-full rounded-md border bg-background p-2 text-sm" value={portraitModel} onChange={e => setPortraitModel(e.target.value)}>
-                    <option value="auto">Automatic · RealVisXL</option>
-                    <option value="realvisxl">RealVisXL · Natural realism</option>
-                    <option value="cyberrealistic">CyberRealistic XL · Realistic people</option>
-                    <option value="nightvision">NightVision XL · Cinematic realism</option>
-                    <option value="albedobase">AlbedoBase XL · Fantasy realism</option>
+                  <select id="art-model" className="w-full rounded-md border bg-background p-2 text-sm" value={portraitModel} onChange={e => { setPortraitModel(e.target.value as PortraitModelId); setLoras([]); }}>
+                    {modelsForFamily(family).map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
-                  <p className="text-xs text-muted-foreground">All models use the same controls and reference workflow. Automatic may use OpenRouter when Runpod is unavailable. First use of a checkpoint may take longer.</p>
+                  <p className="text-xs text-muted-foreground">Shared photography controls and lore. Reference support depends on the model. First use of a checkpoint may take longer.</p>
                 </div>
-                <details className="rounded-md border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Model enhancements ({loras.length}/3)</summary><p className="text-xs text-muted-foreground">Optional SDXL LoRAs. Stack up to three; first use may take longer. Mature themes are opt-in.</p>{portraitLoras.map(item => { const selected = loras.find(l => l.id === item.id); return <div key={item.id} className="space-y-1 py-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!selected} disabled={!selected && loras.length >= MAX_PORTRAIT_LORAS} onChange={e => setLoras(old => e.target.checked ? [...old,{id:item.id,strength:item.strength}] : old.filter(x=>x.id!==item.id))}/>{item.label}</label>{item.category === "Mature themes" && <p className="text-xs text-muted-foreground">Mature / artistic themes</p>}{selected && <><label className="text-xs">Strength {Math.round(selected.strength*100)}%</label><input aria-label={item.label + " strength"} type="range" min={0.1} max={1} step={0.05} value={selected.strength} onChange={e=>setLoras(old=>old.map(x=>x.id===item.id?{...x,strength:Number(e.target.value)}:x))} className="w-full"/></>}</div>;})}</details>
+                {capabilities?.loras && <details className="rounded-md border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Model enhancements ({loras.length}/3)</summary><p className="text-xs text-muted-foreground">Optional SDXL LoRAs. Stack up to three; first use may take longer. Mature themes are opt-in.</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={showMature} onChange={e=>{setShowMature(e.target.checked); if(!e.target.checked)setLoras(old=>old.filter(x=>portraitLoras.find(l=>l.id===x.id)?.category!=="Mature themes"));}}/>Show mature art themes</label>{portraitLoras.filter(item=>showMature || item.category!=="Mature themes").map(item => { const selected = loras.find(l => l.id === item.id); return <div key={item.id} className="space-y-1 py-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!selected} disabled={!selected && loras.length >= MAX_PORTRAIT_LORAS} onChange={e => setLoras(old => e.target.checked ? [...old,{id:item.id,strength:item.strength}] : old.filter(x=>x.id!==item.id))}/>{item.label}</label>{item.category === "Mature themes" && <p className="text-xs text-muted-foreground">Mature / artistic themes</p>}{selected && <><label className="text-xs">Strength {Math.round(selected.strength*100)}%</label><input aria-label={item.label + " strength"} type="range" min={0.1} max={1} step={0.05} value={selected.strength} onChange={e=>setLoras(old=>old.map(x=>x.id===item.id?{...x,strength:Number(e.target.value)}:x))} className="w-full"/></>}</div>;})}</details>}
                 {[
                   { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
                   { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up", "full body"] },
@@ -206,7 +209,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                   <input id="art-identity" className="w-full" type="range" min={20} max={100} step={5} value={identityStrength} onChange={e => setIdentityStrength(Number(e.target.value))} />
                   <p className="text-xs text-muted-foreground">Controls reference influence when the Runpod portrait workflow is available. The alternate provider uses its own reference handling. Higher strength can carry over some reference style or composition.</p>
                 </div>
-                <p className="text-xs text-muted-foreground">Spark compiles the photography prompt automatically, includes connected world lore and uses existing profile artwork as visual references.</p>
+                <p className="text-xs text-muted-foreground">Spark compiles the photography prompt automatically and includes connected world lore. Reference mode also uses existing profile artwork.</p>
               </>}
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
