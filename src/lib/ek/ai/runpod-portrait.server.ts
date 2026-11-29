@@ -1,3 +1,4 @@
+import { portraitLoras, type PortraitLoraSelection } from "./portrait-loras";
 import { randomUUID, randomInt } from "node:crypto";
 import type { LoadedReference } from "./artwork-reference.server";
 import { ArtworkProviderError } from "./openrouter-artwork.server";
@@ -24,7 +25,7 @@ export function portraitRunpodAvailable(refs: LoadedReference[]): boolean {
     refs.reduce((sum, ref) => sum + ref.image.size, 0) <= MAX_REFERENCE_BYTES;
 }
 
-export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Workflow {
+export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = []): Workflow {
   const workflow: Workflow = {
     "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
@@ -34,8 +35,18 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
     "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
     "7": { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "spark-portrait" } },
   };
+  let baseModel: NodeRef = ["1", 0], clip: NodeRef = ["1", 1];
+  loras.forEach((selected, i) => {
+    const item = portraitLoras.find(l => l.id === selected.id);
+    if (!item || !Number.isFinite(selected.strength) || selected.strength < 0.1 || selected.strength > 1) throw new Error("Invalid portrait LoRA");
+    const id = String(100 + i);
+    workflow[id] = { class_type: "LoraLoader", inputs: { model: baseModel, clip, lora_name: item.file, strength_model: selected.strength, strength_clip: selected.strength } };
+    baseModel = [id, 0]; clip = [id, 1];
+    if (item.trigger) workflow["2"].inputs.text = String(workflow["2"].inputs.text) + ", " + item.trigger;
+  });
+  workflow["2"].inputs.clip = clip; workflow["3"].inputs.clip = clip; workflow["5"].inputs.model = baseModel;
   if (!filenames.length) return workflow;
-  workflow["20"] = { class_type: "IPAdapterUnifiedLoader", inputs: { model: ["1", 0], preset: "PLUS (high strength)" } };
+  workflow["20"] = { class_type: "IPAdapterUnifiedLoader", inputs: { model: baseModel, preset: "PLUS (high strength)" } };
   let model: NodeRef = ["20", 0];
   // Apply each reference independently so full-body and portrait images need not be cropped to a common aspect ratio.
   filenames.forEach((filename, index) => {
@@ -48,13 +59,13 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   return workflow;
 }
 
-export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string) {
+export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string, loras: PortraitLoraSelection[] = []) {
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (ref, i) => ({
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride);
+  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras);
   const payload = JSON.stringify({ input: { workflow, images }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: 720000 } });
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Portrait reference payload is too large.", 400);
   return payload;
@@ -62,11 +73,11 @@ export async function portraitPayload(prompt: string, refs: LoadedReference[], s
 export { portraitEndpoint };
 
 type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
-export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false): Promise<Response> {
+export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = []): Promise<Response> {
   if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
   const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
   const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
-  const payload = await portraitPayload(prompt, refs, strength, portraitModel, wardrobeOverride);
+  const payload = await portraitPayload(prompt, refs, strength, portraitModel, wardrobeOverride, undefined, loras);
   let jobId: string | undefined;
   const deadline = Date.now() + 540000;
   const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(15000)]);
