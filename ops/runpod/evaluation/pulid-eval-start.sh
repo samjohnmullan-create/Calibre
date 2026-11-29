@@ -25,11 +25,15 @@ stage=dependencies
 echo "PuLID startup: installing pinned dependencies"
 # Preserve the image's CUDA/PyTorch stack.
 python -m pip freeze | grep -Ei '^(torch|torchvision|torchaudio|numpy)==' > /tmp/calibre-pulid-constraints.txt
-timeout 420 python -m pip install --disable-pip-version-check -c /tmp/calibre-pulid-constraints.txt 'cython==3.1.2' 'facexlib==0.3.0' 'insightface==0.7.3' 'onnxruntime==1.22.1' 'ftfy==6.3.1' 'timm==1.0.22'
+timeout 420 python -m pip install --disable-pip-version-check --only-binary=insightface -c /tmp/calibre-pulid-constraints.txt 'cython==3.1.2' 'facexlib==0.3.0' 'insightface==1.0.1' 'onnxruntime==1.22.1' 'ftfy==6.3.1' 'timm==1.0.22'
 timeout 420 python -m pip install --disable-pip-version-check --no-deps 'facenet-pytorch==2.6.0'
 stage=import-check
 python - <<'PY'
 import torch, torchvision, numpy, cv2, facexlib, insightface, onnxruntime, facenet_pytorch, timm
+from insightface.utils import face_align
+from insightface.utils.download import download_file
+from insightface.utils.storage import BASE_REPO_URL
+from insightface.app import FaceAnalysis
 print('PuLID dependency imports passed:', torch.__version__, torchvision.__version__, numpy.__version__, flush=True)
 PY
 stage=weight-download
