@@ -6,6 +6,15 @@ afterEach(() => vi.unstubAllEnvs());
 const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
 
 describe("RealVisXL portrait workflow", () => {
+  it("chains curated LoRAs before reference conditioning and updates CLIP", () => {
+    const graph = buildPortraitWorkflow("portrait", ["cover.png"], 50, 42, "realvisxl", false, [{id:"detail",strength:0.6},{id:"lighting",strength:0.5}]);
+    expect(graph["100"].class_type).toBe("LoraLoader");
+    expect(graph["101"].inputs.model).toEqual(["100",0]);
+    expect(graph["2"].inputs.clip).toEqual(["101",1]);
+    expect(graph["20"].inputs.model).toEqual(["101",0]);
+    expect(graph["2"].inputs.text).toContain("cinematic lighting");
+    expect(graph["5"].inputs.model).toEqual(["31",0]);
+  });
   it("submits background jobs with a callback and a longer recovery window", async () => {
     const payload = JSON.parse(await portraitPayload("test portrait", [], 50, "realvisxl", false, "https://example.test/callback"));
     expect(payload.webhook).toBe("https://example.test/callback");
