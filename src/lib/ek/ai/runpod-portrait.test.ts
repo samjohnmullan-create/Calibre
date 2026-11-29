@@ -1,0 +1,44 @@
+import { describe, expect, it, vi, afterEach } from "vitest";
+import { buildPortraitWorkflow, portraitRunpodAvailable } from "./runpod-portrait.server";
+import type { LoadedReference } from "./artwork-reference.server";
+
+afterEach(() => vi.unstubAllEnvs());
+const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
+
+describe("RealVisXL portrait workflow", () => {
+  it("supports a text-only portrait without loading adapter nodes", () => {
+    const graph = buildPortraitWorkflow("silver-haired elf", [], 75, 42);
+    expect(graph["1"].inputs.ckpt_name).toBe("RealVisXL_V5.0_fp16.safetensors");
+    expect(graph["2"].inputs.text).toBe("silver-haired elf");
+    expect(graph["5"].inputs.model).toEqual(["1", 0]);
+    expect(graph["20"]).toBeUndefined();
+  });
+
+  it("connects every reference to the sampler and weights the primary image more strongly", () => {
+    const graph = buildPortraitWorkflow("portrait", ["cover.png", "gallery.webp"], 75, 42);
+    expect(graph["30"].inputs.image).toBe("cover.png");
+    expect(graph["32"].inputs.image).toBe("gallery.webp");
+    expect(graph["31"].inputs.model).toEqual(["20", 0]);
+    expect(graph["33"].inputs.model).toEqual(["31", 0]);
+    expect(graph["5"].inputs.model).toEqual(["33", 0]);
+    expect(Number(graph["31"].inputs.weight)).toBeGreaterThan(Number(graph["33"].inputs.weight));
+  });
+
+  it("increases adapter influence with the identity slider", () => {
+    const low = buildPortraitWorkflow("portrait", ["cover.png"], 20, 42);
+    const high = buildPortraitWorkflow("portrait", ["cover.png"], 100, 42);
+    expect(high["31"].inputs.weight).toBe(1);
+    expect(low["31"].inputs.weight).toBe(0.2);
+  });
+
+  it("requires an explicit enable flag, configured endpoint and bounded references", () => {
+    vi.stubEnv("RUNPOD_API_KEY", "test-key");
+    vi.stubEnv("SPARK_RUNPOD_PORTRAIT_ENDPOINT", "test-endpoint");
+    vi.stubEnv("SPARK_RUNPOD_PORTRAITS", "false");
+    expect(portraitRunpodAvailable([])).toBe(false);
+    vi.stubEnv("SPARK_RUNPOD_PORTRAITS", "true");
+    expect(portraitRunpodAvailable([ref(10)])).toBe(true);
+    expect(portraitRunpodAvailable(Array.from({length: 5}, () => ref(1)))).toBe(false);
+    expect(portraitRunpodAvailable([ref(7 * 1024 * 1024)])).toBe(false);
+  });
+});
