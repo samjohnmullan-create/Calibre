@@ -1,3 +1,4 @@
+import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { createFileRoute } from "@tanstack/react-router";
@@ -14,7 +15,7 @@ const photography = {
 } as const;
 const portraitSchema = z.object({
   mode: z.enum(["reference","generate","edit"]).default("reference"),
-  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
+  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell", "qwen-edit-2509"]).default("auto"),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
@@ -65,7 +66,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
       if (existing) return Response.json(existing,{status:202});
     }
     const capability = portrait && getPortraitModel(portrait.model);
-    if (portrait && (!capability || (portrait.mode === "reference" && !capability.references) || (portrait.loras.length && !capability.loras))) return new Response("Select a compatible model, reference mode and enhancements.",{status:400});
+    if (portrait && (!capability || (portrait.mode === "reference" && !capability.references) || (portrait.loras.length && (!capability.loras || portrait.loras.some(l => !lorasForFamily(capability.family).some(x => x.id === l.id)))))) return new Response("Select a compatible model, reference mode and enhancements.",{status:400});
     const editing = portrait?.model === "qwen-edit-2509";
     if (portrait && (editing !== (portrait.mode === "edit"))) return new Response("Choose the correct generation mode for this model.",{status:400});
     if (editing) {
