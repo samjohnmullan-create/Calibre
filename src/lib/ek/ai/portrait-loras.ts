@@ -1,4 +1,4 @@
-// Curated, opt-in SDXL adapters. All weights must be verified in a worker smoke test.
+// Curated, opt-in architecture-specific adapters. All weights must be verified in a worker smoke test.
 export const portraitLoras = [
   {
     "family": "sdxl",
@@ -84,7 +84,10 @@ export const portraitLoras = [
     "url": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs/resolve/main/10mb_bodyproportion.safetensors",
     "license": "CreativeML OpenRAIL-M; publisher usage terms apply"
   },
-  { family: "flux", id: "flux-realism", label: "FLUX Natural realism", file: "spark-flux-realism.safetensors", trigger: "", strength: 0.65, category: "General", source: "https://huggingface.co/hugovntr/flux-schnell-realism", url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors", license: "Apache-2.0" }
+  { family: "flux", id: "flux-realism", label: "FLUX Natural realism", file: "spark-flux-realism.safetensors", trigger: "", strength: 0.65, category: "General", source: "https://huggingface.co/hugovntr/flux-schnell-realism", url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors", license: "Apache-2.0" },
+  {"family":"sdxl","id":"chiaroscuro","label":"Fine-art chiaroscuro","file":"spark-chiaroscuro.safetensors","trigger":"Chiaroscuro","strength":0.65,"category":"Mature themes","source":"https://huggingface.co/ntc-ai/SDXL-LoRA-slider.Chiaroscuro","url":"https://huggingface.co/ntc-ai/SDXL-LoRA-slider.Chiaroscuro/resolve/115d4a4811f060bb4f26ee7760e011e4bb8b5a2a/Chiaroscuro.safetensors","license":"MIT (publisher metadata)"},
+  {"family":"sdxl","id":"editorial","label":"Editorial fashion photography","file":"spark-editorial.safetensors","trigger":"stylish photoshoot","strength":0.6,"category":"General","source":"https://huggingface.co/ntc-ai/SDXL-LoRA-slider.stylish-photoshoot","url":"https://huggingface.co/ntc-ai/SDXL-LoRA-slider.stylish-photoshoot/resolve/aa496a8/stylish%20photoshoot.safetensors","license":"MIT (publisher metadata)"},
+  {"family":"flux","id":"flux-historic","label":"Historic colour photography","file":"spark-flux-historic.safetensors","trigger":"HST style autochrome photograph","strength":0.6,"category":"General","source":"https://huggingface.co/AlekseyCalvin/historic_color_schnell","url":"https://huggingface.co/AlekseyCalvin/historic_color_schnell/resolve/909a072cf36e4750bf878c37a1b602d6cd9c344d/HST_Color_Schnell.safetensors","license":"Apache-2.0"}
 ] as const;
 export type PortraitLoraId = typeof portraitLoras[number]["id"];
 export type PortraitLoraSelection = { id: PortraitLoraId; strength: number };
