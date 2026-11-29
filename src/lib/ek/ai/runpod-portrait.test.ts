@@ -29,6 +29,11 @@ describe("RealVisXL portrait workflow", () => {
     expect(graph["20"]).toBeUndefined();
     expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-schnell")).toThrow();
     expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"detail",strength:0.6}])).toThrow();
+    const enhanced = buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"flux-realism",strength:0.65}]);
+    expect(enhanced["100"].class_type).toBe("LoraLoaderModelOnly");
+    expect(enhanced["5"].inputs.model).toEqual(["100",0]);
+    expect(enhanced["2"].inputs.clip).toEqual(["1",1]);
+    expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "realvisxl", false, [{id:"flux-realism",strength:0.65}])).toThrow();
     expect(modelsForFamily("qwen")[0]?.id).toBe("qwen-edit-2509");
     expect(getPortraitModel("realvisxl")?.references).toBe(true);
   });
