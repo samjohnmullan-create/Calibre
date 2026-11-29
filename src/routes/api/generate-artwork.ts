@@ -17,7 +17,7 @@ const portraitSchema = z.object({
   pose: z.enum(["automatic", "facing forward", "three-quarter view", "side profile", "looking over shoulder"]),
   expression: z.enum(["automatic", "neutral", "confident", "happy", "angry", "sad", "determined", "mysterious"]),
   stage: z.string().trim().max(400).default(""),
-  identityStrength: z.number().int().min(20).max(100).default(75),
+  identityStrength: z.number().int().min(20).max(100).default(50),
 });
 const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), portrait: portraitSchema.optional() });
 
@@ -52,11 +52,12 @@ export const Route = createFileRoute("/api/generate-artwork")({
     if (portrait && spec.kind === "portrait") {
       const rules = [
         "Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion.",
+        ...(portrait.stage ? ["Creator’s chosen setting: " + portrait.stage] : []),
         photography[portrait.preset],
         "Framing: " + portrait.framing,
         portrait.pose === "automatic" ? "" : "Head position: " + portrait.pose,
         portrait.expression === "automatic" ? "" : "Expression: " + portrait.expression,
-        portrait.stage ? "Creator's chosen setting: " + portrait.stage : "Setting consistent with character lore.",
+        portrait.stage ? "" : "Setting consistent with character lore.",
         "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting.",
       ].filter(Boolean).join(". ");
       prompt = artworkPrompt(entry, brief, rules);
