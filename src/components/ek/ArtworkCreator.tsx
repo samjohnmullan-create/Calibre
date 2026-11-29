@@ -54,6 +54,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [brief, setBrief] = useState("");
   const [photo, setPhoto] = useState(false);
   const [preset, setPreset] = useState("studio");
+  const [portraitModel, setPortraitModel] = useState("auto");
+  const [wardrobe, setWardrobe] = useState("");
   const [framing, setFraming] = useState("head and shoulders");
   const [pose, setPose] = useState("automatic");
   const [expression, setExpression] = useState("automatic");
@@ -71,7 +73,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
       setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -121,6 +123,16 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="photo">Photorealistic</option>
               </select>
               {photo && <>
+                <div className="space-y-1"><Label htmlFor="art-model">Portrait model</Label>
+                  <select id="art-model" className="w-full rounded-md border bg-background p-2 text-sm" value={portraitModel} onChange={e => setPortraitModel(e.target.value)}>
+                    <option value="auto">Automatic · RealVisXL</option>
+                    <option value="realvisxl">RealVisXL · Natural realism</option>
+                    <option value="cyberrealistic">CyberRealistic XL · Realistic people</option>
+                    <option value="nightvision">NightVision XL · Cinematic realism</option>
+                    <option value="albedobase">AlbedoBase XL · Fantasy realism</option>
+                  </select>
+                  <p className="text-xs text-muted-foreground">All models use the same controls and reference workflow. Automatic may use OpenRouter when Runpod is unavailable. First use of a checkpoint may take longer.</p>
+                </div>
                 {[
                   { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
                   { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up"] },
@@ -134,6 +146,10 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 </div>)}
                 <div className="space-y-1"><Label htmlFor="art-stage">Stage or setting (optional)</Label>
                   <Textarea id="art-stage" value={stage} maxLength={400} onChange={e => setStage(e.target.value)} placeholder="Leave blank to use character lore" />
+                </div>
+                <div className="space-y-1"><Label htmlFor="art-wardrobe">Clothing / outfit override (optional)</Label>
+                  <Textarea id="art-wardrobe" value={wardrobe} maxLength={500} onChange={e => setWardrobe(e.target.value)} placeholder="e.g. blue velvet coat, white shirt, silver brooch; replace the original outfit" />
+                  <p className="text-xs text-muted-foreground">Overrides clothing from lore and reference images for this generation only. Reference influence is reduced to make the outfit change easier.</p>
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="art-identity">Reference strength · {identityStrength}%</Label>
