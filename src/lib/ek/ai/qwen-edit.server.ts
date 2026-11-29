@@ -44,7 +44,7 @@ export function buildQwenEditWorkflow(direction: string, filenames: string[], se
 }
 
 export function qwenEditEndpoint(): string | null {
-  const endpoint = process.env.SPARK_RUNPOD_QWEN_EDIT_ENDPOINT?.trim() ?? "";
+  const endpoint = process.env.SPARK_RUNPOD_QWEN_EDIT_ENDPOINT?.trim() ?? "tel3vmevcexyrh";
   return process.env.SPARK_QWEN_EDIT_VERIFIED === "true" && /^[a-zA-Z0-9_-]+$/.test(endpoint) && !!process.env.RUNPOD_API_KEY?.trim() ? endpoint : null;
 }
 
