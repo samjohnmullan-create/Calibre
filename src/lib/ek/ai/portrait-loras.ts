@@ -1,6 +1,7 @@
 // Curated, opt-in SDXL adapters. All weights must be verified in a worker smoke test.
 export const portraitLoras = [
   {
+    "family": "sdxl",
     "id": "detail",
     "label": "Fine detail",
     "file": "spark-detail.safetensors",
@@ -12,6 +13,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "lighting",
     "label": "Cinematic lighting",
     "file": "spark-lighting.safetensors",
@@ -23,6 +25,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "fantasy",
     "label": "Fantasy character styling",
     "file": "spark-fantasy.safetensors",
@@ -34,6 +37,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "anatomy",
     "label": "Dynamic anatomy",
     "file": "spark-anatomy.safetensors",
@@ -45,6 +49,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "costume",
     "label": "Costume styling",
     "file": "spark-costume.safetensors",
@@ -56,6 +61,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "horror",
     "label": "Cosmic horror",
     "file": "spark-horror.safetensors",
@@ -67,6 +73,7 @@ export const portraitLoras = [
     "license": "MIT (publisher metadata)"
   },
   {
+    "family": "sdxl",
     "id": "figure",
     "label": "Fine-art figure proportions",
     "file": "spark-figure.safetensors",
@@ -76,8 +83,11 @@ export const portraitLoras = [
     "source": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs",
     "url": "https://huggingface.co/NicoEmb/BodyEnhancement-LoRAs/resolve/main/10mb_bodyproportion.safetensors",
     "license": "CreativeML OpenRAIL-M; publisher usage terms apply"
-  }
+  },
+  { family: "flux", id: "flux-realism", label: "FLUX Natural realism", file: "spark-flux-realism.safetensors", trigger: "", strength: 0.65, category: "General", source: "https://huggingface.co/hugovntr/flux-schnell-realism", url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors", license: "Apache-2.0" }
 ] as const;
 export type PortraitLoraId = typeof portraitLoras[number]["id"];
 export type PortraitLoraSelection = { id: PortraitLoraId; strength: number };
 export const MAX_PORTRAIT_LORAS = 3;
+
+export const lorasForFamily = (family: string) => portraitLoras.filter(l => l.family === family);

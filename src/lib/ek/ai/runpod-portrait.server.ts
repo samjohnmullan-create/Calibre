@@ -40,14 +40,14 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
     "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
     "7": { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "spark-portrait" } },
   };
-  if (flux) { workflow["3"].inputs.text = ""; return workflow; }
+  if (flux) workflow["3"].inputs.text = "";
   let baseModel: NodeRef = ["1", 0], clip: NodeRef = ["1", 1];
   loras.forEach((selected, i) => {
     const item = portraitLoras.find(l => l.id === selected.id);
-    if (!item || !Number.isFinite(selected.strength) || selected.strength < 0.1 || selected.strength > 1) throw new Error("Invalid portrait LoRA");
+    if (!item || item.family !== capability.family || !Number.isFinite(selected.strength) || selected.strength < 0.1 || selected.strength > 1) throw new Error("Invalid portrait LoRA");
     const id = String(100 + i);
-    workflow[id] = { class_type: "LoraLoader", inputs: { model: baseModel, clip, lora_name: item.file, strength_model: selected.strength, strength_clip: selected.strength } };
-    baseModel = [id, 0]; clip = [id, 1];
+    workflow[id] = flux ? { class_type: "LoraLoaderModelOnly", inputs: { model: baseModel, lora_name: item.file, strength_model: selected.strength } } : { class_type: "LoraLoader", inputs: { model: baseModel, clip, lora_name: item.file, strength_model: selected.strength, strength_clip: selected.strength } };
+    baseModel = [id, 0]; if (!flux) clip = [id, 1];
     if (item.trigger) workflow["2"].inputs.text = String(workflow["2"].inputs.text) + ", " + item.trigger;
   });
   workflow["2"].inputs.clip = clip; workflow["3"].inputs.clip = clip; workflow["5"].inputs.model = baseModel;
