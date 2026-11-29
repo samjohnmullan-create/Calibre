@@ -13,9 +13,9 @@ const photography = {
   "low-key": "low-key lighting, deep shadows and selective highlights",
 } as const;
 const portraitSchema = z.object({
-  mode: z.enum(["reference","generate"]).default("reference"),
+  mode: z.enum(["reference","generate","edit"]).default("reference"),
   loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
-  model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell"]).default("auto"),
+  model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-schnell", "qwen-edit-2509"]).default("auto"),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),
   framing: z.enum(["headshot", "head and shoulders", "chest up", "waist up", "full body"]),
@@ -66,6 +66,13 @@ export const Route = createFileRoute("/api/generate-artwork")({
     }
     const capability = portrait && getPortraitModel(portrait.model);
     if (portrait && (!capability || (portrait.mode === "reference" && !capability.references) || (portrait.loras.length && !capability.loras))) return new Response("Select a compatible model, reference mode and enhancements.",{status:400});
+    const editing = portrait?.model === "qwen-edit-2509";
+    if (portrait && (editing !== (portrait.mode === "edit"))) return new Response("Choose the correct generation mode for this model.",{status:400});
+    if (editing) {
+      const {qwenEditEndpoint} = await import("@/lib/ek/ai/qwen-edit.server");
+      if (!qwenEditEndpoint()) return new Response("Qwen editing is not yet verified.",{status:503});
+      if (!background || !request_id || !portrait || (!brief.trim() && !portrait.wardrobe.trim())) return new Response("Qwen needs background mode and a description of the desired edit.",{status:400});
+    }
     const key = process.env.OPENROUTER_API_KEY;
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
@@ -75,7 +82,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
     let references;
     try {
       references = portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry);
+      if (editing) references = references.slice(0,3);
       checkArtworkReferences(references);
+      if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     let prompt = artworkPrompt(entry, brief);
@@ -134,7 +143,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     // A close-up reference can otherwise pull a full-length composition back into a headshot.
     const referenceStrength = portrait?.framing === "full body" ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
-    const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && portraitRunpodAvailable(references));
+    const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
     if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
@@ -151,9 +160,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? "Edit the first source image. Preserve the character identity and all unrequested details. " + (portrait.wardrobe ? "Requested clothing: " + portrait.wardrobe + ". " : "") + (brief.trim() ? "Requested changes: " + brief.trim() + ". " : "") + "Character and world context: " + prompt : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,requestId:request_id});
       }
-      if (useRunpod && portrait) return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras);
+      if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
       response.headers.set("X-Spark-Provider", "openrouter");
       return response;
