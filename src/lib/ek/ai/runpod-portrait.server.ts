@@ -7,11 +7,12 @@ type Workflow = Record<string, { class_type: string; inputs: Record<string, unkn
 const MAX_REFERENCE_BYTES = 6 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137,80,78,71,13,10,26,10]);
 
-// Explicit opt-in until the deployed worker's adapter nodes have been smoke-tested.
+// Calibre worker passed reference-conditioning smoke tests. Explicit false disables routing.
+const portraitEndpoint = () => (process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT ?? "qivsl84stixz8x").trim();
 export function portraitRunpodAvailable(refs: LoadedReference[]): boolean {
-  return process.env.SPARK_RUNPOD_PORTRAITS === "true" &&
+  return process.env.SPARK_RUNPOD_PORTRAITS !== "false" &&
     Boolean(process.env.RUNPOD_API_KEY?.trim()) &&
-    /^[a-zA-Z0-9_-]+$/.test(process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT ?? "") &&
+    /^[a-zA-Z0-9_-]+$/.test(portraitEndpoint()) &&
     refs.length <= 4 &&
     refs.reduce((sum, ref) => sum + ref.image.size, 0) <= MAX_REFERENCE_BYTES;
 }
@@ -43,7 +44,7 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
 type Job = { id?: string; status?: string; output?: { images?: { type?: string; data?: string }[]; error?: unknown } };
 export async function generateRunpodPortrait(prompt: string, refs: LoadedReference[], strength: number, signal: AbortSignal): Promise<Response> {
   if (!portraitRunpodAvailable(refs)) throw new ArtworkProviderError("Runpod portrait routing is unavailable.", 503);
-  const endpoint = "https://api.runpod.ai/v2/" + process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT;
+  const endpoint = "https://api.runpod.ai/v2/" + portraitEndpoint();
   const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (ref, i) => ({
