@@ -106,7 +106,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     try {
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras:loras.filter(l=>queue.data?.library?.some(x=>x.id===l.id)), mode, quality } } : {}) };
+      if (loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras, mode, quality } } : {}) };
       if (spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
