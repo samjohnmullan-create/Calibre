@@ -31,6 +31,17 @@ describe("RealVisXL portrait workflow", () => {
     expect(low["31"].inputs.weight).toBe(0.2);
   });
 
+  it("uses identical settings across alternative models and reduces old wardrobe influence", () => {
+    const normal = buildPortraitWorkflow("portrait", ["cover.png"], 80, 42);
+    const changed = buildPortraitWorkflow("new outfit", ["cover.png"], 80, 42, "cyberrealistic", true);
+    expect(changed["1"].inputs.ckpt_name).toBe("CyberRealisticXLPlay_V5.7.safetensors");
+    expect(changed["5"].inputs.steps).toBe(normal["5"].inputs.steps);
+    expect(changed["31"].inputs.weight).toBe(0.35);
+    expect(changed["31"].inputs.end_at).toBe(0.45);
+    expect(buildPortraitWorkflow("portrait", [], 50, 42, "nightvision")["1"].inputs.ckpt_name).toBe("nightvisionxl_V900.safetensors");
+    expect(buildPortraitWorkflow("portrait", [], 50, 42, "albedobase")["1"].inputs.ckpt_name).toBe("albedobaseXL_v12.safetensors");
+  });
+
   it("uses the validated endpoint by default and supports opt-out and bounded references", () => {
     vi.stubEnv("RUNPOD_API_KEY", "test-key");
     vi.stubEnv("SPARK_RUNPOD_PORTRAIT_ENDPOINT", "test-endpoint");
