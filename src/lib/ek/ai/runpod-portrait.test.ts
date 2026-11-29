@@ -29,7 +29,7 @@ describe("RealVisXL portrait workflow", () => {
     expect(graph["20"]).toBeUndefined();
     expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-schnell")).toThrow();
     expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-schnell", false, [{id:"detail",strength:0.6}])).toThrow();
-    expect(modelsForFamily("qwen")).toHaveLength(0);
+    expect(modelsForFamily("qwen")[0]?.id).toBe("qwen-edit-2509");
     expect(getPortraitModel("realvisxl")?.references).toBe(true);
   });
   it("chains curated LoRAs before reference conditioning and updates CLIP", () => {
