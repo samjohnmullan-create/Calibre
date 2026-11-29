@@ -51,14 +51,32 @@ function applyPortraitLoras(workflow: Workflow, capability: NonNullable<ReturnTy
   return { model: baseModel, clip: baseClip };
 }
 
+// Official FLUX.1 Redux weights for StyleModelApply (ComfyUI 0.34 built-in nodes). Not baked into
+// runpod/worker-comfyui:5.10.0-flux1-dev; flux-dev-start.sh fetches them on demand. Redux is gated.
+// PuLID-FLUX is not wired: it needs custom nodes and InsightFace weights this image does not ship.
+export const fluxReduxAssets = {
+  style: { filename: "flux1-redux-dev.safetensors", directory: "style_models", url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/main/flux1-redux-dev.safetensors" },
+  clipVision: { filename: "sigclip_vision_patch14_384.safetensors", directory: "clip_vision", url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/main/sigclip_vision_patch14_384.safetensors", sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33" },
+} as const;
+
+// Shared by SDXL IP-Adapter and FLUX Redux. Full-body cap is applied by the API before this runs.
+// Clothing images stay in the stack but are downweighted so outfit refs do not dominate identity.
+export function referenceWeight(index: number, count: number, strength: number, wardrobeOverride: boolean, label = ""): number {
+  const base = Math.max(0.05, Math.min(wardrobeOverride ? 0.35 : 1, strength / 100));
+  const rank = index === 0 ? 1 : 0.6;
+  const kind = /^clothing$/i.test(label.trim()) ? 0.35 : 1;
+  return base * rank * kind / Math.sqrt(count);
+}
+
 // FLUX.1-dev text-to-image graph (ComfyUI's UNET-based dev example) on the dedicated FLUX worker.
 // Differs from spark-admin.functions.ts fluxSchnellWorkflow: dev weights, ModelSamplingFlux, FluxGuidance 3.5,
 // "simple" scheduler and 10 steps instead of Schnell's 4. Selected LoRAs chain onto the UNET before ModelSamplingFlux,
 // whose output feeds both the guider and the scheduler. The NSFW FLUX LoRAs are trained on FLUX.1-dev.
+// Optional character refs use official FLUX Redux (StyleModelApply) on the conditioning after FluxGuidance.
 export type PortraitQuality = "draft" | "standard";
 
 // Draft quality only reduces the latent to 640×960, matching the SDXL draft size; steps stay at 10.
-function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: NonNullable<ReturnType<typeof getPortraitModel>>, loras: PortraitLoraSelection[], quality: PortraitQuality = "standard"): Workflow {
+function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: NonNullable<ReturnType<typeof getPortraitModel>>, loras: PortraitLoraSelection[], quality: PortraitQuality = "standard", filenames: string[] = [], strength = 50, wardrobeOverride = false, labels: string[] = []): Workflow {
   const width = quality === "draft" ? 640 : 832;
   const height = quality === "draft" ? 960 : 1248;
   const workflow: Workflow = {
@@ -79,13 +97,26 @@ function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: Non
   };
   const chained = applyPortraitLoras(workflow, capability, loras, ["12", 0], ["11", 0], "6");
   workflow["30"].inputs.model = chained.model;
+  if (!filenames.length) return workflow;
+  if (filenames.some(f => !/^[a-zA-Z0-9_.-]+$/.test(f) || f.includes(".."))) throw new ArtworkProviderError("Invalid reference filename.", 400);
+  workflow["40"] = { class_type: "CLIPVisionLoader", inputs: { clip_name: fluxReduxAssets.clipVision.filename } };
+  workflow["41"] = { class_type: "StyleModelLoader", inputs: { style_model_name: fluxReduxAssets.style.filename } };
+  let conditioning: NodeRef = ["26", 0];
+  filenames.forEach((filename, index) => {
+    const load = String(50 + index * 3), encode = String(51 + index * 3), apply = String(52 + index * 3);
+    workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
+    workflow[encode] = { class_type: "CLIPVisionEncode", inputs: { clip_vision: ["40", 0], image: [load, 0], crop: "center" } };
+    workflow[apply] = { class_type: "StyleModelApply", inputs: { conditioning, style_model: ["41", 0], clip_vision_output: [encode, 0], strength: referenceWeight(index, filenames.length, strength, wardrobeOverride, labels[index] ?? ""), strength_type: "multiply" } };
+    conditioning = [apply, 0];
+  });
+  workflow["22"].inputs.conditioning = conditioning;
   return workflow;
 }
 
-export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard"): Workflow {
+export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard", labels: string[] = []): Workflow {
   const capability = getPortraitModel(portraitModel);
   if (!capability || (filenames.length && !capability.references) || (loras.length && !capability.loras)) throw new ArtworkProviderError("The selected model does not support these references or enhancements.",400);
-  if (capability.family === "flux") return buildFluxPortraitWorkflow(prompt, seed, capability, loras, quality);
+  if (capability.family === "flux") return buildFluxPortraitWorkflow(prompt, seed, capability, loras, quality, filenames, strength, wardrobeOverride, labels);
   const workflow: Workflow = {
     "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
@@ -104,7 +135,7 @@ export function buildPortraitWorkflow(prompt: string, filenames: string[], stren
   filenames.forEach((filename, index) => {
     const load = String(30 + index * 2), apply = String(31 + index * 2);
     workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
-    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: Math.max(0.05, Math.min(wardrobeOverride ? 0.35 : 1, strength / 100)) * (index === 0 ? 1 : 0.6) / Math.sqrt(filenames.length), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: wardrobeOverride ? 0.45 : 0.65, embeds_scaling: "V only" } };
+    workflow[apply] = { class_type: "IPAdapterAdvanced", inputs: { model, ipadapter: ["20", 1], image: [load, 0], weight: referenceWeight(index, filenames.length, strength, wardrobeOverride, labels[index] ?? ""), weight_type: "linear", combine_embeds: "concat", start_at: 0, end_at: wardrobeOverride ? 0.45 : 0.65, embeds_scaling: "V only" } };
     model = [apply, 0];
   });
   workflow["5"].inputs.model = model;
@@ -138,7 +169,7 @@ export function workerError(job: { error?: unknown; output?: { error?: unknown }
   for (const value of [job.output?.error, job.error]) {
     const text = errorText(value).replace(/\s+/g, " ").trim();
     if (!text) continue;
-    const match = /Calibre (?:LoRA|checkpoint) [^\n"]{0,300}/.exec(text);
+    const match = /Calibre (?:LoRA|checkpoint|reference model) [^\n"]{0,300}/.exec(text);
     if (match) return match[0];
     return text.slice(0, 300);
   }
@@ -151,10 +182,11 @@ export async function portraitPayload(prompt: string, refs: LoadedReference[], s
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras, quality);
+  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras, quality, refs.map(r => r.label));
   const downloads = loraDownloads(loras);
-  // First-time LoRA fetches run inside the worker handler (up to ~550s each); give the job and the poller room.
-  const payload = JSON.stringify({ input: { workflow, images, ...(downloads.length ? { loras: downloads } : {}) }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: downloads.length ? 1800000 : 720000 } });
+  // First-time LoRA or FLUX Redux/SigCLIP fetches run inside the worker handler; give the job and the poller room.
+  const fluxRefs = portraitModel === "flux-dev" && refs.length > 0;
+  const payload = JSON.stringify({ input: { workflow, images, ...(downloads.length ? { loras: downloads } : {}) }, ...(webhook ? { webhook } : {}), policy: { ttl: webhook ? 86400000 : 900000, executionTimeout: (downloads.length || fluxRefs) ? 1800000 : 720000 } });
   if (Buffer.byteLength(payload) > 9 * 1024 * 1024) throw new ArtworkProviderError("Portrait reference payload is too large.", 400);
   return payload;
 }
@@ -167,7 +199,7 @@ export async function generateRunpodPortrait(prompt: string, refs: LoadedReferen
   const headers = { Authorization: "Bearer " + process.env.RUNPOD_API_KEY!.trim(), "Content-Type": "application/json" };
   const payload = await portraitPayload(prompt, refs, strength, portraitModel, wardrobeOverride, undefined, loras, quality);
   let jobId: string | undefined;
-  const deadline = Date.now() + (loras.length ? 1500000 : 540000);
+  const deadline = Date.now() + ((loras.length || (portraitModel === "flux-dev" && refs.length)) ? 1500000 : 540000);
   const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   try {
     const submitted = await fetch(endpoint + "/run", { method: "POST", headers, body: payload, signal: requestSignal() });

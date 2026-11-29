@@ -16,7 +16,7 @@ const photography = {
 const portraitSchema = z.object({
   quality: z.enum(["draft","standard"]).default("standard"),
   mode: z.enum(["reference","generate","edit"]).default("reference"),
-  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","flux-historic","flux-nsfw-unlock","flux-lustly-uncensored","flux-uncensored-v2","qwen-skin-detail","qwen-nsfw-unlock"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
+  loras: z.array(z.object({id:z.enum(["detail","lighting","fantasy","anatomy","costume","horror","figure","flux-realism","chiaroscuro","editorial","photoreal","sharp-focus","looking-at-viewer","view-from-behind","confident-pose","sexy","flux-historic","flux-nsfw-unlock","flux-lustly-uncensored","flux-uncensored-v2","qwen-skin-detail","qwen-nsfw-unlock"]),strength:z.number().min(0.1).max(1)})).max(3).refine(items => new Set(items.map(x=>x.id)).size === items.length,"Duplicate enhancement").default([]),
   model: z.enum(["auto", "realvisxl", "cyberrealistic", "nightvision", "albedobase", "flux-dev", "flux-schnell", "qwen-edit-2509"]).default("auto").transform(m => m === "flux-schnell" ? "flux-dev" : m),
   wardrobe: z.string().trim().max(500).default(""),
   preset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]),

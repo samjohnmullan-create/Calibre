@@ -1,7 +1,7 @@
 /** Canonical same-entry art. Gallery rows reference existing files, never copies. */
 export type ArtworkSource = { path: string; label: string };
 export type ArtworkEntry = { cover_path?: string | null; properties?: unknown };
-const IMAGE_KEYS = ["Figure image", "Banner image", "Token image", "Clothing image"];
+const IMAGE_KEYS = ["Figure image", "Clothing image", "Banner image", "Token image"];
 
 export function isWorldArtworkPath(projectId: string, path: string): boolean {
   return path.startsWith(`${projectId}/`) && !path.includes("..") && !path.includes("\\") && !path.includes("?") && !path.includes("#");

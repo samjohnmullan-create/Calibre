@@ -1,7 +1,7 @@
 import { buildQwenEditWorkflow, qwenEditAssets, qwenEditPayload } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError } from "./runpod-portrait.server";
+import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError, fluxReduxAssets, referenceWeight } from "./runpod-portrait.server";
 import { portraitLoras, lorasForFamily } from "./portrait-loras";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -110,9 +110,11 @@ describe("RealVisXL portrait workflow", () => {
     expect(graph["6"].inputs.clip).toEqual(["11",0]);
     expect(getPortraitModel("flux-dev")?.checkpoint).toBe("flux1-dev.safetensors");
     expect(getPortraitModel("flux-dev")?.label).toBe("FLUX.1-dev");
+    expect(getPortraitModel("flux-dev")?.references).toBe(true);
     expect(graph["1"]).toBeUndefined();
     expect(graph["20"]).toBeUndefined();
-    expect(() => buildPortraitWorkflow("portrait", ["ref.png"], 50, 42, "flux-dev")).toThrow();
+    expect(graph["40"]).toBeUndefined();
+    expect(graph["41"]).toBeUndefined();
     expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "flux-dev", false, [{id:"detail",strength:0.6}])).toThrow();
     const enhanced = buildPortraitWorkflow("portrait", [], 50, 42, "flux-dev", false, [{id:"flux-realism",strength:0.65},{id:"flux-nsfw-unlock",strength:0.7}]);
     expect(enhanced["100"].class_type).toBe("LoraLoaderModelOnly");
@@ -126,6 +128,63 @@ describe("RealVisXL portrait workflow", () => {
     expect(() => buildPortraitWorkflow("portrait", [], 50, 42, "realvisxl", false, [{id:"flux-realism",strength:0.65}])).toThrow();
     expect(modelsForFamily("qwen")[0]?.id).toBe("qwen-edit-2509");
     expect(getPortraitModel("realvisxl")?.references).toBe(true);
+  });
+  it("applies official FLUX Redux after FluxGuidance when references are present", () => {
+    const none = buildPortraitWorkflow("portrait", [], 50, 42, "flux-dev");
+    const graph = buildPortraitWorkflow("portrait", ["cover.png", "gallery.webp"], 50, 42, "flux-dev", false, [], "standard", ["Cover", "Figure"]);
+    expect(graph["12"].inputs.unet_name).toBe("flux1-dev.safetensors");
+    expect(graph["26"].class_type).toBe("FluxGuidance");
+    expect(graph["40"]).toEqual({ class_type: "CLIPVisionLoader", inputs: { clip_name: fluxReduxAssets.clipVision.filename } });
+    expect(graph["41"]).toEqual({ class_type: "StyleModelLoader", inputs: { style_model_name: fluxReduxAssets.style.filename } });
+    expect(graph["50"].inputs.image).toBe("cover.png");
+    expect(graph["51"].inputs.clip_vision).toEqual(["40", 0]);
+    expect(graph["51"].inputs.crop).toBe("center");
+    expect(graph["52"].class_type).toBe("StyleModelApply");
+    expect(graph["52"].inputs.conditioning).toEqual(["26", 0]);
+    expect(graph["52"].inputs.style_model).toEqual(["41", 0]);
+    expect(graph["52"].inputs.clip_vision_output).toEqual(["51", 0]);
+    expect(graph["52"].inputs.strength_type).toBe("multiply");
+    expect(graph["53"].inputs.image).toBe("gallery.webp");
+    expect(graph["55"].inputs.conditioning).toEqual(["52", 0]);
+    expect(graph["22"].inputs.conditioning).toEqual(["55", 0]);
+    expect(Number(graph["52"].inputs.strength)).toBeGreaterThan(Number(graph["55"].inputs.strength));
+    expect(graph["20"]).toBeUndefined();
+    expect(none["40"]).toBeUndefined();
+    expect(none["22"].inputs.conditioning).toEqual(["26", 0]);
+    expect(JSON.stringify(none["12"])).toBe(JSON.stringify(graph["12"]));
+    expect(() => buildPortraitWorkflow("portrait", ["../x.png"], 50, 42, "flux-dev")).toThrow(/Invalid reference filename/);
+  });
+  it("computes referenceWeight from slider, rank, wardrobe cap and Clothing labels", () => {
+    expect(referenceWeight(0, 1, 50, false, "Cover")).toBe(0.5);
+    expect(referenceWeight(0, 1, 20, false, "Cover")).toBe(0.2);
+    expect(referenceWeight(0, 1, 100, false, "Cover")).toBe(1);
+    expect(referenceWeight(0, 1, 80, true, "Cover")).toBe(0.35);
+    expect(referenceWeight(0, 2, 50, false, "Cover")).toBe(0.5 / Math.sqrt(2));
+    expect(referenceWeight(1, 2, 50, false, "Figure")).toBe(0.5 * 0.6 / Math.sqrt(2));
+    expect(referenceWeight(1, 2, 50, false, "Clothing")).toBe(0.5 * 0.6 * 0.35 / Math.sqrt(2));
+    expect(referenceWeight(1, 2, 50, false, " clothing ")).toBe(0.5 * 0.6 * 0.35 / Math.sqrt(2));
+  });
+  it("passes Clothing labels from portraitPayload into the SDXL workflow", async () => {
+    const image = { type: "image/png", size: 12, arrayBuffer: async () => new Uint8Array(12).buffer } as unknown as Blob;
+    const body = JSON.parse(await portraitPayload("portrait", [
+      { path: "test/cover.png", label: "Cover", image },
+      { path: "test/outfit.png", label: "Clothing", image },
+    ], 50, "realvisxl", false));
+    expect(body.input.workflow["31"].inputs.weight).toBe(referenceWeight(0, 2, 50, false, "Cover"));
+    expect(body.input.workflow["33"].inputs.weight).toBe(referenceWeight(1, 2, 50, false, "Clothing"));
+  });
+  it("downweights Clothing references for SDXL IP-Adapter and FLUX Redux", () => {
+    const sdxl = buildPortraitWorkflow("portrait", ["cover.png", "outfit.png"], 50, 42, "realvisxl", false, [], "standard", ["Cover", "Clothing"]);
+    expect(sdxl["31"].inputs.weight).toBe(referenceWeight(0, 2, 50, false, "Cover"));
+    expect(sdxl["33"].inputs.weight).toBe(referenceWeight(1, 2, 50, false, "Clothing"));
+    expect(Number(sdxl["33"].inputs.weight)).toBeLessThan(Number(sdxl["31"].inputs.weight) * 0.6);
+    const flux = buildPortraitWorkflow("portrait", ["cover.png", "outfit.png"], 50, 42, "flux-dev", false, [], "standard", ["Cover", "Clothing"]);
+    expect(flux["52"].inputs.strength).toBe(referenceWeight(0, 2, 50, false, "Cover"));
+    expect(flux["55"].inputs.strength).toBe(referenceWeight(1, 2, 50, false, "Clothing"));
+    expect(lorasForFamily("sdxl").map(l => l.id)).toEqual(expect.arrayContaining(["detail","photoreal","sharp-focus","looking-at-viewer","view-from-behind","confident-pose","sexy"]));
+    expect(lorasForFamily("sdxl").filter(l => l.category === "Mature themes").map(l => l.id)).toEqual(expect.arrayContaining(["horror","figure","chiaroscuro","sexy"]));
+    expect(lorasForFamily("sdxl").find(l => l.id === "sexy")?.category).toBe("Mature themes");
+    expect(lorasForFamily("flux").some(l => l.id === "photoreal")).toBe(false);
   });
   it("chains curated LoRAs before reference conditioning and updates CLIP", () => {
     const graph = buildPortraitWorkflow("portrait", ["cover.png"], 50, 42, "realvisxl", false, [{id:"detail",strength:0.6},{id:"lighting",strength:0.5}]);
@@ -223,11 +282,18 @@ describe("RealVisXL portrait workflow", () => {
       name: "spark-flux-realism.safetensors",
       url: "https://huggingface.co/hugovntr/flux-schnell-realism/resolve/d0e607fc454a61a99d593e9e99d475bd5866b816/schnell-realism_v2.3.safetensors",
     });
+    const image = { type: "image/png", size: 12, arrayBuffer: async () => new Uint8Array(12).buffer } as unknown as Blob;
+    const withRefs = JSON.parse(await portraitPayload("portrait", [{ path: "test/reference.png", label: "Cover", image }], 50, "flux-dev", false));
+    expect(withRefs.input.loras).toBeUndefined();
+    expect(withRefs.policy.executionTimeout).toBe(1800000);
+    expect(withRefs.input.workflow["41"].inputs.style_model_name).toBe(fluxReduxAssets.style.filename);
   });
 
   it("surfaces Calibre LoRA and checkpoint download errors from the worker", () => {
     expect(workerError({ error: "Calibre LoRA download was unauthorized for flux-uncensored-v2.safetensors. Set HF_TOKEN or CIVITAI_API_TOKEN on the worker if this file is gated." }))
       .toMatch(/^Calibre LoRA download was unauthorized/);
+    expect(workerError({ output: { error: "Calibre reference model download was unauthorized for flux1-redux-dev.safetensors. Set HF_TOKEN on the worker if this file is gated." } }))
+      .toMatch(/^Calibre reference model download was unauthorized/);
     expect(workerError({ output: { error: "Calibre checkpoint download failed." } })).toBe("Calibre checkpoint download failed.");
     expect(workerError({ output: { error: "Value not in list" } })).toBe("Value not in list");
     expect(workerError({ output: { error: { message: "lora_name not in list" } } })).toBe("lora_name not in list");
@@ -242,6 +308,16 @@ describe("RealVisXL portrait workflow", () => {
       expect(script).toContain("/comfyui/models/loras");
       expect(script).toContain("input.loras");
       if (name === "qwen-edit-start.sh") { expect(script).toContain(qwenEditAssets.lightning.filename); expect(script).toContain(qwenEditAssets.lightning.url); }
+      if (name === "flux-dev-start.sh") {
+        expect(script).toContain(fluxReduxAssets.style.filename);
+        expect(script).toContain(fluxReduxAssets.style.url);
+        expect(script).toContain(fluxReduxAssets.clipVision.filename);
+        expect(script).toContain(fluxReduxAssets.clipVision.url);
+        expect(script).toContain(fluxReduxAssets.clipVision.sha256);
+        expect(script).toContain("StyleModelLoader");
+        expect(script).toContain("/comfyui/models/style_models");
+        expect(script).toContain("/comfyui/models/clip_vision");
+      }
       for (const item of portraitLoras.filter(l => families.includes(l.family))) {
         expect(script).toContain(item.file);
         expect(script).toContain(item.url);

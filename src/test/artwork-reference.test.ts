@@ -12,7 +12,9 @@ const references = [{ path: "world/covers/imported.png", label: "Cover", image }
 describe("automatic same-entry image references", () => {
   it("uses both imported/generated canonical artwork and all gallery art without duplicate bytes", () => {
     const entry = { cover_path: "world/cover.png", properties: [{ key: "Figure image", value: "world/figure.webp" }, { key: "Banner image", value: "world/banner.webp" }, { key: "Token image", value: "world/token.webp" }, { key: "Clothing image", value: "world/clothes.webp" }, { key: "Habitat", value: "world/not-an-image" }] };
-    expect(artworkSources(entry, [{ storage_path: "world/cover.png" }, { storage_path: "world/import.png" }]).map(s => s.path)).toEqual(["world/cover.png", "world/figure.webp", "world/banner.webp", "world/token.webp", "world/clothes.webp", "world/import.png"]);
+    expect(artworkSources(entry, [{ storage_path: "world/cover.png" }, { storage_path: "world/import.png" }]).map(s => s.path)).toEqual(["world/cover.png", "world/figure.webp", "world/clothes.webp", "world/banner.webp", "world/token.webp", "world/import.png"]);
+    expect(artworkSources(entry, [{ storage_path: "world/cover.png" }, { storage_path: "world/import.png" }]).map(s => s.label)).toEqual(["Cover", "Figure", "Clothing", "Banner", "Token", "Gallery artwork"]);
+
   });
   it("rejects other worlds, external URLs and traversal", () => {
     expect(isWorldArtworkPath("world", "world/gallery/art.png")).toBe(true);
