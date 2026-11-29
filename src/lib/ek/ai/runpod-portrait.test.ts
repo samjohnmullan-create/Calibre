@@ -31,12 +31,13 @@ describe("RealVisXL portrait workflow", () => {
     expect(low["31"].inputs.weight).toBe(0.2);
   });
 
-  it("requires an explicit enable flag, configured endpoint and bounded references", () => {
+  it("uses the validated endpoint by default and supports opt-out and bounded references", () => {
     vi.stubEnv("RUNPOD_API_KEY", "test-key");
     vi.stubEnv("SPARK_RUNPOD_PORTRAIT_ENDPOINT", "test-endpoint");
     vi.stubEnv("SPARK_RUNPOD_PORTRAITS", "false");
     expect(portraitRunpodAvailable([])).toBe(false);
-    vi.stubEnv("SPARK_RUNPOD_PORTRAITS", "true");
+    vi.stubEnv("SPARK_RUNPOD_PORTRAITS", undefined);
+    vi.stubEnv("SPARK_RUNPOD_PORTRAIT_ENDPOINT", undefined);
     expect(portraitRunpodAvailable([ref(10)])).toBe(true);
     expect(portraitRunpodAvailable(Array.from({length: 5}, () => ref(1)))).toBe(false);
     expect(portraitRunpodAvailable([ref(7 * 1024 * 1024)])).toBe(false);
