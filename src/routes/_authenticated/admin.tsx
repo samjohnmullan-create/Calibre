@@ -151,6 +151,11 @@ const runpodLabModels = [
   { id: "runpod:flux-schnell", name: "Runpod · FLUX.1 Schnell", description: "Black Forest Labs · FLUX.1 Schnell", waitMinutes: 22, characterControls: false },
   { id: "runpod:realvisxl", name: "Runpod · RealVisXL V5", description: "Realistic character art", waitMinutes: 32, characterControls: true },
   { id: "runpod:illustrious-xl", name: "Runpod · Illustrious XL", description: "Illustrated character art", waitMinutes: 32, characterControls: true },
+  { id: "runpod:cyberrealistic-xl", name: "Runpod · CyberRealistic XL 5.7", description: "Photorealistic portraits and editorial lighting", waitMinutes: 32, characterControls: true },
+  { id: "runpod:nightvision-xl", name: "Runpod · NightVision XL 0.9", description: "Low-light portraits and interiors", waitMinutes: 32, characterControls: true },
+  { id: "runpod:albedobase-xl", name: "Runpod · AlbedoBase XL 1.2", description: "Fantasy costumes, characters and props", waitMinutes: 32, characterControls: true },
+  { id: "runpod:proteus-xl", name: "Runpod · Proteus 0.4", description: "Detailed scenes and cinematic fantasy", waitMinutes: 32, characterControls: true },
+  { id: "runpod:animagine-xl", name: "Runpod · Animagine XL 3.1", description: "Anime and stylised character art", waitMinutes: 32, characterControls: true },
 ] as const;
 
 function ImageLab({ models, runpodConfigured, loading, imageError }: {
@@ -214,7 +219,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
   }
   return <div className="space-y-4 border-t pt-5">
     <h3 className="text-lg font-semibold">Spark Image Lab</h3>
-    <p className="text-sm text-muted-foreground">Compare up to three image models with the same prompt.</p>
+    <p className="text-sm text-muted-foreground">Compare up to three image models with the same prompt. A new Runpod checkpoint may need several minutes to load.</p>
     {loading && <p role="status" className="text-sm text-muted-foreground">Checking image providers…</p>}
     {runpodConfigured === false && <p role="status" className="text-sm text-muted-foreground">To enable Runpod, add <code>RUNPOD_API_KEY</code> to the Calibre Node.js app in cPanel and restart it.</p>}
     {imageError && <p role="status" className="text-sm text-muted-foreground">{imageError}</p>}
@@ -261,7 +266,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
             }} />
             Export transparent WebP
           </label>
-          <p className="text-xs text-muted-foreground">These settings apply to RealVisXL and Illustrious XL.</p>
+          <p className="text-xs text-muted-foreground">These settings apply to the selected Runpod character models.</p>
         </div>
       )}
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I accept the provider charges for these trials. Actual prices vary by model.</label>

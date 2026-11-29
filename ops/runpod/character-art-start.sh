@@ -45,4 +45,60 @@ for name, points in poses.items():
             draw.ellipse((x-joint,y-joint,x+joint,y+joint),fill=colour)
         image.save(root / f"calibre-pose-{name}-{width}x{height}.png")
 PY
+cat > /calibre_checkpoint_loader.py <<'CALIBRE_PY'
+from pathlib import Path
+import subprocess
+
+CHECKPOINTS = {
+    "CyberRealisticXLPlay_V5.7.safetensors": "https://huggingface.co/cyberdelia/CyberRealisticXL/resolve/main/CyberRealisticXLPlay_V5.7.safetensors",
+    "nightvisionxl_V900.safetensors": "https://huggingface.co/asiryan/night-vision-xl/resolve/main/nightvisionxl_V900.safetensors",
+    "albedobaseXL_v12.safetensors": "https://huggingface.co/albedobond/albedobaseXL_v12/resolve/main/albedobaseXL_v12.safetensors",
+    "ProteusV0.4.safetensors": "https://huggingface.co/dataautogpt3/ProteusV0.4/resolve/main/ProteusV0.4.safetensors",
+    "animagine-xl-3.1.safetensors": "https://huggingface.co/cagliostrolab/animagine-xl-3.1/resolve/main/animagine-xl-3.1.safetensors"
+}
+ROOT = Path("/comfyui/models/checkpoints")
+
+def with_checkpoints(handler):
+    def load_and_render(job):
+        workflow = (job.get("input") or {}).get("workflow")
+        if isinstance(workflow, dict):
+            for node in workflow.values():
+                if not isinstance(node, dict) or node.get("class_type") != "CheckpointLoaderSimple":
+                    continue
+                filename = (node.get("inputs") or {}).get("ckpt_name")
+                if not isinstance(filename, str) or filename not in CHECKPOINTS:
+                    continue
+                path = ROOT / filename
+                if path.exists():
+                    continue
+                temporary = path.with_suffix(".part")
+                try:
+                    print("calibre-worker - Fetching " + filename, flush=True)
+                    subprocess.run(
+                        ["wget", "--no-verbose", "--tries=3", "--timeout=30",
+                         "--output-document=" + str(temporary), CHECKPOINTS[filename]],
+                        check=True, timeout=550,
+                    )
+                    if temporary.stat().st_size < 100_000_000:
+                        return {"error": "Calibre checkpoint download was incomplete."}
+                    temporary.replace(path)
+                except (OSError, subprocess.SubprocessError) as error:
+                    print(f"calibre-worker - Could not fetch {filename}: {error}", flush=True)
+                    return {"error": "Calibre checkpoint download failed."}
+                finally:
+                    temporary.unlink(missing_ok=True)
+        return handler(job)
+    return load_and_render
+CALIBRE_PY
+python - <<'CALIBRE_PATCH'
+from pathlib import Path
+path = Path("/handler.py")
+text = path.read_text()
+before = '    runpod.serverless.start({"handler": handler})'
+after = '    from calibre_checkpoint_loader import with_checkpoints\n    runpod.serverless.start({"handler": with_checkpoints(handler)})'
+if after not in text:
+    if text.count(before) != 1:
+        raise RuntimeError("Unexpected ComfyUI handler entry point")
+    path.write_text(text.replace(before, after))
+CALIBRE_PATCH
 exec /start.sh

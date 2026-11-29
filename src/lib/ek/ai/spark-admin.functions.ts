@@ -115,8 +115,13 @@ const runpodModels = {
   "runpod:flux-schnell": { endpointId: "h9kdaok8xww8x2", endpointName: "calibre-spark-flux-schnell", ttl: 1800000 },
   "runpod:realvisxl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "RealVisXL_V5.0_fp16.safetensors" },
   "runpod:illustrious-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "Illustrious-XL-v1.0.safetensors" },
+  "runpod:cyberrealistic-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "CyberRealisticXLPlay_V5.7.safetensors", tuning: { steps: 28, cfg: 7, sampler_name: "dpmpp_3m_sde", scheduler: "karras" } },
+  "runpod:nightvision-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "nightvisionxl_V900.safetensors", tuning: { steps: 28, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" } },
+  "runpod:albedobase-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "albedobaseXL_v12.safetensors", tuning: { steps: 28, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" } },
+  "runpod:proteus-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "ProteusV0.4.safetensors", tuning: { steps: 28, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" } },
+  "runpod:animagine-xl": { endpointId: "qivsl84stixz8x", endpointName: "calibre-spark-character-art", ttl: 2700000, checkpoint: "animagine-xl-3.1.safetensors", tuning: { steps: 28, cfg: 6, sampler_name: "euler_ancestral", scheduler: "normal" } },
 } as const;
-const runpodModel = z.enum(["runpod:sdxl", "runpod:flux-schnell", "runpod:realvisxl", "runpod:illustrious-xl"]).default("runpod:sdxl");
+const runpodModel = z.enum(["runpod:sdxl", "runpod:flux-schnell", "runpod:realvisxl", "runpod:illustrious-xl", "runpod:cyberrealistic-xl", "runpod:nightvision-xl", "runpod:albedobase-xl", "runpod:proteus-xl", "runpod:animagine-xl"]).default("runpod:sdxl");
 const runpodJobId = z.string().regex(/^[a-zA-Z0-9-]{1,100}$/);
 const imageDimensions = { "1:1": [1024, 1024], "2:3": [832, 1248], "3:2": [1248, 832] } as const;
 
@@ -165,14 +170,23 @@ function fluxSchnellWorkflow(prompt: string, width: number, height: number, seed
   };
 }
 
-function characterArtWorkflow(checkpoint: string, prompt: string, width: number, height: number, seed: number, pose: "none" | "neutral" | "action", transparent: boolean) {
+function characterArtWorkflow(
+  checkpoint: string,
+  prompt: string,
+  width: number,
+  height: number,
+  seed: number,
+  pose: "none" | "neutral" | "action",
+  transparent: boolean,
+  tuning?: { steps: number; cfg: number; sampler_name: string; scheduler: string },
+) {
   const description = [prompt, pose !== "none" ? "single full-body figure, entire silhouette visible, head to toe" : "", transparent ? "isolated subject, plain background, clean silhouette" : ""].filter(Boolean).join(", ");
   const workflow: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
     "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: checkpoint } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: description, clip: ["1", 1] } },
     "3": { class_type: "CLIPTextEncode", inputs: { text: "bad anatomy, extra limbs, cropped limbs, watermark", clip: ["1", 1] } },
     "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
-    "5": { class_type: "KSampler", inputs: { seed, steps: 30, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
+    "5": { class_type: "KSampler", inputs: { seed, ...(tuning ?? { steps: 30, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" }), denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
     "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
   };
   if (pose !== "none") {
@@ -233,11 +247,11 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
         const seed = Math.floor(Math.random() * 2 ** 32);
         const buildWorkflow = data.model === "runpod:flux-schnell" ? fluxSchnellWorkflow : sdxlWorkflow;
         const workflow = "checkpoint" in config
-          ? characterArtWorkflow(config.checkpoint, data.prompt, width, height, seed, data.pose, data.transparent)
+          ? characterArtWorkflow(config.checkpoint, data.prompt, width, height, seed, data.pose, data.transparent, "tuning" in config ? config.tuning : undefined)
           : buildWorkflow(data.prompt, width, height, seed);
         response = await fetch(endpoint + "/run", {
           method: "POST", headers, signal,
-          body: JSON.stringify({ input: { workflow }, policy: { ttl: config.ttl } }),
+          body: JSON.stringify({ input: { workflow }, policy: { ttl: config.ttl, ...("tuning" in config ? { executionTimeout: 720000 } : {}) } }),
         });
       } else {
         response = await fetch(endpoint + "/status/" + jobId, { headers, signal });
@@ -257,7 +271,7 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
       const result = await response.json() as {
         id?: string;
         status?: string;
-        output?: { images?: Array<{ type?: string; data?: string }> };
+        output?: { error?: string; images?: Array<{ type?: string; data?: string }> };
       };
       const id = runpodJobId.safeParse(result.id);
       if (!id.success || (jobId && id.data !== jobId)) return fail("Runpod returned an invalid job ID.");
@@ -265,6 +279,9 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
         return { status: "pending" as const, jobId: id.data };
       }
       if (result.status !== "COMPLETED") return fail("Runpod generation failed. Job " + id.data + ".");
+      if (result.output?.error?.startsWith("Calibre checkpoint download")) {
+        return fail("The model download failed on Runpod. Try again later. Job " + id.data + ".");
+      }
       const image = result.output?.images?.[0];
       if (image?.type !== "base64" || typeof image.data !== "string" ||
           image.data.length > 16000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
