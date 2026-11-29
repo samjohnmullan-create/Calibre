@@ -170,6 +170,19 @@ function fluxSchnellWorkflow(prompt: string, width: number, height: number, seed
   };
 }
 
+const portraitPresets = {
+  studio: "controlled soft studio lighting, refined portrait composition, neutral backdrop",
+  cinematic: "cinematic directional lighting, atmospheric depth, restrained film colour grading",
+  natural: "soft natural daylight, believable environmental context, organic shadows",
+  documentary: "available light, authentic surface imperfections, candid photographic realism",
+  editorial: "refined editorial composition, controlled highlights, sophisticated styling",
+  "low-key": "low-key directional illumination, deep shadows, selective highlights",
+} as const;
+
+function compilePortraitPrompt(subject: string, preset: keyof typeof portraitPresets) {
+  return [subject, "photographic portrait, preserve specified identity and species-specific anatomy, realistic biological surface textures, physically plausible material response, coherent lighting, accurate perspective, natural tonal transitions, lifelike detail", portraitPresets[preset]].join(", ");
+}
+
 function characterArtWorkflow(
   checkpoint: string,
   prompt: string,
@@ -179,14 +192,15 @@ function characterArtWorkflow(
   pose: "none" | "neutral" | "action",
   transparent: boolean,
   tuning?: { steps: number; cfg: number; sampler_name: string; scheduler: string },
+  portraitPreset?: keyof typeof portraitPresets,
 ) {
-  const description = [prompt, pose !== "none" ? "single full-body figure, entire silhouette visible, head to toe" : "", transparent ? "isolated subject, plain background, clean silhouette" : ""].filter(Boolean).join(", ");
+  const description = [portraitPreset ? compilePortraitPrompt(prompt, portraitPreset) : prompt, pose !== "none" ? "single full-body figure, entire silhouette visible, head to toe" : "", transparent ? "isolated subject, plain background, clean silhouette" : ""].filter(Boolean).join(", ");
   const workflow: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
     "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: checkpoint } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: description, clip: ["1", 1] } },
-    "3": { class_type: "CLIPTextEncode", inputs: { text: "bad anatomy, extra limbs, cropped limbs, watermark", clip: ["1", 1] } },
+    "3": { class_type: "CLIPTextEncode", inputs: { text: portraitPreset ? "plastic textures, waxy surfaces, excessive airbrushing, inconsistent lighting, unintended duplicated features, watermark, unwanted text, compression artifacts, cartoon rendering" : "unintended anatomical distortion, unintended duplicated features, watermark", clip: ["1", 1] } },
     "4": { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
-    "5": { class_type: "KSampler", inputs: { seed, ...(tuning ?? { steps: 30, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" }), denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
+    "5": { class_type: "KSampler", inputs: { seed, ...(portraitPreset ? { steps: 30, cfg: 5.5, sampler_name: "dpmpp_2m", scheduler: "karras" } : tuning ?? { steps: 30, cfg: 5, sampler_name: "dpmpp_sde", scheduler: "karras" }), denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
     "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
   };
   if (pose !== "none") {
@@ -221,6 +235,7 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
       ratio: z.enum(["1:1", "2:3", "3:2"]),
       confirmed: z.literal(true),
       pose: z.enum(["none", "neutral", "action"]).default("none"),
+      portraitPreset: z.enum(["studio", "cinematic", "natural", "documentary", "editorial", "low-key"]).optional(),
       transparent: z.boolean().default(false),
     }),
     z.object({ action: z.literal("status"), model: runpodModel, jobId: runpodJobId, transparent: z.boolean().default(false) }),
@@ -247,7 +262,7 @@ export const sparkRunpodTrial = createServerFn({ method: "POST" })
         const seed = Math.floor(Math.random() * 2 ** 32);
         const buildWorkflow = data.model === "runpod:flux-schnell" ? fluxSchnellWorkflow : sdxlWorkflow;
         const workflow = "checkpoint" in config
-          ? characterArtWorkflow(config.checkpoint, data.prompt, width, height, seed, data.pose, data.transparent, "tuning" in config ? config.tuning : undefined)
+          ? characterArtWorkflow(config.checkpoint, data.prompt, width, height, seed, data.pose, data.transparent, "tuning" in config ? config.tuning : undefined, data.model === "runpod:realvisxl" && data.pose === "none" ? data.portraitPreset : undefined)
           : buildWorkflow(data.prompt, width, height, seed);
         response = await fetch(endpoint + "/run", {
           method: "POST", headers, signal,

@@ -52,6 +52,13 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const spec = artworkSpec(entry);
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
+  const [photo, setPhoto] = useState(false);
+  const [preset, setPreset] = useState("studio");
+  const [framing, setFraming] = useState("head and shoulders");
+  const [pose, setPose] = useState("automatic");
+  const [expression, setExpression] = useState("automatic");
+  const [stage, setStage] = useState("");
+  const [identityStrength, setIdentityStrength] = useState(50);
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
   const [gen, setGen] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -64,7 +71,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-artwork", { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength } } : {}) }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
       setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -107,6 +114,35 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
           <div className="space-y-4">
             {open && <ArtworkReferences projectId={projectId} entryId={entryId} />}
             <p className="text-xs text-muted-foreground">Spark reads this entry's summary, story and every detail you've filled in{entry.type === "species" || entry.type === "fauna" || entry.type === "character" || entry.type === "ruler" || entry.type === "civilisation" ? ", including its body form" : ""}, so the result is specific to {entry.name}.</p>
+            {spec.kind === "portrait" && <fieldset disabled={gen || busy} className="space-y-3 rounded-md border p-3">
+              <Label htmlFor="art-style">Art style</Label>
+              <select id="art-style" className="w-full rounded-md border bg-background p-2 text-sm" value={photo ? "photo" : "painted"} onChange={e => setPhoto(e.target.value === "photo")}>
+                <option value="painted">Original painted fantasy</option>
+                <option value="photo">Photorealistic</option>
+              </select>
+              {photo && <>
+                {[
+                  { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
+                  { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up"] },
+                  { id: "art-pose", label: "Head position", value: pose, change: setPose, options: ["automatic", "facing forward", "three-quarter view", "side profile", "looking over shoulder"] },
+                  { id: "art-expression", label: "Expression", value: expression, change: setExpression, options: ["automatic", "neutral", "confident", "happy", "angry", "sad", "determined", "mysterious"] },
+                ].map(field => <div key={field.id} className="space-y-1">
+                  <Label htmlFor={field.id}>{field.label}</Label>
+                  <select id={field.id} className="w-full rounded-md border bg-background p-2 text-sm capitalize" value={field.value} onChange={e => field.change(e.target.value)}>
+                    {field.options.map(value => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </div>)}
+                <div className="space-y-1"><Label htmlFor="art-stage">Stage or setting (optional)</Label>
+                  <Textarea id="art-stage" value={stage} maxLength={400} onChange={e => setStage(e.target.value)} placeholder="Leave blank to use character lore" />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="art-identity">Reference strength · {identityStrength}%</Label>
+                  <input id="art-identity" className="w-full" type="range" min={20} max={100} step={5} value={identityStrength} onChange={e => setIdentityStrength(Number(e.target.value))} />
+                  <p className="text-xs text-muted-foreground">Controls reference influence when the Runpod portrait workflow is available. The alternate provider uses its own reference handling. Higher strength can carry over some reference style or composition.</p>
+                </div>
+                <p className="text-xs text-muted-foreground">Spark compiles the photography prompt automatically, includes connected world lore and uses existing profile artwork as visual references.</p>
+              </>}
+            </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
             <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>

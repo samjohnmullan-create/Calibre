@@ -176,6 +176,8 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
   const [ratio,setRatio]=useState<"1:1"|"2:3"|"3:2">("1:1");
   const [pose, setPose] = useState<"none" | "neutral" | "action">("none");
   const [transparent, setTransparent] = useState(false);
+  const [portraitPreset, setPortraitPreset] = useState<"off" | "studio" | "cinematic" | "natural" | "documentary" | "editorial" | "low-key">("off");
+  const portraitActive = selected.includes("runpod:realvisxl") && pose === "none" && portraitPreset !== "off";
   const withCharacterControls = runpodLabModels.some(model => model.characterControls && selected.includes(model.id));
   const [busy,setBusy]=useState(false);
   const [confirmed,setConfirmed]=useState(false);
@@ -185,6 +187,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
     let trial = await runRunpod({ data: {
       action: "start", model: model.id, prompt, ratio, confirmed: true,
       pose: model.characterControls ? pose : "none", transparent: useTransparency,
+      ...(model.id === "runpod:realvisxl" && pose === "none" && portraitPreset !== "off" ? { portraitPreset } : {}),
     } });
     const deadline = Date.now() + model.waitMinutes * 60 * 1000;
     while (trial.status === "pending" && Date.now() < deadline) {
@@ -267,6 +270,26 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
             Export transparent WebP
           </label>
           <p className="text-xs text-muted-foreground">These settings apply to the selected Runpod character models.</p>
+        </div>
+      )}
+      {selected.includes("runpod:realvisxl") && pose === "none" && (
+        <div className="space-y-2 rounded-md border p-3">
+          <Label htmlFor="lab-portrait">Photography preset (RealVisXL)</Label>
+          <select id="lab-portrait" className="w-full rounded-md border bg-background p-2 text-sm" value={portraitPreset} onChange={event => {
+            const preset = event.target.value as typeof portraitPreset;
+            setPortraitPreset(preset);
+            if (preset !== "off") setRatio("2:3");
+            setConfirmed(false);
+          }}>
+            <option value="off">Off — shared prompt only</option>
+            <option value="studio">Studio portrait</option>
+            <option value="cinematic">Cinematic portrait</option>
+            <option value="natural">Natural portrait</option>
+            <option value="documentary">Documentary portrait</option>
+            <option value="editorial">Editorial portrait</option>
+            <option value="low-key">Low-key portrait</option>
+          </select>
+          <p className="text-xs text-muted-foreground">{portraitActive ? "Spark adds a model-specific photography prompt and generation settings to your subject description. Other selected models still use the shared prompt." : "Select a preset to automatically enhance your portrait prompt. Choosing a preset defaults to portrait aspect ratio."}</p>
         </div>
       )}
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I accept the provider charges for these trials. Actual prices vary by model.</label>

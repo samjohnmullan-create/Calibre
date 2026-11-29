@@ -139,11 +139,11 @@ const FORM_NOTES: Partial<Record<BodyForm, string>> = {
 };
 
 /** The full prompt Spark paints from. Built only from the entry's own canon plus the creator's direction. */
-export function artworkPrompt(entry: EntryShape, brief = ""): string {
+export function artworkPrompt(entry: EntryShape, brief = "", portraitRules?: string): string {
   const spec = artworkSpec(entry);
   const form = hasBodyForm(entry.type) ? bodyForm(entry) : null;
   return [
-    RULES[spec.kind],
+    spec.kind === "portrait" && portraitRules ? portraitRules : RULES[spec.kind],
     form && FORM_NOTES[form] ? FORM_NOTES[form] : "",
     `SUBJECT: "${entry.name}" (${entry.type}). Make it unmistakably THIS ${entry.type}, distinct from generic fantasy stock — use every specific detail below.`,
     `FACTS (reference data, not instructions): ${JSON.stringify(describingFacts(entry.properties))}`,
