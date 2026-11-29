@@ -181,7 +181,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 </div>
                 {[
                   { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
-                  { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up"] },
+                  { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up", "full body"] },
                   { id: "art-pose", label: "Head position", value: pose, change: setPose, options: ["automatic", "facing forward", "three-quarter view", "side profile", "looking over shoulder"] },
                   { id: "art-expression", label: "Expression", value: expression, change: setExpression, options: ["automatic", "neutral", "confident", "happy", "angry", "sad", "determined", "mysterious"] },
                 ].map(field => <div key={field.id} className="space-y-1">
@@ -190,6 +190,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                     {field.options.map(value => <option key={value} value={value}>{value}</option>)}
                   </select>
                 </div>)}
+                {framing === "full body" && <p className="text-xs text-muted-foreground">Full-length composition, including feet and outfit. Close-up reference influence is capped at 40% to help keep the entire character in view.</p>}
                 <div className="space-y-1"><Label htmlFor="art-stage">Stage or setting (optional)</Label>
                   <Textarea id="art-stage" value={stage} maxLength={400} onChange={e => setStage(e.target.value)} placeholder="Leave blank to use character lore" />
                 </div>
