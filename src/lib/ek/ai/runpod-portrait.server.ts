@@ -1,3 +1,4 @@
+import { getPortraitModel } from "./portrait-models";
 import { portraitLoras, type PortraitLoraSelection } from "./portrait-loras";
 import { randomUUID, randomInt } from "node:crypto";
 import type { LoadedReference } from "./artwork-reference.server";
@@ -10,6 +11,7 @@ export const portraitCheckpoints = {
   cyberrealistic: "CyberRealisticXLPlay_V5.7.safetensors",
   nightvision: "nightvisionxl_V900.safetensors",
   albedobase: "albedobaseXL_v12.safetensors",
+  "flux-schnell": "flux1-schnell-fp8.safetensors",
 } as const;
 export type PortraitModel = keyof typeof portraitCheckpoints;
 const MAX_REFERENCE_BYTES = 6 * 1024 * 1024;
@@ -26,15 +28,19 @@ export function portraitRunpodAvailable(refs: LoadedReference[]): boolean {
 }
 
 export function buildPortraitWorkflow(prompt: string, filenames: string[], strength: number, seed: number, portraitModel: PortraitModel = "realvisxl", wardrobeOverride = false, loras: PortraitLoraSelection[] = []): Workflow {
+  const capability = getPortraitModel(portraitModel);
+  if (!capability || (filenames.length && !capability.references) || (loras.length && !capability.loras)) throw new ArtworkProviderError("The selected model does not support these references or enhancements.",400);
+  const flux = capability.family === "flux";
   const workflow: Workflow = {
     "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: portraitCheckpoints[portraitModel] } },
     "2": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["1", 1] } },
     "3": { class_type: "CLIPTextEncode", inputs: { text: "waxy surfaces, plastic textures, unintended anatomical distortion, inconsistent lighting, watermark, unwanted text", clip: ["1", 1] } },
-    "4": { class_type: "EmptyLatentImage", inputs: { width: 832, height: 1248, batch_size: 1 } },
-    "5": { class_type: "KSampler", inputs: { seed, steps: 30, cfg: 5.5, sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
+    "4": { class_type: flux ? "EmptySD3LatentImage" : "EmptyLatentImage", inputs: { width: 832, height: 1248, batch_size: 1 } },
+    "5": { class_type: "KSampler", inputs: { seed, steps: flux ? 4 : 30, cfg: flux ? 1 : 5.5, sampler_name: flux ? "euler" : "dpmpp_2m", scheduler: flux ? "simple" : "karras", denoise: 1, model: ["1", 0], positive: ["2", 0], negative: ["3", 0], latent_image: ["4", 0] } },
     "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
     "7": { class_type: "SaveImage", inputs: { images: ["6", 0], filename_prefix: "spark-portrait" } },
   };
+  if (flux) { workflow["3"].inputs.text = ""; return workflow; }
   let baseModel: NodeRef = ["1", 0], clip: NodeRef = ["1", 1];
   loras.forEach((selected, i) => {
     const item = portraitLoras.find(l => l.id === selected.id);
