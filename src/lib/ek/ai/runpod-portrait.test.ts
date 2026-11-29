@@ -1,3 +1,4 @@
+import { buildQwenEditWorkflow, qwenEditAssets } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload } from "./runpod-portrait.server";
@@ -7,6 +8,18 @@ afterEach(() => vi.unstubAllEnvs());
 const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
 
 describe("RealVisXL portrait workflow", () => {
+  it("builds a separate Qwen edit graph from the source image and two optional references", () => {
+    const graph = buildQwenEditWorkflow("Change the coat to blue", ["cover.png","profile.png","detail.png"], 42);
+    expect(graph["1"].inputs.unet_name).toBe(qwenEditAssets.diffusion.filename);
+    expect(graph["4"].class_type).toBe("LoraLoaderModelOnly");
+    expect(graph["8"].inputs.image1).toEqual(["6",0]);
+    expect(graph["8"].inputs.image3).toEqual(["22",0]);
+    expect(graph["8"].inputs.prompt).toBe("Change the coat to blue");
+    expect(graph["10"].inputs.steps).toBe(4);
+    expect(() => buildQwenEditWorkflow("Change clothing", [], 42)).toThrow();
+    expect(() => buildQwenEditWorkflow("Change clothing", ["../other.png"], 42)).toThrow();
+    expect(() => buildQwenEditWorkflow(" ", ["cover.png"], 42)).toThrow();
+  });
   it("keeps FLUX model settings separate from SDXL reference and LoRA paths", () => {
     const graph = buildPortraitWorkflow("fantasy librarian", [], 50, 42, "flux-schnell");
     expect(graph["1"].inputs.ckpt_name).toBe("flux1-schnell-fp8.safetensors");
