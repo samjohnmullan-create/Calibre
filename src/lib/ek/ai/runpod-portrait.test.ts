@@ -1,11 +1,17 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { buildPortraitWorkflow, portraitRunpodAvailable } from "./runpod-portrait.server";
+import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload } from "./runpod-portrait.server";
 import type { LoadedReference } from "./artwork-reference.server";
 
 afterEach(() => vi.unstubAllEnvs());
 const ref = (size: number): LoadedReference => ({ path: "test/reference.png", label: "Cover", image: new Blob([new Uint8Array(size)], { type: "image/png" }) });
 
 describe("RealVisXL portrait workflow", () => {
+  it("submits background jobs with a callback and a longer recovery window", async () => {
+    const payload = JSON.parse(await portraitPayload("test portrait", [], 50, "realvisxl", false, "https://example.test/callback"));
+    expect(payload.webhook).toBe("https://example.test/callback");
+    expect(payload.policy.ttl).toBe(86400000);
+    expect(payload.input.workflow["1"].inputs.ckpt_name).toBe("RealVisXL_V5.0_fp16.safetensors");
+  });
   it("supports a text-only portrait without loading adapter nodes", () => {
     const graph = buildPortraitWorkflow("silver-haired elf", [], 75, 42);
     expect(graph["1"].inputs.ckpt_name).toBe("RealVisXL_V5.0_fp16.safetensors");
