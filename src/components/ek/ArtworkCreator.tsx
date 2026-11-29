@@ -1,3 +1,4 @@
+import { portraitLoras, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ImageIcon, Loader2, Save } from "lucide-react";
@@ -57,6 +58,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [background, setBackground] = useState(true);
   const [preset, setPreset] = useState("studio");
   const [portraitModel, setPortraitModel] = useState("auto");
+  const [loras, setLoras] = useState<PortraitLoraSelection[]>([]);
   const [wardrobe, setWardrobe] = useState("");
   const [framing, setFraming] = useState("head and shoulders");
   const [pose, setPose] = useState("automatic");
@@ -98,7 +100,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     try {
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: portraitModel, wardrobe, loras } } : {}) };
       if (spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -179,6 +181,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                   </select>
                   <p className="text-xs text-muted-foreground">All models use the same controls and reference workflow. Automatic may use OpenRouter when Runpod is unavailable. First use of a checkpoint may take longer.</p>
                 </div>
+                <details className="rounded-md border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Model enhancements ({loras.length}/3)</summary><p className="text-xs text-muted-foreground">Optional SDXL LoRAs. Stack up to three; first use may take longer. Mature themes are opt-in.</p>{portraitLoras.map(item => { const selected = loras.find(l => l.id === item.id); return <div key={item.id} className="space-y-1 py-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!selected} disabled={!selected && loras.length >= MAX_PORTRAIT_LORAS} onChange={e => setLoras(old => e.target.checked ? [...old,{id:item.id,strength:item.strength}] : old.filter(x=>x.id!==item.id))}/>{item.label}</label>{item.category === "Mature themes" && <p className="text-xs text-muted-foreground">Mature / artistic themes</p>}{selected && <><label className="text-xs">Strength {Math.round(selected.strength*100)}%</label><input aria-label={item.label + " strength"} type="range" min={0.1} max={1} step={0.05} value={selected.strength} onChange={e=>setLoras(old=>old.map(x=>x.id===item.id?{...x,strength:Number(e.target.value)}:x))} className="w-full"/></>}</div>;})}</details>
                 {[
                   { id: "art-photo-preset", label: "Photography", value: preset, change: setPreset, options: ["studio", "cinematic", "natural", "documentary", "editorial", "low-key"] },
                   { id: "art-framing", label: "Framing", value: framing, change: setFraming, options: ["headshot", "head and shoulders", "chest up", "waist up", "full body"] },
