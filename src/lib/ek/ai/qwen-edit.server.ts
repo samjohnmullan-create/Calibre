@@ -45,7 +45,9 @@ export function buildQwenEditWorkflow(direction: string, filenames: string[], se
 
 export function qwenEditEndpoint(): string | null {
   const endpoint = process.env.SPARK_RUNPOD_QWEN_EDIT_ENDPOINT?.trim() ?? "tel3vmevcexyrh";
-  return process.env.SPARK_QWEN_EDIT_VERIFIED === "true" && /^[a-zA-Z0-9_-]+$/.test(endpoint) && !!process.env.RUNPOD_API_KEY?.trim() ? endpoint : null;
+  // Dedicated Calibre endpoint passed the live four-step coat-change test. Other endpoints require explicit verification.
+  const verified = process.env.SPARK_QWEN_EDIT_VERIFIED !== "false" && (endpoint === "tel3vmevcexyrh" || process.env.SPARK_QWEN_EDIT_VERIFIED === "true");
+  return verified && /^[a-zA-Z0-9_-]+$/.test(endpoint) && !!process.env.RUNPOD_API_KEY?.trim() ? endpoint : null;
 }
 
 export async function qwenEditPayload(direction: string, refs: LoadedReference[], webhook: string) {
