@@ -1,4 +1,5 @@
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
+import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { createFileRoute } from "@tanstack/react-router";
@@ -27,7 +28,7 @@ const portraitSchema = z.object({
   stage: z.string().trim().max(400).default(""),
   identityStrength: z.number().int().min(20).max(100).default(50),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), cloudModel: z.string().max(100).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export const Route = createFileRoute("/api/generate-artwork")({
@@ -54,7 +55,11 @@ export const Route = createFileRoute("/api/generate-artwork")({
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudReferencePaths } = parsed.data;
+    const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
+    if (cloudModel && !cloud) return new Response("Unknown cloud artwork model.", {status:400});
+    if (cloud && (background || (portrait && (portrait.model !== "auto" || portrait.loras.length || portrait.mode === "edit")))) return new Response("Cloud artwork uses foreground generation without Runpod enhancements.", {status:400});
+    if (!cloud && cloudReferencePaths !== undefined) return new Response("Choose a cloud model first.", {status:400});
     if (background && !request_id) return new Response("Missing queue request ID.",{status:400});
     const { data: isAdmin, error: roleError } = await caller.supabase.rpc("has_role", { _user_id: caller.userId, _role: "admin" });
     if (roleError || !isAdmin) return new Response("Independent Spark artwork is currently an administrator-only trial.", { status: 403 });
@@ -85,11 +90,12 @@ export const Route = createFileRoute("/api/generate-artwork")({
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
     const spec = artworkSpec(entry);
+    if (cloud && spec.transparent) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
     const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4 } : undefined);
+      references = cloud ? (cloudReferencePaths?.length === 0 ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: cloud.maxReferences })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4 } : undefined);
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
@@ -153,7 +159,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     // A close-up reference can otherwise pull a full-length composition back into a headshot.
     const referenceStrength = portrait?.framing === "full body" ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
-    const useRunpod = Boolean(portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
+    const useRunpod = Boolean(!cloud && portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
     if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
@@ -173,8 +179,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
         return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal);
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal, cloud?.id);
       response.headers.set("X-Spark-Provider", "openrouter");
+      if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;
     } catch (e) {
       await refundCoins(coinId);
