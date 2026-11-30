@@ -14,6 +14,7 @@ import { TokenCreator } from "@/components/ek/TokenCreator";
 import { isTokenProperty, tokenPath } from "@/lib/ek/token";
 import { BANNER_GROUPS, bannerPath, isBannerProperty } from "@/lib/ek/banner";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { GenerationIntelligence } from "@/components/ek/GenerationIntelligence";
 import { SpeciesIdentityPanel } from "@/components/ek/SpeciesIdentityPanel";
 import { CHARACTER_FIELDS, SPECIES_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
 import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
@@ -265,6 +266,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
           <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} />
         </div>
         <aside className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-2 lg:row-start-1">
+          {!reading && <GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} />}
           {reading ? <ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /> : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} />}
             {BANNER_GROUPS.includes(draft.type) && <BannerCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} />}
