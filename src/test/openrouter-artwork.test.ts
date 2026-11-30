@@ -87,3 +87,27 @@ describe("Riverflow clothing trial",()=>{
     await expect(generateOpenRouterArtwork("key","Garment","800x1200",true,[],undefined,undefined,{legacyModel:model})).rejects.toThrow("alpha channel");
   });
 });
+
+
+describe("Tencent native resolutions",()=>{
+  it.each(["1K","1.5K","2K","4K"] as const)("forwards %s without changing aspect ratio",async(resolution)=>{
+    const image=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:image}]})));
+    vi.stubGlobal("fetch",fetcher);
+    await generateOpenRouterArtwork("key","A detailed reference sheet","1536x1024",false,[],undefined,"tencent/hy-image-v3.5-preview",{cloudResolution:resolution});
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({resolution,aspect_ratio:"3:2",model:"tencent/hy-image-v3.5-preview"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("rejects Tencent-only resolution on other models before calling provider",async()=>{
+    const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+    await expect(generateOpenRouterArtwork("key","Castle","1024x1024",false,[],undefined,"recraft/recraft-v4",{cloudResolution:"4K"})).rejects.toMatchObject({status:400});
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("retains original 1K default",async()=>{
+    const image=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:image}]})));
+    vi.stubGlobal("fetch",fetcher);
+    await generateOpenRouterArtwork("key","Castle","1024x1024",false,[],undefined,"tencent/hy-image-v3.5-preview");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).resolution).toBe("1K");
+  });
+});

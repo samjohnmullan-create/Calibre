@@ -1,3 +1,5 @@
+import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
+import { TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { useState } from "react";
 import { Loader2, ImagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,7 @@ export function IdentityViewGenerator({projectId,entryId,slot,label,sources,pref
   const [open,setOpen]=useState(false);
   const [source,setSource]=useState("");
   const [engine,setEngine]=useState("flux-dev");
+  const [tencentResolution,setTencentResolution]=useState<TencentResolution>("1K");
   const [image,setImage]=useState<string>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -35,7 +38,7 @@ export function IdentityViewGenerator({projectId,entryId,slot,label,sources,pref
       if(!data.session) throw new Error("Please sign in again.");
       const direction=identityViewDirection(slot);
       const payload={project_id:projectId,entry_id:entryId,brief:direction.brief,
-        ...(cloud?{cloudModel:cloud.id,cloudReferencePaths:[source]}:{}),
+        ...(cloud?{cloudModel:cloud.id,...(cloud.id===TENCENT_IMAGE_MODEL?{cloudResolution:tencentResolution}:{}),cloudReferencePaths:[source]}:{}),
         portrait:{preset:"studio",framing:direction.framing,pose:direction.pose,expression:"neutral",stage:"Plain neutral studio backdrop, even lighting",identityStrength:slot==="_identity_face"?70:40,model:cloud?"auto":engine,wardrobe:"",loras:[],mode:"reference",quality:"draft",...(!cloud?{referencePaths:[source]}:{})}};
       let final:string|undefined;
       await streamImage("/api/generate-artwork",payload,(url,isFinal)=>{if(isFinal)final=url;},undefined,{Authorization:"Bearer "+data.session.access_token});
@@ -64,6 +67,7 @@ export function IdentityViewGenerator({projectId,entryId,slot,label,sources,pref
           <label className="block text-sm font-medium">Model
             <select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={engine} disabled={busy} onChange={e=>{setEngine(e.target.value);setImage(undefined);}}><optgroup label="Runpod"><option value="flux-dev">FLUX.1-dev</option><option value="realvisxl">RealVisXL</option></optgroup><optgroup label="OpenRouter">{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</optgroup></select>
           </label>
+          {engine===TENCENT_IMAGE_MODEL&&<TencentResolutionPicker value={tencentResolution} onChange={value=>{setTencentResolution(value);setImage(undefined);}} disabled={busy}/>}
           <p className="text-xs text-muted-foreground">{cloud?cloud.price+". ":"Runpod usage charges apply. "}Keep this window open during generation. Review likeness and angle carefully.</p>
           <div className="grid grid-cols-2 gap-3">{[{title:"Source",url:sourceUrl},{title:"Generated candidate",url:image}].map(p=><div key={p.title} className="space-y-1"><p className="text-xs font-medium">{p.title}</p><div className="grid aspect-[3/4] place-items-center overflow-hidden rounded border bg-muted/20">{p.url?<img src={p.url} alt={p.title} className="h-full w-full object-contain"/>:<span className="p-2 text-xs text-muted-foreground">{busy?"Working…":"Not generated"}</span>}</div></div>)}</div>
           {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
