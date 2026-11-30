@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe,it,expect } from "vitest";
-import { identityPaths,identityDescription,setIdentityValue,prioritizeIdentity } from "@/lib/ek/character-identity";
+import { identityPaths,identityDescription,setIdentityValue,prioritizeIdentity,identityViewDirection } from "@/lib/ek/character-identity";
 import { artworkPrompt } from "@/lib/ek/archetypes";
 import { remapBackup } from "@/lib/ek/transfer";
 
@@ -28,5 +28,20 @@ describe("canonical character identity",()=>{
   it("clears image pins from cross-world restores, preserving stable appearance facts",()=>{
     const backup=remapBackup({schema:"forgeandink.project",schema_version:2,lore_entries:[{id:"entry",properties:props}]},"new",{newId:()=>"new-entry"});
     expect(backup.lore_entries[0].properties).toEqual(props.slice(2));
+  });
+});
+
+
+describe("identity view generation",()=>{
+  it("requests a single frontal headshot for the primary face",()=>{
+    const d=identityViewDirection("_identity_face");
+    expect(d.framing).toBe("headshot");expect(d.pose).toBe("facing forward");expect(d.brief).toContain("One subject");
+  });
+  it("uses full-length framing for body and side views",()=>{
+    expect(identityViewDirection("_identity_body").framing).toBe("full body");
+    expect(identityViewDirection("_identity_profile")).toMatchObject({framing:"full body",pose:"side profile"});
+  });
+  it("does not impose a conflicting frontal pose for rear views",()=>{
+    const d=identityViewDirection("_identity_back");expect(d.framing).toBe("full body");expect(d.pose).toBe("automatic");expect(d.brief).toContain("facing completely away");
   });
 });
