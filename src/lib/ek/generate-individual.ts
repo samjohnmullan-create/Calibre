@@ -30,7 +30,7 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
  const sexes=allowedSpeciesOptions("Sex",species.properties,working);
  if(sexes?.length&&(!loreFact(original,"Sex")||reroll))add("Sex",pick(sexes,random));
  // Resolve anatomy-controlling fields before dependent colour and shape choices.
- const controllers=["Hair growth","Hair","Eye count","Covering","Wings","Tail","Arm count","Leg count"];
+ const controllers=["Body plan","Hair growth","Hair","Eye count","Covering","Wings","Wing count","Horns","Tail","Arm count","Leg count","Reproductive anatomy"];
  const order=([key]:[string,unknown])=>{const i=controllers.indexOf(key);return i<0?controllers.length:i;};
  for(const [key,rule] of Object.entries(rules).sort((a,b)=>order(a)-order(b))){
   const target=speciesRuleTarget(key);

@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useMemo,useState} from "react";
 import type {Property} from "@/lib/ek/api";
 import {loreFact,setLoreFact} from "@/lib/ek/visual-lore";
 import {SPECIES_BODY_PLAN,SPECIES_QUESTIONNAIRE,readSpeciesRules,setSpeciesRule,speciesRuleSummary,type TraitRule,type SpeciesQuestion} from "@/lib/ek/species-questionnaire";
@@ -6,6 +6,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
 import {cn} from "@/lib/utils";
+import {anatomyTraitIrrelevant,setSpeciesTraitScope,speciesGroupAccess,TRAIT_SCOPES,type TraitScope,type SpeciesGroupKind} from "@/lib/ek/species-races";
 
 function RuleEditor({question,rule,value,onSave,onCancel}:{question:SpeciesQuestion;rule?:TraitRule;value:string;onSave:(r:TraitRule|null)=>void;onCancel:()=>void}){
  const [mode,setMode]=useState<"fixed"|TraitRule["mode"]>(rule?.mode??"fixed");
@@ -122,18 +123,19 @@ function QuestionValue({question,value,onChange,readOnly}:{question:SpeciesQuest
  </div>;
 }
 
-const legQuestions=new Set(["Leg count","Feet","Toes per foot"]);
-
-export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys}:{
+export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage"}:{
  properties:Property[];
  onChange:(properties:Property[])=>void;
  readOnly?:boolean;
  parent?:Property[];
  traitKeys?:ReadonlySet<string>;
+ groupKind?:SpeciesGroupKind;
 }){
  const [expanded,setExpanded]=useState<string[]>(["anatomy"]);
  const [editing,setEditing]=useState("");
  const [showAll,setShowAll]=useState(false);
+ const [editingScope,setEditingScope]=useState("");
+ const access=useMemo(()=>speciesGroupAccess(parent??properties),[parent,properties]);
  const rules=readSpeciesRules(properties);
  const parentRules=readSpeciesRules(parent);
  const fact=(key:string)=>(loreFact(properties,key)||loreFact(parent,key)).toLowerCase();
@@ -142,38 +144,47 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
   const key=question.key;
   if(traitKeys)return traitKeys.has(key);
   if(showAll||isFilled(key))return true;
-  if(fact("Hair growth")==="none"&&["Hair","Hair texture","Hair length","Facial hair"].includes(key))return false;
-  if(fact("Covering")==="none"&&["Skin tone","Skin texture","Skin undertone","Covering thickness"].includes(key))return false;
-  if(fact("Sex system")==="sexless"&&["Available sexes","Sex changes","Sexual dimorphism","Sex trait development"].includes(key))return false;
-  if(fact("Body plan")==="serpentine"&&!loreFact(properties,"Leg count")&&legQuestions.has(key))return false;
-  if(fact("Leg count")==="0"&&["Feet","Toes per foot"].includes(key))return false;
-  if(fact("Arm count")==="0"&&["Hands","Fingers per hand"].includes(key))return false;
-  if(fact("Wings")==="none"&&["Wing count","Wing placement","Wingspan"].includes(key))return false;
-  if(fact("Horns")==="none"&&["Horn count","Horn placement"].includes(key))return false;
-  if(fact("Reproductive anatomy")==="absent"&&["Reproductive organs","Reproductive organ placement","Brood structure"].includes(key))return false;
-  return true;
+  return !anatomyTraitIrrelevant(key,fact);
  }
  function renderQuestion(question:SpeciesQuestion){
   const {key}=question;
   const value=loreFact(properties,key),rule=rules[key],notesKey=key+" notes";
   const inherited=loreFact(parent,key),parentRule=parentRules[key];
   const notes=loreFact(properties,notesKey);
+  const scope=access.scope(key);
+  const groupBlocked=!!parent&&!access.allows(key,groupKind);
+  const fieldReadOnly=readOnly||groupBlocked;
   const hasNotes=key!=="Reproductive anatomy"&&!key.endsWith(" notes")&&(question.options||question.count||question.units||notes);
   return <div key={key} className="space-y-2">
-   <h4 className="text-sm font-semibold">{key}</h4>
+   <div className="flex flex-wrap items-center justify-between gap-1">
+    <h4 className="text-sm font-semibold">{key}</h4>
+    {!parent&&!readOnly&&<Button type="button" size="sm" variant="ghost" aria-label={key+" group access"}
+      aria-expanded={editingScope===key} onClick={()=>setEditingScope(editingScope===key?"":key)}>
+      {TRAIT_SCOPES.find(option=>option.value===scope)?.label}
+    </Button>}
+   </div>
+   {!parent&&!readOnly&&editingScope===key&&<label className="block text-xs">
+    Who can change this species trait?
+    <select className="mt-1 min-h-10 w-full rounded border bg-background px-2 text-sm" value={scope} onChange={e=>{
+     onChange(setSpeciesTraitScope(properties,key,e.target.value as TraitScope));setEditingScope("");
+    }}>
+     {TRAIT_SCOPES.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+   </label>}
    <p className="text-xs text-muted-foreground">{question.hint}</p>
    {parent&&(inherited||parentRule)&&<p className="rounded bg-muted p-2 text-xs break-words">Species default · {[inherited,parentRule&&speciesRuleSummary(parentRule)].filter(Boolean).join(" · ")}</p>}
-   <QuestionValue question={question} value={value} readOnly={readOnly} onChange={next=>onChange(setLoreFact(properties,key,next))}/>
-   {hasNotes&&(!readOnly||notes)&&<details open={notes?true:undefined} className="text-xs">
+   {groupBlocked&&<p className="text-xs font-medium text-muted-foreground">Saved difference · inactive under the species rule</p>}
+   <QuestionValue question={question} value={value} readOnly={fieldReadOnly} onChange={next=>onChange(setLoreFact(properties,key,next))}/>
+   {hasNotes&&(!fieldReadOnly||notes)&&<details open={notes?true:undefined} className="text-xs">
     <summary className="w-fit cursor-pointer py-1 text-muted-foreground">{notes?"Notes":"Add notes"}</summary>
-    <Textarea rows={2} aria-label={notesKey} value={notes} readOnly={readOnly} onChange={e=>onChange(setLoreFact(properties,notesKey,e.target.value))}/>
+    <Textarea rows={2} aria-label={notesKey} value={notes} readOnly={fieldReadOnly} onChange={e=>onChange(setLoreFact(properties,notesKey,e.target.value))}/>
    </details>}
    {rule&&<p className="rounded bg-muted p-2 text-xs break-words">{speciesRuleSummary(rule)}. The recorded value is species lore when a variation rule applies.</p>}
-   {!readOnly&&(question.rule!==false||rule)&&<Button type="button" variant="ghost" size="sm" className="text-xs" aria-expanded={editing===key}
+   {!fieldReadOnly&&(question.rule!==false||rule)&&<Button type="button" variant="ghost" size="sm" className="text-xs" aria-expanded={editing===key}
     onClick={()=>setEditing(editing===key?"":key)}>How this trait varies</Button>}
-   {!readOnly&&editing===key&&<RuleEditor key={key} question={question} rule={rule} value={value} onCancel={()=>setEditing("")}
+   {!fieldReadOnly&&editing===key&&<RuleEditor key={key} question={question} rule={rule} value={value} onCancel={()=>setEditing("")}
     onSave={next=>{onChange(setSpeciesRule(properties,key,next));setEditing("");}}/>}
-   {!readOnly&&parent&&isFilled(key)&&<Button type="button" variant="ghost" size="sm" onClick={()=>{
+   {!fieldReadOnly&&parent&&isFilled(key)&&<Button type="button" variant="ghost" size="sm" onClick={()=>{
     const cleared=setLoreFact(setLoreFact(properties,key,""),notesKey,"");
     onChange(setSpeciesRule(cleared,key,null));
    }}>Use species default</Button>}
@@ -183,9 +194,10 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
  const knownKeys=new Set(SPECIES_QUESTIONNAIRE.flatMap(section=>section.questions.map(question=>question.key)));
  const otherTraits=traitKeys?[...traitKeys].filter(key=>!knownKeys.has(key)):[];
 
- return <section className={cn("space-y-3",!parent&&"rounded-xl border bg-card p-4")} aria-label={parent?"Lineage differences":"Species creator"}>
+ return <section className={cn("space-y-3",!parent&&"rounded-xl border bg-card p-4")} aria-label={parent?"Group differences":"Species creator"}>
   {!parent&&<>
    <h2 className="font-display text-2xl">Species creator</h2>
+   {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies.</p>}
    <label className="flex min-h-10 w-fit items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>Show all fields</label>
    <div className="rounded-lg border p-3">{renderQuestion(SPECIES_BODY_PLAN)}</div>
   </>}
