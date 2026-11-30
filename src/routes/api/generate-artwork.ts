@@ -1,4 +1,6 @@
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
+import { referenceSheetDirection, sheetStyles } from "@/lib/ek/reference-sheet";
+import { identityDescription } from "@/lib/ek/character-identity";
 import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
@@ -28,7 +30,7 @@ const portraitSchema = z.object({
   stage: z.string().trim().max(400).default(""),
   identityStrength: z.number().int().min(20).max(100).default(50),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), cloudModel: z.string().max(100).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), cloudModel: z.string().max(100).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export const Route = createFileRoute("/api/generate-artwork")({
@@ -55,8 +57,9 @@ export const Route = createFileRoute("/api/generate-artwork")({
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudReferencePaths } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudReferencePaths, referenceSheet } = parsed.data;
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
+    if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
     if (cloudModel && !cloud) return new Response("Unknown cloud artwork model.", {status:400});
     if (cloud && (background || (portrait && (portrait.model !== "auto" || portrait.loras.length || portrait.mode === "edit")))) return new Response("Cloud artwork uses foreground generation without Runpod enhancements.", {status:400});
     if (!cloud && cloudReferencePaths !== undefined) return new Response("Choose a cloud model first.", {status:400});
@@ -90,7 +93,8 @@ export const Route = createFileRoute("/api/generate-artwork")({
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
     const spec = artworkSpec(entry);
-    if (cloud && spec.transparent) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
+    if (referenceSheet && !["character","ruler"].includes(entry.type)) return new Response("Reference sheets are for characters and rulers.",{status:400});
+    if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
     const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
@@ -100,7 +104,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
-    let prompt = artworkPrompt(entry, brief);
+    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet), "Subject: " + JSON.stringify({name:entry.name,type:entry.type,summary:entry.summary,text:(entry.body_text??"").slice(0,3000),facts:describingFacts(entry.properties)}), identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);
@@ -179,7 +183,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
         return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), spec.size, spec.transparent, references, request.signal, cloud?.id);
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id);
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;
