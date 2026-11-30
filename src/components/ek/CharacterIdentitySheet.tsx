@@ -78,6 +78,7 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
             {path && !available && <option value={path}>Missing reference</option>}
             {sources.map(s=><option key={s.path} value={s.path}>{s.label}</option>)}
           </select>}
+          {!readOnly && canGenerate && !path && <IdentityViewGenerator projectId={projectId} entryId={entryId} slot={slot.key} label={slot.label} sources={sources} preferredPath={identityValue(properties,"_identity_face") || coverPath || ""} onBeforeGenerate={onBeforePin} onApprove={approveGenerated} />}
           {path && !available && <p className="text-xs text-destructive">Reference missing. Reassign or clear it.</p>}
         </div>;
       })}
