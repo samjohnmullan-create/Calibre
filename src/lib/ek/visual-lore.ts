@@ -3,7 +3,7 @@ import { markingsForPrompt } from "./anatomical-markings";
 import { visualDNALocksForPrompt } from "./visual-dna";
 import { raceResolvedProperties, selectedRace, setRace, speciesTraitHidden, selectedRaceId } from "./species-races";
 import type { Property } from "./api";
-import { readSpeciesRules, resolveSpeciesRule, speciesRuleSummary } from "./species-questionnaire";
+import { isClinicalSpeciesFact, readSpeciesRules, resolveSpeciesRule, speciesRuleSummary } from "./species-questionnaire";
 import { identityFields } from "./character-identity";
 
 /** One canonical link, kept in the existing lore property store. Display text remains compatible with older entries. */
@@ -98,16 +98,22 @@ export function visualLoreFacts(properties:unknown):Property[] {
     return [{key,value}];
   });
 }
+const isImageFact=(fact:Property)=>!isClinicalSpeciesFact(fact.key);
+function imageTraitRules(properties:unknown) {
+  return Object.entries(readSpeciesRules(properties))
+    .filter(([key])=>!isClinicalSpeciesFact(key))
+    .map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}));
+}
+
 export const MAX_VISUAL_LORE_CHARS=36_000;
 /** Deterministic first-stage profile: no silent first-N-property or first-N-character clipping. */
 export function visualLoreContext(entry:VisualLoreEntry,species?:VisualLoreEntry|null):string {
   const race=selectedRace(species?.properties,entry.properties);
   const effectiveSpecies=raceResolvedProperties(species?.properties,entry.properties);
-  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(race?setLoreFact(loreProperties(entry.properties),"Race",race.name):loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??"",...(entry.type==="species"?{traitRules:Object.entries(readSpeciesRules(entry.properties)).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}))}:{})};
-  const rules=readSpeciesRules(effectiveSpecies);
-  const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(effectiveSpecies),race:race?{name:race.name,description:race.description}:null,lore:species.body_text??"",traitRules:Object.entries(rules).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)})),inheritedDefaults:inheritedSpeciesFacts(entry.properties,species),excludedTraits:exclusions(entry.properties)}:null;
+  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(race?setLoreFact(loreProperties(entry.properties),"Race",race.name):loreProperties(entry.properties),"Species",species.name):entry.properties).filter(isImageFact),lore:entry.body_text??"",...(entry.type==="species"?{traitRules:imageTraitRules(entry.properties)}:{})};
+  const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(effectiveSpecies).filter(isImageFact),race:race?{name:race.name,description:race.description}:null,lore:species.body_text??"",traitRules:imageTraitRules(effectiveSpecies),inheritedDefaults:inheritedSpeciesFacts(entry.properties,species).filter(isImageFact),excludedTraits:exclusions(entry.properties).filter(key=>!isClinicalSpeciesFact(key))}:null;
   if(species&&selectedRaceId(entry.properties)&&!race)throw new Error("The selected race is unavailable. Select a valid race before generating.");
-  const lockedTraits=visualDNALocksForPrompt(entry.properties).map(p=>({key:identityFields.find(f=>f.key===p.key)?.label??p.key,value:p.value}));
+  const lockedTraits=visualDNALocksForPrompt(entry.properties).filter(isImageFact).map(p=>({key:identityFields.find(f=>f.key===p.key)?.label??p.key,value:p.value}));
   const anatomicalMarkings=markingsForPrompt(entry.properties);
   const profile={subject,species:inherited,...(lockedTraits.length?{lockedTraits}: {}),...(anatomicalMarkings.length?{anatomicalMarkings}:{})};
   let data=JSON.stringify(profile);

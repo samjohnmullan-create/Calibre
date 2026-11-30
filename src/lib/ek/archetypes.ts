@@ -1,6 +1,7 @@
 import { visualLoreContext, withSpeciesDefaults, type VisualLoreEntry } from "./visual-lore";
 import { identityDescription } from "./character-identity";
 import type { Property } from "./api";
+import { SPECIES_BODY_PLAN } from "./species-questionnaire";
 import { wardrobeDirection, wardrobeOf } from "./wardrobe";
 
 /**
@@ -23,6 +24,16 @@ export const BODY_FORMS = [
 ] as const;
 export type BodyForm = (typeof BODY_FORMS)[number]["id"];
 /** Types whose body can be anything — the author picks, Spark never assumes humanoid for beasts. */
+const PLAN_FORMS = new Map<string,BodyForm>([
+  ["humanoid","Humanoid"],
+  ["quadruped","Beast"],
+  ["serpentine","Serpent / aquatic"],
+  ["aquatic","Serpent / aquatic"],
+  ["avian","Avian"],
+  ["arthropod","Insectoid / arachnid"],
+  ["amorphous","Monster / aberration"],
+]);
+
 export const FORM_TYPES = ["species", "character", "ruler", "civilisation", "fauna"];
 
 const FORM_WORDS: [BodyForm, RegExp][] = [
@@ -47,6 +58,8 @@ export function bodyForm(entry: EntryShape): BodyForm {
   const props = propsOf(entry.properties);
   const chosen = BODY_FORMS.find((f) => f.id.toLowerCase() === propText(props, BODY_FORM_KEY).toLowerCase());
   if (chosen && !(entry.type === "fauna" && chosen.id === "Humanoid")) return chosen.id; // fauna are never people
+  const planned = PLAN_FORMS.get(propText(props, SPECIES_BODY_PLAN.key).toLowerCase());
+  if (planned && !(entry.type === "fauna" && planned === "Humanoid")) return planned;
   // A person's name ("Grey Wolf") says nothing about their body, so characters and rulers are judged by description only.
   const named = !["character", "ruler"].includes(entry.type);
   const clue = [named ? entry.name : "", entry.summary ?? "", propText(props, "Classification"), propText(props, "Species")].join(" ");

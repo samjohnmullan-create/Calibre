@@ -3,7 +3,7 @@ import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Home, Map, ScrollText, Clock, Network, PenLine, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
+import { Home, Map, ScrollText, Dna, Clock, Network, PenLine, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
@@ -34,6 +34,7 @@ const NAV = [
   { to: "/p/$projectId", label: "Home", icon: Home, exact: true },
   { to: "/p/$projectId/atlas", label: "Atlas", icon: Map, feature: "atlas" as const },
   { to: "/p/$projectId/lore", label: "Lore", icon: ScrollText },
+  { to: "/p/$projectId/species", label: "Species", icon: Dna },
   { feature: "timeline" as const, to: "/p/$projectId/timeline", label: "Timeline", icon: Clock },
   { feature: "relationships" as const, to: "/p/$projectId/relationships", label: "Relationships", icon: Network },
   { feature: "write" as const, to: "/p/$projectId/write", label: "Write", icon: PenLine },
@@ -60,8 +61,9 @@ function ProjectShell() {
   const { data: prefs } = usePrefs();
   const on = (n: (typeof NAV)[number]) => !("feature" in n) || prefs?.features[n.feature] !== false;
   const nav = NAV.filter(on);
-  const w = nav.find((n) => n.to.endsWith("/write"));
-  const tabs = w ? [...nav.filter((n) => n !== w).slice(0, 3), w] : nav.slice(0, 4);
+  const mobileTabs = nav.filter((n) => n.to !== "/p/$projectId/species");
+  const w = mobileTabs.find((n) => n.to.endsWith("/write"));
+  const tabs: (typeof NAV)[number][] = w ? [...mobileTabs.filter((n) => n !== w).slice(0, 3), w] : mobileTabs.slice(0, 4);
   const more = nav.filter((n) => !tabs.includes(n));
 
   return (

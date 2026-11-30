@@ -6,7 +6,7 @@ const norm=(s:string)=>s.trim().toLowerCase();
 function props(v:unknown):Property[]{return Array.isArray(v)?v.filter(p=>p&&typeof p.key==="string"&&typeof p.value==="string"):[];}
 function get(v:unknown,key:string):string{return props(v).find(p=>norm(p.key)===norm(key))?.value??"";}
 function set(v:Property[],key:string,value:string):Property[]{return [...v.filter(p=>norm(p.key)!==norm(key)),...(value.trim()?[{key,value}]:[])];}
-export function raceLabel(v:unknown):string{return get(v,LABEL)||"Race";}
+export function raceLabel(v:unknown):string{return get(v,LABEL)||"Lineage";}
 export function setRaceLabel(v:Property[],label:string):Property[]{return set(v,LABEL,label.trim().slice(0,40));}
 export function readRaces(v:unknown):RaceProfile[]{
  try{const data=JSON.parse(get(v,RACES)||"[]");if(!Array.isArray(data))return [];return data.filter(r=>r&&typeof r.id==="string"&&typeof r.name==="string"&&r.name.trim()).map(r=>({id:r.id,name:r.name,description:typeof r.description==="string"?r.description:"",properties:props(r.properties).filter(p=>![RACES,RACE_ID,LABEL].includes(p.key))}));}catch{return [];}
