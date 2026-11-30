@@ -30,6 +30,7 @@ import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
 import { BIOME_KEYS } from "@/lib/ek/climate";
 import { CharacterIdentitySheet } from "@/components/ek/CharacterIdentitySheet";
+import { detachGalleryPaths } from "@/lib/ek/gallery-cleanup";
 import { setIdentityValue } from "@/lib/ek/character-identity";
 import { ArtworkCreator } from "@/components/ek/ArtworkCreator";
 import { LoreGallery } from "@/components/ek/LoreGallery";
@@ -158,6 +159,29 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
     await qc.invalidateQueries({ queryKey: qk.entry(entry.id) }); invalidate();
   }
 
+  async function removeGalleryImages(paths:string[]) {
+    if (reading || !paths.length) throw new Error("Editing is unavailable.");
+    await flush();
+    const next=detachGalleryPaths(coverPath,latest.current.properties,paths);
+    // Clear entry links before removing gallery rows, otherwise the artwork trigger can recreate them.
+    const changed=next.cover!==coverPath||next.properties.length!==latest.current.properties.length;
+    if(changed){
+      const {error}=await supabase.from("lore_entries").update({cover_path:next.cover,properties:next.properties as never}).eq("id",entry.id).eq("project_id",projectId).select("id").single();
+      if(error)throw error;
+      const d={...latest.current,properties:next.properties};
+      latest.current=d;setDraft(d);savedDraft.current=d;setCoverPath(next.cover);setStatus("saved");
+      qc.setQueryData<LoreEntry>(qk.entry(entry.id),old=>old?{...old,cover_path:next.cover,properties:next.properties as never}:old);
+      invalidate();
+    }
+    // Batch small requests to avoid excessive URL length; never remove shared storage bytes.
+    try{
+      for(let i=0;i<paths.length;i+=20){
+        const {error}=await supabase.from("lore_gallery_images").delete().eq("project_id",projectId).eq("lore_entry_id",entry.id).in("storage_path",paths.slice(i,i+20));
+        if(error)throw error;
+      }
+    }finally{await qc.invalidateQueries({queryKey:galleryKey(entry.id)});await qc.invalidateQueries({queryKey:qk.entry(entry.id)});}
+  }
+
   const T = typeDef(draft.type);
   const shape: EntryShape = { name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties };
   const humanoid = isHumanoid(shape);
@@ -183,7 +207,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
   ];
 
   return (
-    <div className="workspace-page">
+    <div className="workspace-page lore-editor-page">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <EntryBreadcrumbs projectId={projectId} entryId={entry.id} type={draft.type} name={draft.name} />
         <div className="flex items-center gap-2">
@@ -211,8 +235,8 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
       <DossierVitals entry={shape} label={T.label} years={years} />
       <SectionNav items={nav} />
 
-      <div className={cn("mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
-        <div className="min-w-0 space-y-8 lg:col-start-1">
+      <div className={cn("mt-4 grid gap-5 lg:mt-6 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+        <div className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-1">
           {!reading && hasBodyForm(draft.type) && <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />}
           <section id="story" aria-label="Story" className="scroll-mt-20">
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
@@ -222,7 +246,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </section>
           {["character","ruler"].includes(draft.type) && <CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} />}
-          <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} />
+          <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} />
           {reading ? <ReaderFacts entry={shape} properties={draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
             <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} /></div>
             <div id="attributes" className="scroll-mt-20 space-y-8">
@@ -234,7 +258,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
           </>}
           <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} />
         </div>
-        <aside className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-1">
+        <aside className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-2 lg:row-start-1">
           {reading ? <ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /> : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} />}
             {BANNER_GROUPS.includes(draft.type) && <BannerCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} />}
@@ -331,11 +355,11 @@ function Cover({ projectId, entryId, path, onPath, readOnly, artwork }: { projec
     if (error) return toast.error(error.message);
     onPath(p); qc.invalidateQueries({ queryKey: qk.entry(entryId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) }); qc.invalidateQueries({ queryKey: galleryKey(entryId) });
   }
-  if (readOnly) return url ? <div className="mt-4 overflow-hidden rounded-lg border bg-muted/20"><img src={url} alt="" className="h-56 w-full object-contain md:h-72" /></div> : null;
+  if (readOnly) return url ? <div className="mt-4 overflow-hidden rounded-lg border bg-muted/20"><img src={url} alt="" className="h-40 w-full object-contain sm:h-56 md:h-72" /></div> : null;
   return (
     <div className="mt-4">
       <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => onFile(e.target.files?.[0])} />
-      {url && <Button asChild variant="ghost" className="h-auto w-full overflow-hidden rounded-lg border bg-muted/20 p-0"><button aria-label="Replace cover image" onClick={() => input.current?.click()}><img src={url} alt="" className="h-48 w-full object-contain md:h-64" /></button></Button>}
+      {url && <Button asChild variant="ghost" className="h-auto w-full overflow-hidden rounded-lg border bg-muted/20 p-0"><button aria-label="Replace cover image" onClick={() => input.current?.click()}><img src={url} alt="" className="h-36 w-full object-contain sm:h-48 md:h-64" /></button></Button>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" onClick={() => input.current?.click()} className="text-muted-foreground"><ImagePlus />{url ? "Upload a different cover" : "Upload cover image"}</Button>
         {artwork}
