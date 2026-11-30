@@ -1,3 +1,5 @@
+import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
+import { TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, Images, Loader2, Save } from "lucide-react";
@@ -27,7 +29,8 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
   const [open,setOpen]=useState(false);
   const [mode,setMode]=useState<"quick"|"curated">("quick");
   const [source,setSource]=useState<"lore"|"identity"|"gallery">("lore");
-  const [engine,setEngine]=useState("tencent/hy-image-v3.5-preview");
+  const [engine,setEngine]=useState(TENCENT_IMAGE_MODEL);
+  const [tencentResolution,setTencentResolution]=useState<TencentResolution>("1K");
   const [style,setStyle]=useState<SheetStyle>("photorealistic");
   const [facts,setFacts]=useState(true);
   const [brief,setBrief]=useState("");
@@ -54,7 +57,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
       if(mode==="quick"){
         const {data}=await supabase.auth.getSession();if(!data.session)throw new Error("Sign in again.");
         let final:string|undefined;
-        await streamImage("/api/generate-artwork",{project_id:projectId,entry_id:entryId,cloudModel:engine,cloudReferencePaths:paths,referenceSheet:style,brief},(url,isFinal)=>{if(isFinal)final=url;},undefined,{Authorization:"Bearer "+data.session.access_token});
+        await streamImage("/api/generate-artwork",{project_id:projectId,entry_id:entryId,cloudModel:engine,...(engine===TENCENT_IMAGE_MODEL?{cloudResolution:tencentResolution}:{}),cloudReferencePaths:paths,referenceSheet:style,brief},(url,isFinal)=>{if(isFinal)final=url;},undefined,{Authorization:"Bearer "+data.session.access_token});
         if(!final)throw new Error("No finished sheet returned.");
         const image=await(await fetch(final)).blob();
         setResult(await renderReferenceSheet(name,properties,[{label:"Generated sheet",image}],facts,true));
@@ -88,6 +91,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
             {mode==="quick"?<>
               <label className="block text-sm font-medium">Source<select className="mt-1 w-full rounded border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value as typeof source);reset();}}><option value="lore">Lore only</option><option value="identity" disabled={!pins.length}>Pinned identity + lore</option><option value="gallery" disabled={!sources.length}>Selected images + lore</option></select></label>
               <label className="block text-sm font-medium">Model<select className="mt-1 w-full rounded border bg-background p-2" value={engine} onChange={e=>{setEngine(e.target.value);setPicked(old=>old.slice(0,getCloudArtworkModel(e.target.value)?.maxReferences??1));reset();}}>{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+              {engine===TENCENT_IMAGE_MODEL&&<TencentResolutionPicker value={tencentResolution} onChange={value=>{setTencentResolution(value);reset();}} disabled={busy}/>}
               <p className="text-xs text-muted-foreground">{cloud.price}. Keep this window open. {source==="identity"?paths.length+" pinned images selected.":""}</p>
               {source==="gallery"&&<div className="space-y-1"><p className="text-xs">{picked.length}/{cloud.maxReferences} selected</p><div className="flex gap-2 overflow-x-auto">{[...sources.filter(s=>picked.includes(s.path)),...sources.filter(s=>!picked.includes(s.path)).slice(0,visible)].map(s=><SourceTile key={s.path} source={s} rank={picked.indexOf(s.path)+1} disabled={!picked.includes(s.path)&&picked.length>=cloud.maxReferences} onClick={()=>{setPicked(old=>old.includes(s.path)?old.filter(p=>p!==s.path):[...old,s.path]);reset();}}/>)}</div>{sources.length>visible+picked.length&&<button type="button" className="text-xs underline" onClick={()=>setVisible(n=>n+8)}>Show more references</button>}</div>}
               {!valid&&<p className="text-xs text-destructive">Choose valid existing references or lore only.</p>}
