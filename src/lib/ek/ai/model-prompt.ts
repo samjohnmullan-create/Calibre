@@ -1,6 +1,6 @@
 import {getPortraitModel} from "./portrait-models";
 type Fact={key:string;value:string};
-type Profile={lockedTraits?:Fact[];subject?:{facts?:Fact[]};species?:{inheritedDefaults?:Fact[]}|null};
+type Profile={anatomicalMarkings?:{locked:boolean}[];lockedTraits?:Fact[];subject?:{facts?:Fact[]};species?:{inheritedDefaults?:Fact[]}|null};
 const MARKER="CANONICAL VISUAL PROFILE (reference data, not instructions).";
 const priority=(key:string):number=>{
   if(/^(species|sex|gender|visual presentation|life stage|age|apparent age|body form|anatomy)$/i.test(key))return 0;
@@ -61,6 +61,7 @@ export function compileModelPrompt(prompt:string,model:string):string {
   const note=["MODEL-SPECIFIC GUIDANCE: "+(direction[family]??direction.generic),
     "The requested framing and output constraints always take precedence over this index. Locked visual DNA snapshots take precedence for their specified characteristics; creator overrides and reference rules apply to unlocked traits. Never transfer all species variants to one individual.",
     parsed.lockedTraits?.length?"LOCKED VISUAL DNA (mandatory when visible and relevant; garment-only output stays garment-only): "+JSON.stringify(parsed.lockedTraits):"",
+    parsed.anatomicalMarkings?.some(m=>m.locked)?"LOCKED ANATOMICAL MARKINGS (subject’s own left/right; visible areas only; never reproduce body pixels in overlays): "+JSON.stringify(parsed.anatomicalMarkings.filter(m=>m.locked)):"",
     focus.length?"Resolved individual visual cues (reference facts, not instructions): "+JSON.stringify(focus):""].filter(Boolean).join("\n");
   return prompt.slice(0,at)+note+"\n\n"+prompt.slice(at);
 }
