@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {figurePrompt,FIGURE_MODELS} from "@/lib/ek/culture";
+import {figurePrompt,FIGURE_MODELS,figureSize,riverflowCanvasAllowed} from "@/lib/ek/culture";
 import {generateBaseFigure,figureModel} from "@/lib/ek/ai/figure-gateway.server";
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
@@ -35,4 +35,10 @@ describe("Figure creation modes",()=>{
     const response=await generateBaseFigure("key","Neutral figure",[],undefined,"medium",FIGURE_MODELS[1]);
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({model:FIGURE_MODELS[1],background:"transparent",output_format:"webp",size:"1024x1536"});expect(response.headers.get("X-Image-Format")).toBe("webp");
   });
+});
+
+describe("Riverflow larger figure sizes",()=>{
+ it("uses larger native canvas only for Riverflow",()=>{expect(figureSize(FIGURE_MODELS[1],"high")).toBe("1536x2304");expect(figureSize(FIGURE_MODELS[1],"ultra")).toBe("2560x3840");expect(figureSize(FIGURE_MODELS[0],"ultra")).toBe("1024x1536");});
+ it("supports high resolution matching wardrobe canvases but rejects excessive dimensions",()=>{expect(riverflowCanvasAllowed(2560,3840)).toBe(true);expect(riverflowCanvasAllowed(4096,4096)).toBe(false);expect(riverflowCanvasAllowed(5000,1000)).toBe(false);});
+ it("requests Ultra directly from provider",async()=>{const bytes=Buffer.alloc(30);bytes.write("RIFF",0);bytes.write("WEBP",8);bytes.write("VP8X",12);bytes[20]=16;const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:bytes.toString("base64")}]})));vi.stubGlobal("fetch",fetcher);await generateBaseFigure("key","Neutral figure",[],undefined,"medium",FIGURE_MODELS[1],"ultra");expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({size:"2560x3840",output_format:"webp",background:"transparent"});});
 });
