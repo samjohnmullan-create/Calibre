@@ -95,7 +95,7 @@ export function visualLoreFacts(properties:unknown):Property[] {
 export const MAX_VISUAL_LORE_CHARS=36_000;
 /** Deterministic first-stage profile: no silent first-N-property or first-N-character clipping. */
 export function visualLoreContext(entry:VisualLoreEntry,species?:VisualLoreEntry|null):string {
-  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??""};
+  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??"",...(entry.type==="species"?{traitRules:Object.entries(readSpeciesRules(entry.properties)).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}))}:{})};
   const rules=readSpeciesRules(species?.properties);
   const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(species.properties),lore:species.body_text??"",traitRules:Object.entries(rules).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)})),inheritedDefaults:inheritedSpeciesFacts(entry.properties,species),excludedTraits:exclusions(entry.properties)}:null;
   const data=JSON.stringify({subject,species:inherited});
