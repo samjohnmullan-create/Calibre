@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 function IdentityPicture({ path, label }: { path: string; label: string }) {
   const { data: url, isError } = useSignedUrl(path || null);
-  return <div className="grid aspect-[3/4] place-items-center overflow-hidden rounded-md border bg-muted/20">
+  return <div className="grid aspect-[4/3] sm:aspect-[3/4] place-items-center overflow-hidden rounded-md border bg-muted/20">
     {url ? <img src={url} alt={label} className="h-full w-full object-contain" loading="lazy" /> : isError ? <span className="p-2 text-xs text-destructive">Image unavailable</span> : path ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImageIcon className="h-7 w-7 text-muted-foreground" />}
   </div>;
 }
@@ -25,6 +25,7 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
   const qc = useQueryClient();
   const { data: gallery = [], isPending, error } = useLoreGallery(projectId, entryId);
   const [busy, setBusy] = useState(false);
+  const [expanded,setExpanded]=useState(false);
   const sources = artworkSources({ cover_path: coverPath, properties }, gallery).filter(s => isWorldArtworkPath(projectId,s.path));
   const paths = identityPaths(properties);
   async function pin(key: string, path: string) {
@@ -57,12 +58,14 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
     await onApprove(key,path);
     toast.success("Identity reference approved");
   }
-  return <section id="identity" className="scroll-mt-20 space-y-4 rounded-lg border bg-card p-4" aria-label="Character identity sheet">
+  return <section id="identity" className="scroll-mt-20 space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-label="Character identity sheet">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 font-display text-xl"><Fingerprint className="h-5 w-5 text-primary" />Character identity</h2>
       <span className="text-xs text-muted-foreground">{paths.length}/4 unique reference images</span>
+      <button type="button" aria-expanded={expanded} className="rounded border px-3 py-1 text-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?"Hide identity details":"Show identity details"}</button>
       {!readOnly && <ReferenceSheetStudio projectId={projectId} entryId={entryId} name={name} properties={properties} sources={sources} onBeforeGenerate={onBeforePin} />}
     </div>
+    {expanded && <>
     <p className="text-sm text-muted-foreground">Save the character’s permanent appearance. Spark prioritises these pinned images in automatic portrait reference mode, rather than the latest cover or unrelated gallery art. Manual selection still overrides them.</p>
     {error && <p role="alert" className="text-sm text-destructive">Gallery could not be loaded.</p>}
     {!readOnly && !isPending && !sources.length && <p className="text-sm text-muted-foreground">Upload images in Gallery or generate a cover to begin pinning views.</p>}
@@ -90,5 +93,6 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
       </div>)}
     </div>
     <p className="text-xs text-muted-foreground">These notes describe stable traits, not clothing or poses. Generating new artwork never changes the sheet automatically. Results still depend on the chosen image model.</p>
+    </>}
   </section>;
 }
