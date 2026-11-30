@@ -20,7 +20,7 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
   let profile="",problem="";
   if(!waiting&&!unavailable){try{profile=visualLoreContext(entry,species);}catch(e){problem=e instanceof Error?e.message:"Visual profile could not be compiled.";}}
   const facts=visualLoreFacts(entry.properties),inherited=inheritedSpeciesFacts(entry.properties,species);
-  const overrides=speciesDefaultFacts(species).filter(p=>isSpeciesTraitExcluded(entry.properties,p.key)||!!loreFact(entry.properties,p.key));
+  const overrides=speciesDefaultFacts(species,entry.properties).filter(p=>isSpeciesTraitExcluded(entry.properties,p.key)||!!loreFact(entry.properties,p.key));
   const pins=identityPaths(entry.properties).length;
   return <details className="rounded-xl border bg-card p-4" id="generation-intelligence">
     <summary className="cursor-pointer font-medium">Generation intelligence</summary>
