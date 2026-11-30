@@ -2,7 +2,7 @@ import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
 import { Download, Loader2, Save, Trash2, UserRound } from "lucide-react";
-import { CULTURE_SECTIONS, FIGURE_KEY, FIGURE_MODELS, FIGURE_CUSTOM_FIELDS, type FigureMode, type FigureModel, type FigureCustom, mergeSuggested, toggleTrait, traitValues } from "@/lib/ek/culture";
+import { CULTURE_SECTIONS, FIGURE_KEY, FIGURE_MODELS, FIGURE_CUSTOM_FIELDS, FIGURE_RESOLUTIONS, FIGURE_SIZES, type FigureResolution, type FigureMode, type FigureModel, type FigureCustom, mergeSuggested, toggleTrait, traitValues } from "@/lib/ek/culture";
 import { suggestCulture } from "@/lib/ek/ai/culture.functions";
 import { setSpeciesTraitOverride } from "@/lib/ek/visual-lore";
 import { streamImage } from "@/lib/ek/ai/stream-image";
@@ -80,6 +80,7 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
   const [brief, setBrief] = useState("");
   const [creationMode, setCreationMode] = useState<FigureMode>("lore");
   const [model, setModel] = useState<FigureModel>(FIGURE_MODELS[0]);
+  const [resolution,setResolution]=useState<FigureResolution>("standard");
   const [referencePaths, setReferencePaths] = useState<string[] | undefined>();
   const [figureCustom, setFigureCustom] = useState<FigureCustom>({});
   const [frame, setFrame] = useState<string>();
@@ -96,7 +97,7 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
       await onBeforeGenerate?.();
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief, creation_mode: creationMode, model, reference_paths: creationMode === "references" ? referencePaths : undefined, custom: creationMode === "custom" ? figureCustom : undefined }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief, creation_mode: creationMode, model, resolution: model===FIGURE_MODELS[1]?resolution:"standard", reference_paths: creationMode === "references" ? referencePaths : undefined, custom: creationMode === "custom" ? figureCustom : undefined }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this figure.");
       setDraft(URL.createObjectURL(await toWebp(final,true))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -149,6 +150,7 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
                 <option value={FIGURE_MODELS[1]}>Riverflow V2.6 Pro · trial</option>
               </select>
               <p className="text-xs text-muted-foreground">{model===FIGURE_MODELS[1]?"Native WebP trial; reference images must total under 3 MB.":"Native PNG transparency, converted to WebP."} Both use the same full-body wardrobe pose.</p>
+              {model===FIGURE_MODELS[1] && <><Label htmlFor="figure-resolution">Output resolution</Label><select id="figure-resolution" className="w-full rounded-md border bg-background px-2 py-2 text-sm" value={resolution} onChange={e=>setResolution(e.target.value as FigureResolution)}>{FIGURE_RESOLUTIONS.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)} · {FIGURE_SIZES[value].replace("x"," × ")}</option>)}</select><p className="text-xs text-muted-foreground">Larger native images may cost more and take longer. Wardrobe layers must match this canvas; Riverflow reference files must total under 3 MB.</p></>}
             </fieldset>
             {path && <p className="text-xs text-muted-foreground">Saving a replacement figure makes outfits for the previous figure inactive; those saved outfits are retained.</p>}
             <Label htmlFor="fig-brief">Extra direction</Label>
