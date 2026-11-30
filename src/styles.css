@@ -695,3 +695,13 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
 .calibre-wordmark { letter-spacing: .13em; }
 .calibre-hero-title { letter-spacing: .09em; color: #f2d391; text-shadow: 0 2px 2px #38230e, 0 5px 24px #0009; }
 .landing-night { --night: #101722; --night-surface: #18212d; --night-border: #41403a; --starlight: #e3bd76; }
+
+/* Keep lore pages compact on phones; avoid expensive live glass/particle compositing. */
+@media (max-width: 767px) {
+  .workspace-page.lore-editor-page { padding: 1rem .75rem; }
+  .material-workspace .bg-card { backdrop-filter: none !important; }
+  .dark[data-theme="hearth"] .material-workspace::before,
+  .dark[data-theme="hearth"] .material-workspace::after { animation: none !important; }
+  .dark[data-theme="hearth"] body::before { animation: none !important; }
+  .lore-editor-page nav[aria-label="On this page"] { margin-inline: 0; padding-inline: 0; }
+}
