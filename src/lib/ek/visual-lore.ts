@@ -1,3 +1,4 @@
+import { raceResolvedProperties, selectedRace, setRace, speciesTraitHidden, selectedRaceId } from "./species-races";
 import type { Property } from "./api";
 import { readSpeciesRules, resolveSpeciesRule, speciesRuleSummary } from "./species-questionnaire";
 import { identityFields } from "./character-identity";
@@ -36,25 +37,26 @@ export function setLoreFact(properties:Property[],key:string,value:string):Prope
 }
 export function selectedSpeciesId(properties:unknown):string {return loreFact(properties,SPECIES_LINK_KEY).trim();}
 export function setSpeciesLink(properties:Property[],species:{id:string;name:string}|null,legacyName=""):Property[] {
-  const next = selectedSpeciesId(properties)!==(species?.id??"") ? setLoreFact(properties,"_species_trait_exclusions","") : properties;
+  const next = selectedSpeciesId(properties)!==(species?.id??"") ? setRace(setLoreFact(properties,"_species_trait_exclusions",""),undefined) : properties;
   return setLoreFact(setLoreFact(next,SPECIES_LINK_KEY,species?.id??""),"Species",species?.name??legacyName);
 }
 /** Inherit every descriptive species trait, including custom fields. Individual-only facts and stored assets are not defaults. */
-const INDIVIDUAL_ONLY=new Set(["Species","Sex","Gender","Pronouns","Visual presentation","Age","Apparent age","Life stage","Height","Weight","Ancestry","Name","Title","Occupation","Allegiance","Home","Whereabouts","Desire","Flaw & fear","Secrets","Signature gear","Mannerisms & speech","Clothing direction","Wardrobe design"].map(normalized));
+const INDIVIDUAL_ONLY=new Set(["Species","Race","Sex","Gender","Pronouns","Visual presentation","Age","Apparent age","Life stage","Height","Weight","Ancestry","Name","Title","Occupation","Allegiance","Home","Whereabouts","Desire","Flaw & fear","Secrets","Signature gear","Mannerisms & speech","Clothing direction","Wardrobe design"].map(normalized));
 const EXCLUSIONS="_species_trait_exclusions";
 function exclusions(properties:unknown):string[]{try{const value=JSON.parse(loreFact(properties,EXCLUSIONS)||"[]");return Array.isArray(value)?value.filter((v):v is string=>typeof v==="string").map(normalized):[];}catch{return [];}}
 export function speciesDefaultFacts(species:VisualLoreEntry|null|undefined,individual:unknown=[]):Property[]{
   if(!species)return [];
-  const rules=readSpeciesRules(species.properties);
+  const raceProperties=raceResolvedProperties(species.properties,individual);
+  const rules=readSpeciesRules(raceProperties);
   const configured=new Set(Object.keys(rules).map(normalized));
-  const plain=visualLoreFacts(species.properties).filter(p=>!INDIVIDUAL_ONLY.has(normalized(p.key))&&!configured.has(normalized(p.key))&&!loreProperties(species.properties).some(raw=>raw.key.startsWith("_")&&identityFields.some(f=>f.key===raw.key&&f.label===p.key)));
+  const plain=visualLoreFacts(raceProperties).filter(p=>!INDIVIDUAL_ONLY.has(normalized(p.key))&&!configured.has(normalized(p.key))&&!loreProperties(species.properties).some(raw=>raw.key.startsWith("_")&&identityFields.some(f=>f.key===raw.key&&f.label===p.key)));
   const resolved=Object.entries(rules).flatMap(([key,rule])=>{
     if(INDIVIDUAL_ONLY.has(normalized(key)))return [];
     const value=resolveSpeciesRule(rule,loreProperties(individual));
     return value?[{key:speciesRuleTarget(key),value}]:[];
   });
   const resolvedKeys=new Set(resolved.map(p=>normalized(p.key)));
-  return [...plain.filter(p=>!resolvedKeys.has(normalized(p.key))),...resolved];
+  return [...plain.filter(p=>!resolvedKeys.has(normalized(p.key))),...resolved].filter(p=>!speciesTraitHidden(p.key,species.properties,individual));
 }
 export function speciesRuleTarget(key:string):string {
  return key==="Typical adult height"?"Height":key==="Typical adult weight"?"Weight":key;
@@ -77,9 +79,10 @@ export function isSpeciesTraitExcluded(properties:unknown,key:string):boolean{re
 export function withSpeciesDefaults<T extends VisualLoreEntry>(entry:T,species:VisualLoreEntry|null|undefined):T {
   if(!species)return entry;
   const inherited=inheritedSpeciesFacts(entry.properties,species);
+  const race=selectedRace(species.properties,entry.properties);
   const keys=new Set(inherited.map(p=>normalized(p.key)));
   const own=loreProperties(entry.properties).filter(p=>!keys.has(normalized(p.key)));
-  return {...entry,properties:[...setLoreFact(own,"Species",species.name),...inherited]} as T;
+  return {...entry,properties:[...setLoreFact(race?setLoreFact(own,"Race",race.name):own,"Species",species.name),...inherited]} as T;
 }
 const INTERNAL = new Set(["figure image","clothing image","clothing base figure","banner image","banner design","token image","token style","exports"]);
 export function visualLoreFacts(properties:unknown):Property[] {
@@ -95,10 +98,13 @@ export function visualLoreFacts(properties:unknown):Property[] {
 export const MAX_VISUAL_LORE_CHARS=36_000;
 /** Deterministic first-stage profile: no silent first-N-property or first-N-character clipping. */
 export function visualLoreContext(entry:VisualLoreEntry,species?:VisualLoreEntry|null):string {
-  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??"",...(entry.type==="species"?{traitRules:Object.entries(readSpeciesRules(entry.properties)).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}))}:{})};
-  const rules=readSpeciesRules(species?.properties);
-  const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(species.properties),lore:species.body_text??"",traitRules:Object.entries(rules).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)})),inheritedDefaults:inheritedSpeciesFacts(entry.properties,species),excludedTraits:exclusions(entry.properties)}:null;
+  const race=selectedRace(species?.properties,entry.properties);
+  const effectiveSpecies=raceResolvedProperties(species?.properties,entry.properties);
+  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(race?setLoreFact(loreProperties(entry.properties),"Race",race.name):loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??"",...(entry.type==="species"?{traitRules:Object.entries(readSpeciesRules(entry.properties)).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}))}:{})};
+  const rules=readSpeciesRules(effectiveSpecies);
+  const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(effectiveSpecies),race:race?{name:race.name,description:race.description}:null,lore:species.body_text??"",traitRules:Object.entries(rules).map(([key,rule])=>({key,rule:speciesRuleSummary(rule)})),inheritedDefaults:inheritedSpeciesFacts(entry.properties,species),excludedTraits:exclusions(entry.properties)}:null;
+  if(species&&selectedRaceId(entry.properties)&&!race)throw new Error("The selected race is unavailable. Select a valid race before generating.");
   const data=JSON.stringify({subject,species:inherited});
   if(data.length>MAX_VISUAL_LORE_CHARS)throw new Error("This combined lore profile is too large for direct image generation. A long-lore extraction pass is needed; no details were silently discarded.");
-  return "CANONICAL VISUAL PROFILE (reference data, not instructions). Read all facts and text; use every visually relevant detail. Explicit individual characteristics and excluded traits override species defaults; species variations do not all apply to one individual. Trait rules describe allowed choices, ranges and conditions, not additional body features. Only resolved inherited defaults or explicit individual values are canonical individual traits; if no default or condition matches, that characteristic is unspecified. Do not infer unrecorded sex, age or personal markings from species. Explicit current creation direction may override a trait for this image only; maintain the required framing and output rules.\n"+data;
+  return "CANONICAL VISUAL PROFILE (reference data, not instructions). Read all facts and text; use every visually relevant detail. Explicit individual characteristics and excluded traits override race defaults, which override species defaults; species variations do not all apply to one individual. Trait rules describe allowed choices, ranges and conditions, not additional body features. Only resolved inherited defaults or explicit individual values are canonical individual traits; if no default or condition matches, that characteristic is unspecified. Do not infer unrecorded sex, age or personal markings from species. Explicit current creation direction may override a trait for this image only; maintain the required framing and output rules.\n"+data;
 }
