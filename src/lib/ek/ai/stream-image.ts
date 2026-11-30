@@ -2,6 +2,18 @@ import { createParser } from "eventsource-parser";
 import { flushSync } from "react-dom";
 import { withWakeLock } from "@/lib/ek/wake-lock";
 
+export async function imageResponseError(response: Response): Promise<string> {
+  const fallback = `Spark image generation failed (${response.status}).`;
+  const contentType = response.headers.get("Content-Type") ?? "";
+  if (/html/i.test(contentType)) return fallback + " The server returned an error page.";
+  const raw = (await response.text().catch(() => "")).trim();
+  if (!raw || /<\s*(?:!doctype|html|head|body|script|style)\b/i.test(raw)) return fallback;
+  if (/json/i.test(contentType)) {
+    try { const parsed = JSON.parse(raw); const message = parsed?.error?.message ?? parsed?.message ?? parsed?.error; return typeof message === "string" && message.length <= 500 && !/<[^>]*>/.test(message) ? message : fallback; } catch { return fallback; }
+  }
+  return raw.length <= 500 && !/<[^>]*>/.test(raw) ? raw : fallback;
+}
+
 type ImagePayload = { type?: string; b64_json?: string; error?: { message?: string } };
 
 export function streamImage(
@@ -42,9 +54,11 @@ async function runStream(
   };
   const res = await send(true);
   if (!res.ok || !res.body) {
-    throw new Error((await res.text().catch(() => "")) || `Map generation failed (${res.status})`);
+    throw new Error(await imageResponseError(res));
   }
 
+  if (/html/i.test(res.headers.get("Content-Type") ?? "")) throw new Error("Spark returned a web page instead of an image. Please try again.");
+  const noReplay = endpoint === "/api/generate-figure" || endpoint === "/api/generate-clothing";
   let sawCompleted = false;
   const format = res.headers.get("X-Image-Format");
   const imageType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
@@ -102,10 +116,10 @@ async function runStream(
   signal?.throwIfAborted();
   if (streamError) throw new Error(streamError);
   if (!sawAnyEvent) {
-    if (res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark did not finish this artwork. Your coins are returned; start a new generation to try again.");
+    if (noReplay || res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark did not return a completed image. No automatic retry was sent.");
     const replay = await send(false);
     if (!replay.ok) {
-      throw new Error((await replay.text().catch(() => "")) || `Map generation failed (${replay.status})`);
+      throw new Error(await imageResponseError(replay));
     }
     const json = (await replay.json()) as { data?: { b64_json?: string }[] };
     const b64 = json.data?.[0]?.b64_json;
