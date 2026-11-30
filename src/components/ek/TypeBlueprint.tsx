@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Property } from "@/lib/ek/api";
+import { setSpeciesTraitOverride } from "@/lib/ek/visual-lore";
 import { BLUEPRINTS, propValue, setProp, templateFields } from "@/lib/ek/blueprints";
 import { typeDef } from "@/lib/ek/lore-types";
 import { Input } from "@/components/ui/input";
@@ -17,8 +18,8 @@ export function useTemplate(projectId: string, type: string) {
 }
 
 /** Guided fields for an entry's type: built-in blueprint plus this world's saved template. */
-export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [] }: {
-  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[];
+export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [], inherited = [] }: {
+  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[]; inherited?: Property[];
 }) {
   const qc = useQueryClient();
   const { data: saved = [] } = useTemplate(projectId, type);
@@ -46,9 +47,9 @@ export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys
         {canSave && <Button size="sm" variant="outline" onClick={saveTemplate}><BookmarkPlus />Save my fields as {T.label.toLowerCase()} template</Button>}
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {fields.map((k) => { const h = hints[k]; const v = propValue(properties, k); const set = (val: string) => onChange(setProp(properties, k, val));
+        {fields.map((k) => { const h = hints[k]; const own=propValue(properties,k); const inheritedValue=propValue(inherited,k); const v=own||inheritedValue; const set = (val: string) => onChange(inheritedValue?setSpeciesTraitOverride(properties,k,val):setProp(properties,k,val));
           return <label key={k} className={h?.long ? "sm:col-span-2" : undefined}>
-            <span className="flex items-center justify-between text-sm font-medium">{k}
+            <span className="flex items-center justify-between text-sm font-medium">{k}{inheritedValue&&!own?" · Inherited":""}
               {!h && saved.includes(k) && <button type="button" onClick={() => removeField(k)} className="text-xs font-normal text-muted-foreground hover:text-foreground">remove from template</button>}</span>
             {h?.long ? <Textarea value={v} onChange={(e) => set(e.target.value)} placeholder={h.hint} rows={3} className="mt-1" />
               : <Input value={v} onChange={(e) => set(e.target.value)} placeholder={h?.hint ?? ""} className="mt-1" />}
