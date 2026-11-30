@@ -68,7 +68,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
     setBusy(true);setError("");
     try{
       if(result.size>25*1024*1024)throw new Error("Sheet exceeds the 25 MB gallery limit. Download it instead.");
-      const path=projectId+"/gallery/"+entryId+"/"+crypto.randomUUID()+".png";
+      const path=projectId+"/gallery/"+entryId+"/reference-sheet-"+crypto.randomUUID()+".png";
       const {error:uploadError}=await supabase.storage.from("project-files").upload(path,result,{contentType:"image/png"});if(uploadError)throw uploadError;
       const {error:rowError}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:path,caption:REFERENCE_SHEET_PREFIX+(mode==="quick"?"Generated":"Curated")});
       if(rowError){await supabase.storage.from("project-files").remove([path]);throw rowError;}
