@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Save, Trash2, ImageIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -13,9 +13,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 
 function GalleryPicture({ path, label, expanded = false }: { path: string; label: string; expanded?: boolean }) {
-  const { data: url, isError } = useSignedUrl(path);
-  if (isError) return <span className="p-3 text-xs text-destructive">Image unavailable</span>;
-  return url ? <img src={url} alt={label} loading={expanded ? "eager" : "lazy"} className={expanded ? "max-h-[55dvh] w-full object-contain" : "h-full w-full object-contain"} /> : <Loader2 aria-label="Loading image" className="h-5 w-5 animate-spin text-muted-foreground" />;
+  const host=useRef<HTMLDivElement>(null);
+  const [visible,setVisible]=useState(expanded);
+  useEffect(()=>{if(expanded){setVisible(true);return;}if(!host.current || typeof IntersectionObserver==="undefined"){setVisible(true);return;}const observer=new IntersectionObserver(([item])=>setVisible(item.isIntersecting),{rootMargin:"200px"});observer.observe(host.current);return()=>observer.disconnect();},[expanded]);
+  const { data: url, isError } = useSignedUrl(visible?path:null);
+  return <div ref={host} className="grid h-full w-full min-h-0 place-items-center overflow-hidden">{isError ? <span className="p-3 text-xs text-destructive">Image unavailable</span> : url ? <img src={url} alt={label} loading={expanded ? "eager" : "lazy"} decoding="async" className={expanded ? "max-h-[55dvh] w-full object-contain" : "h-full w-full object-contain"} /> : <Loader2 aria-label="Loading image" className="h-5 w-5 animate-spin text-muted-foreground" />}</div>;
 }
 
 export function LoreGallery({ projectId, entryId, name, entry, canEdit, onCover, onRemove }: {
