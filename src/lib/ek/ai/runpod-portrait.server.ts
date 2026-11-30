@@ -68,6 +68,15 @@ export function referenceWeight(index: number, count: number, strength: number, 
   return base * rank * kind / Math.sqrt(count);
 }
 
+// Low reference strengths prioritize the requested scene over the reference composition.
+// At 40% one primary image uses the GPU-tested attention bias of 0.01.
+export function fluxReferenceSettings(index: number, count: number, strength: number, wardrobeOverride: boolean, label = "") {
+  const weight = referenceWeight(index, count, strength, wardrobeOverride, label);
+  return wardrobeOverride || strength <= 40
+    ? { strength: Math.max(0.001, weight * 0.025), strength_type: "attn_bias" as const }
+    : { strength: weight, strength_type: "multiply" as const };
+}
+
 // FLUX.1-dev text-to-image graph (ComfyUI's UNET-based dev example) on the dedicated FLUX worker.
 // Differs from spark-admin.functions.ts fluxSchnellWorkflow: dev weights, ModelSamplingFlux, FluxGuidance 3.5,
 // "simple" scheduler and 10 steps instead of Schnell's 4. Selected LoRAs chain onto the UNET before ModelSamplingFlux,
@@ -106,7 +115,7 @@ function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: Non
     const load = String(50 + index * 3), encode = String(51 + index * 3), apply = String(52 + index * 3);
     workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
     workflow[encode] = { class_type: "CLIPVisionEncode", inputs: { clip_vision: ["40", 0], image: [load, 0], crop: "center" } };
-    workflow[apply] = { class_type: "StyleModelApply", inputs: { conditioning, style_model: ["41", 0], clip_vision_output: [encode, 0], strength: referenceWeight(index, filenames.length, strength, wardrobeOverride, labels[index] ?? ""), strength_type: "multiply" } };
+    workflow[apply] = { class_type: "StyleModelApply", inputs: { conditioning, style_model: ["41", 0], clip_vision_output: [encode, 0], ...fluxReferenceSettings(index, filenames.length, strength, wardrobeOverride, labels[index] ?? "") } };
     conditioning = [apply, 0];
   });
   workflow["22"].inputs.conditioning = conditioning;
