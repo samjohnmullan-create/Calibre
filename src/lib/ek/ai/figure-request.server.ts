@@ -41,10 +41,11 @@ export async function handleFigureRequest(request: Request): Promise<Response> {
     if (accessError) return new Response("Spark access could not be checked.", {status:503});
     if (blocked) return new Response(blocked.reason, { status: blocked.status });
     stage = "references";
-    const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
+    const { loadArtworkReferences, appendSpeciesReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references: Awaited<ReturnType<typeof loadArtworkReferences>> = [];
     try {
       if (!creation_mode || creation_mode === "references") references = await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, {limit:4,preferIdentity:true,paths:reference_paths});
+      if(species&&(!creation_mode||creation_mode==="references")&&reference_paths===undefined)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,4,model===FIGURE_MODELS[1]?3_000_000:12*1024*1024);
       if (creation_mode === "references" && !references.length) throw new Error("Choose at least one saved reference image, or use From lore.");
       if (creation_mode === "custom" && !Object.values(custom ?? {}).some(value => value.trim()) && !brief.trim()) throw new Error("Enter at least one physical trait or extra direction.");
       checkArtworkReferences(references);
