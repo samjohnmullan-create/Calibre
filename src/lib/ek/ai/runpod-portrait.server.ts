@@ -52,10 +52,10 @@ function applyPortraitLoras(workflow: Workflow, capability: NonNullable<ReturnTy
 }
 
 // Official FLUX.1 Redux weights for StyleModelApply (ComfyUI 0.34 built-in nodes). Not baked into
-// runpod/worker-comfyui:5.10.0-flux1-dev; flux-dev-start.sh fetches them on demand. Redux is gated.
+// runpod/worker-comfyui:5.10.0-flux1-dev; flux-dev-start.sh fetches them on demand. Redux uses the public Comfy-Org package.
 // PuLID-FLUX is not wired: it needs custom nodes and InsightFace weights this image does not ship.
 export const fluxReduxAssets = {
-  style: { filename: "flux1-redux-dev.safetensors", directory: "style_models", url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/main/flux1-redux-dev.safetensors" },
+  style: { filename: "flux1-redux-dev.safetensors", directory: "style_models", url: "https://huggingface.co/Comfy-Org/Flux1-Redux-Dev/resolve/f814ed6/flux1-redux-dev.safetensors", sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45" },
   clipVision: { filename: "sigclip_vision_patch14_384.safetensors", directory: "clip_vision", url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/main/sigclip_vision_patch14_384.safetensors", sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33" },
 } as const;
 
