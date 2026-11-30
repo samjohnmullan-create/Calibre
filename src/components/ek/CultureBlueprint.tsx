@@ -23,14 +23,14 @@ import { ArtworkReferences } from "./ArtworkReferences";
 import { hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 import { FILL_ACTION } from "@/lib/ek/artwork-generation";
 
-export function CultureBlueprint({ entryId, properties, inherited = [], onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
-  entryId: string; properties: Property[]; inherited?: Property[]; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
+export function CultureBlueprint({ entryId, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
+  entryId: string; properties: Property[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined; singleChoice?: (key:string)=>boolean; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
   /** Section ids to show — creature peoples skip appearance, skin and the wardrobe. */
   sections?: string[]; humanoid?: boolean; title?: string;
 }) {
   const effective = [...properties,...inherited];
   function updateField(key:string,next:Property[]){onChange(setSpeciesTraitOverride(properties,key,traitValues(next,key).join(", ")));}
-  const shown = CULTURE_SECTIONS.filter((s) => !sections || sections.includes(s.id));
+  const shown = CULTURE_SECTIONS.filter((s) => (!sections || sections.includes(s.id))&&s.fields.some(f=>visible(f.key)));
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState<Record<string, string>>({});
   async function roll() {
@@ -38,7 +38,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], onChange
     try {
       const r = await suggestCulture({ data: { entryId } });
       if (!r.ok) throw new Error(r.error);
-      onChange(mergeSuggested(properties, r.traits.filter(t=>!traitValues(effective,t.key).length)));
+      onChange(mergeSuggested(properties, r.traits.filter(t=>visible(t.key)&&!traitValues(effective,t.key).length&&(!allowedOptions(t.key)||t.value.split(",").every(v=>allowedOptions(t.key)!.some(o=>o.toLowerCase()===v.trim().toLowerCase()))))));
       toast.success("Spark filled the empty traits — your choices were kept.");
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
@@ -49,15 +49,15 @@ export function CultureBlueprint({ entryId, properties, inherited = [], onChange
     </div>
     {shown.map((s) => <details key={s.id} open={s.id === "appearance" || s.id === "skin" || (!humanoid && s.id === "society")} className="rounded-lg border bg-card p-4">
       <summary className="cursor-pointer font-medium">{s.label}</summary>
-      <div className="mt-3 space-y-4">{s.fields.map((f) => { const have = traitValues(effective, f.key); const fromSpecies=inherited.some(p=>p.key===f.key); const extra = have.filter((v) => !f.options.includes(v)); return (
+      <div className="mt-3 space-y-4">{s.fields.filter(f=>visible(f.key)).map((f) => { const have = traitValues(effective, f.key); const fromSpecies=inherited.some(p=>p.key===f.key); const allowed=allowedOptions(f.key);const options=allowed??f.options;const extra = have.filter((v) => !options.includes(v));const multi=f.multi&&!singleChoice(f.key); return (
         <div key={f.key}>
-          <p className="text-xs text-muted-foreground">{f.label}{f.multi ? " · choose any" : ""}{fromSpecies?" · Inherited":""}</p>
+          <p className="text-xs text-muted-foreground">{f.label}{multi ? " · choose any" : ""}{allowed?" · Species/race options":""}{fromSpecies?" · Inherited":""}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {[...f.options, ...extra].map((o) => { const on = have.includes(o); return <Button key={o} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => updateField(f.key,toggleTrait(effective, { ...f, options: [...f.options, ...extra] }, o))}
-              className={cn("h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>{o}</Button>; })}
-            <form onSubmit={(e) => { e.preventDefault(); const v = (custom[f.key] ?? "").trim().replace(/,/g, " "); if (!v) return; updateField(f.key,toggleTrait(effective, { ...f, multi: f.multi, options: [] }, v)); setCustom({ ...custom, [f.key]: "" }); }}>
+            {[...options, ...extra].map((o) => { const on = have.includes(o); return <Button key={o} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => updateField(f.key,toggleTrait(effective, { ...f, multi, options: [...options, ...extra] }, o))}
+              className={cn("h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>{o}{allowed&&!options.includes(o)?" (exception)":""}</Button>; })}
+            {!allowed&&<form onSubmit={(e) => { e.preventDefault(); const v = (custom[f.key] ?? "").trim().replace(/,/g, " "); if (!v) return; updateField(f.key,toggleTrait(effective, { ...f, multi, options: [] }, v)); setCustom({ ...custom, [f.key]: "" }); }}>
               <Input value={custom[f.key] ?? ""} onChange={(e) => setCustom({ ...custom, [f.key]: e.target.value })} placeholder="+ Custom" aria-label={`Custom ${f.label}`} className="h-7 w-28 text-xs" />
-            </form>
+            </form>}
           </div>
         </div>); })}</div>
     </details>)}
