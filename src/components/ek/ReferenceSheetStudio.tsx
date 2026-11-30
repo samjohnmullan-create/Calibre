@@ -78,10 +78,10 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
   return <>
     <Button variant="outline" size="sm" onClick={start}><Images className="mr-1 h-4 w-4"/>Create reference sheet</Button>
     <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)reset();}}}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-4xl overflow-auto">
+      <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] max-w-4xl overflow-auto p-3 sm:p-6">
         <DialogHeader><DialogTitle className="font-display text-xl">Reference Sheet Studio</DialogTitle><DialogDescription>{name} · A character sheet never overwrites your cover or identity pins.</DialogDescription></DialogHeader>
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
-          <div className="grid min-h-40 place-items-center overflow-hidden rounded-md border bg-muted/20">{preview?<img src={preview} alt="Completed character reference sheet" className="max-h-[65dvh] w-full object-contain"/>:<div className="p-6 text-center text-sm text-muted-foreground">{busy?<Loader2 className="mx-auto mb-2 h-7 w-7 animate-spin"/>:<Images className="mx-auto mb-2 h-8 w-8"/>}{busy?"Creating sheet…":"Your sheet preview"}</div>}</div>
+          <div className="grid min-h-24 md:min-h-40 place-items-center overflow-hidden rounded-md border bg-muted/20">{preview?<img src={preview} alt="Completed character reference sheet" className="max-h-[65dvh] w-full object-contain"/>:<div className="p-3 md:p-6 text-center text-sm text-muted-foreground">{busy?<Loader2 className="mx-auto mb-2 h-7 w-7 animate-spin"/>:<Images className="mx-auto mb-2 h-8 w-8"/>}{busy?"Creating sheet…":"Your sheet preview"}</div>}</div>
           <fieldset disabled={busy} className="min-w-0 space-y-3">
             <label className="block text-sm font-medium">Generation method<select className="mt-1 w-full rounded border bg-background p-2" value={mode} onChange={e=>{setMode(e.target.value as typeof mode);reset();}}><option value="quick">Quick sheet · one paid request</option><option value="curated">Curated sheet · free assembly</option></select></label>
             {mode==="quick"?<>
