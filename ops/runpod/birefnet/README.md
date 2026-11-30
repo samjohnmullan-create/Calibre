@@ -1,0 +1,6 @@
+# Spark background removal pilot
+Separate CPU-first Runpod worker using BiRefNet General through rembg (MIT upstream; check model-specific terms before commercial redistribution). Does not change existing image endpoints or the live application. CPU is a pilot, not a claim of sufficient production speed.
+Build context: ops/runpod/birefnet. Dockerfile caches model weights at build time. Build locally or through Runpod GitHub integration; do not start a worker until the image build succeeds. Use zero active workers, one max, short idle timeout, CPU instance with enough RAM to load the model. Benchmark before enabling user-facing models.
+Request: {"input":{"image_base64":"<raw base64 PNG/JPEG/WebP>"}}
+Result output: image_base64, mime_type, width, height; or error. Max 5 MiB input/output, single frame, 2048 px per side. The service never fetches arbitrary URLs. No crop, resize or regeneration of the original canvas.
+Run python -m unittest test_handler.py from this directory with Pillow installed for mocked contract tests. Real segmentation quality, cold start, memory, latency and image response limits must be evaluated separately. Next step: connect server-side to the endpoint only after successful live tests; keep existing native-alpha path as fallback and do not silently regenerate paid images.
