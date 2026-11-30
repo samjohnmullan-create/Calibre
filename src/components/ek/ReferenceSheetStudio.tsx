@@ -1,0 +1,105 @@
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Download, Images, Loader2, Save } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { useSignedUrl } from "@/lib/ek/api";
+import { supabase } from "@/integrations/supabase/client";
+import { cloudArtworkModels, getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
+import { streamImage } from "@/lib/ek/ai/stream-image";
+import { deliverArtwork } from "@/lib/ek/artwork-download";
+import { identitySlots, identityValue, identityPaths } from "@/lib/ek/character-identity";
+import { REFERENCE_SHEET_PREFIX, sheetStyles, type SheetStyle } from "@/lib/ek/reference-sheet";
+import { renderReferenceSheet } from "@/lib/ek/reference-sheet-render";
+import { galleryKey } from "@/lib/ek/lore-gallery";
+import type { ArtworkSource } from "@/lib/ek/artwork-reference";
+function SourceTile({source,rank,disabled,onClick}:{source:ArtworkSource;rank:number;disabled:boolean;onClick:()=>void}){
+  const {data:url}=useSignedUrl(source.path);
+  return <button type="button" aria-pressed={rank>0} disabled={disabled} onClick={onClick} className="w-24 shrink-0 space-y-1 rounded border p-1 text-xs disabled:opacity-50">
+    <div className="relative grid aspect-[3/4] place-items-center overflow-hidden rounded bg-muted">{url?<img src={url} alt={source.label} className="h-full w-full object-contain"/>:"Loading…"}{rank>0&&<span className="absolute left-0 top-0 bg-primary px-2 text-primary-foreground">{rank}</span>}</div>
+    <span className="block truncate">{source.label}</span>
+  </button>;
+}
+export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,onBeforeGenerate}:{projectId:string;entryId:string;name:string;properties:unknown;sources:ArtworkSource[];onBeforeGenerate:()=>Promise<void>}){
+  const qc=useQueryClient();
+  const [open,setOpen]=useState(false);
+  const [mode,setMode]=useState<"quick"|"curated">("quick");
+  const [source,setSource]=useState<"lore"|"identity"|"gallery">("lore");
+  const [engine,setEngine]=useState("tencent/hy-image-v3.5-preview");
+  const [style,setStyle]=useState<SheetStyle>("photorealistic");
+  const [facts,setFacts]=useState(true);
+  const [brief,setBrief]=useState("");
+  const [picked,setPicked]=useState<string[]>([]);
+  const [result,setResult]=useState<Blob>();
+  const [saved,setSaved]=useState(false);
+  const [preview,setPreview]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const cloud=getCloudArtworkModel(engine)!;
+  const pins=identityPaths(properties);
+  const views=identitySlots.map(slot=>({label:slot.label,path:identityValue(properties,slot.key)})).filter(s=>s.path&&sources.some(x=>x.path===s.path));
+  const paths=source==="lore"?[]:source==="identity"?pins.slice(0,cloud.maxReferences):picked;
+  const valid=source==="lore"||(paths.length>0&&paths.length<=cloud.maxReferences&&paths.every(p=>sources.some(s=>s.path===p)));
+  useEffect(()=>{if(!result){setPreview("");return;}const url=URL.createObjectURL(result);setPreview(url);return()=>URL.revokeObjectURL(url);},[result]);
+  function reset(){setResult(undefined);setSaved(false);setError("");}
+  function start(){setMode("quick");setSource(pins.length?"identity":sources.length?"gallery":"lore");setPicked(sources.slice(0,1).map(s=>s.path));reset();setOpen(true);}
+  async function create(){
+    if(busy||(mode==="quick"&&!valid)||(mode==="curated"&&!views.length))return;
+    setBusy(true);reset();
+    try{
+      await onBeforeGenerate();
+      if(mode==="quick"){
+        const {data}=await supabase.auth.getSession();if(!data.session)throw new Error("Sign in again.");
+        let final:string|undefined;
+        await streamImage("/api/generate-artwork",{project_id:projectId,entry_id:entryId,cloudModel:engine,cloudReferencePaths:paths,referenceSheet:style,brief},(url,isFinal)=>{if(isFinal)final=url;},undefined,{Authorization:"Bearer "+data.session.access_token});
+        if(!final)throw new Error("No finished sheet returned.");
+        const image=await(await fetch(final)).blob();
+        setResult(await renderReferenceSheet(name,properties,[{label:"Generated sheet",image}],facts,true));
+      }else{
+        const panels=await Promise.all(views.map(async view=>{const {data,error}=await supabase.storage.from("project-files").download(view.path);if(error||!data)throw new Error("Could not load "+view.label);return {label:view.label,image:data};}));
+        setResult(await renderReferenceSheet(name,properties,panels,facts));
+      }
+    }catch(e){setError(e instanceof Error?e.message:"Could not create reference sheet.");}finally{setBusy(false);}
+  }
+  async function save(){
+    if(!result||busy||saved)return;
+    setBusy(true);setError("");
+    try{
+      if(result.size>25*1024*1024)throw new Error("Sheet exceeds the 25 MB gallery limit. Download it instead.");
+      const path=projectId+"/gallery/"+entryId+"/"+crypto.randomUUID()+".png";
+      const {error:uploadError}=await supabase.storage.from("project-files").upload(path,result,{contentType:"image/png"});if(uploadError)throw uploadError;
+      const {error:rowError}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:path,caption:REFERENCE_SHEET_PREFIX+(mode==="quick"?"Generated":"Curated")});
+      if(rowError){await supabase.storage.from("project-files").remove([path]);throw rowError;}
+      setSaved(true);await qc.invalidateQueries({queryKey:galleryKey(entryId)});toast.success("Reference sheet saved to gallery");
+    }catch(e){setError(e instanceof Error?e.message:"Could not save the sheet.");}finally{setBusy(false);}
+  }
+  return <>
+    <Button variant="outline" size="sm" onClick={start}><Images className="mr-1 h-4 w-4"/>Create reference sheet</Button>
+    <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)reset();}}}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-4xl overflow-auto">
+        <DialogHeader><DialogTitle className="font-display text-xl">Reference Sheet Studio</DialogTitle><DialogDescription>{name} · A character sheet never overwrites your cover or identity pins.</DialogDescription></DialogHeader>
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
+          <div className="grid min-h-40 place-items-center overflow-hidden rounded-md border bg-muted/20">{preview?<img src={preview} alt="Completed character reference sheet" className="max-h-[65dvh] w-full object-contain"/>:<div className="p-6 text-center text-sm text-muted-foreground">{busy?<Loader2 className="mx-auto mb-2 h-7 w-7 animate-spin"/>:<Images className="mx-auto mb-2 h-8 w-8"/>}{busy?"Creating sheet…":"Your sheet preview"}</div>}</div>
+          <fieldset disabled={busy} className="min-w-0 space-y-3">
+            <label className="block text-sm font-medium">Generation method<select className="mt-1 w-full rounded border bg-background p-2" value={mode} onChange={e=>{setMode(e.target.value as typeof mode);reset();}}><option value="quick">Quick sheet · one paid request</option><option value="curated">Curated sheet · free assembly</option></select></label>
+            {mode==="quick"?<>
+              <label className="block text-sm font-medium">Source<select className="mt-1 w-full rounded border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value as typeof source);reset();}}><option value="lore">Lore only</option><option value="identity" disabled={!pins.length}>Pinned identity + lore</option><option value="gallery" disabled={!sources.length}>Selected images + lore</option></select></label>
+              <label className="block text-sm font-medium">Model<select className="mt-1 w-full rounded border bg-background p-2" value={engine} onChange={e=>{setEngine(e.target.value);setPicked(old=>old.slice(0,getCloudArtworkModel(e.target.value)?.maxReferences??1));reset();}}>{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+              <p className="text-xs text-muted-foreground">{cloud.price}. Keep this window open. {source==="identity"?paths.length+" pinned images selected.":""}</p>
+              {source==="gallery"&&<div className="space-y-1"><p className="text-xs">{picked.length}/{cloud.maxReferences} selected</p><div className="flex gap-2 overflow-x-auto">{sources.map(s=><SourceTile key={s.path} source={s} rank={picked.indexOf(s.path)+1} disabled={!picked.includes(s.path)&&picked.length>=cloud.maxReferences} onClick={()=>{setPicked(old=>old.includes(s.path)?old.filter(p=>p!==s.path):[...old,s.path]);reset();}}/>)}</div></div>}
+              {!valid&&<p className="text-xs text-destructive">Choose valid existing references or lore only.</p>}
+              <label className="block text-sm font-medium">Style<select className="mt-1 w-full rounded border bg-background p-2" value={style} onChange={e=>{setStyle(e.target.value as SheetStyle);reset();}}>{sheetStyles.map(s=><option key={s}>{s}</option>)}</select></label>
+              <label className="block text-sm font-medium">Extra direction<Textarea value={brief} maxLength={2000} rows={2} onChange={e=>{setBrief(e.target.value);reset();}}/></label>
+            </>:<p className="text-sm text-muted-foreground">{views.length}/4 approved views available. Only pinned views are assembled; use Generate view on the Identity sheet to fill missing slots. No AI request is made.</p>}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={facts} onChange={e=>{setFacts(e.target.checked);reset();}}/>Include canonical lore facts</label>
+            <Button className="w-full" disabled={busy||(mode==="quick"?!valid:!views.length)} onClick={()=>void create()}>{busy?"Working…":mode==="quick"?"Generate sheet":"Assemble sheet"}</Button>
+            <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!result||busy||saved} onClick={()=>void save()}><Save className="mr-1 h-4 w-4"/>{saved?"Saved":"Save to gallery"}</Button><Button variant="outline" disabled={!result||busy} onClick={()=>{if(result)void deliverArtwork(result,"character-reference-sheet.png").catch(e=>setError(String(e)));}}><Download className="mr-1 h-4 w-4"/>PNG</Button></div>
+            {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+          </fieldset>
+        </div>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
