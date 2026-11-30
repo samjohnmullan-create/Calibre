@@ -1,5 +1,5 @@
 import { compileModelPrompt } from "./model-prompt";
-import { getCloudArtworkModel } from "./cloud-artwork-models";
+import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution } from "./cloud-artwork-models";
 import { referenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -19,11 +19,14 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high" },
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution },
 ): Promise<Response> {
   checkArtworkReferences(refs);
   const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
   const cloud = getCloudArtworkModel(model);
+  if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
+  const highRes=model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
+  const maxBase64=(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
   if (riverflow && refs.reduce((n, ref) => n + ref.image.size, 0) > 3_000_000) throw new ArtworkProviderError("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.", 400);
   if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
@@ -39,11 +42,11 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: compileModelPrompt(prompt,model) + "\n\n" + referenceDirection(refs),
-      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: options?.cloudResolution ?? "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(references.length ? { input_references: references } : {}),
     }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(highRes?180000:120000)]) : AbortSignal.timeout(highRes?180000:120000),
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -64,7 +67,7 @@ export async function generateOpenRouterArtwork(
       const { done, value } = await reader.read();
       if (done) break;
       received += value.byteLength;
-      if (received > 18 * 1024 * 1024) throw new ArtworkProviderError("The generated image is too large.");
+      if (received > maxBase64 + 2 * 1024 * 1024) throw new ArtworkProviderError("The generated image is too large.");
       raw += decoder.decode(value, { stream: true });
     }
     raw += decoder.decode();
@@ -72,7 +75,7 @@ export async function generateOpenRouterArtwork(
   let body: { data?: { b64_json?: unknown }[] };
   try { body = JSON.parse(raw); } catch { throw new ArtworkProviderError("The image provider returned an invalid response."); }
   const b64 = body?.data?.[0]?.b64_json;
-  if (typeof b64 !== "string" || !b64 || b64.length > 16 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
+  if (typeof b64 !== "string" || !b64 || b64.length > maxBase64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
     throw new ArtworkProviderError("The provider returned no usable inline image.");
   const bytes = Buffer.from(b64, "base64");
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
