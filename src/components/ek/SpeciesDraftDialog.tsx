@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { createEntry, useInvalidateLore } from "@/lib/ek/api";
-import { suggestSpeciesDraft } from "@/lib/ek/ai/species-draft.functions";
+import { requestSpeciesDraft } from "@/lib/ek/ai/species-draft-client";
 import { draftSpeciesProperties, SPECIES_BRIEF_LIMIT, SPECIES_DRAFT_MODELS, type SpeciesDraftModel, type ValidatedSpeciesDraft } from "@/lib/ek/species-draft";
 import { SPECIES_QUESTIONNAIRE } from "@/lib/ek/species-questionnaire";
 
@@ -33,7 +32,6 @@ export function SpeciesDraftDialog({ projectId, speciesNames, open, onOpenChange
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const run = useServerFn(suggestSpeciesDraft);
   const navigate = useNavigate();
   const invalidate = useInvalidateLore(projectId);
   const busy = generating || saving;
@@ -56,7 +54,7 @@ export function SpeciesDraftDialog({ projectId, speciesNames, open, onOpenChange
     try {
       const drafts = await Promise.all(models.map(async (model): Promise<Result> => {
         try {
-          const result = await run({ data: { projectId, brief, model, groupCount } });
+          const result = await requestSpeciesDraft({ projectId, brief, model, groupCount });
           return { ...result, model };
         } catch {
           return { ok: false, model, error: "The model request failed. Check your connection and try again." };
@@ -139,10 +137,9 @@ export function SpeciesDraftDialog({ projectId, speciesNames, open, onOpenChange
             aria-pressed={row.model === selected} disabled={busy} className="h-auto min-h-11 flex-col items-start gap-0.5 whitespace-normal py-2 text-left"
             onClick={() => select(row)}>
             <span>{SPECIES_DRAFT_MODELS.find(option => option.id === row.model)?.label}</span>
-            <span className="text-xs font-normal text-muted-foreground">{row.ok ? `${row.draft.traits.length} traits · ${row.draft.groups.length} groups · ${Math.round(row.elapsedMs / 1000)}s` : "Draft unavailable"}</span>
+            <span className="text-xs font-normal text-muted-foreground">{row.ok ? `${row.draft.traits.length} traits · ${row.draft.groups.length} groups · ${Math.round(row.elapsedMs / 1000)}s`  : row.error}</span>
           </Button>)}
         </div>}
-        {result && !result.ok && <p role="alert" className="text-sm text-destructive">{result.error}</p>}
         {draft && <section className="space-y-4 rounded-lg border p-3">
           <label className="block text-sm font-medium">Species name<Input className="mt-1" value={name} maxLength={120}
             disabled={busy} onChange={event => setName(event.target.value)} /></label>
