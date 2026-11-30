@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { exportClothingArtwork, loadClothingFigure } from "@/lib/ek/clothing-artwork";
+import { exportClothingArtwork, loadClothingFigure, hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,3 +49,4 @@ describe("clothing preparation across private-link expiry", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 });
+it("rejects opaque or blank output",()=>{expect(hasUsableAlpha([0,0,0,255,0,0,0,255])).toBe(false);expect(hasUsableAlpha([0,0,0,0,0,0,0,0])).toBe(false);expect(hasUsableAlpha([0,0,0,0,1,2,3,255])).toBe(true);});
