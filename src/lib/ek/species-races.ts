@@ -64,3 +64,5 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
  if(rule?.mode==="choice"&&rule.options.length)return rule.options;
  return undefined;
 }
+
+export function speciesChoiceIsSingle(key:string,species:unknown,individual:unknown):boolean{return readSpeciesRules(raceResolvedProperties(species,individual))[key]?.mode==="choice";}
