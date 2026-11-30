@@ -17,12 +17,12 @@ export function useTemplate(projectId: string, type: string) {
 }
 
 /** Guided fields for an entry's type: built-in blueprint plus this world's saved template. */
-export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys }: {
-  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[];
+export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [] }: {
+  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[];
 }) {
   const qc = useQueryClient();
   const { data: saved = [] } = useTemplate(projectId, type);
-  const fields = templateFields(type, saved);
+  const fields = templateFields(type, saved).filter(k=>!excludedKeys.includes(k));
   const hints = Object.fromEntries((BLUEPRINTS[type]?.fields ?? []).map((f) => [f.key, f]));
   const T = typeDef(type);
   async function saveTemplate() {
