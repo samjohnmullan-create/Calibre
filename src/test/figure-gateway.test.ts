@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {afterEach,describe,expect,it,vi} from "vitest";
+import {figurePrompt,FIGURE_MODELS} from "@/lib/ek/culture";
 import {generateBaseFigure,figureModel} from "@/lib/ek/ai/figure-gateway.server";
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
 const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
@@ -19,4 +20,19 @@ describe("Independent Calibre figure generation",()=>{
     const body=JSON.parse(fetcher.mock.calls[0][1].body);expect(body.input_references).toEqual([{type:"image_url",image_url:{url:"data:image/png;base64,YWJj"}}]);expect(body.prompt).toContain("neutral undergarment base");
   });
   it("does not retry provider failures",async()=>{const fetcher=vi.fn().mockResolvedValue(new Response("declined",{status:403}));vi.stubGlobal("fetch",fetcher);await expect(generateBaseFigure("key","Neutral figure")).rejects.toMatchObject({status:403});expect(fetcher).toHaveBeenCalledTimes(1);});
+});
+
+describe("Figure creation modes",()=>{
+  const entry={name:"Arden",type:"character",summary:"A forest traveller"};
+  it("keeps fixed wardrobe framing and lets custom traits take priority",()=>{
+    const prompt=figurePrompt(entry,"",{mode:"custom",custom:{height:"190 cm",build:"athletic",style:"realistic"}});
+    expect(prompt).toContain("takes priority");expect(prompt).toContain("190 cm");expect(prompt).toContain("transparent background");expect(prompt).toContain("A-pose");
+  });
+  it("uses selected artwork for visual identity in reference mode",()=>{expect(figurePrompt(entry,"",{mode:"references"})).toContain("primary visual identity");});
+  it("routes Riverflow through its native WebP adapter",async()=>{
+    const bytes=Buffer.alloc(30);bytes.write("RIFF",0);bytes.write("WEBP",8);bytes.write("VP8X",12);bytes[20]=16;
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:bytes.toString("base64")}]})));vi.stubGlobal("fetch",fetcher);
+    const response=await generateBaseFigure("key","Neutral figure",[],undefined,"medium",FIGURE_MODELS[1]);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({model:FIGURE_MODELS[1],background:"transparent",output_format:"webp",size:"1024x1536"});expect(response.headers.get("X-Image-Format")).toBe("webp");
+  });
 });
