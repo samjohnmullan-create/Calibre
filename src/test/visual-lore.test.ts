@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {selectedSpeciesId,setSpeciesLink,inheritedSpeciesFacts,withSpeciesDefaults,visualLoreContext,MAX_VISUAL_LORE_CHARS} from "@/lib/ek/visual-lore";
+import {selectedSpeciesId,setSpeciesLink,inheritedSpeciesFacts,setSpeciesTraitOverride,resetSpeciesTrait,withSpeciesDefaults,visualLoreContext,MAX_VISUAL_LORE_CHARS} from "@/lib/ek/visual-lore";
 import {figurePrompt} from "@/lib/ek/culture";
 import {artworkPrompt,bodyForm} from "@/lib/ek/archetypes";
 import {clothingPrompt} from "@/lib/ek/clothing";
@@ -12,3 +12,5 @@ describe("Species-linked visual lore",()=>{
  it("fails before silently clipping very large lore",()=>{expect(()=>visualLoreContext({...entry,body_text:"x".repeat(MAX_VISUAL_LORE_CHARS+1)},species)).toThrow("too large");});
  it("keeps a renamed species authoritative",()=>{const p=setSpeciesLink(entry.properties,{id:"abc",name:"Old Name"});const prompt=visualLoreContext({...entry,properties:p},species);expect(prompt).not.toContain("Old Name");expect(prompt).toContain("Vaelari");});
 });
+
+it("inherits custom, biological and cultural traits and allows exclusions to be reset",()=>{const custom={...species,properties:[...species.properties,{key:"Diet",value:"Herbivore"},{key:"Lunar resonance",value:"Strong"},{key:"Technology",value:"Bronze age"}]};const inherited=inheritedSpeciesFacts(entry.properties,custom);expect(inherited).toContainEqual({key:"Diet",value:"Herbivore"});expect(inherited).toContainEqual({key:"Lunar resonance",value:"Strong"});expect(inherited).toContainEqual({key:"Technology",value:"Bronze age"});const excluded=setSpeciesTraitOverride(entry.properties,"Diet","");expect(inheritedSpeciesFacts(excluded,custom).some(p=>p.key==="Diet")).toBe(false);expect(inheritedSpeciesFacts(resetSpeciesTrait(excluded,"Diet"),custom)).toContainEqual({key:"Diet",value:"Herbivore"});expect(inheritedSpeciesFacts(setSpeciesTraitOverride(entry.properties,"Skin tone","Green"),custom).some(p=>p.key==="Skin tone")).toBe(false);});
