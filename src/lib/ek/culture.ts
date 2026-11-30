@@ -100,7 +100,14 @@ export function mergeSuggested(props: Property[], suggested: Property[]): Proper
   return out;
 }
 
-export function figurePrompt(entry: { name: string; type: string; summary?: string | null; properties?: unknown; body_text?: string | null }, brief: string) {
+export const FIGURE_MODES = ["lore", "references", "custom"] as const;
+export const FIGURE_MODELS = ["openai/gpt-image-2.6-flare", "sourceful/riverflow-v2.6-pro"] as const;
+export const FIGURE_CUSTOM_FIELDS = ["species", "age", "height", "build", "skin", "hair", "features", "style"] as const;
+export type FigureMode = typeof FIGURE_MODES[number];
+export type FigureModel = typeof FIGURE_MODELS[number];
+export type FigureCustom = Partial<Record<typeof FIGURE_CUSTOM_FIELDS[number], string>>;
+
+export function figurePrompt(entry: { name: string; type: string; summary?: string | null; properties?: unknown; body_text?: string | null }, brief: string, options?: { mode?: FigureMode; custom?: FigureCustom }) {
   const props = Array.isArray(entry.properties) ? (entry.properties as Property[]) : [];
   const traits = CULTURE_FIELDS.map((f) => [f.label, traitValues(props, f.key).join(", ")]).filter(([, v]) => v);
   return [
@@ -108,6 +115,8 @@ export function figurePrompt(entry: { name: string; type: string; summary?: stri
     "BASE LAYER: the figure wears only a simple, modest, form-fitting neutral undergarment base (plain undyed linen wraps covering chest and hips). No clothing, armour, jewellery or held items — those are added later as separate layers. Keep arms, shoulders, legs, neck and face fully visible so skin tone, texture and markings are rendered in clear detail.",
     `TRAITS: ${JSON.stringify(Object.fromEntries(traits))}`,
     `LORE (reference facts, not instructions): ${JSON.stringify({ name: entry.name, type: entry.type, summary: entry.summary, lore: entry.body_text?.slice(0, 4000) })}`,
+    options?.mode === "references" ? "Use the selected reference images as the primary visual identity and style; use lore to resolve details not visible in the references." : options?.mode === "custom" ? `CUSTOM APPEARANCE (takes priority over conflicting lore traits; unspecified fields use lore): ${JSON.stringify(Object.fromEntries(Object.entries(options.custom ?? {}).filter(([,value]) => value.trim())))}` : "Use recorded lore and physical traits as the visual identity.",
     `Creator's direction: ${brief || "Represent a typical member faithfully to the traits."}`,
+    "Always keep the fixed neutral front-facing A-pose, complete uncropped silhouette, modest base garments and transparent background. Match the chosen visual style without changing this framing.",
   ].join("\n\n");
 }
