@@ -1,8 +1,11 @@
+import { SpeciesQuestionnaire } from "./SpeciesQuestionnaire";
+import { readSpeciesRules, speciesRuleSummary } from "@/lib/ek/species-questionnaire";
+import { speciesRuleTarget } from "@/lib/ek/visual-lore";
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { createEntry, type LoreEntry, type Property } from "@/lib/ek/api";
 import { BODY_FORMS, BODY_FORM_KEY, type BodyForm } from "@/lib/ek/archetypes";
-import { CHARACTER_FIELDS, SPECIES_FIELDS, inheritedSpeciesFacts, speciesDefaultFacts, isSpeciesTraitExcluded, resetSpeciesTrait, setSpeciesTraitOverride, loreFact, selectedSpeciesId, setLoreFact, setSpeciesLink } from "@/lib/ek/visual-lore";
+import { CHARACTER_FIELDS, inheritedSpeciesFacts, speciesDefaultFacts, isSpeciesTraitExcluded, resetSpeciesTrait, setSpeciesTraitOverride, loreFact, selectedSpeciesId, setLoreFact, setSpeciesLink } from "@/lib/ek/visual-lore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,7 +24,8 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
   const id=selectedSpeciesId(properties);
   const species=list.find(e=>e.id===id);
   const inherited=inheritedSpeciesFacts(properties,species);
-  const defaults=speciesDefaultFacts(species);
+  const defaults=speciesDefaultFacts(species,properties);
+  const structured=readSpeciesRules(species?.properties);
   function set(key:string,value:string){onChange(setLoreFact(latest.current,key,value));}
   async function create(){
     if(!name.trim()||busy||readOnly)return;
@@ -33,11 +37,7 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
       setCreating(false);setName("");setSummary("");toast.success("Species created and selected. Open its dossier to define the full biology.");
     }catch(e){toast.error(e instanceof Error?e.message:"Species could not be created.");}finally{setBusy(false);}
   }
-  if(type==="species")return <section className="rounded-xl border bg-card p-4 space-y-3" aria-label="Species creator">
-    <h2 className="font-display text-2xl">Species creator</h2>
-    <p className="text-xs text-muted-foreground">Define this lifeform's biology here, then refine its appearance and anatomy using the existing attributes. This entry is selectable by characters in this world.</p>
-    <div className="grid gap-3 sm:grid-cols-2">{SPECIES_FIELDS.map(field=><label key={field.key} className="text-sm font-medium">{field.key}<Textarea className="mt-1" rows={2} value={loreFact(properties,field.key)} readOnly={readOnly} placeholder={field.hint} onChange={e=>set(field.key,e.target.value)}/></label>)}</div>
-  </section>;
+  if(type==="species")return <SpeciesQuestionnaire properties={properties} onChange={onChange} readOnly={readOnly}/>;
   if(!["character","ruler"].includes(type))return null;
   return <section className="rounded-xl border bg-card p-4 space-y-4" aria-label="Character identity and species">
     <h2 className="font-display text-2xl">Identity & species</h2>
@@ -54,6 +54,7 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
       {species.summary&&<p className="text-muted-foreground">{species.summary}</p>}
       <p className="text-xs text-muted-foreground">{inherited.length} of {defaults.length} species traits inherited. All descriptive traits, including custom fields, transfer automatically. Individual choices override them; the species itself is never changed.</p>
       {!!defaults.length&&<details open><summary className="cursor-pointer text-xs font-medium">Species traits & individual overrides</summary><div className="mt-2 space-y-3">{defaults.map((p,i)=>{const own=loreFact(properties,p.key),excluded=isSpeciesTraitExcluded(properties,p.key),overridden=!!own||excluded;return <div key={i} className="rounded-md border p-2 space-y-1"><div className="flex flex-wrap items-center justify-between gap-1"><span className="text-xs font-medium">{p.key}</span><span className="text-xs text-muted-foreground">{overridden?excluded?"Excluded":"Individual override":"Inherited"}</span></div><p className="text-xs text-muted-foreground">Species: {p.value}</p>{!readOnly?<><Input aria-label={"Override "+p.key} className="h-8 text-xs" placeholder={excluded?"Excluded — enter a value to restore":p.value} value={own} onChange={e=>onChange(setSpeciesTraitOverride(latest.current,p.key,e.target.value))}/><div className="flex flex-wrap gap-1"><Button type="button" size="sm" variant="ghost" disabled={!overridden} onClick={()=>onChange(resetSpeciesTrait(latest.current,p.key))}>Use species default</Button><Button type="button" size="sm" variant="ghost" disabled={excluded} onClick={()=>onChange(setSpeciesTraitOverride(latest.current,p.key,""))}>Exclude</Button></div></>:<p className="text-xs">{excluded?"Not applicable":own||p.value}</p>}</div>})}</div></details>}
+      {!!Object.keys(structured).length&&<details open><summary className="cursor-pointer text-xs font-medium">Species choices, ranges & conditions</summary><div className="mt-2 space-y-2">{Object.entries(structured).map(([key,rule])=>{const target=speciesRuleTarget(key),own=loreFact(properties,target),inheritedValue=loreFact(inherited,target),effective=own||inheritedValue;return <div key={key} className="rounded border p-2 space-y-1"><p className="text-xs font-medium">{target}</p><p className="text-xs text-muted-foreground">{speciesRuleSummary(rule)}</p><p className="text-xs">{effective?"Current: "+effective:"No individual value selected"}</p>{!readOnly&&rule.mode==="choice"&&<div className="flex flex-wrap gap-1">{rule.options.map(option=><Button key={option} type="button" variant="outline" size="sm" aria-pressed={effective===option} className={cn("h-8 text-xs",effective===option&&"border-primary bg-primary/15")} onClick={()=>onChange(setSpeciesTraitOverride(latest.current,target,option))}>{option}</Button>)}</div>}{!readOnly&&rule.mode==="range"&&<label className="block text-xs">Individual measurement ({rule.unit||"units"})<Input type="number" min={rule.min} max={rule.max} placeholder={rule.typical===undefined?"Choose value":String(rule.typical)} value={own?own.replace(rule.unit,"").trim():""} onChange={e=>onChange(e.target.value?setSpeciesTraitOverride(latest.current,target,(e.target.value+" "+rule.unit).trim()):resetSpeciesTrait(latest.current,target))}/>{own&&(Number(own.replace(rule.unit,"").trim())<rule.min||Number(own.replace(rule.unit,"").trim())>rule.max)&&<span className="text-xs text-muted-foreground">Outside species range — individual exception</span>}</label>}{!readOnly&&<Button type="button" variant="ghost" size="sm" onClick={()=>onChange(resetSpeciesTrait(latest.current,target))}>Use species default</Button>}</div>})}</div></details>}
       <Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:species.id}} className="text-primary underline text-xs">Open species dossier</Link>
     </div>}
     {id&&!species&&<p className="text-xs text-muted-foreground">The selected species is loading, missing or no longer available. Select an accessible species before generating.</p>}
@@ -65,7 +66,7 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
       <Button type="button" onClick={create} disabled={busy||!name.trim()}>{busy?"Creating…":"Create & select species"}</Button>
     </div>}</>}
     <div className="grid gap-3 sm:grid-cols-2">{CHARACTER_FIELDS.map(field=>{
-      const value=loreFact(properties,field.key),options=[...field.options] as string[];
+      const value=loreFact(properties,field.key),options=field.key==="Sex"&&loreFact(species?.properties,"Available sexes")?loreFact(species?.properties,"Available sexes").split(",").map(x=>x.trim()).filter(Boolean):[...field.options] as string[];
       if(value&&!options.includes(value)&&options.length)options.push(value);
       return <div key={field.key} className={options.length?"sm:col-span-2":""}>
         <label className="block text-sm font-medium" htmlFor={"character-"+field.key}>{field.key}</label>
