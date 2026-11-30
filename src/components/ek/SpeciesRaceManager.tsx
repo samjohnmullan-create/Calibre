@@ -43,7 +43,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
  const choices=SPECIES_QUESTIONNAIRE.map(section=>({
   ...section,
   questions:section.questions.filter(question=>
-   canChange(question.key)&&!differences.has(question.key)&&
+   access.canAddDifference(question.key,current?.kind)&&!differences.has(question.key)&&
    (showAll||!anatomyTraitIrrelevant(question.key,key=>loreFact(effective,key)))),
  })).filter(section=>section.questions.length>0);
 
@@ -100,6 +100,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
       ))}
      </select>
     </label>
+    <p className="text-xs text-muted-foreground">Add a value or variation rule under Species traits, then allow this group to change it.</p>
     <label className="flex min-h-9 w-fit items-center gap-2 text-xs">
      <input type="checkbox" checked={showAll} onChange={event=>setShowAll(event.target.checked)}/>
      Include traits hidden by anatomy

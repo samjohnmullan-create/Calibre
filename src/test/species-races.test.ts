@@ -74,3 +74,20 @@ describe("Species group trait access", () => {
   expect(anatomyTraitIrrelevant("Feet", key=>key==="Body plan"?"Serpentine":key==="Leg count"?"4":"")).toBe(false);
  });
 });
+
+it("offers new group differences only for traits defined on the parent species", () => {
+ const facts = [{key:"Skin tone",value:"Fair"},{key:"Horns",value:"None"},{key:"Hair",value:" "},{key:"Spine notes",value:"A note without a value"}];
+ const definitions = setSpeciesRule(facts,"Eyes",{mode:"choice",options:["Blue","Gold"]});
+ const scoped = setSpeciesTraitScope(setSpeciesTraitScope(definitions,"Eyes","race"),"Tail","any");
+ const existing = {id:"old",name:"Forest",description:"",properties:[{key:"Wing placement",value:"Forelimbs"}]};
+ const species = saveRace(scoped,existing);
+ const access = speciesGroupAccess(species);
+ expect(access.canAddDifference("skin tone","race")).toBe(true);
+ expect(access.canAddDifference("Horns","subspecies")).toBe(true);
+ expect(access.canAddDifference("Eyes","race")).toBe(true);
+ expect(access.canAddDifference("Eyes","subspecies")).toBe(false);
+ for(const trait of ["Hair","Tail","Spine","Wing placement"]){
+  expect(access.canAddDifference(trait,"race")).toBe(false);
+ }
+ expect(raceResolvedProperties(species,setRace([],existing))).toContainEqual({key:"Wing placement",value:"Forelimbs"});
+});

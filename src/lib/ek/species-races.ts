@@ -74,16 +74,24 @@ export function groupTraitKeys(profile:RaceProfile):string[] {
 /** Old profiles keep their differences until an author explicitly sets a narrower scope. */
 export function speciesGroupAccess(species:unknown) {
  const scopes=readScopes(species);
+ const defined=new Set([
+  ...props(species).filter(property=>!property.key.startsWith("_")&&property.value.trim()).map(property=>norm(property.key)),
+  ...Object.keys(readSpeciesRules(species)).map(norm),
+ ]);
  const recorded=new Set(readRaces(species).flatMap(groupTraitKeys).map(scopeKey));
  const scope=(key:string):TraitScope=>{
   const id=scopeKey(key);
   return scopes.get(id)??(baselineTraits.has(id)&&!recorded.has(id)?"species":"any");
  };
+ const allows=(key:string,kind:SpeciesGroupKind="lineage"):boolean=>{
+  const allowed=scope(key);
+  return allowed==="any"||allowed===kind;
+ };
  return {
   scope,
-  allows(key:string,kind:SpeciesGroupKind="lineage"):boolean {
-   const allowed=scope(key);
-   return allowed==="any"||allowed===kind;
+  allows,
+  canAddDifference(key:string,kind:SpeciesGroupKind="lineage"):boolean {
+   return defined.has(norm(key))&&allows(key,kind);
   },
  };
 }
