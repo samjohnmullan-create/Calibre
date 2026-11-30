@@ -1,3 +1,5 @@
+import { imageSize } from "image-size";
+import { TENCENT_FACE_CROP_SIZE, type TencentFaceCrop } from "./cloud-artwork-models";
 import { matchingSpeciesVisuals, speciesVisualLabel } from "@/lib/ek/species-visual-library";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -53,4 +55,18 @@ export async function appendSpeciesReferences(db:SupabaseClient<Database>,projec
   }catch{ /* optional stale or inaccessible reference; do not block generation */ }
  }
  return out;
+}
+
+/** Replace only the validated primary, keeping the derivative out of canonical storage. */
+export function applyArtworkFaceCrop(references: LoadedReference[], crop: TencentFaceCrop): LoadedReference[] {
+  const primary = references[0];
+  if (!primary || crop.path !== primary.path) throw new Error("Apply the face crop to the first selected reference.");
+  const bytes = Buffer.from(crop.jpeg, "base64");
+  try {
+    const { type, width, height } = imageSize(bytes);
+    if (type !== "jpg" || width !== TENCENT_FACE_CROP_SIZE || height !== TENCENT_FACE_CROP_SIZE) throw new Error();
+  } catch {
+    throw new Error("The face crop is invalid. Apply it again before generating.");
+  }
+  return [{ ...primary, label: primary.label + " (face crop)", image: new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }) }, ...references.slice(1)];
 }

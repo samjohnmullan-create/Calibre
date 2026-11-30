@@ -3,6 +3,8 @@ import { useEntry, useSignedUrl } from "@/lib/ek/api";
 import { artworkSources, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { prioritizeIdentity } from "@/lib/ek/character-identity";
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
+import type { TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
+import { TencentFaceCropEditor } from "./TencentFaceCrop";
 
 function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource; rank?: number; onToggle?: () => void; disabled?: boolean }) {
   const { data: url } = useSignedUrl(source.path);
@@ -16,7 +18,7 @@ function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource
   </button>;
 }
 
-export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean }) {
+export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false, crop, onCrop }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean; crop?: TencentFaceCrop; onCrop?: (crop?: TencentFaceCrop, paths?: string[]) => void }) {
   const [visible,setVisible]=useState(8);
   const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
   const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
@@ -26,6 +28,7 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
   const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
+  const primary = sources.find(source => source.path === picked[0]);
   const displayed=onSelection?[...sources.filter(s=>picked.includes(s.path)),...sources.filter(s=>!picked.includes(s.path)).slice(0,visible)]:sources.slice(0,visible);
   return <div className="space-y-2">
     <p className="eyebrow">References · {onSelection ? picked.length + "/" + limit : sources.length}</p>
@@ -39,6 +42,8 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
       return <Reference key={source.path} source={source} rank={onSelection && index >= 0 ? index + 1 : undefined} disabled={disabled || (index < 0 && picked.length >= limit)} onToggle={onSelection ? () => onSelection(index >= 0 ? picked.filter(p => p !== source.path) : [...picked, source.path]) : undefined} />;
     })}</div>
     {sources.length>displayed.length&&<button type="button" className="text-xs underline" onClick={()=>setVisible(n=>n+8)}>Show more references</button>}
+    {onCrop && primary && <TencentFaceCropEditor key={primary.path} path={primary.path} disabled={disabled} applied={crop?.path === primary.path}
+      onChange={jpeg => onCrop(jpeg ? { path: primary.path, jpeg } : undefined, picked)} />}
     {onSelection && picked.length === 0 && <p role="alert" className="text-xs text-destructive">Select at least one image, or switch to lore-only generation.</p>}
   </div>;
 }

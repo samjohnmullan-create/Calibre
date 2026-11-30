@@ -12,3 +12,11 @@ export const TENCENT_IMAGE_MODEL="tencent/hy-image-v3.5-preview";
 export const TENCENT_RESOLUTIONS=["1K","1.5K","2K","4K"] as const;
 export type TencentResolution=typeof TENCENT_RESOLUTIONS[number];
 export function supportsTencentResolution(model:string|undefined,resolution:string|undefined):boolean {return resolution===undefined||(model===TENCENT_IMAGE_MODEL&&TENCENT_RESOLUTIONS.some(r=>r===resolution));}
+
+export const TENCENT_ASPECT_RATIOS = ["1:1", "1:2", "1:4", "2:1", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "9:16", "16:9"] as const;
+export const TENCENT_REFERENCE_MODES = ["identity", "match", "shared"] as const;
+export const TENCENT_FACE_CROP_SIZE = 768;
+export const TENCENT_FACE_CROP_MAX_LENGTH = 350_000;
+export type TencentAspectRatio = typeof TENCENT_ASPECT_RATIOS[number];
+export type TencentReferenceMode = typeof TENCENT_REFERENCE_MODES[number];
+export type TencentFaceCrop = { path: string; jpeg: string };

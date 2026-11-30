@@ -1,6 +1,6 @@
 import { compileModelPrompt } from "./model-prompt";
-import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution } from "./cloud-artwork-models";
-import { referenceDirection } from "@/lib/ek/artwork-reference";
+import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
+import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
 const DEFAULT_MODEL = "openai/gpt-image-2.6-flare";
@@ -19,12 +19,14 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution },
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string } },
 ): Promise<Response> {
   checkArtworkReferences(refs);
   const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
   const cloud = getCloudArtworkModel(model);
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
+  if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
+  const tencent = options?.tencent;
   const highRes=model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
   const maxBase64=(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
@@ -37,13 +39,18 @@ export async function generateOpenRouterArtwork(
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
+  const direction = tencent?.referenceMode
+    ? tencentReferenceDirection(refs, tencent.referenceMode)
+    : referenceDirection(refs);
+  const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: compileModelPrompt(prompt,model) + "\n\n" + referenceDirection(refs),
-      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: options?.cloudResolution ?? "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      model, prompt: [compileModelPrompt(prompt,model), direction, pose].filter(Boolean).join("\n\n"),
+      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? (recraft ? {} : { resolution: options?.cloudResolution ?? "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
+      ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(highRes?180000:120000)]) : AbortSignal.timeout(highRes?180000:120000),

@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateOpenRouterArtwork, checkArtworkReferences } from "@/lib/ek/ai/openrouter-artwork.server";
+import { applyArtworkFaceCrop } from "@/lib/ek/ai/artwork-reference.server";
+import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -109,5 +111,52 @@ describe("Tencent native resolutions",()=>{
     vi.stubGlobal("fetch",fetcher);
     await generateOpenRouterArtwork("key","Castle","1024x1024",false,[],undefined,"tencent/hy-image-v3.5-preview");
     expect(JSON.parse(fetcher.mock.calls[0][1].body).resolution).toBe("1K");
+  });
+});
+
+describe("Tencent portrait reference controls", () => {
+  const model = TENCENT_IMAGE_MODEL;
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+  const refs = [
+    { path: "world/face", label: "Face", image: new Blob(["face"], { type: "image/jpeg" }) },
+    { path: "world/body", label: "Body", image: new Blob(["body"], { type: "image/jpeg" }) },
+  ];
+
+  it("passes supported output settings and directs the model to create a new pose", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: png }] })));
+    vi.stubGlobal("fetch", fetcher);
+    await generateOpenRouterArtwork("test-key", "Fictional archivist", "1024x1536", false, refs, undefined, model, {
+      cloudResolution: "2K", tencent: { referenceMode: "identity", seed: 42, aspectRatio: "4:5", bodyPose: "Standing in profile" },
+    });
+    const body = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(body).toMatchObject({ model, seed: 42, aspect_ratio: "4:5", resolution: "2K" });
+    expect(body.input_references).toHaveLength(2);
+    expect(body.prompt).toContain("Reference 1 supplies facial identity");
+    expect(body.prompt).toContain("Disregard their pose");
+    expect(body.prompt).toContain("Current body pose: Standing in profile");
+    expect(body).not.toHaveProperty("reference_strength");
+  });
+
+  it.each([["match", "Match its composition"], ["shared", "own faces"]] as const)(
+    "applies the %s reference direction",
+    async (referenceMode, expected) => {
+      const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: png }] })));
+      vi.stubGlobal("fetch", fetcher);
+      await generateOpenRouterArtwork("test-key", "Fictional archivist", "1024x1536", false, refs, undefined, model, { tencent: { referenceMode } });
+      const body = JSON.parse(fetcher.mock.calls[0][1].body);
+      expect(body.prompt).toContain(expected);
+      expect(body.bodyPose).toBeUndefined();
+      expect(body.seed).toBeUndefined();
+    },
+  );
+
+  it("requires the crop to belong to the first selected reference and contain a valid square JPEG header", async () => {
+    const jpeg = Buffer.from([255,216,255,192,0,17,8,3,0,3,0,3,1,17,0,2,17,0,3,17,0,255,217]).toString("base64");
+    expect(() => applyArtworkFaceCrop(refs, { path: "world/body", jpeg })).toThrow("first selected reference");
+    expect(() => applyArtworkFaceCrop(refs, { path: "world/face", jpeg: png })).toThrow("crop is invalid");
+    const cropped = applyArtworkFaceCrop(refs, { path: "world/face", jpeg });
+    expect(cropped[0].image.type).toBe("image/jpeg");
+    expect(Buffer.from(await cropped[0].image.arrayBuffer()).toString("base64")).toBe(jpeg);
+    expect(cropped[1]).toBe(refs[1]);
   });
 });
