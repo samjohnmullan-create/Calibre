@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { createEntry, type LoreEntry, type Property } from "@/lib/ek/api";
 import { BODY_FORMS, BODY_FORM_KEY, type BodyForm } from "@/lib/ek/archetypes";
-import { CHARACTER_FIELDS, SPECIES_FIELDS, inheritedSpeciesFacts, loreFact, selectedSpeciesId, setLoreFact, setSpeciesLink } from "@/lib/ek/visual-lore";
+import { CHARACTER_FIELDS, SPECIES_FIELDS, inheritedSpeciesFacts, speciesDefaultFacts, isSpeciesTraitExcluded, resetSpeciesTrait, setSpeciesTraitOverride, loreFact, selectedSpeciesId, setLoreFact, setSpeciesLink } from "@/lib/ek/visual-lore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,6 +21,7 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
   const id=selectedSpeciesId(properties);
   const species=list.find(e=>e.id===id);
   const inherited=inheritedSpeciesFacts(properties,species);
+  const defaults=speciesDefaultFacts(species);
   function set(key:string,value:string){onChange(setLoreFact(latest.current,key,value));}
   async function create(){
     if(!name.trim()||busy||readOnly)return;
@@ -51,8 +52,8 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
     {species&&<div className="rounded-lg border p-3 space-y-2 text-sm">
       <p className="font-medium">{species.name}</p>
       {species.summary&&<p className="text-muted-foreground">{species.summary}</p>}
-      <p className="text-xs text-muted-foreground">{inherited.length} anatomical defaults inherited. Individual choices override them; the species itself is never changed.</p>
-      {!!inherited.length&&<details><summary className="cursor-pointer text-xs">View inherited defaults</summary><dl className="mt-2 space-y-1">{inherited.map((p,i)=><div key={i} className="flex gap-2 text-xs"><dt className="font-medium">{p.key}:</dt><dd className="break-words">{p.value}</dd></div>)}</dl></details>}
+      <p className="text-xs text-muted-foreground">{inherited.length} of {defaults.length} species traits inherited. All descriptive traits, including custom fields, transfer automatically. Individual choices override them; the species itself is never changed.</p>
+      {!!defaults.length&&<details open><summary className="cursor-pointer text-xs font-medium">Species traits & individual overrides</summary><div className="mt-2 space-y-3">{defaults.map((p,i)=>{const own=loreFact(properties,p.key),excluded=isSpeciesTraitExcluded(properties,p.key),overridden=!!own||excluded;return <div key={i} className="rounded-md border p-2 space-y-1"><div className="flex flex-wrap items-center justify-between gap-1"><span className="text-xs font-medium">{p.key}</span><span className="text-xs text-muted-foreground">{overridden?excluded?"Excluded":"Individual override":"Inherited"}</span></div><p className="text-xs text-muted-foreground">Species: {p.value}</p>{!readOnly?<><Input aria-label={"Override "+p.key} className="h-8 text-xs" placeholder={excluded?"Excluded — enter a value to restore":p.value} value={own} onChange={e=>onChange(setSpeciesTraitOverride(latest.current,p.key,e.target.value))}/><div className="flex flex-wrap gap-1"><Button type="button" size="sm" variant="ghost" disabled={!overridden} onClick={()=>onChange(resetSpeciesTrait(latest.current,p.key))}>Use species default</Button><Button type="button" size="sm" variant="ghost" disabled={excluded} onClick={()=>onChange(setSpeciesTraitOverride(latest.current,p.key,""))}>Exclude</Button></div></>:<p className="text-xs">{excluded?"Not applicable":own||p.value}</p>}</div>})}</div></details>}
       <Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:species.id}} className="text-primary underline text-xs">Open species dossier</Link>
     </div>}
     {id&&!species&&<p className="text-xs text-muted-foreground">The selected species is loading, missing or no longer available. Select an accessible species before generating.</p>}
