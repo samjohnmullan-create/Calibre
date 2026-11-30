@@ -16,7 +16,8 @@ import { BANNER_GROUPS, bannerPath, isBannerProperty } from "@/lib/ek/banner";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
 import { GenerationIntelligence } from "@/components/ek/GenerationIntelligence";
 import { SpeciesIdentityPanel } from "@/components/ek/SpeciesIdentityPanel";
-import { CHARACTER_FIELDS, SPECIES_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
+import { SPECIES_QUESTION_KEYS } from "@/lib/ek/species-questionnaire";
+import { CHARACTER_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
 import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
 import { BiomePicker } from "@/components/ek/BiomePicker";
 import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
@@ -189,7 +190,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
   const linkedSpecies = ["character","ruler"].includes(draft.type) ? lore.find(e=>e.id===selectedSpeciesId(draft.properties)&&e.type==="species"&&e.project_id===projectId) : undefined;
   const inheritedTraits=inheritedSpeciesFacts(draft.properties,linkedSpecies);
   const shape: EntryShape = withSpeciesDefaults({ name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties },linkedSpecies);
-  const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_FIELDS.map(f=>f.key) : [];
+  const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_QUESTION_KEYS : [];
   const humanoid = isHumanoid(shape);
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
