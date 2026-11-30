@@ -1,3 +1,4 @@
+import { artworkSpec } from "@/lib/ek/archetypes";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -220,7 +221,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
               : <LoreEditor key="editor" projectId={projectId} content={draft.body} onChange={(body) => update({ body })} entries={lore.filter((e) => e.id !== entry.id)}
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </section>
-          {["character","ruler"].includes(draft.type) && <CharacterIdentitySheet projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading} onBeforePin={flush} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} />}
+          {["character","ruler"].includes(draft.type) && <CharacterIdentitySheet projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} />}
           <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} />
           {reading ? <ReaderFacts entry={shape} properties={draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
             <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} /></div>

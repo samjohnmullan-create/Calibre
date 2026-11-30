@@ -1,3 +1,4 @@
+import { IdentityViewGenerator } from "./IdentityViewGenerator";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fingerprint, ImageIcon, Loader2 } from "lucide-react";
@@ -6,7 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSignedUrl, type Property } from "@/lib/ek/api";
 import { galleryKey, useLoreGallery } from "@/lib/ek/lore-gallery";
 import { artworkSources, isWorldArtworkPath } from "@/lib/ek/artwork-reference";
-import { identitySlots, identityFields, identityValue, identityPaths } from "@/lib/ek/character-identity";
+import { identitySlots, identityFields, identityValue, identityPaths, type IdentitySlot } from "@/lib/ek/character-identity";
 import { Textarea } from "@/components/ui/textarea";
 
 function IdentityPicture({ path, label }: { path: string; label: string }) {
@@ -15,8 +16,9 @@ function IdentityPicture({ path, label }: { path: string; label: string }) {
     {url ? <img src={url} alt={label} className="h-full w-full object-contain" loading="lazy" /> : isError ? <span className="p-2 text-xs text-destructive">Image unavailable</span> : path ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImageIcon className="h-7 w-7 text-muted-foreground" />}
   </div>;
 }
-export function CharacterIdentitySheet({ projectId, entryId, coverPath, properties, readOnly, onChange, onBeforePin }: {
-  projectId: string; entryId: string; coverPath: string | null; properties: Property[]; readOnly: boolean;
+export function CharacterIdentitySheet({ projectId, entryId, coverPath, properties, readOnly, canGenerate, onChange, onBeforePin, onApprove }: {
+  projectId: string; entryId: string; coverPath: string | null; properties: Property[]; readOnly: boolean; canGenerate: boolean;
+  onApprove: (key: IdentitySlot, value: string) => Promise<void>;
   onChange: (key: string, value: string) => void; onBeforePin: () => Promise<void>;
 }) {
   const qc = useQueryClient();
@@ -41,6 +43,19 @@ export function CharacterIdentitySheet({ projectId, entryId, coverPath, properti
     } catch (e) { toast.error(e instanceof Error ? e.message : "Could not pin the reference. Try again."); }
     finally { setBusy(false); }
   }
+  async function approveGenerated(key: IdentitySlot, blob: Blob) {
+    if (readOnly || identityValue(properties,key)) throw new Error("This slot is already pinned. Clear it before replacing.");
+    await onBeforePin();
+    const extension=blob.type==="image/jpeg"?"jpg":blob.type==="image/webp"?"webp":"png";
+    const path=projectId+"/gallery/"+entryId+"/"+crypto.randomUUID()+"."+extension;
+    const {error:uploadError}=await supabase.storage.from("project-files").upload(path,blob,{contentType:blob.type});
+    if(uploadError) throw uploadError;
+    const {error:galleryError}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:path,caption:"Identity · "+(identitySlots.find(s=>s.key===key)?.label??"View")});
+    if(galleryError){await supabase.storage.from("project-files").remove([path]);throw galleryError;}
+    await qc.invalidateQueries({queryKey:galleryKey(entryId)});
+    await onApprove(key,path);
+    toast.success("Identity reference approved");
+  }
   return <section id="identity" className="scroll-mt-20 space-y-4 rounded-lg border bg-card p-4" aria-label="Character identity sheet">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 font-display text-xl"><Fingerprint className="h-5 w-5 text-primary" />Character identity</h2>
@@ -58,7 +73,8 @@ export function CharacterIdentitySheet({ projectId, entryId, coverPath, properti
           <label className="block text-xs font-medium" htmlFor={slot.key}>{slot.label}</label>
           {!readOnly && <select id={slot.key} className="w-full rounded-md border bg-background p-2 text-xs" disabled={busy || isPending || !!error} value={path} onChange={e=>void pin(slot.key,e.target.value)}>
             <option value="">Not pinned</option>
-            {path && !available && <option value={path}>Missing reference</option>}
+            {!readOnly && canGenerate && !path && <IdentityViewGenerator projectId={projectId} entryId={entryId} slot={slot.key} label={slot.label} sources={sources} preferredPath={identityValue(properties,"_identity_face") || coverPath || ""} onBeforeGenerate={onBeforePin} onApprove={approveGenerated} />}
+          {path && !available && <option value={path}>Missing reference</option>}
             {sources.map(s=><option key={s.path} value={s.path}>{s.label}</option>)}
           </select>}
           {path && !available && <p className="text-xs text-destructive">Reference missing. Reassign or clear it.</p>}
