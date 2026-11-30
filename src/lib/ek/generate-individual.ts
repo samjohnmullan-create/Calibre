@@ -1,3 +1,4 @@
+import { isVisualDNALocked } from "./visual-dna";
 import type {Property} from "./api";
 import {readSpeciesRules} from "./species-questionnaire";
 import {allowedSpeciesOptions,raceResolvedProperties,selectedRace,selectedRaceId,speciesTraitHidden} from "./species-races";
@@ -21,7 +22,7 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
  const rules=readSpeciesRules(raceResolvedProperties(species.properties,original));
  function add(key:string,value:string){
   const previous=loreFact(original,key);
-  if(!value||value===previous||(!reroll&&previous)||isSpeciesTraitExcluded(original,key)||speciesTraitHidden(key,species.properties,working))return;
+  if(isVisualDNALocked(original,key)||!value||value===previous||(!reroll&&previous)||isSpeciesTraitExcluded(original,key)||speciesTraitHidden(key,species.properties,working))return;
   if(proposals.some(p=>norm(p.key)===norm(key)))return;
   proposals.push({key,value,previous});working=setSpeciesTraitOverride(working,key,value);
  }
