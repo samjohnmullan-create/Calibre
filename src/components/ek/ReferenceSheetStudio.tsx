@@ -18,7 +18,7 @@ import type { ArtworkSource } from "@/lib/ek/artwork-reference";
 function SourceTile({source,rank,disabled,onClick}:{source:ArtworkSource;rank:number;disabled:boolean;onClick:()=>void}){
   const {data:url}=useSignedUrl(source.path);
   return <button type="button" aria-pressed={rank>0} disabled={disabled} onClick={onClick} className="w-24 shrink-0 space-y-1 rounded border p-1 text-xs disabled:opacity-50">
-    <div className="relative grid aspect-[3/4] place-items-center overflow-hidden rounded bg-muted">{url?<img src={url} alt={source.label} className="h-full w-full object-contain"/>:"Loading…"}{rank>0&&<span className="absolute left-0 top-0 bg-primary px-2 text-primary-foreground">{rank}</span>}</div>
+    <div className="relative grid aspect-[3/4] place-items-center overflow-hidden rounded bg-muted">{url?<img src={url} alt={source.label} loading="lazy" decoding="async" className="h-full w-full object-contain"/>:"Loading…"}{rank>0&&<span className="absolute left-0 top-0 bg-primary px-2 text-primary-foreground">{rank}</span>}</div>
     <span className="block truncate">{source.label}</span>
   </button>;
 }
@@ -32,6 +32,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
   const [facts,setFacts]=useState(true);
   const [brief,setBrief]=useState("");
   const [picked,setPicked]=useState<string[]>([]);
+  const [visible,setVisible]=useState(8);
   const [result,setResult]=useState<Blob>();
   const [saved,setSaved]=useState(false);
   const [preview,setPreview]=useState("");
@@ -88,7 +89,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
               <label className="block text-sm font-medium">Source<select className="mt-1 w-full rounded border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value as typeof source);reset();}}><option value="lore">Lore only</option><option value="identity" disabled={!pins.length}>Pinned identity + lore</option><option value="gallery" disabled={!sources.length}>Selected images + lore</option></select></label>
               <label className="block text-sm font-medium">Model<select className="mt-1 w-full rounded border bg-background p-2" value={engine} onChange={e=>{setEngine(e.target.value);setPicked(old=>old.slice(0,getCloudArtworkModel(e.target.value)?.maxReferences??1));reset();}}>{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
               <p className="text-xs text-muted-foreground">{cloud.price}. Keep this window open. {source==="identity"?paths.length+" pinned images selected.":""}</p>
-              {source==="gallery"&&<div className="space-y-1"><p className="text-xs">{picked.length}/{cloud.maxReferences} selected</p><div className="flex gap-2 overflow-x-auto">{sources.map(s=><SourceTile key={s.path} source={s} rank={picked.indexOf(s.path)+1} disabled={!picked.includes(s.path)&&picked.length>=cloud.maxReferences} onClick={()=>{setPicked(old=>old.includes(s.path)?old.filter(p=>p!==s.path):[...old,s.path]);reset();}}/>)}</div></div>}
+              {source==="gallery"&&<div className="space-y-1"><p className="text-xs">{picked.length}/{cloud.maxReferences} selected</p><div className="flex gap-2 overflow-x-auto">{[...sources.filter(s=>picked.includes(s.path)),...sources.filter(s=>!picked.includes(s.path)).slice(0,visible)].map(s=><SourceTile key={s.path} source={s} rank={picked.indexOf(s.path)+1} disabled={!picked.includes(s.path)&&picked.length>=cloud.maxReferences} onClick={()=>{setPicked(old=>old.includes(s.path)?old.filter(p=>p!==s.path):[...old,s.path]);reset();}}/>)}</div>{sources.length>visible+picked.length&&<button type="button" className="text-xs underline" onClick={()=>setVisible(n=>n+8)}>Show more references</button>}</div>}
               {!valid&&<p className="text-xs text-destructive">Choose valid existing references or lore only.</p>}
               <label className="block text-sm font-medium">Style<select className="mt-1 w-full rounded border bg-background p-2" value={style} onChange={e=>{setStyle(e.target.value as SheetStyle);reset();}}>{sheetStyles.map(s=><option key={s}>{s}</option>)}</select></label>
               <label className="block text-sm font-medium">Extra direction<Textarea value={brief} maxLength={2000} rows={2} onChange={e=>{setBrief(e.target.value);reset();}}/></label>
