@@ -161,3 +161,21 @@ describe("Tencent portrait reference controls", () => {
     expect(cropped[1]).toBe(refs[1]);
   });
 });
+
+// Photorealistic remains the output medium even after a close-reference instruction.
+it("keeps Tencent photographic rendering separate from the reference's art style", async () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+  const fetcher = vi.fn().mockImplementation(async () => Response.json({ data: [{ b64_json: png }] }));
+  vi.stubGlobal("fetch", fetcher);
+  const refs = [{ path: "world/ref", label: "Painted archivist study", image: new Blob(["mock"], { type: "image/jpeg" }) }];
+  await generateOpenRouterArtwork("mock", "A clothed archivist at work", "1024x1536", false, refs, undefined, TENCENT_IMAGE_MODEL,
+    { tencent: { referenceMode: "match", photographic: true } });
+  const body = JSON.parse(fetcher.mock.calls[0][1].body);
+  expect(body.prompt).toContain("Match its composition");
+  expect(body.prompt).toContain("Do not reproduce the reference's illustration");
+  expect(body.prompt.indexOf("OUTPUT MEDIUM: LIVE-ACTION CAMERA PHOTOGRAPH")).toBeGreaterThan(body.prompt.indexOf("Match its composition"));
+  expect(body.input_references).toHaveLength(1);
+  await generateOpenRouterArtwork("mock", "A painted portrait of an archivist", "1024x1536", false, refs, undefined, TENCENT_IMAGE_MODEL,
+    { tencent: { referenceMode: "match" } });
+  expect(JSON.parse(fetcher.mock.calls[1][1].body).prompt).not.toContain("OUTPUT MEDIUM:");
+});
