@@ -87,10 +87,13 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (referenceSheet && !["character","ruler"].includes(entry.type)) return new Response("Reference sheets are for characters and rulers.",{status:400});
     if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
-    const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
+    const { loadArtworkReferences, appendSpeciesReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
       references = cloud ? (cloudReferencePaths?.length === 0 ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      // Automatic cloud references only. Explicit selection and lore-only modes remain unchanged.
+      // Runpod identity adapters cannot yet separate species anatomy from individual faces.
+      if(species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
