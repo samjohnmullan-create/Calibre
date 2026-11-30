@@ -51,7 +51,7 @@ export function withSpeciesDefaults<T extends VisualLoreEntry>(entry:T,species:V
   const own=loreProperties(entry.properties).filter(p=>!keys.has(normalized(p.key)));
   return {...entry,properties:[...setLoreFact(own,"Species",species.name),...inherited]} as T;
 }
-const INTERNAL = new Set(["figure image","clothing image","clothing base figure","banner image","token image","exports"]);
+const INTERNAL = new Set(["figure image","clothing image","clothing base figure","banner image","banner design","token image","token style","exports"]);
 export function visualLoreFacts(properties:unknown):Property[] {
   const identity=new Map<string,string>(identityFields.map(f=>[f.key,f.label]));
   return loreProperties(properties).flatMap(p=>{
@@ -65,7 +65,7 @@ export function visualLoreFacts(properties:unknown):Property[] {
 export const MAX_VISUAL_LORE_CHARS=36_000;
 /** Deterministic first-stage profile: no silent first-N-property or first-N-character clipping. */
 export function visualLoreContext(entry:VisualLoreEntry,species?:VisualLoreEntry|null):string {
-  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(entry.properties),lore:entry.body_text??""};
+  const subject={name:entry.name,type:entry.type,summary:entry.summary??"",facts:visualLoreFacts(species?setLoreFact(loreProperties(entry.properties),"Species",species.name):entry.properties),lore:entry.body_text??""};
   const inherited=species?{name:species.name,summary:species.summary??"",facts:visualLoreFacts(species.properties),lore:species.body_text??"",anatomicalDefaults:inheritedSpeciesFacts(entry.properties,species)}:null;
   const data=JSON.stringify({subject,species:inherited});
   if(data.length>MAX_VISUAL_LORE_CHARS)throw new Error("This combined lore profile is too large for direct image generation. A long-lore extraction pass is needed; no details were silently discarded.");
