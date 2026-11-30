@@ -1,3 +1,5 @@
+import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
+import { TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { cloudArtworkModels, getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, lorasForFamily, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
@@ -58,6 +60,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [brief, setBrief] = useState("");
   const [photo, setPhoto] = useState(false);
   const [cloudModel, setCloudModel] = useState("");
+  const [tencentResolution,setTencentResolution]=useState<TencentResolution>("1K");
   const cloud = spec.transparent ? undefined : getCloudArtworkModel(cloudModel);
   const [cloudReferencePaths, setCloudReferencePaths] = useState<string[] | undefined>(undefined);
   const [cloudUseReferences, setCloudUseReferences] = useState(true);
@@ -117,7 +120,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       if (!cloud && loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
       if (cloud && cloudUseReferences && cloudReferencePaths?.length === 0) throw new Error("Select a reference or turn off reference images.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, cloudReferencePaths: cloudUseReferences ? cloudReferencePaths : [] } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...(cloud.id===TENCENT_IMAGE_MODEL?{cloudResolution:tencentResolution}:{}), cloudReferencePaths: cloudUseReferences ? cloudReferencePaths : [] } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -184,7 +187,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="">Existing engine · Runpod / automatic</option>
                 <optgroup label="OpenRouter">{cloudArtworkModels.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>
               </select>
-              {cloud && <><p className="text-xs text-muted-foreground">{cloud.description} {cloud.price}. Foreground generation; keep this window open.</p><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cloudUseReferences} onChange={e=>setCloudUseReferences(e.target.checked)} /> Use saved references</label>{cloudUseReferences && <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths} onSelection={setCloudReferencePaths} limit={cloud.maxReferences} disabled={gen || busy} />}</>}
+              {cloud && <>{cloud.id===TENCENT_IMAGE_MODEL&&<TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen||busy}/>}<p className="text-xs text-muted-foreground">{cloud.description} {cloud.price}. Foreground generation; keep this window open.</p><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cloudUseReferences} onChange={e=>setCloudUseReferences(e.target.checked)} /> Use saved references</label>{cloudUseReferences && <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths} onSelection={setCloudReferencePaths} limit={cloud.maxReferences} disabled={gen || busy} />}</>}
             </fieldset>}
             <p className="text-xs text-muted-foreground">Spark reads this entry's summary, story and every detail you've filled in{entry.type === "species" || entry.type === "fauna" || entry.type === "character" || entry.type === "ruler" || entry.type === "civilisation" ? ", including its body form" : ""}, so the result is specific to {entry.name}.</p>
             {spec.kind === "portrait" && <fieldset disabled={gen || busy} className="space-y-3 rounded-md border p-3">
