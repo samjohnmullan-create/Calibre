@@ -6,7 +6,7 @@ set -euo pipefail
 #   models/clip/t5xxl_fp8_e4m3fn.safetensors, models/clip/clip_l.safetensors, models/vae/ae.safetensors
 # e.g. the runpod/worker-comfyui *-flux1-dev image. This script does not download the dev weights.
 # Installs the same on-demand LoRA loader as character-art-start.sh, plus on-demand FLUX Redux
-# (flux1-redux-dev.safetensors, gated) and SigCLIP vision weights for StyleModelApply, then runs /start.sh.
+# (flux1-redux-dev.safetensors, public Comfy-Org package) and SigCLIP vision weights for StyleModelApply, then runs /start.sh.
 # PuLID-FLUX is not installed: it needs custom_nodes (balazik/ComfyUI-PuLID-Flux), InsightFace/AntelopeV2,
 # EVA-CLIP, facexlib, and a verified image rebuild; a failed pip/git install would take down worker start.
 # Payload input.loras is preferred; LORAS is the fallback map keyed by workflow lora_name.
@@ -64,11 +64,11 @@ MIN_LORA_BYTES = 1_000_000
 LORA_FETCH_SECONDS = 550
 
 # Official FLUX.1 Redux + SigCLIP. Not in runpod/worker-comfyui:5.10.0-flux1-dev. Fetched when the
-# workflow contains StyleModelLoader / CLIPVisionLoader. Redux is gated; set HF_TOKEN.
+# workflow contains StyleModelLoader / CLIPVisionLoader. Redux uses the public Comfy-Org package; original model licensing still applies.
 REFERENCE_MODELS = {
     'flux1-redux-dev.safetensors': (
-        'https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/main/flux1-redux-dev.safetensors',
-        None,
+        'https://huggingface.co/Comfy-Org/Flux1-Redux-Dev/resolve/f814ed6/flux1-redux-dev.safetensors',
+        'a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45',
         Path('/comfyui/models/style_models'),
     ),
     'sigclip_vision_patch14_384.safetensors': (
