@@ -46,7 +46,8 @@ async function runStream(
   }
 
   let sawCompleted = false;
-  const imageType = res.headers.get("X-Image-Format") === "jpeg" ? "image/jpeg" : "image/png";
+  const format = res.headers.get("X-Image-Format");
+  const imageType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
   let sawAnyEvent = false;
   let streamError: string | undefined;
   const parser = createParser({

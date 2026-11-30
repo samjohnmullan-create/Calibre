@@ -42,3 +42,31 @@ describe("Independent Spark artwork adapter", () => {
     await expect(generateOpenRouterArtwork("test-key","Castle","1024x1024",false,[])).rejects.toThrow("no usable inline image");
   });
 });
+
+
+describe("explicit OpenRouter cloud models", () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+  const ref = {path:"world/a",label:"Cover",image:new Blob(["abc"],{type:"image/png"})};
+  it.each([
+    ["bytedance-seed/seedream-5-0-pro", "2:3"],
+    ["tencent/hy-image-v3.5-preview", "2:3"],
+    ["recraft/recraft-v4.1", "3:4"],
+    ["recraft/recraft-v4", "3:4"],
+  ])("routes %s with references and a supported portrait ratio", async (model, ratio) => {
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:png}]})));
+    vi.stubGlobal("fetch",fetcher);
+    await generateOpenRouterArtwork("test-key","A fictional archivist","1024x1536",false,[ref],undefined,model);
+    const body=JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(body).toMatchObject({model,aspect_ratio:ratio,n:1,stream:false,input_references:[{type:"image_url"}]});
+    expect(body.quality).toBeUndefined();
+    expect(body.background).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("rejects unknown models, excess references and unsupported transparent requests before calling provider", async () => {
+    const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+    await expect(generateOpenRouterArtwork("key","Castle","1024x1024",false,[],undefined,"unknown")).rejects.toMatchObject({status:400});
+    await expect(generateOpenRouterArtwork("key","Castle","1024x1024",false,[ref,ref],undefined,"recraft/recraft-v4")).rejects.toMatchObject({status:400});
+    await expect(generateOpenRouterArtwork("key","Castle","1024x1024",true,[],undefined,"recraft/recraft-v4.1")).rejects.toMatchObject({status:400});
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
