@@ -1,3 +1,4 @@
+import {readMarkings} from "@/lib/ek/anatomical-markings";
 import {readVisualDNALocks} from "@/lib/ek/visual-dna";
 import { matchingSpeciesVisuals } from "@/lib/ek/species-visual-library";
 import {useQuery} from "@tanstack/react-query";
@@ -36,6 +37,7 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
       </dl>
       {species&&<><p className="text-xs">Species: {species.name} · {(species.body_text??"").length.toLocaleString()} lore characters</p><p className="text-xs text-muted-foreground">{matchingSpeciesVisuals(species.properties,entry.properties).length} matching approved species references. Automatic cloud/reference-mode generation may attach up to two, after individual references, within model limits. Manual selection and reference-free modes are unchanged.</p></>}
       {readVisualDNALocks(entry.properties).length>0&&<p className="text-xs font-medium">{readVisualDNALocks(entry.properties).length} locked visual DNA traits have priority in the canonical profile.</p>}
+      {readMarkings(entry.properties).length>0&&<p className="text-xs">Anatomical markings: {readMarkings(entry.properties).length} recorded, {readMarkings(entry.properties).filter(m=>m.locked).length} locked. Exact placement is included in the generation profile.</p>}
       {waiting&&<p className="text-xs text-muted-foreground">Reading the complete linked species entry…</p>}
       {unavailable&&<p role="alert" className="text-xs text-destructive">Linked species unavailable. Select a valid species before generating.</p>}
       {problem&&<p role="alert" className="text-xs text-destructive">{problem} Limit: {MAX_VISUAL_LORE_CHARS.toLocaleString()} profile characters.</p>}
