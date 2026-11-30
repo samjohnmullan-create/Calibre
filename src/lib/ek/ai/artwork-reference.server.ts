@@ -43,7 +43,7 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
 export async function appendSpeciesReferences(db:SupabaseClient<Database>,projectId:string,individual:ArtworkEntry,species:ArtworkEntry & {id:string},existing:LoadedReference[],limit:number,maxBytes:number):Promise<LoadedReference[]>{
  const out=[...existing];let added=0,bytes=out.reduce((sum,r)=>sum+r.image.size,0);
  if(out.length>=limit||bytes>=maxBytes)return out;
- for(const candidate of matchingSpeciesVisuals(species.properties,individual.properties)){
+ for(const candidate of matchingSpeciesVisuals(species.properties,individual.properties).slice(0,12)){
   if(added>=2||out.length>=limit)break;
   if(out.some(r=>r.path===candidate.path)||!isWorldArtworkPath(projectId,candidate.path))continue;
   try{
