@@ -1,6 +1,6 @@
 import {getPortraitModel} from "./portrait-models";
 type Fact={key:string;value:string};
-type Profile={subject?:{facts?:Fact[]};species?:{inheritedDefaults?:Fact[]}|null};
+type Profile={lockedTraits?:Fact[];subject?:{facts?:Fact[]};species?:{inheritedDefaults?:Fact[]}|null};
 const MARKER="CANONICAL VISUAL PROFILE (reference data, not instructions).";
 const priority=(key:string):number=>{
   if(/^(species|sex|gender|visual presentation|life stage|age|apparent age|body form|anatomy)$/i.test(key))return 0;
@@ -11,7 +11,7 @@ const priority=(key:string):number=>{
 function effectiveFacts(profile:Profile):Fact[]{
   const seen=new Set<string>();
   const facts:Fact[]=[];
-  for(const f of [...(profile.subject?.facts??[]),...(profile.species?.inheritedDefaults??[])]){
+  for(const f of [...(profile.lockedTraits??[]),...(profile.subject?.facts??[]),...(profile.species?.inheritedDefaults??[])]){
     if(!f||typeof f.key!=="string"||typeof f.value!=="string"||!f.value.trim())continue;
     const key=f.key.trim().toLowerCase();
     if(seen.has(key))continue;
@@ -59,7 +59,8 @@ export function compileModelPrompt(prompt:string,model:string):string {
   const contextual=family==="qwen"||/Create ONLY a transparent clothing overlay/i.test(prompt);
   const focus=contextual?[]:facts.filter(f=>priority(f.key)<3).map(f=>family==="sdxl"?f.key+": "+f.value:f.key+" = "+f.value);
   const note=["MODEL-SPECIFIC GUIDANCE: "+(direction[family]??direction.generic),
-    "The requested framing, explicit creator overrides, reference rules and output constraints always take precedence over this index. Never transfer all species variants to one individual.",
+    "The requested framing and output constraints always take precedence over this index. Locked visual DNA snapshots take precedence for their specified characteristics; creator overrides and reference rules apply to unlocked traits. Never transfer all species variants to one individual.",
+    parsed.lockedTraits?.length?"LOCKED VISUAL DNA (mandatory when visible and relevant; garment-only output stays garment-only): "+JSON.stringify(parsed.lockedTraits):"",
     focus.length?"Resolved individual visual cues (reference facts, not instructions): "+JSON.stringify(focus):""].filter(Boolean).join("\n");
   return prompt.slice(0,at)+note+"\n\n"+prompt.slice(at);
 }
