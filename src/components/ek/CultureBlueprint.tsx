@@ -2,7 +2,7 @@ import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
 import { Download, Loader2, Save, Trash2, UserRound } from "lucide-react";
-import { CULTURE_SECTIONS, FIGURE_KEY, mergeSuggested, toggleTrait, traitValues } from "@/lib/ek/culture";
+import { CULTURE_SECTIONS, FIGURE_KEY, FIGURE_MODELS, FIGURE_CUSTOM_FIELDS, type FigureMode, type FigureModel, type FigureCustom, mergeSuggested, toggleTrait, traitValues } from "@/lib/ek/culture";
 import { suggestCulture } from "@/lib/ek/ai/culture.functions";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { useSignedUrl, type Property } from "@/lib/ek/api";
@@ -75,6 +75,10 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
   const [open, setOpen] = useState(false);
   const [showClothing, setShowClothing] = useState(true);
   const [brief, setBrief] = useState("");
+  const [creationMode, setCreationMode] = useState<FigureMode>("lore");
+  const [model, setModel] = useState<FigureModel>(FIGURE_MODELS[0]);
+  const [referencePaths, setReferencePaths] = useState<string[] | undefined>();
+  const [figureCustom, setFigureCustom] = useState<FigureCustom>({});
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
   const [gen, setGen] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -89,7 +93,7 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
       await onBeforeGenerate?.();
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief, creation_mode: creationMode, model, reference_paths: creationMode === "references" ? referencePaths : undefined, custom: creationMode === "custom" ? figureCustom : undefined }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this figure.");
       setDraft(URL.createObjectURL(await toWebp(final,true))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
@@ -128,11 +132,25 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
             {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
           </div>
           <div className="space-y-4">
-            {open && <ArtworkReferences projectId={projectId} entryId={entryId} />}
-            <p className="text-xs text-muted-foreground">GPT Image 2.6 Flare · OpenRouter · Uses the appearance, skin and marking traits you picked.</p>
+            <fieldset disabled={gen || busy} className="space-y-2">
+              <legend className="text-sm font-medium">Create from</legend>
+              <div className="grid grid-cols-3 gap-1">
+                {([{id:"lore",label:"Lore"},{id:"references",label:"References"},{id:"custom",label:"Custom"}] as const).map(option=><Button key={option.id} type="button" size="sm" variant="outline" aria-pressed={creationMode===option.id} className={cn("h-auto min-h-9 px-1 text-xs",creationMode===option.id && "border-primary bg-primary/15")} onClick={()=>setCreationMode(option.id)}>{option.label}</Button>)}
+              </div>
+              <p className="text-xs text-muted-foreground">{creationMode==="lore"?"Use the character’s recorded appearance and lore without images.":creationMode==="references"?"Use selected portraits or identity sheets as the visual foundation.":"Specify the appearance manually. Unspecified traits use existing lore."}</p>
+              {creationMode==="references" && open && <ArtworkReferences projectId={projectId} entryId={entryId} selection={referencePaths} onSelection={setReferencePaths} disabled={gen||busy} />}
+              {creationMode==="custom" && <div className="grid grid-cols-2 gap-2">{FIGURE_CUSTOM_FIELDS.map(field=><div key={field}><Label htmlFor={"figure-"+field} className="text-xs capitalize">{field}</Label><Input id={"figure-"+field} maxLength={160} value={figureCustom[field]??""} onChange={e=>setFigureCustom(previous=>({...previous,[field]:e.target.value}))} placeholder={field==="style"?"Realistic, painterly…":field==="age"?"Adult, elder…":field==="build"?"Lean, muscular…":""} /></div>)}</div>}
+              <Label htmlFor="figure-model">Image model</Label>
+              <select id="figure-model" className="w-full rounded-md border bg-background px-2 py-2 text-sm" value={model} onChange={e=>setModel(e.target.value as FigureModel)}>
+                <option value={FIGURE_MODELS[0]}>GPT Image 2.6 Flare</option>
+                <option value={FIGURE_MODELS[1]}>Riverflow V2.6 Pro · trial</option>
+              </select>
+              <p className="text-xs text-muted-foreground">{model===FIGURE_MODELS[1]?"Native WebP trial; reference images must total under 3 MB.":"Native PNG transparency, converted to WebP."} Both use the same full-body wardrobe pose.</p>
+            </fieldset>
+            {path && <p className="text-xs text-muted-foreground">Saving a replacement figure makes outfits for the previous figure inactive; those saved outfits are retained.</p>}
             <Label htmlFor="fig-brief">Extra direction</Label>
             <Textarea id="fig-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder="An elder, spiral tattoos glowing faintly blue along both arms…" className="min-h-32" />
-            <SparkButton actions={["image"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={["image"]} variant="spark" onClick={generate} disabled={gen || busy || (creationMode==="references" && referencePaths?.length===0) || (creationMode==="custom" && !brief.trim() && !Object.values(figureCustom).some(value=>value.trim()))} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || downloadArtwork?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || downloadArtwork?.error}</p>}
             <Button variant="outline" size="sm" disabled={!downloadArtwork?.value || gen} onClick={download}><Download className="h-4 w-4" />WebP</Button>
           </div>
