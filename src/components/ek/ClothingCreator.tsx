@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { type Property, useSignedUrl } from "@/lib/ek/api";
-import { FIGURE_KEY } from "@/lib/ek/culture";
+import { FIGURE_KEY, riverflowCanvasAllowed } from "@/lib/ek/culture";
 import { CLOTHING_KEYS, CLOTHING_MATERIALS, CLOTHING_OCCASIONS, outfitPath, saveOutfit, savedOutfits, rememberOutfit, forgetOutfit } from "@/lib/ek/clothing";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { cn } from "@/lib/utils";
@@ -73,7 +73,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
       const ratio=figure.naturalWidth/figure.naturalHeight;
       const size=ratio<0.85?"1024x1536":ratio>1.2?"1536x1024":"1024x1024";
       const dimensions=model==="sourceful/riverflow-v2.6-pro"?{width:figure.naturalWidth,height:figure.naturalHeight}:undefined;
-      if(dimensions&&(dimensions.width<256||dimensions.height<256||dimensions.width>2048||dimensions.height>2048||dimensions.width*dimensions.height>2_097_152))throw new Error("Riverflow trial supports base figures 256–2048 px and up to 2 MP. Choose GPT Image for this figure.");
+      if(dimensions&&!riverflowCanvasAllowed(dimensions.width,dimensions.height))throw new Error("Riverflow wardrobe supports base figures 256–4096 px and up to 10 MP.");
       await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, size, occasion, material, brief, design, model, dimensions }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this outfit.");
       await verifyClothingAlpha(final);
@@ -127,7 +127,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
           </div>
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">Native alpha · transparent WebP export. Outfit layers fit this base figure only.</p>
-            <div className="space-y-2"><Label>Image model</Label><Select value={model} onValueChange={v=>setModel(v as typeof model)} disabled={generating || saving}><SelectTrigger aria-label="Clothing image model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</SelectItem><SelectItem value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</SelectItem></SelectContent></Select>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP, from US$0.13 per generation. Base figure must be under 3 MB and up to 2 MP; output fit is checked before saving.</p>}</div>
+            <div className="space-y-2"><Label>Image model</Label><Select value={model} onValueChange={v=>setModel(v as typeof model)} disabled={generating || saving}><SelectTrigger aria-label="Clothing image model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</SelectItem><SelectItem value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</SelectItem></SelectContent></Select>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP. Base figure must be under 3 MB and up to 10 MP; output fit is checked before saving. Larger images may cost more.</p>}</div>
             <label className="block text-sm">Outfit name<input className="mt-1 w-full rounded border bg-background p-2" maxLength={80} value={outfitName} onChange={e=>setOutfitName(e.target.value)} placeholder="e.g. Winter travel gear" /></label>
             {wardrobeDirection(wardrobeOf(properties)) && <dl className="space-y-1 border-b pb-3 text-xs">{Object.entries(wardrobeOf(properties).slots).map(([slot, description]) => <div key={slot} className="flex gap-2"><dt className="w-16 shrink-0 capitalize text-muted-foreground">{slot}</dt><dd className="min-w-0 break-words">{description}</dd></div>)}</dl>}
             <div className="space-y-2"><Label>Occasion</Label><Select value={occasion} onValueChange={setOccasion} disabled={generating || saving}><SelectTrigger aria-label="Clothing occasion"><SelectValue /></SelectTrigger><SelectContent>{CLOTHING_OCCASIONS.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div>
