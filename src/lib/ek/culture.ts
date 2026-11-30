@@ -105,6 +105,13 @@ export const FIGURE_MODELS = ["openai/gpt-image-2.6-flare", "sourceful/riverflow
 export const FIGURE_CUSTOM_FIELDS = ["species", "age", "height", "build", "skin", "hair", "features", "style"] as const;
 export type FigureMode = typeof FIGURE_MODES[number];
 export type FigureModel = typeof FIGURE_MODELS[number];
+export const FIGURE_RESOLUTIONS = ["standard", "high", "ultra"] as const;
+export type FigureResolution = typeof FIGURE_RESOLUTIONS[number];
+export const FIGURE_SIZES: Record<FigureResolution, string> = {standard:"1024x1536",high:"1536x2304",ultra:"2560x3840"};
+export const RIVERFLOW_MAX_SIDE = 4096;
+export const RIVERFLOW_MAX_PIXELS = 10_000_000;
+export function riverflowCanvasAllowed(width:number,height:number):boolean {return Number.isInteger(width)&&Number.isInteger(height)&&width>=256&&height>=256&&width<=RIVERFLOW_MAX_SIDE&&height<=RIVERFLOW_MAX_SIDE&&width*height<=RIVERFLOW_MAX_PIXELS&&Math.max(width,height)<=16*Math.min(width,height);}
+export function figureSize(model:FigureModel,resolution:FigureResolution="standard"):string {return model===FIGURE_MODELS[1]?FIGURE_SIZES[resolution]:FIGURE_SIZES.standard;}
 export type FigureCustom = Partial<Record<typeof FIGURE_CUSTOM_FIELDS[number], string>>;
 
 export function figurePrompt(entry: { name: string; type: string; summary?: string | null; properties?: unknown; body_text?: string | null }, brief: string, options?: { mode?: FigureMode; custom?: FigureCustom }) {
