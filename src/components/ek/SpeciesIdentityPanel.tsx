@@ -1,3 +1,4 @@
+import { GenerateIndividual } from "./GenerateIndividual";
 import { SpeciesRaceManager } from "./SpeciesRaceManager";
 import { readRaces, raceLabel, selectedRaceId, selectedRace, setRace, raceResolvedProperties, speciesTraitHidden, allowedSpeciesOptions } from "@/lib/ek/species-races";
 import { SpeciesQuestionnaire } from "./SpeciesQuestionnaire";
@@ -56,6 +57,7 @@ export function SpeciesIdentityPanel({projectId,type,properties,entries,onChange
     {!id&&<label className="block text-sm">Species name (optional)<Input className="mt-1" value={loreFact(properties,"Species")} readOnly={readOnly} onChange={e=>set("Species",e.target.value)} placeholder="Human, elf, or original species…"/></label>}
     {species&&(races.length>0||selectedRaceId(properties))&&<label className="block text-sm font-medium">{raceName}<select aria-label={raceName} className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={selectedRaceId(properties)} disabled={readOnly} onChange={e=>onChange(setRace(latest.current,races.find(r=>r.id===e.target.value)))}><option value="">Species defaults / unspecified</option>{selectedRaceId(properties)&&!race&&<option value={selectedRaceId(properties)}>Missing or unavailable race</option>}{races.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>{race?.description&&<span className="text-xs text-muted-foreground">{race.description}</span>}</label>}
     {species&&<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={exceptions} onChange={e=>onExceptionsChange?.(e.target.checked)}/> Show exceptional / normally hidden options</label>}
+    {species&&!readOnly&&<GenerateIndividual properties={properties} species={species} onChange={onChange}/>}
     {species&&<div className="rounded-lg border p-3 space-y-2 text-sm">
       <p className="font-medium">{species.name}</p>
       {species.summary&&<p className="text-muted-foreground">{species.summary}</p>}
