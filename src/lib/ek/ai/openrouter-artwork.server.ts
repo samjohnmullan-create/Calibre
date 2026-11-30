@@ -1,3 +1,4 @@
+import { getCloudArtworkModel } from "./cloud-artwork-models";
 import { referenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -16,12 +17,16 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal,
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string,
 ): Promise<Response> {
   checkArtworkReferences(refs);
-  const model = process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL;
-  if (!MODELS.has(model)) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
-  const aspectRatio = size === "1024x1536" ? "2:3" : size === "1536x1024" ? "3:2" : "1:1";
+  const model = selectedModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
+  const cloud = getCloudArtworkModel(model);
+  if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
+  if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
+  if (!MODELS.has(model) && !cloud) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
+  const recraft = model.startsWith("recraft/");
+  const aspectRatio = size === "1024x1536" ? (recraft ? "3:4" : "2:3") : size === "1536x1024" ? (recraft ? "4:3" : "3:2") : "1:1";
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
@@ -30,7 +35,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prompt + "\n\n" + referenceDirection(refs),
-      aspect_ratio: aspectRatio, quality: "medium", background: transparent ? "transparent" : "opaque",
+      aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: "medium", background: transparent ? "transparent" : "opaque" }),
       n: 1, stream: false, ...(model.includes("2.6") ? { output_format: "png" } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
@@ -68,8 +73,9 @@ export async function generateOpenRouterArtwork(
   const bytes = Buffer.from(b64, "base64");
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-  if ((!png && !jpeg) || (transparent && !png)) throw new ArtworkProviderError("The provider returned an unsupported image format.");
+  const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";
+  if ((!png && !jpeg && !(cloud && webp)) || (transparent && !png)) throw new ArtworkProviderError("The provider returned an unsupported image format.");
   return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : "png", "X-Image-Replay": "disabled" },
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : webp ? "webp" : "png", "X-Image-Replay": "disabled" },
   });
 }
