@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, ToolContext } from "@lovable.dev/mcp-js";
 import { createTanStackMcpHandler } from "@lovable.dev/mcp-js/stacks/tanstack";
 import { withMcpClient } from "@lovable.dev/mcp-js/testing/server";
@@ -63,7 +63,9 @@ describe("admin-only assistant writing", () => {
 });
 
 describe("actual tools/list discovery", () => {
-  for (const admin of [false, true]) it(`advertises ${admin ? 39 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  afterEach(() => vi.unstubAllEnvs());
+  for (const admin of [false, true]) it(`advertises ${admin ? 44 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+    vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
     const names = await withMcpClient({ endpoint: "https://app.invalid/mcp", handler: request => handler({ request }) }, async client => {
@@ -73,10 +75,21 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 39 : 23);
+    expect(names).toHaveLength(admin ? 44 : 23);
     expect(names).toContain("get_lore_entry");
+    for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
+    for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
     expect(names.includes("update_lore_entry")).toBe(admin);
     for (const name of ["create_relationship", "update_relationship", "create_map", "update_map", "create_manuscript", "update_manuscript", "create_chapter", "update_chapter", "create_calendar", "update_calendar", "create_timeline_event", "update_timeline_event", "get_entry_image", "upload_entry_image"]) expect(names.includes(name)).toBe(admin);
+  });
+  it("advertises paid tools only for administrators when enabled", async () => {
+    vi.stubEnv("CALIBRE_MCP_PAID_GENERATION","true");
+    for(const admin of [false,true]) {
+      const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
+      const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
+      expect(names).toHaveLength(admin?49:23);
+      for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
+    }
   });
 });
