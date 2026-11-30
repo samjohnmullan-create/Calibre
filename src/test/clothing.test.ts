@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIGURE_KEY } from "@/lib/ek/culture";
-import { outfitPath, saveOutfit } from "@/lib/ek/clothing";
+import { outfitPath, saveOutfit, savedOutfits, rememberOutfit, forgetOutfit } from "@/lib/ek/clothing";
 import { mergeWardrobe, saveWardrobe, wardrobeOf } from "@/lib/ek/wardrobe";
 
 describe("separate clothing layer", () => {
@@ -29,3 +29,4 @@ describe("separate clothing layer", () => {
     expect(merged.slots).toEqual({ legs: "Green trousers", fingers: "None", feet: "Leather boots" });
   });
 });
+it("remembers multiple named outfits without changing canonical figure",()=>{const design={slots:{},occasion:"Everyday",material:"Culture-led",brief:""};const p=[{key:FIGURE_KEY,value:"base"}];const a=rememberOutfit(p,{name:"Travel",path:"a",source:"base",design});const b=rememberOutfit(a,{name:"Court",path:"b",source:"base",design});expect(savedOutfits(b).map(x=>x.name)).toEqual(["Travel","Court"]);expect(savedOutfits(forgetOutfit(b,"a")).map(x=>x.path)).toEqual(["b"]);expect(b[0]).toEqual(p[0]);});

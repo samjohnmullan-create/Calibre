@@ -31,3 +31,21 @@ export function clothingPrompt(entry: { name: string; summary?: string | null; b
     `Outfit slots (honour every specified item; None means no item in that slot; adapt garments to the reference anatomy):\n${wardrobeDirection(design ?? wardrobeOf(properties))}`,
   ].join("\n\n");
 }
+export const OUTFIT_LIBRARY_KEY="_wardrobe_outfits";
+export type SavedOutfit={name:string;path:string;source:string;design:WardrobeDesign};
+export function savedOutfits(properties:Property[]):SavedOutfit[]{
+  try{
+    const items:unknown=JSON.parse(properties.find(p=>p.key===OUTFIT_LIBRARY_KEY)?.value??"[]");
+    if(!Array.isArray(items))return [];
+    return items.filter(x=>x&&typeof x.name==="string"&&typeof x.path==="string"&&typeof x.source==="string"&&x.design&&typeof x.design==="object").slice(0,50);
+  }catch{return [];}
+}
+export function rememberOutfit(properties:Property[],item:SavedOutfit):Property[]{
+  const list=savedOutfits(properties).filter(x=>x.path!==item.path);
+  if(list.length>=50)throw new Error("Wardrobe is full. Remove an outfit before saving another.");
+  return [...properties.filter(p=>p.key!==OUTFIT_LIBRARY_KEY),{key:OUTFIT_LIBRARY_KEY,value:JSON.stringify([...list,{...item,name:item.name.trim().slice(0,80)||"Outfit"}])}];
+}
+export function forgetOutfit(properties:Property[],path:string):Property[]{
+  const list=savedOutfits(properties).filter(x=>x.path!==path);
+  return [...properties.filter(p=>p.key!==OUTFIT_LIBRARY_KEY),{key:OUTFIT_LIBRARY_KEY,value:JSON.stringify(list)}];
+}

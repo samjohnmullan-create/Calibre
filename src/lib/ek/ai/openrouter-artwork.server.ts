@@ -4,6 +4,7 @@ import type { LoadedReference } from "./artwork-reference.server";
 
 const DEFAULT_MODEL = "openai/gpt-image-2.6-flare";
 const MODELS = new Set([DEFAULT_MODEL, "openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.5-sunburst", "openai/gpt-image-2.5-flare"]);
+const RIVERFLOW = "sourceful/riverflow-v2.6-pro";
 const MAX_BYTES = 12 * 1024 * 1024;
 
 export class ArtworkProviderError extends Error {
@@ -17,14 +18,16 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string,
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high" },
 ): Promise<Response> {
   checkArtworkReferences(refs);
-  const model = selectedModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
+  const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
   const cloud = getCloudArtworkModel(model);
+  const riverflow = model === RIVERFLOW;
+  if (riverflow && refs.reduce((n, ref) => n + ref.image.size, 0) > 3_000_000) throw new ArtworkProviderError("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.", 400);
   if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
   if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
-  if (!MODELS.has(model) && !cloud) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
+  if (!MODELS.has(model) && !cloud && !riverflow) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const recraft = model.startsWith("recraft/");
   const aspectRatio = size === "1024x1536" ? (recraft ? "3:4" : "2:3") : size === "1536x1024" ? (recraft ? "4:3" : "3:2") : "1:1";
   const references = await Promise.all(refs.map(async ref =>
@@ -35,8 +38,8 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prompt + "\n\n" + referenceDirection(refs),
-      aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: "medium", background: transparent ? "transparent" : "opaque" }),
-      n: 1, stream: false, ...(model.includes("2.6") ? { output_format: "png" } : {}),
+      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      n: 1, stream: false,
       ...(references.length ? { input_references: references } : {}),
     }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000),
@@ -74,8 +77,16 @@ export async function generateOpenRouterArtwork(
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";
-  if ((!png && !jpeg && !(cloud && webp)) || (transparent && !png)) throw new ArtworkProviderError("The provider returned an unsupported image format.");
+  if ((!png && !jpeg && !((cloud || riverflow) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
+  if (riverflow && (!webp || (transparent && !webpHasAlpha(bytes)))) throw new ArtworkProviderError("Riverflow did not return a WebP with an alpha channel. Try another generation.");
   return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : webp ? "webp" : "png", "X-Image-Replay": "disabled" },
   });
+}
+
+/** Container-level alpha indication; browser verifies actual transparent and opaque pixels. */
+export function webpHasAlpha(bytes: Buffer): boolean {
+  if (bytes.length < 21 || bytes.toString("ascii",0,4)!=="RIFF" || bytes.toString("ascii",8,12)!=="WEBP") return false;
+  const chunk=bytes.toString("ascii",12,16);
+  return (chunk==="VP8X" && bytes.length>=30 && Boolean(bytes[20]&0x10)) || (chunk==="VP8L" && bytes.length>=25 && bytes[20]===0x2f && Boolean(bytes.readUInt32LE(21)&0x10000000));
 }

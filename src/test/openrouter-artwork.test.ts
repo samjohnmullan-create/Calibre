@@ -70,3 +70,20 @@ describe("explicit OpenRouter cloud models", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+it("requests native transparent output for clothing regardless of configured default",async()=>{vi.stubEnv("OPENROUTER_IMAGE_MODEL","unknown");const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:png}]})));vi.stubGlobal("fetch",fetcher);await generateOpenRouterArtwork("key","Garment overlay","1024x1536",true,[],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",quality:"high"});expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({model:"openai/gpt-image-2.6-flare",background:"transparent",output_format:"png",quality:"high",aspect_ratio:"2:3"});});
+
+
+describe("Riverflow clothing trial",()=>{
+  const webp=Buffer.from([82,73,70,70,22,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,16,0,0,0,0,0,0,0,0,0]);
+  const model="sourceful/riverflow-v2.6-pro";
+  it("requests native WebP and exact dimensions without unsupported GPT quality",async()=>{
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:webp.toString("base64")}]})));vi.stubGlobal("fetch",fetcher);
+    const res=await generateOpenRouterArtwork("key","Garment","800x1200",true,[],undefined,undefined,{legacyModel:model});
+    const body=JSON.parse(fetcher.mock.calls[0][1].body);expect(body).toMatchObject({model,size:"800x1200",background:"transparent",output_format:"webp"});expect(body.quality).toBeUndefined();expect(res.headers.get("X-Image-Format")).toBe("webp");
+  });
+  it("rejects WebP without alpha metadata",async()=>{
+    const opaque=Buffer.from(webp);opaque[20]=0;vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:opaque.toString("base64")}]}))));
+    await expect(generateOpenRouterArtwork("key","Garment","800x1200",true,[],undefined,undefined,{legacyModel:model})).rejects.toThrow("alpha channel");
+  });
+});
