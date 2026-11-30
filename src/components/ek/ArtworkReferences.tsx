@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useEntry, useSignedUrl } from "@/lib/ek/api";
 import { artworkSources, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { prioritizeIdentity } from "@/lib/ek/character-identity";
@@ -6,7 +7,7 @@ import { useLoreGallery } from "@/lib/ek/lore-gallery";
 function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource; rank?: number; onToggle?: () => void; disabled?: boolean }) {
   const { data: url } = useSignedUrl(source.path);
   const tile = <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md border bg-muted/20">
-    {url && <img src={url} alt={source.label} className="h-full w-full object-contain" />}
+    {url && <img src={url} alt={source.label} loading="lazy" decoding="async" className="h-full w-full object-contain" />}
     {rank !== undefined && <span className="absolute left-0 top-0 rounded-br bg-primary px-1.5 text-xs font-bold text-primary-foreground">{rank}</span>}
   </div>;
   if (!onToggle) return <div title={source.label}>{tile}</div>;
@@ -16,6 +17,7 @@ function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource
 }
 
 export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean }) {
+  const [visible,setVisible]=useState(8);
   const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
   const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
   const orderedGallery = onSelection ? [...gallery].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : gallery;
@@ -24,6 +26,7 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
   const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
+  const displayed=onSelection?[...sources.filter(s=>picked.includes(s.path)),...sources.filter(s=>!picked.includes(s.path)).slice(0,visible)]:sources.slice(0,visible);
   return <div className="space-y-2">
     <p className="eyebrow">References · {onSelection ? picked.length + "/" + limit : sources.length}</p>
     {onSelection && <>
@@ -31,10 +34,11 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
       <button type="button" disabled={disabled} className="text-xs underline" onClick={() => onSelection(undefined)}>Reset to automatic</button>
       {selection?.some(path => !sources.some(s => s.path === path)) && <p role="alert" className="text-xs text-destructive">A selected image is missing. Reset or select again.</p>}
     </>}
-    <div className="flex gap-2 overflow-x-auto pb-1">{sources.map(source => {
+    <div className="flex gap-2 overflow-x-auto pb-1">{displayed.map(source => {
       const index = picked.indexOf(source.path);
       return <Reference key={source.path} source={source} rank={onSelection && index >= 0 ? index + 1 : undefined} disabled={disabled || (index < 0 && picked.length >= limit)} onToggle={onSelection ? () => onSelection(index >= 0 ? picked.filter(p => p !== source.path) : [...picked, source.path]) : undefined} />;
     })}</div>
+    {sources.length>displayed.length&&<button type="button" className="text-xs underline" onClick={()=>setVisible(n=>n+8)}>Show more references</button>}
     {onSelection && picked.length === 0 && <p role="alert" className="text-xs text-destructive">Select at least one image, or switch to lore-only generation.</p>}
   </div>;
 }

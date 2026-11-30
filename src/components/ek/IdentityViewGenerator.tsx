@@ -55,7 +55,7 @@ export function IdentityViewGenerator({projectId,entryId,slot,label,sources,pref
   return <>
     <Button type="button" size="sm" variant="outline" className="w-full text-xs" disabled={!sources.length} onClick={start}><ImagePlus className="mr-1 h-3.5 w-3.5"/>Generate view</Button>
     <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)setImage(undefined);}}}>
-      <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-xl">
+      <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] overflow-auto p-3 sm:p-6 sm:max-w-xl">
         <DialogHeader><DialogTitle>Generate · {label}</DialogTitle><DialogDescription>One image at a time. Only approval adds it to the identity sheet. Every generation uses your usual Spark credits; provider charges apply.</DialogDescription></DialogHeader>
         <div className="space-y-3">
           <label className="block text-sm font-medium">Reference image
