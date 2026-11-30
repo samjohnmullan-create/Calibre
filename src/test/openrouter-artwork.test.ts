@@ -70,3 +70,5 @@ describe("explicit OpenRouter cloud models", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+it("requests native transparent output for clothing regardless of configured default",async()=>{vi.stubEnv("OPENROUTER_IMAGE_MODEL","unknown");const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:png}]})));vi.stubGlobal("fetch",fetcher);await generateOpenRouterArtwork("key","Garment overlay","1024x1536",true,[],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",quality:"high"});expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({model:"openai/gpt-image-2.6-flare",background:"transparent",output_format:"png",quality:"high",aspect_ratio:"2:3"});});
