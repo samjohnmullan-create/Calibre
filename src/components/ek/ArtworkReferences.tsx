@@ -1,5 +1,6 @@
 import { useEntry, useSignedUrl } from "@/lib/ek/api";
 import { artworkSources, type ArtworkSource } from "@/lib/ek/artwork-reference";
+import { prioritizeIdentity } from "@/lib/ek/character-identity";
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
 
 function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource; rank?: number; onToggle?: () => void; disabled?: boolean }) {
@@ -22,7 +23,7 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
-  const picked = selection ?? sources.slice(0, limit).map(s => s.path);
+  const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
   return <div className="space-y-2">
     <p className="eyebrow">References · {onSelection ? picked.length + "/" + limit : sources.length}</p>
     {onSelection && <>

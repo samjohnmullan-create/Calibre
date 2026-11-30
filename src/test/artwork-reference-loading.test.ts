@@ -43,3 +43,24 @@ describe("server-resolved private art references", () => {
     expect(refs.map(r => r.path)).toEqual(["p/c.png"]); expect(download).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("canonical identity pins", () => {
+  const properties = [{key:"_identity_face",value:"p/gallery/face.png"},{key:"_identity_body",value:"p/gallery/body.png"}];
+  const gallery = [{storage_path:"p/gallery/body.png",caption:"Body"},{storage_path:"p/gallery/face.png",caption:"Face"}];
+  it("uses pinned face first instead of the latest cover", async () => {
+    const {db,download} = client({gallery});
+    const refs = await loadArtworkReferences(db,"p","e",{cover_path:"p/new-cover.png",properties},undefined,{limit:2,preferIdentity:true});
+    expect(refs.map(r=>r.path)).toEqual(["p/gallery/face.png","p/gallery/body.png"]);
+    expect(download).toHaveBeenCalledTimes(2);
+  });
+  it("honors a manual override", async () => {
+    const {db} = client({gallery});
+    const refs=await loadArtworkReferences(db,"p","e",{cover_path:"p/new-cover.png",properties},undefined,{limit:1,preferIdentity:true,paths:["p/new-cover.png"]});
+    expect(refs.map(r=>r.path)).toEqual(["p/new-cover.png"]);
+  });
+  it("does not authorize or silently replace missing pins", async () => {
+    const {db,download}=client();
+    await expect(loadArtworkReferences(db,"p","e",{properties},undefined,{limit:4,preferIdentity:true})).rejects.toThrow(/pinned identity/);
+    expect(download).not.toHaveBeenCalled();
+  });
+});

@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Save, Trash2, ImageIcon 
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { MAX_UPLOAD_BYTES, readImageSize, useSignedUrl } from "@/lib/ek/api";
+import { identityPaths } from "@/lib/ek/character-identity";
 import { artworkSources, type ArtworkEntry } from "@/lib/ek/artwork-reference";
 import { galleryKey, useLoreGallery } from "@/lib/ek/lore-gallery";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ export function LoreGallery({ projectId, entryId, name, entry, canEdit, onCover 
   const qc = useQueryClient();
   const { data: gallery = [], isLoading, error, refetch } = useLoreGallery(projectId, entryId);
   const sources = artworkSources(entry, gallery);
-  const canonical = new Set(artworkSources(entry).map((s) => s.path));
+  const canonical = new Set([...artworkSources(entry).map((s) => s.path), ...identityPaths(entry.properties)]);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);

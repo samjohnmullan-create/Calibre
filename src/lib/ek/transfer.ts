@@ -1,4 +1,5 @@
 /** World import/export helpers (pure, tested in src/test/transfer.test.ts). */
+import { identitySlots } from "./character-identity";
 export const BACKUP_TABLES = ["realms", "lore_types", "lore_entries", "entity_relationships", "calendars", "eras", "overlay_layers", "maps", "map_assets", "map_anchors", "map_features", "saved_views", "manuscripts", "chapters", "lore_gallery_images"] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export type Backup = { schema: string; schema_version: number; project?: { name?: string; template?: string; description?: string | null } } & Partial<Record<BackupTable, Record<string, unknown>[]>>;
@@ -25,6 +26,7 @@ export function remapBackup(b: Backup, projectId: string, opts: { existingTypeKe
       row.project_id = projectId;
       // Private files stay in the source world's storage; links to them can't be read from another world.
       for (const k of ["image_path", "cover_path"]) if (k in row) row[k] = null;
+      if (t === "lore_entries" && Array.isArray(row.properties)) row.properties = row.properties.filter(p => !identitySlots.some(slot => slot.key === p?.key));
       if (t === "calendars" && taken.size) row.is_default = false;
       return row;
     });
