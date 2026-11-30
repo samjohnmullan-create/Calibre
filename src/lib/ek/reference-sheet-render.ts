@@ -33,8 +33,12 @@ export async function renderReferenceSheet(name:string,properties:unknown,panels
   const rows=facts.map(f=>wrap(measure,f.label+": "+f.value,factWidth-12));
   let factsHeight=0;
   for(let i=0;i<rows.length;i+=cols)factsHeight+=Math.max(...rows.slice(i,i+cols).map(l=>l.length))*36+24;
-  canvas.height=header+panelHeight+margin+(facts.length?factsHeight+70:0);
-  const ctx=canvas.getContext("2d")!;ctx.fillStyle="#171b20";ctx.fillRect(0,0,canvas.width,canvas.height);
+  const height=header+panelHeight+margin+(facts.length?factsHeight+70:0);
+  // Preserve larger generated sheets instead of downsampling to the original 2400px layout.
+  const desired=quick?Math.max(1,images[0].naturalWidth/(width-2*margin-24),images[0].naturalHeight/(panelHeight-24)):1;
+  const scale=Math.min(desired,2,8192/height,Math.sqrt(32_000_000/(width*height)));
+  canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
+  const ctx=canvas.getContext("2d")!;ctx.scale(canvas.width/width,canvas.height/height);ctx.fillStyle="#171b20";ctx.fillRect(0,0,width,height);
   ctx.fillStyle="#f5eadb";ctx.font="bold 52px system-ui,sans-serif";ctx.fillText(name.slice(0,160)||"Character",margin,70,width-margin*2);
   ctx.fillStyle="#b3b6b9";ctx.font="26px system-ui,sans-serif";ctx.fillText("CHARACTER REFERENCE  /  "+(quick?"GENERATED SHEET":"APPROVED IDENTITY VIEWS"),margin,112);
   const count=panels.length,pw=(width-margin*2-gap*(count-1))/count;
