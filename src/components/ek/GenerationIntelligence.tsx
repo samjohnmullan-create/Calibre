@@ -22,6 +22,8 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
   const unavailable=!!speciesId&&isError;
   let profile="",problem="";
   if(!waiting&&!unavailable){try{profile=visualLoreContext(entry,species);}catch(e){problem=e instanceof Error?e.message:"Visual profile could not be compiled.";}}
+  let extraction:{subject?:{sourceChars:number;retainedChars:number;passagesScanned:number;passagesRetained:number};species?:{sourceChars:number;retainedChars:number;passagesScanned:number;passagesRetained:number}|null}|undefined;
+  if(profile){try{extraction=JSON.parse(profile.slice(profile.indexOf("\n")+1)).loreExtraction;}catch{/* profile preview remains available */}}
   const facts=visualLoreFacts(entry.properties),inherited=inheritedSpeciesFacts(entry.properties,species);
   const overrides=speciesDefaultFacts(species,entry.properties).filter(p=>isSpeciesTraitExcluded(entry.properties,p.key)||!!loreFact(entry.properties,p.key));
   const pins=identityPaths(entry.properties).length;
@@ -42,7 +44,8 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
       {unavailable&&<p role="alert" className="text-xs text-destructive">Linked species unavailable. Select a valid species before generating.</p>}
       {problem&&<p role="alert" className="text-xs text-destructive">{problem} Limit: {MAX_VISUAL_LORE_CHARS.toLocaleString()} profile characters.</p>}
       {!!overrides.length&&<details><summary className="cursor-pointer text-xs font-medium">Individual overrides and exclusions ({overrides.length})</summary><dl className="mt-2 space-y-2">{overrides.map((p,i)=><div key={i}><dt className="text-xs font-medium">{p.key}</dt><dd className="text-xs text-muted-foreground break-words">Species: {p.value}</dd><dd className="text-xs break-words">Character: {isSpeciesTraitExcluded(entry.properties,p.key)?"Excluded":loreFact(entry.properties,p.key)}</dd></div>)}</dl></details>}
-      {profile&&<details><summary className="cursor-pointer text-xs font-medium">View complete canonical profile</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-background p-2 text-xs">{profile}</pre></details>}
+      {extraction&&<div className="rounded border p-2 space-y-1 text-xs"><p className="font-medium">Long-lore visual extraction active</p><p>Complete structured traits, locks and markings are retained. Written lore is filtered locally by visual keywords; subtle descriptions may be missed. Review the selected passages before generating.</p>{([["Character / entry",extraction.subject],["Linked species",extraction.species]] as const).map(([name,stats])=>stats&&<p key={name}>{name}: {stats.sourceChars.toLocaleString()} source characters → {stats.retainedChars.toLocaleString()} selected characters · {stats.passagesRetained}/{stats.passagesScanned} passages</p>)}</div>}
+      {profile&&<details><summary className="cursor-pointer text-xs font-medium">View canonical generation profile</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-background p-2 text-xs">{profile}</pre></details>}
       <p className="text-xs text-muted-foreground">Reference attachments, extra connected lore, pose, outfit and model-specific instructions are resolved separately at generation time.</p>
     </div>
   </details>;
