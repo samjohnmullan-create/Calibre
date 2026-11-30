@@ -91,3 +91,25 @@ it("reports a provider authentication failure without making a second request", 
   await expect(generateSpeciesDraft("mock", SPECIES_DRAFT_MODELS[0].id, "Cliff people", 1)).rejects.toThrow("API key");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it("gives DeepSeek room for the draft and accepts complete JSON at the output limit", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({
+    choices: [{ finish_reason: "length", message: { content: JSON.stringify(example) } }],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const brief = "Full species with one subspecies.";
+  const draft = await generateSpeciesDraft("mock", "deepseek/deepseek-v4.1-flash", brief, 1);
+  expect(draft.groups).toHaveLength(1);
+  const payload = JSON.parse(fetcher.mock.calls[0][1].body);
+  expect(payload).toMatchObject({ max_tokens: 20000, reasoning: { enabled: false } });
+  expect(JSON.parse(payload.messages[1].content)).toMatchObject({ brief, groupCount: 1 });
+});
+
+it("reports a genuinely truncated response without saving or retrying it", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({
+    choices: [{ finish_reason: "length", message: { content: '{"name": "Unfinished' } }],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(generateSpeciesDraft("mock", "deepseek/deepseek-v4.1-flash", "Cliff people", 3)).rejects.toThrow("cut off its draft");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
