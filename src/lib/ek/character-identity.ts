@@ -46,10 +46,10 @@ export function prioritizeIdentity<T extends { path: string; label: string }>(so
 export type IdentitySlot = typeof identitySlots[number]["key"];
 /** One view per paid request, with an explicit source and a single subject. */
 export function identityViewDirection(slot: IdentitySlot): { brief: string; framing: "headshot" | "full body"; pose: "facing forward" | "side profile" | "automatic" } {
-  const common = "Canonical character reference photograph. One subject, neutral plain studio background, even lighting, consistent age and physical appearance from the selected image and lore. No collage, labels or props. Keep existing canonical clothing where described; otherwise simple neutral clothing.";
+  const common = "Canonical character reference photograph. One subject, neutral plain studio background, even lighting, consistent age and physical appearance from the selected image and lore. No collage, labels or props. Keep existing canonical attire where described; otherwise simple neutral attire.";
   switch (slot) {
     case "_identity_face": return { brief: common + " Straight-on headshot, entire head visible, neutral expression, clear facial features.", framing:"headshot", pose:"facing forward" };
-    case "_identity_body": return { brief: common + " Front-facing full-length view, relaxed standing posture appropriate to the character's anatomy. Entire silhouette visible from head to feet, including footwear, with generous margin.", framing:"full body", pose:"facing forward" };
+    case "_identity_body": return { brief: common + " Front-facing full-length view, relaxed standing posture appropriate to the character's anatomy. Entire silhouette visible from head to feet, including feet and shoes, with generous margin.", framing:"full body", pose:"facing forward" };
     case "_identity_profile": return { brief: common + " Exact 90-degree side profile, entire silhouette visible, no three-quarter turn. Leave generous margin around the head and feet.", framing:"full body", pose:"side profile" };
     case "_identity_back": return { brief: common + " Full-length rear view, facing completely away from the camera, back of head and back of body visible, no turning to look at the viewer. Entire silhouette including feet in frame.", framing:"full body", pose:"automatic" };
   }
