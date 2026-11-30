@@ -33,7 +33,7 @@ export function CharacterIdentitySheet({ projectId, entryId, coverPath, properti
       await onBeforePin();
       // Preserve a gallery link to the existing bytes even if the cover changes later.
       if (!gallery.some(row => row.storage_path === path)) {
-        const { error } = await supabase.from("lore_gallery_images").insert({ project_id:projectId, lore_entry_id:entryId, storage_path:path, caption:"Identity reference" });
+        const { error } = await supabase.from("lore_gallery_images").upsert({ project_id:projectId, lore_entry_id:entryId, storage_path:path, caption:"Identity reference" }, { onConflict:"lore_entry_id,storage_path", ignoreDuplicates:true });
         if (error) throw error;
         await qc.invalidateQueries({queryKey:galleryKey(entryId)});
       }
