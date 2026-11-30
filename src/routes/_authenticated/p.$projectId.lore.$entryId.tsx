@@ -14,6 +14,8 @@ import { TokenCreator } from "@/components/ek/TokenCreator";
 import { isTokenProperty, tokenPath } from "@/lib/ek/token";
 import { BANNER_GROUPS, bannerPath, isBannerProperty } from "@/lib/ek/banner";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { SpeciesIdentityPanel } from "@/components/ek/SpeciesIdentityPanel";
+import { CHARACTER_FIELDS, SPECIES_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
 import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
 import { BiomePicker } from "@/components/ek/BiomePicker";
 import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
@@ -183,7 +185,10 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
   }
 
   const T = typeDef(draft.type);
-  const shape: EntryShape = { name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties };
+  const linkedSpecies = ["character","ruler"].includes(draft.type) ? lore.find(e=>e.id===selectedSpeciesId(draft.properties)&&e.type==="species"&&e.project_id===projectId) : undefined;
+  const inheritedTraits=inheritedSpeciesFacts(draft.properties,linkedSpecies);
+  const shape: EntryShape = withSpeciesDefaults({ name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties },linkedSpecies);
+  const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_FIELDS.map(f=>f.key) : [];
   const humanoid = isHumanoid(shape);
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
@@ -191,7 +196,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
   const { data: savedTemplate = [] } = useTemplate(projectId, draft.type);
   const templateKeys = templateFields(draft.type, savedTemplate);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
-  const isOwnField = (k: string) => !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
+  const isOwnField = (k: string) => (reading || !identityKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
   const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
   const years = yearsLabel(draft.start_year, draft.end_year);
   const hasBody = extractText(draft.body).trim().length > 0;
@@ -237,6 +242,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
 
       <div className={cn("mt-4 grid gap-5 lg:mt-6 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
         <div className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-1">
+          {!reading && ["character","ruler","species"].includes(draft.type) && <SpeciesIdentityPanel projectId={projectId} type={draft.type} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} />}
           {!reading && hasBodyForm(draft.type) && <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />}
           <section id="story" aria-label="Story" className="scroll-mt-20">
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
@@ -247,11 +253,11 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
           </section>
           {["character","ruler"].includes(draft.type) && <CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} />}
           <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} />
-          {reading ? <ReaderFacts entry={shape} properties={draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
-            <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} /></div>
+          {reading ? <ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
+            <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={identityKeys} inherited={inheritedTraits} /></div>
             <div id="attributes" className="scroll-mt-20 space-y-8">
-              <TraitChecklist projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
-              {sections.length > 0 && <CultureBlueprint entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={() => setOutfitRequest((n) => n + 1)}
+              <TraitChecklist inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
+              {sections.length > 0 && <CultureBlueprint inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={() => setOutfitRequest((n) => n + 1)}
                 sections={sections} humanoid={humanoid} title={humanoid ? (draft.type === "character" ? "Appearance & culture" : "Culture blueprint") : "Society & culture"} />}
               {draft.type === "biome" && <BiomePicker entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} onChange={(properties) => update({ properties })} onBeforeSpark={flush} />}
             </div>

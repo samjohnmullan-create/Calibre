@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Download, Loader2, Save, Trash2, UserRound } from "lucide-react";
 import { CULTURE_SECTIONS, FIGURE_KEY, FIGURE_MODELS, FIGURE_CUSTOM_FIELDS, type FigureMode, type FigureModel, type FigureCustom, mergeSuggested, toggleTrait, traitValues } from "@/lib/ek/culture";
 import { suggestCulture } from "@/lib/ek/ai/culture.functions";
+import { setSpeciesTraitOverride } from "@/lib/ek/visual-lore";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { useSignedUrl, type Property } from "@/lib/ek/api";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,11 +23,13 @@ import { ArtworkReferences } from "./ArtworkReferences";
 import { hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 import { FILL_ACTION } from "@/lib/ek/artwork-generation";
 
-export function CultureBlueprint({ entryId, properties, onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
-  entryId: string; properties: Property[]; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
+export function CultureBlueprint({ entryId, properties, inherited = [], onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
+  entryId: string; properties: Property[]; inherited?: Property[]; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
   /** Section ids to show — creature peoples skip appearance, skin and the wardrobe. */
   sections?: string[]; humanoid?: boolean; title?: string;
 }) {
+  const effective = [...properties,...inherited];
+  function updateField(key:string,next:Property[]){onChange(setSpeciesTraitOverride(properties,key,traitValues(next,key).join(", ")));}
   const shown = CULTURE_SECTIONS.filter((s) => !sections || sections.includes(s.id));
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState<Record<string, string>>({});
@@ -35,7 +38,7 @@ export function CultureBlueprint({ entryId, properties, onChange, onGenerateOutf
     try {
       const r = await suggestCulture({ data: { entryId } });
       if (!r.ok) throw new Error(r.error);
-      onChange(mergeSuggested(properties, r.traits));
+      onChange(mergeSuggested(properties, r.traits.filter(t=>!traitValues(effective,t.key).length)));
       toast.success("Spark filled the empty traits — your choices were kept.");
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
@@ -46,13 +49,13 @@ export function CultureBlueprint({ entryId, properties, onChange, onGenerateOutf
     </div>
     {shown.map((s) => <details key={s.id} open={s.id === "appearance" || s.id === "skin" || (!humanoid && s.id === "society")} className="rounded-lg border bg-card p-4">
       <summary className="cursor-pointer font-medium">{s.label}</summary>
-      <div className="mt-3 space-y-4">{s.fields.map((f) => { const have = traitValues(properties, f.key); const extra = have.filter((v) => !f.options.includes(v)); return (
+      <div className="mt-3 space-y-4">{s.fields.map((f) => { const have = traitValues(effective, f.key); const fromSpecies=inherited.some(p=>p.key===f.key); const extra = have.filter((v) => !f.options.includes(v)); return (
         <div key={f.key}>
-          <p className="text-xs text-muted-foreground">{f.label}{f.multi ? " · choose any" : ""}</p>
+          <p className="text-xs text-muted-foreground">{f.label}{f.multi ? " · choose any" : ""}{fromSpecies?" · Inherited":""}</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {[...f.options, ...extra].map((o) => { const on = have.includes(o); return <Button key={o} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => onChange(toggleTrait(properties, { ...f, options: [...f.options, ...extra] }, o))}
+            {[...f.options, ...extra].map((o) => { const on = have.includes(o); return <Button key={o} type="button" variant="outline" size="sm" aria-pressed={on} onClick={() => updateField(f.key,toggleTrait(effective, { ...f, options: [...f.options, ...extra] }, o))}
               className={cn("h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>{o}</Button>; })}
-            <form onSubmit={(e) => { e.preventDefault(); const v = (custom[f.key] ?? "").trim().replace(/,/g, " "); if (!v) return; onChange(toggleTrait(properties, { ...f, multi: f.multi, options: [] }, v)); setCustom({ ...custom, [f.key]: "" }); }}>
+            <form onSubmit={(e) => { e.preventDefault(); const v = (custom[f.key] ?? "").trim().replace(/,/g, " "); if (!v) return; updateField(f.key,toggleTrait(effective, { ...f, multi: f.multi, options: [] }, v)); setCustom({ ...custom, [f.key]: "" }); }}>
               <Input value={custom[f.key] ?? ""} onChange={(e) => setCustom({ ...custom, [f.key]: e.target.value })} placeholder="+ Custom" aria-label={`Custom ${f.label}`} className="h-7 w-28 text-xs" />
             </form>
           </div>
