@@ -1,5 +1,5 @@
 import type {Property} from "./api";
-import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE} from "./species-questionnaire";
+import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE,resolveSpeciesRule} from "./species-questionnaire";
 export type RaceProfile={id:string;name:string;description:string;properties:Property[]};
 const RACES="_species_races",RACE_ID="_species_race_id",HIDDEN="_species_hidden_traits",LABEL="_species_race_label";
 const norm=(s:string)=>s.trim().toLowerCase();
@@ -41,10 +41,11 @@ const eyeKeys=["Eyes","Eye colour","Eye shape","Pupil shape","Eye features","Scl
 export function speciesTraitHidden(key:string,species:unknown,individual:unknown):boolean{
  if(!species)return false;
  const effective=raceResolvedProperties(species,individual);
- const read=(k:string)=>norm(get(individual,k)||get(effective,k));
+ const rules=readSpeciesRules(effective);
+ const read=(k:string)=>norm(get(individual,k)||(rules[k]?resolveSpeciesRule(rules[k],props(individual)):get(effective,k)));
  const k=norm(key);
  if(hiddenTraits(effective).some(x=>norm(x)===k))return true;
- if((read("Hair growth")==="none"||read("Hair")==="none")&&hairKeys.some(x=>norm(x)===k))return true;
+ if((read("Hair growth")==="none"||(k!=="hair"&&read("Hair")==="none"))&&hairKeys.some(x=>norm(x)===k))return true;
  if(read("Eye count")==="0"&&eyeKeys.some(x=>norm(x)===k))return true;
  if(read("Covering")==="none"&&["skin tone","skin texture","skin undertone","covering thickness","body covering pattern"].includes(k))return true;
  if(read("Sex system")==="sexless"&&["sexual dimorphism","sex changes"].includes(k))return true;
