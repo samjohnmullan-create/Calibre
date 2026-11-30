@@ -93,7 +93,7 @@ export function useBacklinks(entryId: string) {
   });
 }
 
-export async function createEntry(input: { project_id: string; name: string; type: string; summary?: string | null; realm_id?: string | null; properties?: Property[]; start_year?: number | null; end_year?: number | null }) {
+export async function createEntry(input: { project_id: string; name: string; type: string; summary?: string | null; realm_id?: string | null; properties?: Property[]; start_year?: number | null; end_year?: number | null; body?: LoreEntry["body"]; body_text?: string }) {
   return unwrap(await supabase.from("lore_entries").insert({ ...input, properties: (input.properties ?? []) as never }).select("*").single());
 }
 export async function createRelationship(input: { project_id: string; source_id: string; target_id: string; rel_type: string; valid_from?: number | null; valid_to?: number | null }) {

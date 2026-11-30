@@ -3,6 +3,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { EntryArtwork } from "@/components/ek/EntryArtwork";
+import { SpeciesDraftDialog } from "@/components/ek/SpeciesDraftDialog";
 import { NewEntryDialog } from "@/components/ek/NewEntryDialog";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,8 @@ function SpeciesLibrary({ projectId }: { projectId: string }) {
   const { data: role } = useMyRole(projectId);
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const canEdit = role === "owner" || role === "editor";
   const query = search.trim().toLowerCase();
   const species = entries.filter((entry) => entry.type === "species" && entry.project_id === projectId);
   const matching = species.filter((entry) => [entry.name, entry.summary ?? ""].some((text) => text.toLowerCase().includes(query)))
@@ -55,7 +58,10 @@ function SpeciesLibrary({ projectId }: { projectId: string }) {
     <div className="workspace-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-4xl">Species</h1>
-        {(role === "owner" || role === "editor") && <Button onClick={() => setCreating(true)}><Plus aria-hidden />New species</Button>}
+        {canEdit && <div className="flex flex-wrap gap-2">
+          <Button variant="spark" onClick={() => setDrafting(true)}>Draft with Spark</Button>
+          <Button variant="outline" onClick={() => setCreating(true)}><Plus aria-hidden />New species</Button>
+        </div>}
       </div>
       {species.length > 0 && <Input className="mt-5 min-h-11" aria-label="Search species" placeholder="Search species…" value={search} onChange={(event) => setSearch(event.target.value)} />}
       {matching.length ? (
@@ -70,6 +76,7 @@ function SpeciesLibrary({ projectId }: { projectId: string }) {
           ))}
         </div>
       ) : <p className="mt-5 text-sm text-muted-foreground">{species.length ? "No species match your search." : "This project has no species yet."}</p>}
+      {canEdit && <SpeciesDraftDialog projectId={projectId} speciesNames={species.map(entry => entry.name)} open={drafting} onOpenChange={setDrafting} />}
       <NewEntryDialog projectId={projectId} open={creating} onOpenChange={setCreating} speciesOnly />
     </div>
   );
