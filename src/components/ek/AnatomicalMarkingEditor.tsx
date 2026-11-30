@@ -1,0 +1,40 @@
+import {useState} from "react";
+import {useSignedUrl,type Property} from "@/lib/ek/api";
+import {useLoreGallery} from "@/lib/ek/lore-gallery";
+import {artworkSources,isWorldArtworkPath} from "@/lib/ek/artwork-reference";
+import {readMarkings,emptyMarking,upsertMarking,toggleMarkingLock,deleteMarking,MARKING_TYPES,MARKING_REGIONS,MARKING_SIDES,type AnatomicalMarking} from "@/lib/ek/anatomical-markings";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Textarea} from "@/components/ui/textarea";
+import {Lock,Unlock,Plus} from "lucide-react";
+
+function MarkingPicture({path}:{path:string}){
+ const {data:url}=useSignedUrl(path||null);
+ return url?<img src={url} alt="Marking reference" loading="lazy" className="h-24 w-24 rounded border object-contain"/>:null;
+}
+export function AnatomicalMarkingEditor({projectId,entryId,coverPath,properties,readOnly,onChange}:{projectId:string;entryId:string;coverPath:string|null;properties:Property[];readOnly:boolean;onChange:(p:Property[])=>void}){
+ const [draft,setDraft]=useState<AnatomicalMarking|null>(null);
+ const [error,setError]=useState("");
+ const [confirmDelete,setConfirmDelete]=useState("");
+ const gallery=useLoreGallery(projectId,entryId);
+ const sources=artworkSources({cover_path:coverPath,properties},gallery.data??[]).filter(s=>isWorldArtworkPath(projectId,s.path));
+ const marks=readMarkings(properties);
+ const update=(key:keyof AnatomicalMarking,value:string)=>setDraft(old=>old?{...old,[key]:value}:old);
+ function save(){if(!draft||readOnly)return;try{if(draft.referencePath&&!sources.some(s=>s.path===draft.referencePath))throw new Error("Choose an available reference from this character's gallery.");onChange(upsertMarking(properties,draft));setDraft(null);setError("");}catch(e){setError(e instanceof Error?e.message:"Could not save marking.");}}
+ return <section className="rounded-xl border bg-card p-4 space-y-3" aria-label="Anatomical marking editor">
+ <h2 className="font-display text-2xl">Anatomical markings</h2>
+ <p className="text-xs text-muted-foreground">Record location from the character's own left and right, not the viewer's. Locked markings take priority over conflicting generation directions. Marking reference images are stored for visual inspection; they are not automatically sent to image models yet.</p>
+ {marks.map(m=><div key={m.id} className="rounded border p-3 space-y-2"><div className="flex items-center gap-2"><p className="font-medium text-sm flex-1">{m.type} · {[m.side,m.region,m.location].filter(Boolean).join(" / ")}</p>{m.locked&&<Lock className="h-4 w-4"/>}</div>
+ <div className="flex gap-2"><MarkingPicture path={sources.some(s=>s.path===m.referencePath)?m.referencePath:""}/><dl className="min-w-0 space-y-1 text-xs">{[["Shape",m.shape],["Dimensions",m.dimensions],["Orientation",m.orientation],["Colour",m.colour],["Texture",m.texture],["Notes",m.notes]].filter(x=>x[1]).map(([k,v])=><div key={k} className="break-words"><dt className="inline font-medium">{k}: </dt><dd className="inline">{v}</dd></div>)}</dl></div>
+ {!readOnly&&<div className="flex flex-wrap gap-1"><Button type="button" size="sm" variant="outline" onClick={()=>{onChange(toggleMarkingLock(properties,m.id));if(draft?.id===m.id)setDraft(null);}}>{m.locked?<Unlock className="mr-1 h-3 w-3"/>:<Lock className="mr-1 h-3 w-3"/>}{m.locked?"Unlock":"Lock"}</Button><Button type="button" size="sm" variant="ghost" disabled={m.locked} onClick={()=>{setDraft({...m});setError("");}}>Edit</Button><Button type="button" size="sm" variant="ghost" disabled={m.locked} onClick={()=>{if(confirmDelete!==m.id){setConfirmDelete(m.id);return;}onChange(deleteMarking(properties,m.id));setConfirmDelete("");if(draft?.id===m.id)setDraft(null);}}>{confirmDelete===m.id?"Confirm remove":"Remove"}</Button></div>}
+ </div>)}
+ {!marks.length&&<p className="text-xs text-muted-foreground">No detailed markings recorded.</p>}
+ {!readOnly&&!draft&&<Button type="button" variant="outline" size="sm" onClick={()=>{setDraft(emptyMarking(crypto.randomUUID()));setError("");}}><Plus className="mr-1 h-4 w-4"/>Add marking</Button>}
+ {draft&&!readOnly&&<div className="rounded border p-3 space-y-3"><div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{([{key:"type",label:"Type",values:MARKING_TYPES},{key:"region",label:"Body region",values:MARKING_REGIONS},{key:"side",label:"Character's side",values:MARKING_SIDES}] as const).map(f=><label key={f.key} className="text-xs font-medium">{f.label}<select className="mt-1 w-full rounded border bg-background p-2" value={draft[f.key]} onChange={e=>update(f.key,e.target.value)}>{[...new Set([...f.values,draft[f.key]])].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
+ <div className="grid sm:grid-cols-2 gap-2">{([{key:"location",label:"Exact location",hint:"Below the left eye"},{key:"shape",label:"Shape",hint:"Crescent"},{key:"dimensions",label:"Dimensions",hint:"3 cm long, 2 mm wide"},{key:"orientation",label:"Orientation",hint:"Diagonal, rising toward ear"},{key:"colour",label:"Colour",hint:"Pale silver"},{key:"texture",label:"Texture / severity",hint:"Slightly raised, healed"}] as const).map(f=><label key={f.key} className="text-xs font-medium">{f.label}<Input className="mt-1" maxLength={240} placeholder={f.hint} value={draft[f.key]} onChange={e=>update(f.key,e.target.value)}/></label>)}</div>
+ <label className="block text-xs">Additional detail<Textarea rows={2} maxLength={1000} value={draft.notes} onChange={e=>update("notes",e.target.value)}/></label>
+ <label className="block text-xs">Reference image (optional)<select className="mt-1 w-full rounded border bg-background p-2 text-xs" value={draft.referencePath} onChange={e=>update("referencePath",e.target.value)}><option value="">None</option>{draft.referencePath&&!sources.some(s=>s.path===draft.referencePath)&&<option value={draft.referencePath}>Missing reference</option>}{sources.map(s=><option key={s.path} value={s.path}>{s.label}</option>)}</select></label>
+ {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
+ <div className="flex gap-2"><Button type="button" size="sm" onClick={save}>Save marking</Button><Button type="button" variant="ghost" size="sm" onClick={()=>setDraft(null)}>Cancel</Button></div></div>}
+ </section>;
+}
