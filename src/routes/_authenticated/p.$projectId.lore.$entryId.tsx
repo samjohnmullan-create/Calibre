@@ -28,6 +28,8 @@ import { TraitChecklist } from "@/components/ek/TraitChecklist";
 import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
 import { BIOME_KEYS } from "@/lib/ek/climate";
+import { CharacterIdentitySheet } from "@/components/ek/CharacterIdentitySheet";
+import { setIdentityValue } from "@/lib/ek/character-identity";
 import { ArtworkCreator } from "@/components/ek/ArtworkCreator";
 import { LoreGallery } from "@/components/ek/LoreGallery";
 import { galleryKey } from "@/lib/ek/lore-gallery";
@@ -174,6 +176,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
     ...(!reading && (traitGroups.length || sections.length) ? [{ id: "attributes", label: "Attributes" }] : []),
     { id: "connections", label: "Connections" },
     { id: "appears", label: "Appears in" },
+    ...(["character","ruler"].includes(draft.type) ? [{ id:"identity", label:"Identity" }] : []),
     { id: "gallery", label: "Gallery" },
     ...((reading ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length : packsFor(draft.type).length) ? [{ id: "deep-dive", label: "Deep dive" }] : []),
   ];
@@ -217,6 +220,7 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
               : <LoreEditor key="editor" projectId={projectId} content={draft.body} onChange={(body) => update({ body })} entries={lore.filter((e) => e.id !== entry.id)}
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </section>
+          {["character","ruler"].includes(draft.type) && <CharacterIdentitySheet projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading} onBeforePin={flush} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} />}
           <LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} />
           {reading ? <ReaderFacts entry={shape} properties={draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /> : <>
             <div id="details" className="scroll-mt-20"><TypeBlueprint projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} /></div>
