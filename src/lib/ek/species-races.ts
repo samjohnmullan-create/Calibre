@@ -1,5 +1,5 @@
 import type {Property} from "./api";
-import {readSpeciesRules,setSpeciesRule} from "./species-questionnaire";
+import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE} from "./species-questionnaire";
 export type RaceProfile={id:string;name:string;description:string;properties:Property[]};
 const RACES="_species_races",RACE_ID="_species_race_id",HIDDEN="_species_hidden_traits",LABEL="_species_race_label";
 const norm=(s:string)=>s.trim().toLowerCase();
@@ -36,7 +36,7 @@ export function raceResolvedProperties(species:unknown,individual:unknown):Prope
  out=setHiddenTraits(out,[...hiddenTraits(species),...hiddenTraits(race.properties)]);
  return out;
 }
-const hairKeys=["Hair","Hair colour","Hair length","Hair texture","Hair style","Facial hair","Hair growth"];
+const hairKeys=["Hair","Hair colour","Hair length","Hair texture","Hair style","Facial hair"];
 const eyeKeys=["Eyes","Eye colour","Eye shape","Pupil shape","Eye features","Sclera colour","Vision"];
 export function speciesTraitHidden(key:string,species:unknown,individual:unknown):boolean{
  if(!species)return false;
@@ -44,11 +44,13 @@ export function speciesTraitHidden(key:string,species:unknown,individual:unknown
  const read=(k:string)=>norm(get(individual,k)||get(effective,k));
  const k=norm(key);
  if(hiddenTraits(effective).some(x=>norm(x)===k))return true;
- if(read("Hair growth")==="none"&&hairKeys.some(x=>norm(x)===k))return true;
+ if((read("Hair growth")==="none"||read("Hair")==="none")&&hairKeys.some(x=>norm(x)===k))return true;
  if(read("Eye count")==="0"&&eyeKeys.some(x=>norm(x)===k))return true;
  if(read("Covering")==="none"&&["skin tone","skin texture","skin undertone","covering thickness","body covering pattern"].includes(k))return true;
  if(read("Sex system")==="sexless"&&["sexual dimorphism","sex changes"].includes(k))return true;
  if(["none","0","absent"].includes(read("Wings"))&&["wingspan","wing shape","wing colour","wing condition"].includes(k))return true;
+ if(read("Arm count")==="0"&&["hands","fingers per hand","arm length","arm proportions"].includes(k))return true;
+ if(read("Leg count")==="0"&&["feet","toes per foot","leg length","leg proportions"].includes(k))return true;
  if(["none","0","absent"].includes(read("Tail"))&&["tail length","tail colour","tail texture","tail mobility"].includes(k))return true;
  return false;
 }
@@ -62,6 +64,12 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
  }
  const rule=readSpeciesRules(effective)[key];
  if(rule?.mode==="choice"&&rule.options.length)return rule.options;
+ if(rule)return undefined;
+ // Only discrete appearance/body traits use a recorded fixed value as a narrowed option set.
+ // Do not turn narrative facts or culture into mandatory dropdowns.
+ const discrete=SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions).some(q=>q.key===key&&!!q.options)&&["anatomy","covering","face"].some(id=>SPECIES_QUESTIONNAIRE.find(s=>s.id===id)?.questions.some(q=>q.key===key));
+ const physical=["Ears","Nose","Face shape","Eye shape","Eye features","Hair texture","Hair length","Facial hair","Stature","Shoulders","Waist","Hips","Limb proportions","Muscle definition","Distinctive features","Body fat distribution","Chest / bust","Markings","Marking placement"].includes(key);
+ if(discrete||physical){const values=get(effective,key).split(",").map(s=>s.trim()).filter(Boolean);if(values.length)return values;}
  return undefined;
 }
 
