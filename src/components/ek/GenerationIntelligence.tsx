@@ -1,3 +1,4 @@
+import { matchingSpeciesVisuals } from "@/lib/ek/species-visual-library";
 import {useQuery} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
 import {identityPaths} from "@/lib/ek/character-identity";
@@ -32,7 +33,7 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
         <div><dt className="text-xs text-muted-foreground">Inherited species traits</dt><dd className="font-medium">{waiting?"Loading…":inherited.length}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Pinned identity references</dt><dd className="font-medium">{pins}</dd></div>
       </dl>
-      {species&&<p className="text-xs">Species: {species.name} · {(species.body_text??"").length.toLocaleString()} lore characters</p>}
+      {species&&<><p className="text-xs">Species: {species.name} · {(species.body_text??"").length.toLocaleString()} lore characters</p><p className="text-xs text-muted-foreground">{matchingSpeciesVisuals(species.properties,entry.properties).length} matching approved species references. Automatic cloud/reference-mode generation may attach up to two, after individual references, within model limits. Manual selection and reference-free modes are unchanged.</p></>}
       {waiting&&<p className="text-xs text-muted-foreground">Reading the complete linked species entry…</p>}
       {unavailable&&<p role="alert" className="text-xs text-destructive">Linked species unavailable. Select a valid species before generating.</p>}
       {problem&&<p role="alert" className="text-xs text-destructive">{problem} Limit: {MAX_VISUAL_LORE_CHARS.toLocaleString()} profile characters.</p>}
