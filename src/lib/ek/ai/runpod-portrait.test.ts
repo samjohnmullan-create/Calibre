@@ -316,6 +316,7 @@ describe("RealVisXL portrait workflow", () => {
       if (name === "flux-dev-start.sh") {
         expect(script).toContain(fluxReduxAssets.style.filename);
         expect(script).toContain(fluxReduxAssets.style.url);
+        expect(script).toContain(fluxReduxAssets.style.sha256);
         expect(script).toContain(fluxReduxAssets.clipVision.filename);
         expect(script).toContain(fluxReduxAssets.clipVision.url);
         expect(script).toContain(fluxReduxAssets.clipVision.sha256);
