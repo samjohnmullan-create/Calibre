@@ -8,17 +8,18 @@ import { clothingPrompt, CLOTHING_OCCASIONS, CLOTHING_MATERIALS } from "@/lib/ek
 import type { Property } from "@/lib/ek/api";
 import { cleanWardrobe } from "@/lib/ek/wardrobe";
 
-const schema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
+const schema = z.object({ model: z.enum(["openai/gpt-image-2.6-flare","sourceful/riverflow-v2.6-pro"]).default("openai/gpt-image-2.6-flare"), dimensions: z.object({width:z.number().int().min(256).max(2048),height:z.number().int().min(256).max(2048)}).refine(d=>d.width*d.height<=2_097_152,"Image is too large for this trial").optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
 export const Route = createFileRoute("/api/generate-clothing")({
   staticData: { sitemap: false },
   server: { handlers: { POST: async ({ request }) => {
     const { clientFromRequest } = await import("@/lib/ek/ai/user-client.server");
-    const { generateClothing, clothingModel } = await import("@/lib/ek/ai/clothing-gateway.server");
+    const { generateClothing, riverflowClothingModel } = await import("@/lib/ek/ai/clothing-gateway.server");
     const caller = await clientFromRequest(request);
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = schema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Choose an occasion and materials, and keep direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, source, occasion, material, brief, size } = parsed.data;
+    const { project_id, entry_id, source, occasion, material, brief, size, model, dimensions } = parsed.data;
+    if (model===riverflowClothingModel && !dimensions) return new Response("Riverflow requires exact base figure dimensions (256–2048 px, up to 2 MP).",{status:400});
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
     if (permissionError || !canEdit) return new Response("Only world owners and editors can create artwork.", { status: 403 });
     const { data: entry } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
@@ -28,7 +29,7 @@ export const Route = createFileRoute("/api/generate-clothing")({
     const base = properties.find(p => p.key === FIGURE_KEY)?.value;
     if (!base || base !== source || !base.startsWith(`${project_id}/`)) return new Response("Save a base figure first, then generate clothing for it.", { status: 400 });
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: blocked, error: accessError } = await supabaseAdmin.from("banner_ai_access").select("reason,status").eq("project_id", project_id).eq("model", clothingModel).maybeSingle();
+    const { data: blocked, error: accessError } = await supabaseAdmin.from("banner_ai_access").select("reason,status").eq("project_id", project_id).eq("model", model).maybeSingle();
     if (accessError) return new Response("Spark access could not be checked.", { status: 503 });
     if (blocked) return new Response(blocked.reason, { status: blocked.status });
     const key = process.env.OPENROUTER_API_KEY;
@@ -40,6 +41,7 @@ export const Route = createFileRoute("/api/generate-clothing")({
     const mime = header[0]===137&&header[1]===80&&header[2]===78&&header[3]===71?"image/png":header[0]===255&&header[1]===216&&header[2]===255?"image/jpeg":String.fromCharCode(...header.slice(0,4))==="RIFF"&&String.fromCharCode(...header.slice(8,12))==="WEBP"?"image/webp":null;
     if(!mime)return new Response("Use a PNG, JPG or WebP base figure.",{status:400});
     const figure=new Blob([image],{type:mime});
+    if(model===riverflowClothingModel && figure.size>3_000_000) return new Response("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.",{status:400});
     try{checkArtworkReferences([{path:base,label:"Base figure",image:figure}]);}catch(e){return new Response((e as Error).message,{status:400});}
     const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     const mode = await sparkModeOf(caller.userId);
@@ -48,7 +50,7 @@ export const Route = createFileRoute("/api/generate-clothing")({
     if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
-      return await generateClothing(key,figure,clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined),size,request.signal,imageQuality(mode));
+      return await generateClothing(key,figure,clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined),model===riverflowClothingModel && dimensions ? `${dimensions.width}x${dimensions.height}` : size,request.signal,imageQuality(mode),model);
     } catch(e) {
       await refundCoins(coinId);
       return new Response(e instanceof ArtworkProviderError?e.message:"Clothing generation did not finish. Try again.",{status:e instanceof ArtworkProviderError?e.status:502});

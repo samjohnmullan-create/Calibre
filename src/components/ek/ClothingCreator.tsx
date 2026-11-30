@@ -35,6 +35,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
   const latest = useRef(properties); latest.current = properties;
   const [open, setOpen] = useState(false);
   const [outfitName,setOutfitName]=useState("");
+  const [model,setModel]=useState<"openai/gpt-image-2.6-flare"|"sourceful/riverflow-v2.6-pro">("openai/gpt-image-2.6-flare");
   const library=savedOutfits(properties).filter(x=>x.source===basePath&&x.path.startsWith(projectId+"/clothing/"+entryId+"/"));
   const [occasion, setOccasion] = useState("Everyday");
   const [material, setMaterial] = useState("Culture-led");
@@ -71,10 +72,13 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
       const design = { ...wardrobeOf(latest.current), occasion, material, brief };
       const ratio=figure.naturalWidth/figure.naturalHeight;
       const size=ratio<0.85?"1024x1536":ratio>1.2?"1536x1024":"1024x1024";
-      await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, size, occasion, material, brief, design }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      const dimensions=model==="sourceful/riverflow-v2.6-pro"?{width:figure.naturalWidth,height:figure.naturalHeight}:undefined;
+      if(dimensions&&(dimensions.width<256||dimensions.height<256||dimensions.width>2048||dimensions.height>2048||dimensions.width*dimensions.height>2_097_152))throw new Error("Riverflow trial supports base figures 256–2048 px and up to 2 MP. Choose GPT Image for this figure.");
+      await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, size, occasion, material, brief, design, model, dimensions }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this outfit.");
       await verifyClothingAlpha(final);
-      const blob = await exportClothingArtwork(figure, final, false);
+      const validated = await exportClothingArtwork(figure, final, false);
+      const blob = final.startsWith("data:image/webp;") ? await (await fetch(final)).blob() : validated;
       if(blob.type!=="image/webp")throw new Error("This browser cannot export WebP. Try a current Chrome browser.");
       setDraftSource(basePath); setDraft(URL.createObjectURL(blob));
     } catch (e) { setError((e as Error).message); } finally { setFrame(undefined); setGenerating(false); }
@@ -83,7 +87,8 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
     if (!validDraft || !baseUrl || !basePath) return;
     setSaving(true); setError(""); let uploaded: string | undefined;
     try {
-      const blob = await exportClothingArtwork(await privateFigure(basePath), validDraft, false);
+      const blob = await (await fetch(validDraft)).blob();
+      if(blob.type!=="image/webp")throw new Error("WebP export unavailable.");
       uploaded = `${projectId}/clothing/${entryId}/${crypto.randomUUID()}.webp`;
       const { error: uploadError } = await supabase.storage.from("project-files").upload(uploaded, blob, { contentType: "image/webp" });
       if (uploadError) throw uploadError;
@@ -121,7 +126,8 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
             {generating && <span role="status" className="absolute bottom-4 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is tailoring…</span>}
           </div>
           <div className="space-y-3">
-            <p className="text-xs text-muted-foreground">GPT Image 2.6 Flare · native alpha · transparent WebP export. Outfit layers fit this base figure only.</p>
+            <p className="text-xs text-muted-foreground">Native alpha · transparent WebP export. Outfit layers fit this base figure only.</p>
+            <div className="space-y-2"><Label>Image model</Label><Select value={model} onValueChange={v=>setModel(v as typeof model)} disabled={generating || saving}><SelectTrigger aria-label="Clothing image model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</SelectItem><SelectItem value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</SelectItem></SelectContent></Select>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP, from US$0.13 per generation. Base figure must be under 3 MB and up to 2 MP; output fit is checked before saving.</p>}</div>
             <label className="block text-sm">Outfit name<input className="mt-1 w-full rounded border bg-background p-2" maxLength={80} value={outfitName} onChange={e=>setOutfitName(e.target.value)} placeholder="e.g. Winter travel gear" /></label>
             {wardrobeDirection(wardrobeOf(properties)) && <dl className="space-y-1 border-b pb-3 text-xs">{Object.entries(wardrobeOf(properties).slots).map(([slot, description]) => <div key={slot} className="flex gap-2"><dt className="w-16 shrink-0 capitalize text-muted-foreground">{slot}</dt><dd className="min-w-0 break-words">{description}</dd></div>)}</dl>}
             <div className="space-y-2"><Label>Occasion</Label><Select value={occasion} onValueChange={setOccasion} disabled={generating || saving}><SelectTrigger aria-label="Clothing occasion"><SelectValue /></SelectTrigger><SelectContent>{CLOTHING_OCCASIONS.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div>
