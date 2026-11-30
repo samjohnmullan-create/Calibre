@@ -1,14 +1,14 @@
 import { imageQuality } from "@/lib/ek/spark-modes";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { z } from "zod";
-import { FIGURE_KEY } from "@/lib/ek/culture";
+import { FIGURE_KEY, riverflowCanvasAllowed } from "@/lib/ek/culture";
 import { withSpeciesDefaults } from "@/lib/ek/visual-lore";
 import { isHumanoid } from "@/lib/ek/archetypes";
 import { clothingPrompt, CLOTHING_OCCASIONS, CLOTHING_MATERIALS } from "@/lib/ek/clothing";
 import type { Property } from "@/lib/ek/api";
 import { cleanWardrobe } from "@/lib/ek/wardrobe";
 
-const schema = z.object({ model: z.enum(["openai/gpt-image-2.6-flare","sourceful/riverflow-v2.6-pro"]).default("openai/gpt-image-2.6-flare"), dimensions: z.object({width:z.number().int().min(256).max(2048),height:z.number().int().min(256).max(2048)}).refine(d=>d.width*d.height<=2_097_152,"Image is too large for this trial").optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
+const schema = z.object({ model: z.enum(["openai/gpt-image-2.6-flare","sourceful/riverflow-v2.6-pro"]).default("openai/gpt-image-2.6-flare"), dimensions: z.object({width:z.number().int(),height:z.number().int()}).refine(d=>riverflowCanvasAllowed(d.width,d.height),"Image must be 256–4096 px and up to 10 MP").optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
 export async function handleClothingRequest(request: Request): Promise<Response> {
 
     const { clientFromRequest } = await import("@/lib/ek/ai/user-client.server");
@@ -18,7 +18,7 @@ export async function handleClothingRequest(request: Request): Promise<Response>
     const parsed = schema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Choose an occasion and materials, and keep direction under 2,000 characters.", { status: 400 });
     const { project_id, entry_id, source, occasion, material, brief, size, model, dimensions } = parsed.data;
-    if (model===riverflowClothingModel && !dimensions) return new Response("Riverflow requires exact base figure dimensions (256–2048 px, up to 2 MP).",{status:400});
+    if (model===riverflowClothingModel && !dimensions) return new Response("Riverflow requires exact base figure dimensions (256–4096 px, up to 10 MP).",{status:400});
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
     if (permissionError || !canEdit) return new Response("Only world owners and editors can create artwork.", { status: 403 });
     const { data: entry } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
