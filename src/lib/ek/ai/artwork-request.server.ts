@@ -2,7 +2,7 @@ import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/e
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
 import { referenceSheetDirection, sheetStyles } from "@/lib/ek/reference-sheet";
 import { identityDescription } from "@/lib/ek/character-identity";
-import { getCloudArtworkModel, TENCENT_RESOLUTIONS, supportsTencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
+import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, TENCENT_RESOLUTIONS, TENCENT_ASPECT_RATIOS, TENCENT_REFERENCE_MODES, TENCENT_FACE_CROP_MAX_LENGTH, supportsTencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { z } from "zod";
@@ -31,7 +31,17 @@ const portraitSchema = z.object({
   stage: z.string().trim().max(400).default(""),
   identityStrength: z.number().int().min(20).max(100).default(50),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), cloudModel: z.string().max(100).optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const tencentSchema = z.object({
+  aspectRatio: z.enum(TENCENT_ASPECT_RATIOS).optional(),
+  seed: z.number().int().min(1).max(4294967295).optional(),
+  referenceMode: z.enum(TENCENT_REFERENCE_MODES).optional(),
+  bodyPose: z.string().trim().max(320).optional(),
+  faceCrop: z.object({
+    path: z.string().min(1).max(1024),
+    jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }).optional(),
+});
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -44,11 +54,19 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const caller = await clientFromRequest(request);
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet } = parsed.data;
+    if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, tencent } = parsed.data;
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
     if(!supportsTencentResolution(cloudModel,cloudResolution))return new Response("Resolution selection is only supported for Tencent.",{status:400});
+    if (tencent && cloudModel !== TENCENT_IMAGE_MODEL) return new Response("These artwork controls require Tencent.", {status:400});
+    if (tencent?.faceCrop && (tencent.referenceMode !== "identity" || tencent.faceCrop.path !== cloudReferencePaths?.[0])) {
+      return new Response("Apply the crop to the first selected image in Identity only mode.", {status:400});
+    }
+    const identityOnly = tencent?.referenceMode === "identity";
+    if (identityOnly && cloudReferencePaths && cloudReferencePaths.length > 2) {
+      return new Response("Identity only uses one face reference and one optional body reference.", {status:400});
+    }
     if (cloudModel && !cloud) return new Response("Unknown cloud artwork model.", {status:400});
     if (cloud && (background || (portrait && (portrait.model !== "auto" || portrait.loras.length || portrait.mode === "edit")))) return new Response("Cloud artwork uses foreground generation without Runpod enhancements.", {status:400});
     if (!cloud && cloudReferencePaths !== undefined) return new Response("Choose a cloud model first.", {status:400});
@@ -88,13 +106,14 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (referenceSheet && !["character","ruler"].includes(entry.type)) return new Response("Reference sheets are for characters and rulers.",{status:400});
     if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
-    const { loadArtworkReferences, appendSpeciesReferences } = await import("@/lib/ek/ai/artwork-reference.server");
+    const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = cloud ? (cloudReferencePaths?.length === 0 ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      references = cloud ? (cloudReferencePaths?.length === 0 ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: identityOnly ? 2 : cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
       // Automatic cloud references only. Explicit selection and lore-only modes remain unchanged.
       // Runpod identity adapters cannot yet separate species anatomy from individual faces.
-      if(species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
+      if(species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing&&!tencent?.referenceMode)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
+      if (tencent?.faceCrop) references = applyArtworkFaceCrop(references, tencent.faceCrop);
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
@@ -183,7 +202,10 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution});
+      const tencentOptions = tencent && {
+        aspectRatio: tencent.aspectRatio, seed: tencent.seed, referenceMode: tencent.referenceMode, bodyPose: tencent.bodyPose,
+      };
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;

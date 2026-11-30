@@ -1,3 +1,4 @@
+import type { TencentReferenceMode } from "./ai/cloud-artwork-models";
 /** Canonical same-entry art. Gallery rows reference existing files, never copies. */
 export type ArtworkSource = { path: string; label: string; kind?: "species" };
 export type ArtworkEntry = { cover_path?: string | null; properties?: unknown };
@@ -39,4 +40,29 @@ export function selectArtworkSources(sources: ArtworkSource[], paths?: string[],
     if (!source) throw new Error("A selected reference is no longer on this character. Refresh and select again.");
     return source;
   });
+}
+
+export function tencentReferenceDirection(sources: ArtworkSource[], mode: TencentReferenceMode): string {
+  if (!sources.length) return "";
+  const references = sources.map((source, index) => `Reference ${index + 1}: ${JSON.stringify(source.label)}.`);
+  if (mode === "identity") {
+    return [
+      "IDENTITY REFERENCE · NEW SHOT",
+      ...references,
+      "Reference 1 supplies facial identity, colouring, age cues and distinctive physical features. Reference 2, when present, supplies body proportions and markings.",
+      "Stage a new shot using the requested pose, expression, framing, viewpoint, outfit and setting. Invent a fresh composition wherever the creator left a choice open. The reference images provide physical traits only. Disregard their pose, framing, camera angle, background, lighting, outfit and layout. Authored visual traits take priority.",
+    ].join("\n");
+  }
+  if (mode === "shared") {
+    return [
+      "SHARED BIOLOGY REFERENCE · NEW REPRESENTATIVES",
+      ...references,
+      "Extract only shared anatomy, proportions, colouring, and species or group markings that agree with the lore. Give the depicted individuals their own faces and individual characteristics. Create a new pose, framing and background according to the current direction.",
+    ].join("\n");
+  }
+  return [
+    "CLOSE VARIATION",
+    ...references,
+    "Reference 1 is the primary shot. Match its composition, pose, crop, lighting and background where the current direction leaves those choices open. Keep the requested subject and apply authored lore and current changes.",
+  ].join("\n");
 }

@@ -1,5 +1,5 @@
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
-import { TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
+import { TENCENT_IMAGE_MODEL, TENCENT_ASPECT_RATIOS, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode, type TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
 import { cloudArtworkModels, getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, lorasForFamily, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
@@ -64,7 +64,20 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const cloud = spec.transparent ? undefined : getCloudArtworkModel(cloudModel);
   const [cloudReferencePaths, setCloudReferencePaths] = useState<string[] | undefined>(undefined);
   const [cloudUseReferences, setCloudUseReferences] = useState(true);
-  useEffect(() => { setCloudReferencePaths(undefined); }, [entryId, cloudModel]);
+  const [referenceMode, setReferenceMode] = useState<TencentReferenceMode>();
+  const [tencentAspectRatio, setTencentAspectRatio] = useState<TencentAspectRatio | "">("");
+  const [tencentSeed, setTencentSeed] = useState("");
+  const [tencentBodyPose, setTencentBodyPose] = useState("");
+  const [faceCrop, setFaceCrop] = useState<TencentFaceCrop>();
+  const tencent = cloud?.id === TENCENT_IMAGE_MODEL;
+  const isIndividual = ["character", "ruler"].includes(entry.type);
+  const canUseSharedTraits = ["species", "fauna"].includes(entry.type);
+  const effectiveReferenceMode = referenceMode ?? (isIndividual ? "identity" : canUseSharedTraits ? "shared" : "match");
+  const identityOnly = tencent && effectiveReferenceMode === "identity";
+  useEffect(() => {
+    setCloudReferencePaths(undefined);
+    setFaceCrop(undefined);
+  }, [entryId, cloudModel, effectiveReferenceMode]);
   const [background, setBackground] = useState(true);
   const [preset, setPreset] = useState("studio");
   const [family,setFamily] = useState<PortraitFamily>("sdxl");
@@ -120,7 +133,21 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       if (!cloud && loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
       if (cloud && cloudUseReferences && cloudReferencePaths?.length === 0) throw new Error("Select a reference or turn off reference images.");
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...(cloud.id===TENCENT_IMAGE_MODEL?{cloudResolution:tencentResolution}:{}), cloudReferencePaths: cloudUseReferences ? cloudReferencePaths : [] } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const seed = tencentSeed ? Number(tencentSeed) : undefined;
+      if (tencent && seed !== undefined && (!Number.isInteger(seed) || seed < 1 || seed > 4294967295)) {
+        throw new Error("Enter a whole-number seed between 1 and 4294967295, or leave it blank.");
+      }
+      const tencentSettings = tencent ? {
+        cloudResolution: tencentResolution,
+        tencent: {
+          aspectRatio: tencentAspectRatio || undefined,
+          seed,
+          referenceMode: cloudUseReferences ? effectiveReferenceMode : undefined,
+          bodyPose: tencentBodyPose.trim() || undefined,
+          faceCrop: identityOnly && cloudUseReferences ? faceCrop : undefined,
+        },
+      } : {};
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: cloudUseReferences ? cloudReferencePaths : [] } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -187,7 +214,48 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="">Existing engine · Runpod / automatic</option>
                 <optgroup label="OpenRouter">{cloudArtworkModels.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>
               </select>
-              {cloud && <>{cloud.id===TENCENT_IMAGE_MODEL&&<TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen||busy}/>}<p className="text-xs text-muted-foreground">{cloud.description} {cloud.price}. Foreground generation; keep this window open.</p><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cloudUseReferences} onChange={e=>setCloudUseReferences(e.target.checked)} /> Use saved references</label>{cloudUseReferences && <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths} onSelection={setCloudReferencePaths} limit={cloud.maxReferences} disabled={gen || busy} />}</>}
+              {cloud && <>
+                {tencent && <>
+                  <TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen || busy} />
+                  <details className="space-y-2 rounded border p-3">
+                    <summary className="cursor-pointer text-sm font-medium">Advanced output settings</summary>
+                    <label className="block text-sm">Aspect ratio
+                      <select className="mt-1 w-full rounded border bg-background p-2" value={tencentAspectRatio} disabled={gen || busy}
+                        onChange={event => setTencentAspectRatio(event.target.value as TencentAspectRatio | "")}>
+                        <option value="">Use the artwork format</option>
+                        {TENCENT_ASPECT_RATIOS.map(ratio => <option key={ratio}>{ratio}</option>)}
+                      </select>
+                    </label>
+                    <label className="block text-sm">Seed (optional)
+                      <input className="mt-1 w-full rounded border bg-background p-2" inputMode="numeric" maxLength={10}
+                        value={tencentSeed} disabled={gen || busy} onChange={event => setTencentSeed(event.target.value)} placeholder="Random" />
+                    </label>
+                  </details>
+                  {isIndividual && <label className="block text-sm">Body pose (optional)
+                    <Textarea className="mt-1" rows={2} maxLength={320} disabled={gen || busy} value={tencentBodyPose}
+                      onChange={event => setTencentBodyPose(event.target.value)} placeholder="Standing side-on, arms relaxed, looking back at the camera" />
+                  </label>}
+                </>}
+                <p className="text-xs text-muted-foreground">{cloud.description} {cloud.price}. Foreground generation; keep this window open.</p>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={cloudUseReferences} disabled={gen || busy} onChange={event => setCloudUseReferences(event.target.checked)} /> Use saved references
+                </label>
+                {cloudUseReferences && <>
+                  {tencent && (isIndividual || canUseSharedTraits) && <label className="block text-sm">Reference use
+                    <select className="mt-1 w-full rounded border bg-background p-2" value={effectiveReferenceMode} disabled={gen || busy}
+                      onChange={event => setReferenceMode(event.target.value as TencentReferenceMode)}>
+                      {isIndividual && <option value="identity">Identity only · new shot</option>}
+                      {canUseSharedTraits && <option value="shared">Shared traits only</option>}
+                      <option value="match">Match the reference</option>
+                    </select>
+                  </label>}
+                  {identityOnly && <p className="text-xs text-muted-foreground">Use the first image for the face and an optional second for build or markings. Set the new pose in Body pose.</p>}
+                  <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths}
+                    onSelection={paths => { setCloudReferencePaths(paths); setFaceCrop(undefined); }}
+                    limit={identityOnly ? 2 : cloud.maxReferences} disabled={gen || busy} crop={faceCrop}
+                    onCrop={identityOnly ? (crop, paths) => { if (crop) setCloudReferencePaths(paths); setFaceCrop(crop); } : undefined} />
+                </>}
+              </>}
             </fieldset>}
             <p className="text-xs text-muted-foreground">Spark reads this entry's summary, story and every detail you've filled in{entry.type === "species" || entry.type === "fauna" || entry.type === "character" || entry.type === "ruler" || entry.type === "civilisation" ? ", including its body form" : ""}, so the result is specific to {entry.name}.</p>
             {spec.kind === "portrait" && <fieldset disabled={gen || busy} className="space-y-3 rounded-md border p-3">
