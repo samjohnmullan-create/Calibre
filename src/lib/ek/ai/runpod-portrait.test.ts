@@ -1,7 +1,7 @@
 import { buildQwenEditWorkflow, qwenEditAssets, qwenEditInstruction, qwenEditPayload } from "./qwen-edit.server";
 import { modelsForFamily, getPortraitModel } from "./portrait-models";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError, fluxReduxAssets, referenceWeight } from "./runpod-portrait.server";
+import { buildPortraitWorkflow, portraitRunpodAvailable, portraitPayload, portraitEndpoint, PORTRAIT_NEGATIVE, loraDownloads, workerError, fluxReduxAssets, referenceWeight, fluxReferenceSettings } from "./runpod-portrait.server";
 import { portraitLoras, lorasForFamily } from "./portrait-loras";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -316,6 +316,7 @@ describe("RealVisXL portrait workflow", () => {
       if (name === "flux-dev-start.sh") {
         expect(script).toContain(fluxReduxAssets.style.filename);
         expect(script).toContain(fluxReduxAssets.style.url);
+        expect(script).toContain(fluxReduxAssets.style.sha256);
         expect(script).toContain(fluxReduxAssets.clipVision.filename);
         expect(script).toContain(fluxReduxAssets.clipVision.url);
         expect(script).toContain(fluxReduxAssets.clipVision.sha256);
@@ -329,5 +330,22 @@ describe("RealVisXL portrait workflow", () => {
         if ("sha256" in item) expect(script).toContain(item.sha256);
       }
     }
+  });
+});
+
+
+describe("FLUX reference composition balance", () => {
+  it("uses the tested attention weighting at the full-body cap", () => {
+    const graph = buildPortraitWorkflow("full length portrait", ["cover.png"], 40, 42, "flux-dev");
+    expect(graph["52"].inputs.strength_type).toBe("attn_bias");
+    expect(graph["52"].inputs.strength).toBeCloseTo(0.01);
+  });
+  it("reduces outfit influence even when slider is high", () => {
+    expect(fluxReferenceSettings(0,1,100,true,"Cover").strength_type).toBe("attn_bias");
+    expect(fluxReferenceSettings(0,1,100,true,"Cover").strength).toBeLessThan(0.01);
+  });
+  it("retains ordinary likeness conditioning and downweights secondary clothing", () => {
+    expect(fluxReferenceSettings(0,1,50,false,"Cover")).toEqual({strength:0.5,strength_type:"multiply"});
+    expect(fluxReferenceSettings(1,2,40,false,"Clothing").strength).toBeLessThan(fluxReferenceSettings(0,2,40,false,"Cover").strength);
   });
 });

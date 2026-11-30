@@ -52,10 +52,10 @@ function applyPortraitLoras(workflow: Workflow, capability: NonNullable<ReturnTy
 }
 
 // Official FLUX.1 Redux weights for StyleModelApply (ComfyUI 0.34 built-in nodes). Not baked into
-// runpod/worker-comfyui:5.10.0-flux1-dev; flux-dev-start.sh fetches them on demand. Redux is gated.
+// runpod/worker-comfyui:5.10.0-flux1-dev; flux-dev-start.sh fetches them on demand. Redux uses the public Comfy-Org package.
 // PuLID-FLUX is not wired: it needs custom nodes and InsightFace weights this image does not ship.
 export const fluxReduxAssets = {
-  style: { filename: "flux1-redux-dev.safetensors", directory: "style_models", url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/main/flux1-redux-dev.safetensors" },
+  style: { filename: "flux1-redux-dev.safetensors", directory: "style_models", url: "https://huggingface.co/Comfy-Org/Flux1-Redux-Dev/resolve/f814ed6/flux1-redux-dev.safetensors", sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45" },
   clipVision: { filename: "sigclip_vision_patch14_384.safetensors", directory: "clip_vision", url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/main/sigclip_vision_patch14_384.safetensors", sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33" },
 } as const;
 
@@ -66,6 +66,15 @@ export function referenceWeight(index: number, count: number, strength: number, 
   const rank = index === 0 ? 1 : 0.6;
   const kind = /^clothing$/i.test(label.trim()) ? 0.35 : 1;
   return base * rank * kind / Math.sqrt(count);
+}
+
+// Low reference strengths prioritize the requested scene over the reference composition.
+// At 40% one primary image uses the GPU-tested attention bias of 0.01.
+export function fluxReferenceSettings(index: number, count: number, strength: number, wardrobeOverride: boolean, label = "") {
+  const weight = referenceWeight(index, count, strength, wardrobeOverride, label);
+  return wardrobeOverride || strength <= 40
+    ? { strength: Math.max(0.001, weight * 0.025), strength_type: "attn_bias" as const }
+    : { strength: weight, strength_type: "multiply" as const };
 }
 
 // FLUX.1-dev text-to-image graph (ComfyUI's UNET-based dev example) on the dedicated FLUX worker.
@@ -106,7 +115,7 @@ function buildFluxPortraitWorkflow(prompt: string, seed: number, capability: Non
     const load = String(50 + index * 3), encode = String(51 + index * 3), apply = String(52 + index * 3);
     workflow[load] = { class_type: "LoadImage", inputs: { image: filename } };
     workflow[encode] = { class_type: "CLIPVisionEncode", inputs: { clip_vision: ["40", 0], image: [load, 0], crop: "center" } };
-    workflow[apply] = { class_type: "StyleModelApply", inputs: { conditioning, style_model: ["41", 0], clip_vision_output: [encode, 0], strength: referenceWeight(index, filenames.length, strength, wardrobeOverride, labels[index] ?? ""), strength_type: "multiply" } };
+    workflow[apply] = { class_type: "StyleModelApply", inputs: { conditioning, style_model: ["41", 0], clip_vision_output: [encode, 0], ...fluxReferenceSettings(index, filenames.length, strength, wardrobeOverride, labels[index] ?? "") } };
     conditioning = [apply, 0];
   });
   workflow["22"].inputs.conditioning = conditioning;

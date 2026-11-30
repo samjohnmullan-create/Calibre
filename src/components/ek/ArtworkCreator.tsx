@@ -215,7 +215,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <div className="space-y-1">
                   <Label htmlFor="art-identity">Reference strength · {identityStrength}%</Label>
                   <input id="art-identity" className="w-full" type="range" min={20} max={100} step={5} value={identityStrength} onChange={e => setIdentityStrength(Number(e.target.value))} />
-                  <p className="text-xs text-muted-foreground">Controls reference influence when the Runpod portrait workflow is available. The alternate provider uses its own reference handling. Higher strength can carry over some reference style or composition.</p>
+                  <p className="text-xs text-muted-foreground">For FLUX, 20–40% prioritises creative direction; 45–100% prioritises reference likeness and composition. Full-body requests and outfit changes automatically use creative weighting. Higher likeness can carry over the reference’s framing or clothing. SDXL and other providers use their own reference handling.</p>
                 </div>
                 <p className="text-xs text-muted-foreground">Spark compiles the photography prompt automatically and includes connected world lore. Reference mode also uses existing profile artwork.</p>
               </>}
