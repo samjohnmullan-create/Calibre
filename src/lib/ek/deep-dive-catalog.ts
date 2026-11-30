@@ -10,6 +10,10 @@ export interface DeepField {
   personal?: boolean;
   /** Only meaningful for one person; hidden on species and other kinds. Never inherited. */
   individual?: boolean;
+  /** Shown only when the resolved Sex characteristics include one of these values. Hidden values are kept. */
+  sex?: string[];
+  /** Adult-only detail: hidden whenever Age or Apparent age reads under 18. */
+  adult?: boolean;
 }
 export interface DeepPack {
   id: string; label: string; types: string[]; fields: DeepField[];
@@ -23,6 +27,7 @@ const f = (id: string, label: string, hint: string, extra: Partial<DeepField> = 
 const one = { short: true } as const;
 const own = { personal: true } as const;
 const self = { individual: true } as const;
+const adult = { adult: true } as const;
 
 const people = ["character", "ruler"];
 const living = [...people, "species", "fauna"];
@@ -89,13 +94,52 @@ export const DEEP_PACKS: DeepPack[] = [
   { id: "physiology", label: "Physiology & bonds", types: [...living, "civilisation"], baseline: "species", fields: [
     f("dimorphism", "Sexual dimorphism", "Differences in stature, proportions, colouring, voice or plumage; exceptions and variation"),
     f("life-cycle", "Reproduction & life cycle", "Egg-laying, live birth, spores or magic; seasonal cycles and development"),
-    f("sex-characteristics", "Sex characteristics", "Non-graphic biological classification and species-specific variation", { options: ["Male", "Female", "Intersex", "Sexless", "Variable"] }),
+    f("sex-characteristics", "Sex characteristics", "Non-graphic biological classification and species-specific variation", { options: ["Male", "Female", "Intersex", "Sexless", "Variable", "Other"] }),
     f("reproductive-anatomy", "Reproductive anatomy", "Non-graphic biological notes about reproductive structures and development", { options: ["Internal", "External", "No reproductive organs", "Varies by individual"] }),
     f("adaptations", "Physical adaptations", "Body covering, unusual limbs, senses, flexibility and recovery"),
     f("identity", "Identity & pronouns", "Optional sex, gender and pronouns, in their own words", own),
     f("affection", "Affection & attraction", "Romantic orientation, what builds trust, courtship and relationship hopes", own),
     f("boundaries", "Boundaries & communication", "Personal boundaries, how consent is communicated, reassurance and space", own),
     f("bonding", "Bonding & care", "Commitment, attachment, comfort rituals and care after difficult experiences"),
+  ] },
+  // Opt-in only (never core) and never inherited. Fields follow Sex characteristics and are adult characters only.
+  { id: "mature-anatomy", label: "Mature anatomy", types: people, fields: [
+    f("breast-size", "Breast size", "Size, shape, count, surface or species variation. Tick any that apply; use the notes for measurements or oddities.", { ...own, ...self, ...adult, sex: ["Female"], options: [
+      "Flat", "Small", "Medium", "Large", "Very large", "Huge", "Asymmetrical",
+      "Teardrop", "Round", "Wide-set", "Close-set", "High and firm", "Heavy and low", "Perky", "Soft",
+      "One breast", "Two breasts", "Three breasts", "Four breasts", "More than four", "Multiple pairs along the torso",
+      "Side-placed", "Additional breasts lower on the torso",
+      "Smooth skin", "Furred", "Scaled", "Feathered", "Chitin-plated", "Bark or plant-like", "Gelatinous", "Translucent",
+      "Crystalline", "Metallic", "Stone-like", "Iridescent", "Bioluminescent", "Glowing veins or runes", "Tattooed or marked",
+      "Pierced", "Jewel-set", "Brand or magical seal",
+      "Cybernetic shell", "Synthetic skin", "Hard-light or holographic", "Nanite-formed", "Exosuit integrated", "Cloned or vat-grown tissue", "Grafted", "Shapeshifted",
+      "Changes size at will", "Swells with magic or heat", "Hidden under plating until revealed", "Always covered by a natural growth",
+      "Nippleless", "Multiple nipples", "Unusual nipple shape or colour", "No areolae",
+    ] }),
+    f("dick-type", "Dick type", "Shape, texture, count, surface or fantasy and species variation. Tick any that apply.", { ...own, ...self, ...adult, sex: ["Male"], options: [
+      "Circumcised", "Uncircumcised", "Humanlike",
+      "Tapered", "Blunt", "Flared head", "Pointed", "Curved upward", "Curved downward", "Straight", "Ribbed", "Ridged", "Ringed", "Spined", "Barbed", "Smooth", "Textured", "Veiny", "Knotted", "Bulbed", "Graped or clustered", "Flattened", "Blade-like", "Heart-shaped head", "Crowned",
+      "Sheathed", "Unsheathed", "Retractable", "Prehensile", "Segmented", "Flexible", "Double-headed", "Two shafts", "More than two shafts", "Forked", "Hemipenes",
+      "Draconic", "Reptilian", "Serpentine", "Canine", "Feline", "Equine", "Bovine", "Cervine", "Vulpine", "Lupine", "Avian", "Aquatic", "Cetacean", "Amphibian", "Insectoid", "Arachnid", "Tentacular",
+      "Demonic", "Infernal", "Celestial", "Fey", "Eldritch", "Undead", "Construct", "Elemental", "Plant-like", "Fungal", "Crystal", "Living metal",
+      "Furred", "Scaled", "Smooth hide", "Chitin", "Slick", "Self-lubricating", "Dry", "Hot to the touch", "Cool to the touch", "Bioluminescent", "Glowing", "Runic", "Tattooed or marked", "Pierced", "Jewel-set", "Branded",
+      "Cybernetic", "Synthetic", "Hard-light", "Holographic", "Nanite", "Modular implant", "Detachable", "Shape-memory alloy", "Cloned tissue", "Grafted", "Symbiote-grown", "Shapeshifted",
+      "Changes shape at will", "Grows when aroused", "Hidden until aroused", "Always visible", "Venomous or toxin-tipped", "Electric or charged", "Magic-channelling",
+    ] }),
+    f("length", "Length", "Tick a range if you like, and use the box for an exact measure (cm or inches) or how it changes.", { ...own, ...self, ...adult, ...one, sex: ["Male"], options: [
+      "Very short", "Short", "Below average", "Average", "Above average", "Long", "Very long", "Enormous",
+      "Compact when sheathed", "Grows substantially when aroused", "Extends at will", "Prehensile reach", "Variable length", "Disproportionate to body", "Matches species norm", "Far beyond species norm",
+    ] }),
+    f("other-organs", "Other sexual organs", "Arrangement, appearance or fantasy and species variation. Tick any that apply; use the notes for how they work.", { ...own, ...self, ...adult, sex: ["Other", "Intersex", "Variable"], options: [
+      "Vulva", "Penis", "Vulva and penis", "Multiple penises", "Multiple vulvae", "No external genitals", "Internal until everted", "Hidden seam", "Changes at will", "Changes with cycle, moon or season", "Different in each form",
+      "Genital slit", "Vertical slit", "Cloaca", "Vent", "Sheath", "Pouch", "Hemipenes", "Intromittent organ", "Pseudopenis", "Ovipositor", "Claspers", "Palps", "Tentacles", "Tendrils", "Prehensile", "Suction", "Ridged", "Knotted", "Barbed", "Spined", "Retractable",
+      "Flower-like", "Blossom", "Spore-sac", "Egg-sac", "Proboscis", "Abdominal", "Tail-based", "Chest-placed", "Throat-pouch", "Spread across the body",
+      "Draconic", "Reptilian", "Serpentine", "Canine", "Feline", "Equine", "Avian", "Aquatic", "Amphibian", "Insectoid", "Arachnid", "Mollusc-like", "Plant-like", "Fungal",
+      "Demonic", "Celestial", "Fey", "Eldritch", "Undead", "Construct", "Elemental", "Crystal", "Living metal", "Energy-form",
+      "Furred", "Scaled", "Chitin", "Slick", "Self-lubricating", "Bioluminescent", "Glowing", "Runic", "Pierced", "Jewel-set",
+      "Cybernetic interface", "Access port", "Hard-light", "Holographic", "Nanite cluster", "Modular", "Detachable", "Symbiote", "Shapeshifted", "Cloned tissue",
+      "Produces eggs", "Produces spores", "Magic-channelling", "Electric or charged", "Venomous", "Arousal changes colour or glow",
+    ] }),
   ] },
   { id: "combat", label: "Combat & weaponry", types: [...living, "faction"], baseline: "species", fields: [
     f("weapons", "Natural weapons & reach", "Claws, horns, venom, reach and limitations"),

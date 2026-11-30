@@ -9,8 +9,8 @@ import type { Property } from "@/lib/ek/api";
 import { propValue, setProp } from "@/lib/ek/blueprints";
 import { usePackBoxes } from "@/lib/ek/prefs";
 import {
-  activePacks, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, isPackOpen, packProgress, packsFor,
-  resolveDeepField, savedInPack, SPECIES_KEY, type DeepEntry, type DeepPack,
+  activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, isPackOpen, packProgress, packsFor,
+  readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, type DeepEntry, type DeepPack,
 } from "@/lib/ek/deep-dive";
 
 /** Optional boxes of descriptive detail. Values are ordinary lore facts; folding or hiding a box never deletes them. */
@@ -65,7 +65,8 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
             {!readOnly && <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={`Hide ${pack.label} pack (keep saved facts)`} title="Hide box; keep what you wrote" onClick={() => onChange(enablePack(properties, pack.id, false, type))}><X /></Button>}
           </div>
           {open && <div id={`pack-${pack.id}`} className="grid gap-x-5 gap-y-5 border-t px-3 py-4 sm:grid-cols-2 sm:px-4">
-            {fieldsFor(pack, type).map(field => {
+            {!readOnly && fieldsFor(pack, type).some(f => f.adult) && <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type).length ? "Set Sex characteristics in Physiology & bonds to show these details." : ""}</p>}
+            {applicableFields(properties, pack, type, entries).map(field => {
               const key = deepKey(pack.id, field.id);
               const id = `deep-${pack.id}-${field.id}`;
               const resolved = resolveDeepField(properties, pack, field, entries, individual);

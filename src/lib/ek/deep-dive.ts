@@ -59,9 +59,33 @@ export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepF
   const value = baseline ? propValue(propertiesOf(baseline.properties), deepKey(pack.id, field.id)) : "";
   return { value, inherited: Boolean(value), source: baseline?.name };
 }
+/** Sex characteristics as resolved for this entry (own value, else species baseline), split into choices. */
+export function sexCharacteristics(props: Property[], entries: DeepEntry[], type: string): string[] {
+  const pack = DEEP_PACKS.find(p => p.id === "physiology"), field = pack?.fields.find(f => f.id === "sex-characteristics");
+  if (!pack || !field) return [];
+  return resolveDeepField(props, pack, field, entries, isIndividual(type)).value.split(",").map(v => v.trim().toLowerCase()).filter(Boolean);
+}
+/** Conservative: true only when Age or Apparent age clearly reads under 18. "18+", "300", "3 centuries" and "ancient" do not count. */
+export function readsUnderage(props: Property[]): boolean {
+  return [propValue(props, "Age"), propValue(props, deepKey("vitals", "apparent-age"))].some(text => {
+    if (/\b(child|children|kid|teens?|teenager|adolescent|minor|underage|infant|toddler|preteen|juvenile)\b/i.test(text)) return true;
+    for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(\+|centur\w*|millenni\w*|thousand|hundred|k\b)?/gi)) {
+      if (!m[2] && Number(m[1]) < 18) return true;
+    }
+    return false;
+  });
+}
+/** Fields that apply to this entry now. Fields hidden by sex or age keep their saved values. */
+export function applicableFields(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[]) {
+  const fields = fieldsFor(pack, type);
+  if (!fields.some(f => f.sex || f.adult)) return fields;
+  const sexes = sexCharacteristics(props, entries, type);
+  const minor = readsUnderage(props);
+  return fields.filter(f => !(f.adult && minor) && (!f.sex || f.sex.some(s => sexes.includes(s.toLowerCase()))));
+}
 /** How much of a box is answered, counting facts inherited from a baseline. */
 export function packProgress(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[]) {
-  const fields = fieldsFor(pack, type);
+  const fields = applicableFields(props, pack, type, entries);
   return { filled: fields.filter(f => resolveDeepField(props, pack, f, entries, isIndividual(type)).value).length, total: fields.length };
 }
 /** Facts this entry wrote itself in a box, shown on hidden boxes so nothing looks lost. */
@@ -71,7 +95,7 @@ export function savedInPack(props: Property[], pack: DeepPack) {
 export function resolvedDeepProperties(entry: DeepEntry, entries: DeepEntry[]): Property[] {
   const props = propertiesOf(entry.properties);
   const active = activePacks(props, entry.type);
-  return packsFor(entry.type).filter(p => active.includes(p.id)).flatMap(pack => fieldsFor(pack, entry.type).flatMap(field => {
+  return packsFor(entry.type).filter(p => active.includes(p.id)).flatMap(pack => applicableFields(props, pack, entry.type, entries).flatMap(field => {
     const { value } = resolveDeepField(props, pack, field, entries, isIndividual(entry.type));
     return value ? [{ key: deepKey(pack.id, field.id), value }] : [];
   }));
