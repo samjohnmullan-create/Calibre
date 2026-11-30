@@ -88,7 +88,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const queueKey = ["spark-image-jobs", projectId, entryId];
   const queue = useQuery({
     queryKey: queueKey, enabled: open && spec.kind === "portrait",
-    refetchInterval: 8000, refetchOnWindowFocus: true,
+    refetchInterval: query => query.state.data?.jobs?.some(j=>!["completed","failed"].includes(j.status)) ? 8000 : false, staleTime:15000, refetchOnWindowFocus: true,
     queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean;library?:{id:string;strength:number}[]}> => {
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("Sign in again.");
@@ -159,17 +159,17 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   return <>
     <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" size="sm" onClick={() => { setError(""); setOpen(true); }}><Flame className="h-4 w-4" />{spec.label}</SparkButton>
     <Dialog open={open} onOpenChange={(v) => { if (!gen && !busy) setOpen(v); }}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-auto">
+      <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] max-w-3xl overflow-auto p-3 sm:p-6">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">{spec.label} with Spark</DialogTitle>
           <DialogDescription>{entry.name} · {spec.description} {spec.transparent ? "Transparent background." : ""}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-6 md:grid-cols-[1fr_260px]">
-          <div className={cn("relative grid min-h-72 place-items-center overflow-hidden rounded-md border", spec.transparent && "heraldry-preview")} style={{ aspectRatio: `${w} / ${h}` }}>
-            {preview ? <img src={preview} alt={`${spec.label} preview`} className={cn("max-h-[28rem] h-full w-full object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} /> : <ImageIcon className="h-14 w-14 text-muted-foreground" />}
+        <div className="grid gap-3 md:gap-6 md:grid-cols-[minmax(0,1fr)_260px]">
+          <div className={cn("relative grid min-h-24 max-h-[36dvh] md:max-h-none md:min-h-72 place-items-center overflow-hidden rounded-md border", spec.transparent && "heraldry-preview")} style={{ aspectRatio: `${w} / ${h}` }}>
+            {preview ? <img src={preview} alt={`${spec.label} preview`} className={cn("max-h-[28rem] h-full w-full object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} /> : <ImageIcon className="h-8 w-8 text-muted-foreground md:h-14 md:w-14" />}
             {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 rounded bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
           </div>
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-3 md:space-y-4">
             {spec.kind === "portrait" && <section className="space-y-2 rounded-md border p-3">
               <div className="flex items-center justify-between"><strong className="text-sm">Generation queue</strong><Button variant="ghost" size="sm" onClick={() => void queue.refetch()} disabled={queue.isFetching}>Refresh</Button></div>
               <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Return to this character to view finished artwork.</p>
