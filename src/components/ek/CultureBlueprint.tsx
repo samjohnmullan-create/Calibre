@@ -19,6 +19,7 @@ import { outfitPath } from "@/lib/ek/clothing";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
 import { WardrobePanel } from "@/components/ek/WardrobePanel";
 import { ArtworkReferences } from "./ArtworkReferences";
+import { hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 import { FILL_ACTION } from "@/lib/ek/artwork-generation";
 
 export function CultureBlueprint({ entryId, properties, onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
@@ -61,12 +62,13 @@ export function CultureBlueprint({ entryId, properties, onChange, onGenerateOutf
   </section>;
 }
 
-async function toWebp(src: string): Promise<Blob> {
+async function toWebp(src: string, requireAlpha = false): Promise<Blob> {
   const img = new Image(); img.crossOrigin = "anonymous"; img.src = src; await img.decode();
   const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
   const context = c.getContext("2d"); if (!context) throw new Error("Image export is unavailable.");
   context.drawImage(img, 0, 0);
-  return new Promise((res, rej) => c.toBlob((b) => b ? res(b) : rej(new Error("Could not export the image.")), "image/webp", 0.95));
+  if (requireAlpha && !hasUsableAlpha(context.getImageData(0,0,c.width,c.height).data)) throw new Error("The figure has no usable transparent background. It cannot be layered in Wardrobe Studio.");
+  return new Promise((res, rej) => c.toBlob((b) => b?.type === "image/webp" ? res(b) : rej(new Error("Could not export a WebP image.")), "image/webp", 0.95));
 }
 
 export function FigureCreator({ projectId, entryId, name, properties, onCommit, outfitRequest = 0, onBeforeGenerate }: { projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; outfitRequest?: number; onBeforeGenerate?: () => Promise<void> }) {
@@ -89,13 +91,13 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
       let final: string | undefined;
       await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this figure.");
-      setDraft(URL.createObjectURL(await toWebp(final))); setFrame(undefined);
+      setDraft(URL.createObjectURL(await toWebp(final,true))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
   }
   async function save() {
     if (!draft) return; setBusy(true); let up: string | undefined;
     try {
-      const blob = await toWebp(draft); up = `${projectId}/figures/${entryId}/${crypto.randomUUID()}.webp`;
+      const blob = await (await fetch(draft)).blob(); if(blob.type!=="image/webp") throw new Error("WebP export unavailable."); up = `${projectId}/figures/${entryId}/${crypto.randomUUID()}.webp`;
       const { error } = await supabase.storage.from("project-files").upload(up, blob, { contentType: "image/webp" }); if (error) throw error;
       await onCommit([...properties.filter((p) => p.key !== FIGURE_KEY), { key: FIGURE_KEY, value: up }]);
       toast.success("Figure saved"); setOpen(false);
@@ -118,16 +120,16 @@ export function FigureCreator({ projectId, entryId, name, properties, onCommit, 
       {path && <Button variant="ghost" size="icon" aria-label="Remove figure" onClick={() => onCommit(properties.filter((p) => p.key !== FIGURE_KEY))}><Trash2 className="h-4 w-4" /></Button>}
     </div>
     <Dialog open={open} onOpenChange={(v) => { if (!gen && !busy) setOpen(v); }}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-auto">
+      <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] max-w-3xl overflow-auto p-3 sm:p-6">
         <DialogHeader><DialogTitle className="font-display text-2xl">Figure with Spark</DialogTitle><DialogDescription>{name} · Full body · Transparent WebP · Neutral base wraps, ready for a clothing layer later</DialogDescription></DialogHeader>
-        <div className="grid gap-6 md:grid-cols-[1fr_260px]">
-          <div className="relative grid min-h-96 place-items-center rounded-md border">
-            {preview ? <img src={preview} alt="Figure preview" className={cn("max-h-[28rem] w-auto object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} /> : <UserRound className="h-16 w-16 text-muted-foreground" />}
+        <div className="grid gap-3 md:gap-6 md:grid-cols-[minmax(0,1fr)_260px]">
+          <div className="relative grid min-h-24 md:min-h-96 place-items-center rounded-md border">
+            {preview ? <img src={preview} alt="Figure preview" className={cn("max-h-[40dvh] md:max-h-[28rem] w-auto object-contain transition-[filter]", frame ? "blur-2xl" : "blur-0")} /> : <UserRound className="h-16 w-16 text-muted-foreground" />}
             {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
           </div>
           <div className="space-y-4">
             {open && <ArtworkReferences projectId={projectId} entryId={entryId} />}
-            <p className="text-xs text-muted-foreground">Uses the appearance, skin and marking traits you picked.</p>
+            <p className="text-xs text-muted-foreground">GPT Image 2.6 Flare · OpenRouter · Uses the appearance, skin and marking traits you picked.</p>
             <Label htmlFor="fig-brief">Extra direction</Label>
             <Textarea id="fig-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder="An elder, spiral tattoos glowing faintly blue along both arms…" className="min-h-32" />
             <SparkButton actions={["image"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
