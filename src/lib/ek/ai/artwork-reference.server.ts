@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { artworkSources, selectArtworkSources, isWorldArtworkPath, type ArtworkEntry, type ArtworkSource } from "@/lib/ek/artwork-reference";
-import { prioritizeIdentity } from "@/lib/ek/character-identity";
+import { identityPaths, prioritizeIdentity } from "@/lib/ek/character-identity";
 import { readAllPages } from "@/lib/ek/pagination";
 
 export type LoadedReference = ArtworkSource & { image: Blob };
@@ -16,7 +16,7 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
   });
   const available = artworkSources(entry, gallery).filter((s) => s.path !== excludePath);
   const automatic = selection?.preferIdentity && selection.paths === undefined ? prioritizeIdentity(available, entry.properties) : available;
-  if (selection?.preferIdentity && selection.paths === undefined && available.length && !automatic.length) throw new Error("Your pinned identity references are missing. Reassign them or select artwork manually.");
+  if (selection?.preferIdentity && selection.paths === undefined && identityPaths(entry.properties).some(path => !available.some(source => source.path === path))) throw new Error("Your pinned identity references are missing. Reassign them or select artwork manually.");
   const sources = selectArtworkSources(automatic, selection?.paths, selection?.limit);
   const loaded: LoadedReference[] = [];
   let bytes = 0;
