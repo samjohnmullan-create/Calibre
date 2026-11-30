@@ -1,3 +1,4 @@
+import { referenceSheetDirection,referenceSheetFacts } from "@/lib/ek/reference-sheet";
 // @vitest-environment node
 import { describe,it,expect } from "vitest";
 import { identityPaths,identityDescription,setIdentityValue,prioritizeIdentity,identityViewDirection } from "@/lib/ek/character-identity";
@@ -43,5 +44,21 @@ describe("identity view generation",()=>{
   });
   it("does not impose a conflicting frontal pose for rear views",()=>{
     const d=identityViewDirection("_identity_back");expect(d.framing).toBe("full body");expect(d.pose).toBe("automatic");expect(d.brief).toContain("facing completely away");
+  });
+});
+
+
+describe("reference sheet studio",()=>{
+  it("excludes saved composite sheets from default identity references",()=>{
+    const portrait={path:"world/gallery/face.png",label:"Face"};
+    const sheet={path:"world/gallery/reference-sheet-123.png",label:"Reference sheet · Generated"};
+    expect(prioritizeIdentity([portrait,sheet],[])).toEqual([portrait]);
+  });
+  it("requests a landscape turnaround without AI lettering",()=>{
+    const prompt=referenceSheetDirection("photorealistic");
+    expect(prompt).toContain("front full body");expect(prompt).toContain("rear full body");expect(prompt).toContain("No labels");
+  });
+  it("uses authored facts and skips blank fields",()=>{
+    expect(referenceSheetFacts([{key:"Age",value:"38"},{key:"Eyes",value:""},{key:"_identity_marks",value:"Scar"}])).toEqual([{label:"Age",value:"38"},{label:"Scars, markings & distinctive features",value:"Scar"}]);
   });
 });
