@@ -202,9 +202,10 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
-      const tencentOptions = tencent && {
-        aspectRatio: tencent.aspectRatio, seed: tencent.seed, referenceMode: tencent.referenceMode, bodyPose: tencent.bodyPose,
-      };
+      const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
+        aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
+        photographic: Boolean(portrait && spec.kind === "portrait"),
+      } : undefined;
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);

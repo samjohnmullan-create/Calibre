@@ -265,6 +265,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="photo">Photorealistic</option>
               </select>
               {photo && <>
+                {tencent && <p className="text-xs text-muted-foreground">Tencent uses saved references for the selected identity or composition cues. Photorealistic controls the rendering style.</p>}
                 {!cloud && <>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={background} disabled={family === "qwen"} onChange={e => setBackground(e.target.checked)} /> Generate in background</label>
                 <p className="text-xs text-muted-foreground">Keep this on for Runpod. Turn off only if you need the original foreground fallback.</p>

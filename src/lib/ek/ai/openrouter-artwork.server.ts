@@ -19,7 +19,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string } },
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } },
 ): Promise<Response> {
   checkArtworkReferences(refs);
   const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
@@ -43,11 +43,17 @@ export async function generateOpenRouterArtwork(
     ? tencentReferenceDirection(refs, tencent.referenceMode)
     : referenceDirection(refs);
   const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
+  const photograph = tencent?.photographic ? [
+    "OUTPUT MEDIUM: LIVE-ACTION CAMERA PHOTOGRAPH.",
+    "Apply the selected photographic lighting, framing and pose. Render a physically present subject in a real scene with natural surface microtexture, plausible reflections, and shadows grounded in the scene lighting.",
+    "Keep documented facial geometry, proportions and nonhuman features. Render them as living anatomy with natural variation, without amplifying features into doll or animation proportions. Preserve canonical age.",
+    "If reference artwork is supplied, apply its requested identity or composition cues. Use the photographic medium for all surface shading, materials and lighting. Do not reproduce the reference's illustration, animation, airbrushing or CGI finish, even in a close variation.",
+  ].join(" ") : "";
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: [compileModelPrompt(prompt,model), direction, pose].filter(Boolean).join("\n\n"),
+      model, prompt: [compileModelPrompt(prompt,model), direction, pose, photograph].filter(Boolean).join("\n\n"),
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? (recraft ? {} : { resolution: options?.cloudResolution ?? "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
