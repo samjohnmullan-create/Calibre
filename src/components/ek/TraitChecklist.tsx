@@ -13,14 +13,14 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 /** Type-specific checkbox traits (flora, fauna…). Stored as ordinary lore properties. */
-export function TraitChecklist({ projectId, type, properties, inherited = [], onChange, groups: given, title }: {
-  projectId: string; type: string; properties: Property[]; inherited?: Property[]; onChange: (p: Property[]) => void;
+export function TraitChecklist({ projectId, type, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, groups: given, title }: {
+  projectId: string; type: string; properties: Property[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined; singleChoice?: (key:string)=>boolean; onChange: (p: Property[]) => void;
   /** Groups for this entry (body form aware); defaults to the type's own groups. */
   groups?: TraitGroup[]; title?: string;
 }) {
   const effective=[...properties,...inherited];
-  function updateField(key:string,option:string){onChange(setSpeciesTraitOverride(properties,key,selected(toggleTrait(effective,key,option),key).join(", ")));}
-  const groups = given ?? TRAIT_GROUPS[type];
+  function updateField(key:string,option:string){onChange(setSpeciesTraitOverride(properties,key,singleChoice(key)?(selected(effective,key).includes(option)?"":option):selected(toggleTrait(effective,key,option),key).join(", ")));}
+  const groups = (given ?? TRAIT_GROUPS[type])?.filter(g=>visible(g.key));
   const qc = useQueryClient();
   const { data: saved = [] } = useTemplate(projectId, type);
   const [adding, setAdding] = useState<Record<string, string>>({});
@@ -43,24 +43,24 @@ export function TraitChecklist({ projectId, type, properties, inherited = [], on
         {groups.map((g) => {
           const on = selected(effective, g.key).map((s) => s.toLowerCase());
           const worldOpts = savedOptions(saved, g.key).map((s) => s.toLowerCase());
-          const custom = adding[g.key] ?? "";
+          const custom = adding[g.key] ?? "";const allowed=allowedOptions(g.key);const options=allowed?[...new Set([...allowed,...selected(effective,g.key)])]:groupOptions(g,effective,saved);
           return (
             <fieldset key={g.key}>
               <legend className="text-sm font-medium">{g.label}{inherited.some(p=>p.key===g.key)?" · Inherited":""} <span className="font-normal text-muted-foreground">· {g.hint}</span></legend>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {groupOptions(g, effective, saved).map((o) => { const active = on.includes(o.toLowerCase()); const isCustom = !g.options.includes(o);
+                {options.map((o) => { const active = on.includes(o.toLowerCase()); const isCustom = !g.options.includes(o);
                   return <span key={o} className="inline-flex items-center">
                     <button type="button" role="checkbox" aria-checked={active} onClick={() => updateField(g.key,o)}
                       className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", active ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
-                      <span className={cn("grid h-3.5 w-3.5 place-items-center rounded-sm border", active && "border-primary bg-primary text-primary-foreground")}>{active && <Check className="h-2.5 w-2.5" />}</span>{o}
+                      <span className={cn("grid h-3.5 w-3.5 place-items-center rounded-sm border", active && "border-primary bg-primary text-primary-foreground")}>{active && <Check className="h-2.5 w-2.5" />}</span>{o}{allowed&&!allowed.includes(o)?" (exception)":""}
                     </button>
-                    {isCustom && !worldOpts.includes(o.toLowerCase()) && <button type="button" aria-label={`Offer ${o} on every ${T.label}`} title="Offer on every entry of this type" onClick={() => keepForWorld(g.key, o)} className="ml-0.5 p-1 text-muted-foreground hover:text-foreground"><BookmarkPlus className="h-3.5 w-3.5" /></button>}
+                    {!allowed&&isCustom && !worldOpts.includes(o.toLowerCase()) && <button type="button" aria-label={`Offer ${o} on every ${T.label}`} title="Offer on every entry of this type" onClick={() => keepForWorld(g.key, o)} className="ml-0.5 p-1 text-muted-foreground hover:text-foreground"><BookmarkPlus className="h-3.5 w-3.5" /></button>}
                   </span>; })}
               </div>
-              <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); const v = custom.trim(); if (!v) return; if (!on.includes(v.toLowerCase())) updateField(g.key,v); setAdding((a) => ({ ...a, [g.key]: "" })); }}>
+              {!allowed&&<form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); const v = custom.trim(); if (!v) return; if (!on.includes(v.toLowerCase())) updateField(g.key,v); setAdding((a) => ({ ...a, [g.key]: "" })); }}>
                 <Input value={custom} onChange={(e) => setAdding((a) => ({ ...a, [g.key]: e.target.value }))} placeholder={`Your own ${g.label.toLowerCase()}…`} aria-label={`Add your own ${g.label}`} className="h-8 max-w-xs text-xs" />
                 <Button type="submit" size="sm" variant="ghost" disabled={!custom.trim()}><Plus />Add</Button>
-              </form>
+              </form>}
               {g.economy && <p className="mt-1 text-xs text-muted-foreground">Places linked to this entry show these on the map's Economy & trade view.</p>}
             </fieldset>
           );
