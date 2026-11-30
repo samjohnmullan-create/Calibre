@@ -9,7 +9,7 @@ export function galleryLinkedPaths(cover:string|null|undefined,properties:unknow
   if(cover)paths.add(cover);
   if(Array.isArray(properties))for(const p of properties)if(p&&imageKeys.has(p.key)&&typeof p.value==="string"&&p.value)paths.add(p.value);
   for(const ref of readSpeciesVisuals(properties))paths.add(ref.path);
-  for(const mark of readMarkings(properties))if(mark.referencePath)paths.add(mark.referencePath);
+  for(const mark of readMarkings(properties)){if(mark.referencePath)paths.add(mark.referencePath);if(mark.placement?.path)paths.add(mark.placement.path);}
   return paths;
 }
 export function detachGalleryPaths<T extends Property>(cover:string|null,properties:T[],paths:readonly string[]){
