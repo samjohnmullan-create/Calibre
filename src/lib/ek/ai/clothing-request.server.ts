@@ -2,6 +2,7 @@ import { imageQuality } from "@/lib/ek/spark-modes";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { z } from "zod";
 import { FIGURE_KEY } from "@/lib/ek/culture";
+import { withSpeciesDefaults } from "@/lib/ek/visual-lore";
 import { isHumanoid } from "@/lib/ek/archetypes";
 import { clothingPrompt, CLOTHING_OCCASIONS, CLOTHING_MATERIALS } from "@/lib/ek/clothing";
 import type { Property } from "@/lib/ek/api";
@@ -22,7 +23,10 @@ export async function handleClothingRequest(request: Request): Promise<Response>
     if (permissionError || !canEdit) return new Response("Only world owners and editors can create artwork.", { status: 403 });
     const { data: entry } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (!entry) return new Response("Entry not found or access denied.", { status: 403 });
-    if (!isHumanoid(entry)) return new Response("Figures and clothing are only for humanoid people. Use Spark artwork for creatures and other kinds of lore.", { status: 400 });
+    const {loadVisualSpecies}=await import("@/lib/ek/ai/visual-lore.server");
+    let species;
+    try {species=await loadVisualSpecies(caller.supabase,project_id,entry);} catch(e){return new Response((e as Error).message,{status:400});}
+    if (!isHumanoid(withSpeciesDefaults(entry,species))) return new Response("Figures and clothing are only for humanoid people. Use Spark artwork for creatures and other kinds of lore.", { status: 400 });
     const properties = Array.isArray(entry.properties) ? entry.properties as unknown as Property[] : [];
     const base = properties.find(p => p.key === FIGURE_KEY)?.value;
     if (!base || base !== source || !base.startsWith(`${project_id}/`)) return new Response("Save a base figure first, then generate clothing for it.", { status: 400 });
@@ -41,6 +45,8 @@ export async function handleClothingRequest(request: Request): Promise<Response>
     const figure=new Blob([image],{type:mime});
     if(model===riverflowClothingModel && figure.size>3_000_000) return new Response("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.",{status:400});
     try{checkArtworkReferences([{path:base,label:"Base figure",image:figure}]);}catch(e){return new Response((e as Error).message,{status:400});}
+    let prompt:string;
+    try {prompt=clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined,species);} catch(e){return new Response((e as Error).message,{status:400});}
     const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     const mode = await sparkModeOf(caller.userId);
     if ((await userTier(caller.userId)) < 2) return new Response("Clothing layers are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });
@@ -48,7 +54,7 @@ export async function handleClothingRequest(request: Request): Promise<Response>
     if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
-      return await generateClothing(key,figure,clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined),model===riverflowClothingModel && dimensions ? `${dimensions.width}x${dimensions.height}` : size,request.signal,imageQuality(mode),model);
+      return await generateClothing(key,figure,prompt,model===riverflowClothingModel && dimensions ? `${dimensions.width}x${dimensions.height}` : size,request.signal,imageQuality(mode),model);
     } catch(e) {
       await refundCoins(coinId);
       return new Response(e instanceof ArtworkProviderError?e.message:"Clothing generation did not finish. Try again.",{status:e instanceof ArtworkProviderError?e.status:502});
