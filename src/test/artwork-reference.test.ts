@@ -53,14 +53,16 @@ describe("automatic same-entry image references", () => {
     const form = fetcher.mock.calls[0][1].body as FormData;
     expect(form.getAll("image[]")).toHaveLength(2); expect(form.has("stream")).toBe(false); expect(form.has("partial_images")).toBe(false);
   });
-  it("clothing keeps the original base figure as reference 1 and appends other entry images", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetcher);
-    await generateClothing("test-key", image, "Overlay aligned with base", true, references);
-    const form = fetcher.mock.calls[0][1].body as FormData;
-    expect(form.getAll("image[]")).toHaveLength(3);
-    expect((form.getAll("image[]")[0] as File).name).toBe("base-figure.webp");
-    expect(form.get("prompt")).toContain('Reference 2: "Cover"');
-    expect(form.get("size")).toBe("auto"); expect(form.get("background")).toBe("transparent");
+  it("clothing sends only the original base figure to the transparent OpenRouter overlay model", async () => {
+    const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:png}]})));vi.stubGlobal("fetch",fetcher);
+    await generateClothing("test-key",image,"Overlay aligned with base","1024x1536",undefined,"medium");
+    expect(fetcher.mock.calls[0][0]).toBe("https://openrouter.ai/api/v1/images");
+    const body=JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(body).toMatchObject({model:"openai/gpt-image-2.6-flare",aspect_ratio:"2:3",background:"transparent",output_format:"png"});
+    expect(body.input_references).toHaveLength(1);
+    expect(body.input_references[0].image_url.url).toBe("data:image/png;base64,"+Buffer.from(await image.arrayBuffer()).toString("base64"));
+    expect(body.prompt).toContain("preserve exact pose");
   });
   it("does not restore gallery references to unreadable source-world files in a new world", () => {
     const out = remapBackup({ schema: "forgeandink.project", schema_version: 2, lore_gallery_images: [{ id: "g", lore_entry_id: "e", project_id: "old", storage_path: "old/gallery/e/1.png" }] }, "new");
