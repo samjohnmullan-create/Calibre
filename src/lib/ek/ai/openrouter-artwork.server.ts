@@ -17,10 +17,10 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string,
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { legacyModel?: string; quality?: "medium" | "high" },
 ): Promise<Response> {
   checkArtworkReferences(refs);
-  const model = selectedModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
+  const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
   const cloud = getCloudArtworkModel(model);
   if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
   if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
@@ -35,7 +35,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prompt + "\n\n" + referenceDirection(refs),
-      aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: "medium", background: transparent ? "transparent" : "opaque" }),
+      aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }),
       n: 1, stream: false, ...(model.includes("2.6") ? { output_format: "png" } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
