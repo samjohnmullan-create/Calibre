@@ -7,3 +7,8 @@ export const cloudArtworkModels = [
 ] as const;
 export type CloudArtworkModelId = typeof cloudArtworkModels[number]["id"];
 export function getCloudArtworkModel(id: string) { return cloudArtworkModels.find(model => model.id === id); }
+
+export const TENCENT_IMAGE_MODEL="tencent/hy-image-v3.5-preview";
+export const TENCENT_RESOLUTIONS=["1K","1.5K","2K","4K"] as const;
+export type TencentResolution=typeof TENCENT_RESOLUTIONS[number];
+export function supportsTencentResolution(model:string|undefined,resolution:string|undefined):boolean {return resolution===undefined||(model===TENCENT_IMAGE_MODEL&&TENCENT_RESOLUTIONS.some(r=>r===resolution));}
