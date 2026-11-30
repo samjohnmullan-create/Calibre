@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateOpenRouterArtwork, checkArtworkReferences } from "@/lib/ek/ai/openrouter-artwork.server";
 import { applyArtworkFaceCrop } from "@/lib/ek/ai/artwork-reference.server";
@@ -150,8 +151,8 @@ describe("Tencent portrait reference controls", () => {
     },
   );
 
-  it("requires the crop to belong to the first selected reference and contain a valid square JPEG header", async () => {
-    const jpeg = Buffer.from([255,216,255,192,0,17,8,3,0,3,0,3,1,17,0,2,17,0,3,17,0,255,217]).toString("base64");
+  it("requires the crop to belong to the first selected reference and contain a valid square JPEG", async () => {
+    const jpeg = readFileSync(new URL("./fixtures/tencent-square-crop.jpg", import.meta.url)).toString("base64");
     expect(() => applyArtworkFaceCrop(refs, { path: "world/body", jpeg })).toThrow("first selected reference");
     expect(() => applyArtworkFaceCrop(refs, { path: "world/face", jpeg: png })).toThrow("crop is invalid");
     const cropped = applyArtworkFaceCrop(refs, { path: "world/face", jpeg });
