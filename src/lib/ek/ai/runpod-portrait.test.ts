@@ -71,7 +71,7 @@ describe("RealVisXL portrait workflow", () => {
     expect(payload.policy.executionTimeout).toBe(1800000);
   });
   it("accepts every registry LoRA id in the generate-artwork allow-list", () => {
-    const route = readFileSync(join(process.cwd(), "src/routes/api/generate-artwork.ts"), "utf8");
+    const route = readFileSync(join(process.cwd(), "src/lib/ek/ai/artwork-request.server.ts"), "utf8");
     const allowList = route.match(/loras: z\.array\(z\.object\(\{id:z\.enum\(\[([^\]]*)\]/)?.[1] ?? "";
     const ids = [...allowList.matchAll(/"([^"]+)"/g)].map(m => m[1]);
     expect(ids.sort()).toEqual(portraitLoras.map(l => l.id).sort());
