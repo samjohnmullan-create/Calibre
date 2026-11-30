@@ -5,6 +5,7 @@ import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { z } from "zod";
+import { visualLoreContext, withSpeciesDefaults } from "@/lib/ek/visual-lore";
 import { artworkPrompt, artworkSpec, describingFacts, loreClothing } from "@/lib/ek/archetypes";
 
 const photography = {
@@ -78,7 +79,10 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const key = process.env.OPENROUTER_API_KEY;
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
-    const spec = artworkSpec(entry);
+    const {loadVisualSpecies}=await import("@/lib/ek/ai/visual-lore.server");
+    let species, canonicalProfile:string;
+    try {species=await loadVisualSpecies(caller.supabase,project_id,entry);canonicalProfile=visualLoreContext(entry,species);} catch(e){return new Response((e as Error).message,{status:400});}
+    const spec = artworkSpec(withSpeciesDefaults(entry,species));
     if (referenceSheet && !["character","ruler"].includes(entry.type)) return new Response("Reference sheets are for characters and rulers.",{status:400});
     if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
@@ -90,7 +94,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
-    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet), "Subject: " + JSON.stringify({name:entry.name,type:entry.type,summary:entry.summary,text:(entry.body_text??"").slice(0,3000),facts:describingFacts(entry.properties)}), identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief);
+    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet), canonicalProfile, identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);
@@ -110,7 +114,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         portrait.stage ? "" : "Setting consistent with character lore.",
         portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
-      prompt = artworkPrompt(entry, brief, rules);
+      prompt = artworkPrompt(entry, brief, rules,species);
       // Follow caller-readable world links only. Direct connections take priority.
       const ids = new Set<string>();
       let frontier = [entry_id];
@@ -166,7 +170,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
       const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id);
