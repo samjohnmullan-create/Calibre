@@ -1,9 +1,10 @@
+import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
 import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor";
 import { VisualDNAPanel } from "@/components/ek/VisualDNAPanel";
 import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
 import { allowedSpeciesOptions, speciesTraitHidden, speciesChoiceIsSingle } from "@/lib/ek/species-races";
 import { artworkSpec } from "@/lib/ek/archetypes";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Star, Trash2, ImagePlus, History, Check, Loader2, AlertCircle, X, EyeOff, BookOpenText, PencilLine } from "lucide-react";
@@ -57,7 +58,10 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/$entryId
   staticData: { sitemap: false },
   loader: async ({ context, params }) => {
     void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId));
-    await context.queryClient.ensureQueryData(entryQuery(params.entryId));
+    const entry = await context.queryClient.ensureQueryData(entryQuery(params.entryId));
+    if (entry.type === "species" && entry.project_id === params.projectId) {
+      throw redirect({ to: "/p/$projectId/species", params: { projectId: params.projectId }, search: { entry: entry.id }, replace: true });
+    }
   },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
@@ -79,8 +83,9 @@ function yearsLabel(from: number | null, to: number | null): string | null {
   return to !== null && to !== from ? `${from}–${to}` : String(from);
 }
 
-function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry }) {
+export function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry }) {
   const navigate = useNavigate();
+  const openedType = useRef(entry.type);
   const qc = useQueryClient();
   const invalidate = useInvalidateLore(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
@@ -132,6 +137,10 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
       qc.setQueryData<LoreEntry>(qk.entry(entry.id), (old) => old ? { ...old, ...d, properties: d.properties as never, body: d.body as never, body_text: extractText(d.body), mentions: extractMentions(d.body) } : old);
       setStatus(latest.current === d ? "saved" : "dirty");
       invalidate(); qc.invalidateQueries({ queryKey: qk.revisions(entry.id) });
+      if (latest.current === d && openedType.current !== d.type) {
+        if (d.type === "species") void navigate({ to: "/p/$projectId/species", params: { projectId }, search: { entry: entry.id }, replace: true });
+        else if (openedType.current === "species") void navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, replace: true });
+      }
     } catch (e) { setStatus("error"); toast.error((e as Error).message); if (throwOnError) throw e; }
   }
   /** Spark reads the saved entry, so pending edits are written first. */
@@ -141,7 +150,9 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
   async function remove() {
     const { error } = await supabase.from("lore_entries").delete().eq("id", entry.id);
     if (error) return toast.error(error.message);
-    invalidate(); navigate({ to: "/p/$projectId/lore", params: { projectId } });
+    invalidate();
+    if (entry.type === "species") navigate({ to: "/p/$projectId/species", params: { projectId }, search: {} });
+    else navigate({ to: "/p/$projectId/lore", params: { projectId } });
   }
 
   async function commitBanner(properties: Property[]) {
@@ -252,8 +263,14 @@ function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry
 
       <div className={cn("mt-4 grid gap-5 lg:mt-6 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
         <div className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-1">
-          {!reading && ["character","ruler","species"].includes(draft.type) && <SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} type={draft.type} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} />}
-          {!reading && hasBodyForm(draft.type) && <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />}
+          {!reading && ["character","ruler"].includes(draft.type) && <SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} />}
+          {draft.type === "species" && <SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading} />}
+          {!reading && hasBodyForm(draft.type) && (draft.type === "species" ? (
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer text-sm font-medium">Artwork body form</summary>
+              <div className="mt-3"><BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} /></div>
+            </details>
+          ) : <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />)}
           <section id="story" aria-label="Story" className="scroll-mt-20">
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />

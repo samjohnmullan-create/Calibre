@@ -20,9 +20,12 @@ export function EntryBreadcrumbs({ projectId, entryId, type, name }: { projectId
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
-        <li><Link to="/p/$projectId/lore" params={{ projectId }} className="hover:text-foreground">Lore</Link></li>
-        <li aria-hidden><ChevronRight className="h-3.5 w-3.5" /></li>
-        <li><Link to="/p/$projectId/lore" params={{ projectId }} search={{ cat: T.category }} className="hover:text-foreground">{T.category}</Link></li>
+        {type === "species" ?
+          <li><Link to="/p/$projectId/species" params={{ projectId }} search={{}} className="hover:text-foreground">Species</Link></li> : <>
+            <li><Link to="/p/$projectId/lore" params={{ projectId }} className="hover:text-foreground">Lore</Link></li>
+            <li aria-hidden><ChevronRight className="h-3.5 w-3.5" /></li>
+            <li><Link to="/p/$projectId/lore" params={{ projectId }} search={{ cat: T.category }} className="hover:text-foreground">{T.category}</Link></li>
+          </>}
         {chain.map((e) => <li key={e.id} className="contents"><span aria-hidden><ChevronRight className="h-3.5 w-3.5" /></span><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="max-w-40 truncate hover:text-foreground">{e.name}</Link></li>)}
         <li aria-hidden><ChevronRight className="h-3.5 w-3.5" /></li>
         <li aria-current="page" className="max-w-48 truncate text-foreground">{name || "Untitled"}</li>
