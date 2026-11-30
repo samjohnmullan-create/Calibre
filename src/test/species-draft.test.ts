@@ -73,3 +73,21 @@ describe("OpenRouter species drafts", () => {
     await expect(generateSpeciesDraft("mock", SPECIES_DRAFT_MODELS[0].id, "Cliff people", 1)).rejects.toThrow("declined");
   });
 });
+
+// OpenRouter can report a routing mismatch before running the model.
+it("tries JSON mode after a confirmed pre-inference schema-routing rejection", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { message: "No endpoints found that support the requested parameters" } }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "```json\n" + JSON.stringify(example) + "\n```" } }] }));
+  vi.stubGlobal("fetch", fetcher);
+  const draft = await generateSpeciesDraft("mock", SPECIES_DRAFT_MODELS[0].id, "Cliff people", 1);
+  expect(draft.name).toBe(example.name);
+  expect(JSON.parse(fetcher.mock.calls[1][1].body).response_format).toEqual({ type: "json_object" });
+});
+
+it("reports a provider authentication failure without making a second request", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ error: { message: "Provider detail" } }, { status: 401 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(generateSpeciesDraft("mock", SPECIES_DRAFT_MODELS[0].id, "Cliff people", 1)).rejects.toThrow("API key");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

@@ -24,26 +24,45 @@ const system = [
   "Use the requested number of distinct races, subspecies or lineages. Each group has a named description and a few defining differences. Choose only traits defined on the species and with scope any. Leave differences blank when inheritance is sufficient. Group culture and identity should be nuanced. Record important invented assumptions separately for author review.",
 ].join("\n");
 
-export async function generateSpeciesDraft(key: string, model: SpeciesDraftModel, brief: string, groupCount: number) {
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+export async function generateSpeciesDraft(key: string, model: SpeciesDraftModel, brief: string, groupCount: number, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(115000);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const input = JSON.stringify({ brief, groupCount, bodyForms: BODY_FORMS.map(form => form.id), questionnaire });
+  const send = (strict: boolean) => fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre Species Creator" },
     body: JSON.stringify({
       model,
       messages: [
-        { role: "system", content: system },
-        { role: "user", content: JSON.stringify({ brief, groupCount, bodyForms: BODY_FORMS.map(form => form.id), questionnaire }) },
+        { role: "system", content: strict ? system : system + "\nReturn one JSON object following this shape: " + JSON.stringify(outputSchema) },
+        { role: "user", content: input },
       ],
       max_tokens: 14000,
       provider: { require_parameters: true },
-      response_format: { type: "json_schema", json_schema: { name: "calibre_species", strict: true, schema: outputSchema } },
+      response_format: strict
+        ? { type: "json_schema", json_schema: { name: "calibre_species", strict: true, schema: outputSchema } }
+        : { type: "json_object" },
     }),
-    signal: AbortSignal.timeout(115000),
+    signal: requestSignal,
   }).catch(() => { throw new Error("OpenRouter did not respond in time. Try this model again or choose another."); });
+
+  let response = await send(true);
+  if ([400, 404, 422].includes(response.status)) {
+    const detail = await response.json().catch(() => null);
+    const message = typeof detail?.error?.message === "string" ? detail.error.message : "";
+    // These routing/schema errors occur before inference. A refusal, timeout, or partial generation never triggers a second request.
+    if (/no endpoints found.*(?:support.*parameters|matching)|(?:json_schema|structured outputs?).*(?:not supported|unsupported)|(?:unsupported|not supported).*(?:json_schema|structured outputs?)/i.test(message)) {
+      response = await send(false);
+    }
+  }
 
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
+    console.warn("Species draft OpenRouter status", { model, status: response.status });
     if (response.status === 402) throw new Error("OpenRouter credits are unavailable.");
+    if (response.status === 401) throw new Error("OpenRouter rejected Calibre’s API key.");
+    if (response.status === 403) throw new Error("OpenRouter refused access to this model.");
+    if (response.status === 400 || response.status === 404 || response.status === 422) throw new Error("No available OpenRouter provider accepted this model’s structured request.");
     if (response.status === 429) throw new Error("This model is busy. Try again shortly.");
     throw new Error("OpenRouter could not run this model. Try another model.");
   }
@@ -56,7 +75,7 @@ export async function generateSpeciesDraft(key: string, model: SpeciesDraftModel
   const content = choice?.message?.content;
   if (typeof content !== "string" || !content.trim()) throw new Error("This model returned no species draft.");
   let json: unknown;
-  try { json = JSON.parse(content); } catch { throw new Error("This model returned an unreadable draft. Try another model."); }
+  try { json = JSON.parse(content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1")); } catch { throw new Error("This model returned an unreadable draft. Try another model."); }
   const parsed = speciesDraftOutput.safeParse(json);
   if (!parsed.success) throw new Error("This model returned an invalid species draft. Try another model.");
   return cleanSpeciesDraft(parsed.data, groupCount);
