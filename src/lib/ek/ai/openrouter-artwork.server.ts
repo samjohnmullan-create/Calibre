@@ -1,3 +1,4 @@
+import { compileModelPrompt } from "./model-prompt";
 import { getCloudArtworkModel } from "./cloud-artwork-models";
 import { referenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
@@ -37,7 +38,7 @@ export async function generateOpenRouterArtwork(
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: prompt + "\n\n" + referenceDirection(refs),
+      model, prompt: compileModelPrompt(prompt,model) + "\n\n" + referenceDirection(refs),
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: aspectRatio, ...(cloud ? (recraft ? {} : { resolution: "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(references.length ? { input_references: references } : {}),
