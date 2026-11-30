@@ -25,8 +25,6 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
  const [kind,setKind]=useState<SpeciesGroupKind>("race");
  const [active,setActive]=useState("");
  const [adding,setAdding]=useState(false);
- const [newTrait,setNewTrait]=useState("");
- const [search,setSearch]=useState("");
  const [showAll,setShowAll]=useState(false);
  const [opened,setOpened]=useState<string[]>([]);
  const races=useMemo(()=>readRaces(properties),[properties]);
@@ -42,17 +40,15 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
  ]:[]);
  const savedCount=current?groupTraitKeys(current).filter(canChange).length:0;
  const inactiveCount=current?groupTraitKeys(current).length-savedCount:0;
- const query=search.trim().toLowerCase();
  const choices=SPECIES_QUESTIONNAIRE.map(section=>({
   ...section,
   questions:section.questions.filter(question=>
    canChange(question.key)&&!differences.has(question.key)&&
-   (showAll||!anatomyTraitIrrelevant(question.key,key=>loreFact(effective,key)))&&
-   (!query||question.key.toLowerCase().includes(query)||section.title.toLowerCase().includes(query))),
+   (showAll||!anatomyTraitIrrelevant(question.key,key=>loreFact(effective,key)))),
  })).filter(section=>section.questions.length>0);
 
  function select(id:string){
-  setActive(id);setNewTrait("");setOpened([]);setSearch("");setShowAll(false);
+  setActive(id);setOpened([]);setShowAll(false);
  }
  function update(profile:RaceProfile){onChange(saveRace(properties,profile));}
  function create(){
@@ -83,27 +79,31 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
    <label className="block text-sm">Group name<Input value={current.name} readOnly={readOnly} onChange={e=>{if(e.target.value.trim())update({...current,name:e.target.value});}}/></label>
    <label className="block text-sm">Group type
     <select className="mt-1 min-h-11 w-full rounded border bg-background px-3" value={current.kind??"lineage"} disabled={readOnly}
-      onChange={e=>{setNewTrait("");setOpened([]);update({...current,kind:e.target.value as SpeciesGroupKind});}}>
+      onChange={e=>{setOpened([]);update({...current,kind:e.target.value as SpeciesGroupKind});}}>
      {SPECIES_GROUP_KINDS.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
    </label>
    <label className="block text-sm">Description<Textarea value={current.description} readOnly={readOnly} onChange={e=>update({...current,description:e.target.value})}/></label>
    <p className="text-sm text-muted-foreground">{savedCount} active {savedCount===1?"difference":"differences"}{inactiveCount>0&&` · ${inactiveCount} saved but inactive`}</p>
    {!readOnly&&<div className="space-y-2">
-    <label className="block text-sm font-medium">Find a trait
-     <Input className="mt-1" value={search} placeholder="Search eligible traits" onChange={e=>{setSearch(e.target.value);setNewTrait("");}}/>
+    <label className="block text-sm font-medium">Eligible traits
+     <select className="mt-1 min-h-11 w-full min-w-0 rounded border bg-background px-3" value="" disabled={!choices.length}
+      onChange={event=>{
+       const key=event.target.value;
+       if(key)setOpened(previous=>previous.includes(key)?previous:[...previous,key]);
+      }}>
+      <option value="">{choices.length?"Choose a trait to add":"No traits available to add"}</option>
+      {choices.map(section=>(
+       <optgroup key={section.id} label={section.title}>
+        {section.questions.map(question=><option key={question.key}>{question.key}</option>)}
+       </optgroup>
+      ))}
+     </select>
     </label>
-    <label className="flex min-h-9 w-fit items-center gap-2 text-xs"><input type="checkbox" checked={showAll} onChange={e=>{setShowAll(e.target.checked);setNewTrait("");}}/>Include traits hidden by anatomy</label>
-    <div className="flex flex-wrap items-end gap-2">
-     <label className="min-w-40 flex-1 text-sm font-medium">Add a difference
-      <select className="mt-1 min-h-10 w-full rounded border bg-background px-2" value={newTrait} disabled={!choices.length} onChange={e=>setNewTrait(e.target.value)}>
-       <option value="">{choices.length?"Choose a trait":"No eligible traits"}</option>
-       {choices.map(section=><optgroup key={section.id} label={section.title}>{section.questions.map(question=><option key={question.key}>{question.key}</option>)}</optgroup>)}
-      </select>
-     </label>
-     <Button type="button" disabled={!newTrait} onClick={()=>{setOpened([...opened,newTrait]);setNewTrait("");setSearch("");}}>Add trait</Button>
-    </div>
-    {query&&!choices.length&&<p className="text-xs text-muted-foreground">Check the spelling, this group’s anatomy, or the trait’s access under Species traits.</p>}
+    <label className="flex min-h-9 w-fit items-center gap-2 text-xs">
+     <input type="checkbox" checked={showAll} onChange={event=>setShowAll(event.target.checked)}/>
+     Include traits hidden by anatomy
+    </label>
    </div>}
    <SpeciesQuestionnaire key={current.id} properties={current.properties} parent={properties} traitKeys={differences} groupKind={current.kind}
     onChange={next=>update({...current,properties:next})} readOnly={readOnly}/>
