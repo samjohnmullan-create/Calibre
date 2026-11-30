@@ -1,3 +1,4 @@
+import { matchingSpeciesVisuals, speciesVisualLabel } from "@/lib/ek/species-visual-library";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { artworkSources, selectArtworkSources, isWorldArtworkPath, type ArtworkEntry, type ArtworkSource } from "@/lib/ek/artwork-reference";
@@ -34,4 +35,22 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
     loaded.push({ ...source, image: new Blob([image], { type: mime }) });
   }
   return loaded;
+}
+/** Add at most two optional approved species references after individual images.
+ * Validate through caller RLS and canonical same-entry gallery membership.
+ * Missing/oversized optional artwork is skipped; never replace individual refs.
+ */
+export async function appendSpeciesReferences(db:SupabaseClient<Database>,projectId:string,individual:ArtworkEntry,species:ArtworkEntry & {id:string},existing:LoadedReference[],limit:number,maxBytes:number):Promise<LoadedReference[]>{
+ const out=[...existing];let added=0,bytes=out.reduce((sum,r)=>sum+r.image.size,0);
+ if(out.length>=limit||bytes>=maxBytes)return out;
+ for(const candidate of matchingSpeciesVisuals(species.properties,individual.properties)){
+  if(added>=2||out.length>=limit)break;
+  if(out.some(r=>r.path===candidate.path)||!isWorldArtworkPath(projectId,candidate.path))continue;
+  try{
+   const [ref]=await loadArtworkReferences(db,projectId,species.id,species,undefined,{paths:[candidate.path],limit:1});
+   if(!ref||bytes+ref.image.size>maxBytes)continue;
+   out.push({...ref,label:speciesVisualLabel(candidate),kind:"species"});added++;bytes+=ref.image.size;
+  }catch{ /* optional stale or inaccessible reference; do not block generation */ }
+ }
+ return out;
 }
