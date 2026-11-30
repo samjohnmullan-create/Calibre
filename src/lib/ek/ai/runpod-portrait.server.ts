@@ -1,3 +1,4 @@
+import { compileModelPrompt } from "./model-prompt";
 import { getPortraitModel } from "./portrait-models";
 import { portraitLoras, type PortraitLoraSelection } from "./portrait-loras";
 import { randomUUID, randomInt } from "node:crypto";
@@ -191,7 +192,7 @@ export async function portraitPayload(prompt: string, refs: LoadedReference[], s
     name: prefix + "-" + i + (ref.image.type === "image/jpeg" ? ".jpg" : ref.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await ref.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildPortraitWorkflow(prompt, images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras, quality, refs.map(r => r.label));
+  const workflow = buildPortraitWorkflow(compileModelPrompt(prompt,portraitModel), images.map(i => i.name), strength, randomInt(0, 2 ** 32), portraitModel, wardrobeOverride, loras, quality, refs.map(r => r.label));
   const downloads = loraDownloads(loras);
   // First-time LoRA or FLUX Redux/SigCLIP fetches run inside the worker handler; give the job and the poller room.
   const fluxRefs = portraitModel === "flux-dev" && refs.length > 0;

@@ -1,3 +1,4 @@
+import { compileModelPrompt } from "./model-prompt";
 import { randomInt, randomUUID } from "node:crypto";
 import type { LoadedReference } from "./artwork-reference.server";
 import { ArtworkProviderError } from "./openrouter-artwork.server";
@@ -80,7 +81,7 @@ export async function qwenEditPayload(direction: string, refs: LoadedReference[]
     name: prefix + "-" + i + (r.image.type === "image/jpeg" ? ".jpg" : r.image.type === "image/webp" ? ".webp" : ".png"),
     image: Buffer.from(await r.image.arrayBuffer()).toString("base64"),
   })));
-  const workflow = buildQwenEditWorkflow(direction,images.map(i=>i.name),randomInt(0,2**32),loras);
+  const workflow = buildQwenEditWorkflow(compileModelPrompt(direction,"qwen-edit-2509"),images.map(i=>i.name),randomInt(0,2**32),loras);
   // Same input.loras contract as portraitPayload; the worker must run the Calibre on-demand LoRA loader.
   const downloads = loraDownloads(loras);
   const payload = JSON.stringify({input:{workflow,images,...(downloads.length ? {loras:downloads} : {})},webhook,policy:{ttl:86400000,executionTimeout:downloads.length ? 1800000 : 720000}});
