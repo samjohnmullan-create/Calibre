@@ -46,7 +46,7 @@ export function DossierVitals({ entry, label, years }: { entry: EntryShape; labe
 /** "What is it?" — the body form that decides attributes and how Spark draws it. */
 export function BodyFormPicker({ entry, properties, onChange }: { entry: EntryShape; properties: Property[]; onChange: (p: Property[]) => void }) {
   const chosen = propValue(properties, BODY_FORM_KEY);
-  const current = bodyForm({ ...entry, properties });
+  const current = bodyForm({ ...entry, properties: chosen ? properties : entry.properties });
   const forms = BODY_FORMS.filter((f) => !(entry.type === "fauna" && f.id === "Humanoid"));
   return (
     <section aria-label="Body form" className="rounded-xl border bg-card p-5">
