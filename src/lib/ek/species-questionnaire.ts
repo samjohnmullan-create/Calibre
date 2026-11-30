@@ -35,9 +35,9 @@ export function readSpeciesRules(properties:unknown):SpeciesRules{
  try{
   const raw=Array.isArray(properties)?properties.find(p=>p?.key===KEY)?.value:undefined;
   const parsed=JSON.parse(raw||"{}");if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return {};
-  const result:SpeciesRules={};
+  const result:SpeciesRules=Object.create(null);
   for(const [key,r] of Object.entries(parsed) as [string,any][]){
-   if(!key.trim()||key.startsWith("_")||!r||typeof r!=="object")continue;
+   if(!SPECIES_QUESTION_KEYS.includes(key)||!r||typeof r!=="object")continue;
    if(r.mode==="choice"&&Array.isArray(r.options)){const options=[...new Set(r.options.filter((v:unknown):v is string=>typeof v==="string"&&!!v.trim()).map((v:string)=>v.trim()))] as string[];result[key]={mode:"choice",options,...(options.includes(r.defaultValue)?{defaultValue:r.defaultValue}:{})};}
    else if(r.mode==="range"&&Number.isFinite(r.min)&&Number.isFinite(r.max)&&r.min<=r.max&&typeof r.unit==="string"){result[key]={mode:"range",min:r.min,max:r.max,unit:r.unit,...(Number.isFinite(r.typical)&&r.typical>=r.min&&r.typical<=r.max?{typical:r.typical}:{})};}
    else if(r.mode==="conditional"&&Array.isArray(r.conditions)){result[key]={mode:"conditional",conditions:r.conditions.filter((c:any)=>c&&["Sex","Life stage"].includes(c.field)&&typeof c.equals==="string"&&!!c.equals.trim()&&typeof c.value==="string"&&!!c.value.trim())};}
