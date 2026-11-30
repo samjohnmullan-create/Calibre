@@ -1,0 +1,9 @@
+// Explicit, server-allowlisted cloud image choices. Keep the legacy default unchanged.
+export const cloudArtworkModels = [
+  { id: "bytedance-seed/seedream-5-0-pro", label: "Seedream 5.0 Pro", maxReferences: 4, price: "US$0.045/image + reference fees", description: "Realistic scenes and multi-image editing." },
+  { id: "tencent/hy-image-v3.5-preview", label: "Tencent HY Image 3.5 Preview", maxReferences: 4, price: "Provider pricing", description: "General generation and multi-reference editing." },
+  { id: "recraft/recraft-v4.1", label: "Recraft V4.1", maxReferences: 1, price: "US$0.035/image", description: "Concept art, design and photography." },
+  { id: "recraft/recraft-v4", label: "Recraft V4", maxReferences: 1, price: "US$0.04/image", description: "Illustrations, symbols and typography." },
+] as const;
+export type CloudArtworkModelId = typeof cloudArtworkModels[number]["id"];
+export function getCloudArtworkModel(id: string) { return cloudArtworkModels.find(model => model.id === id); }
