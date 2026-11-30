@@ -18,12 +18,12 @@ export function useTemplate(projectId: string, type: string) {
 }
 
 /** Guided fields for an entry's type: built-in blueprint plus this world's saved template. */
-export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [], inherited = [] }: {
-  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[]; inherited?: Property[];
+export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [], inherited = [], visible = () => true, allowedOptions = () => undefined }: {
+  projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined;
 }) {
   const qc = useQueryClient();
   const { data: saved = [] } = useTemplate(projectId, type);
-  const fields = templateFields(type, saved).filter(k=>!excludedKeys.includes(k));
+  const fields = templateFields(type, saved).filter(k=>!excludedKeys.includes(k)&&visible(k));
   const hints = Object.fromEntries((BLUEPRINTS[type]?.fields ?? []).map((f) => [f.key, f]));
   const T = typeDef(type);
   async function saveTemplate() {
@@ -47,11 +47,11 @@ export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys
         {canSave && <Button size="sm" variant="outline" onClick={saveTemplate}><BookmarkPlus />Save my fields as {T.label.toLowerCase()} template</Button>}
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {fields.map((k) => { const h = hints[k]; const own=propValue(properties,k); const inheritedValue=propValue(inherited,k); const v=own||inheritedValue; const set = (val: string) => onChange(inheritedValue?setSpeciesTraitOverride(properties,k,val):setProp(properties,k,val));
+        {fields.map((k) => { const h = hints[k]; const own=propValue(properties,k); const inheritedValue=propValue(inherited,k); const v=own||inheritedValue; const allowed=allowedOptions(k); const set = (val: string) => onChange(inheritedValue?setSpeciesTraitOverride(properties,k,val):setProp(properties,k,val));
           return <label key={k} className={h?.long ? "sm:col-span-2" : undefined}>
             <span className="flex items-center justify-between text-sm font-medium">{k}{inheritedValue&&!own?" · Inherited":""}
               {!h && saved.includes(k) && <button type="button" onClick={() => removeField(k)} className="text-xs font-normal text-muted-foreground hover:text-foreground">remove from template</button>}</span>
-            {h?.long ? <Textarea value={v} onChange={(e) => set(e.target.value)} placeholder={h.hint} rows={3} className="mt-1" />
+            {allowed?<select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={v} onChange={e=>set(e.target.value)}><option value="">Unspecified</option>{[...new Set([...allowed,...(v?[v]:[])])].map(o=><option key={o} value={o}>{o}{!allowed.includes(o)?" (exception)":""}</option>)}</select>:h?.long ? <Textarea value={v} onChange={(e) => set(e.target.value)} placeholder={h.hint} rows={3} className="mt-1" />
               : <Input value={v} onChange={(e) => set(e.target.value)} placeholder={h?.hint ?? ""} className="mt-1" />}
           </label>; })}
       </div>
