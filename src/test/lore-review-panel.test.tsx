@@ -20,6 +20,7 @@ describe("Spark review selection", () => {
     client.setQueryData(["coins", "prices"], [{ action: "write", label: "Text", coins: 5 }]);
     render(<QueryClientProvider client={client}><LoreReviewPanel projectId="project" entryId="entry" realmId={null} subject={{ name: "World", type: "world", summary: "A world", body: {}, properties: [] }} lore={[]} onApply={vi.fn()} /></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: /Review with Spark/ }));
+    fireEvent.click(screen.getByRole("button", {name:/Start review/}));
     const choice = await screen.findByRole("checkbox", { name: /Climate: Temperate/ });
     choice.focus();
     fireEvent.click(choice);

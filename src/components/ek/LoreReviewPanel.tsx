@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
 import { reviewLore } from "@/lib/ek/ai/lore-review.functions";
 import { createEntry, createRelationship, qk, type LoreEntry } from "@/lib/ek/api";
-import { linkReviewNames, mergeReviewFacts, reviewDocument, type LoreReview, type ReviewSubject } from "@/lib/ek/lore-review";
+import { linkReviewNames, mergeReviewFacts, reviewDocument, LORE_REVIEW_MODELS, reviewProperties, type LoreReviewModel, type LoreReview, type ReviewSubject } from "@/lib/ek/lore-review";
 import { extractMentions, extractText } from "./LoreEditor";
 import { SparkIcon } from "./SparkIcon";
 import { Button } from "@/components/ui/button";
@@ -22,12 +22,15 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
   const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null); const [review, setReview] = useState<LoreReview | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [model,setModel]=useState<LoreReviewModel>("auto");
+  const [scope,setScope]=useState<"facts"|"full">("facts");
   const snapshot = useRef(""); const created = useRef(new Map<string, { id: string; name: string }>());
+  function showReview(){setError(null);setReview(null);setSelected([]);setOpen(true);}
   async function analyse() {
     setOpen(true); setBusy(true); setError(null); setReview(null); setSelected([]); created.current.clear();
     snapshot.current = JSON.stringify(subject);
     try {
-      const result = await fn({ data: { projectId, entryId, name: subject.name, type: subject.type, summary: subject.summary ?? "", text: extractText(subject.body), properties: subject.properties } });
+      const result = await fn({ data: { projectId, entryId, name: subject.name, type: subject.type, summary: subject.summary ?? "", text: extractText(subject.body), properties: reviewProperties(subject.properties),model,scope } });
       if (!result.ok) throw new Error(result.error);
       setReview(result.review);
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -59,9 +62,9 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
       }
       const mentions = [...review.mentions.filter((m) => picked(`mention:${m.entryId}`)).flatMap((m) => targets.get(m.entryId) ?? []), ...extractMentions(subject.body).flatMap((id) => targets.get(id) ?? [])];
       const newTargets = review.entries.filter((e) => picked(e.key)).flatMap((e) => targets.get(e.key) ?? []);
-      const body = picked("organise") ? reviewDocument(review.sections) : subject.body;
+      const body = picked("organise")&&review.sections.length ? reviewDocument(review.sections) : subject.body;
       const patch: Partial<ReviewSubject> = {};
-      if (picked("organise") || mentions.length || newTargets.length) patch.body = linkReviewNames(body, [...mentions, ...newTargets]);
+      if ((picked("organise")&&review.sections.length) || mentions.length || newTargets.length) patch.body = linkReviewNames(body, [...mentions, ...newTargets]);
       if (picked("summary")) patch.summary = review.summary;
       const facts = review.facts.filter((_, i) => picked(`fact:${i}`));
       if (facts.length) patch.properties = mergeReviewFacts(subject.properties, facts);
@@ -80,13 +83,14 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
   const name = (ref: string) => lore.find((e) => e.id === ref)?.name ?? review?.entries.find((e) => e.key === ref)?.name ?? subject.name;
   const missingDependency = review?.relationships.some((r, i) => picked(`rel:${i}`) && [r.source, r.target].some((ref) => ref.startsWith("new:") && !picked(ref)));
   return <>
-    <SparkButton actions={["write"]} variant="spark" size="sm" onClick={analyse} disabled={busy || !subject.name.trim() || !(extractText(subject.body).trim() || subject.summary?.trim() || subject.properties.some((p) => p.value.trim()))}><SparkIcon className="mr-1.5 h-4 w-4" />Review with Spark</SparkButton>
+    <SparkButton actions={["write"]} variant="spark" size="sm" onClick={showReview} disabled={busy || !subject.name.trim() || !(extractText(subject.body).trim() || subject.summary?.trim() || subject.properties.some((p) => p.value.trim()))}><SparkIcon className="mr-1.5 h-4 w-4" />Review with Spark</SparkButton>
     <Dialog open={open} onOpenChange={(value) => { if (!busy && !applying) setOpen(value); }}><DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto">
       <DialogHeader><DialogTitle>Spark lore review</DialogTitle><DialogDescription>Select the changes to keep. Existing facts stay intact; new entries and links are saved only when approved.</DialogDescription></DialogHeader>
+      {!review&&<div className="space-y-3 rounded border p-3"><label className="block text-sm">AI model<select aria-label="Lore review model" className="mt-1 w-full rounded border bg-background p-2" value={model} disabled={busy} onChange={e=>setModel(e.target.value as LoreReviewModel)}><option value="auto">Automatic (Spark mode)</option>{LORE_REVIEW_MODELS.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label><label className="block text-sm">Review scope<select aria-label="Review scope" className="mt-1 w-full rounded border bg-background p-2" value={scope} disabled={busy} onChange={e=>setScope(e.target.value as "facts"|"full")}><option value="facts">Facts & connections (keep original writing)</option><option value="full">Full review including organised writing</option></select></label><p className="text-xs text-muted-foreground">Facts & connections reads the supplied lore without repeating the whole entry. Choose a different model or scope to retry a failed review. Existing facts and writing remain untouched unless approved.</p></div>}
       {busy && <p role="status" className="py-6 text-sm text-muted-foreground animate-pulse">Spark is sorting notes and finding connections…</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {review && <fieldset disabled={applying} className="min-w-0 space-y-5">
-        <section><Choice picked={picked} toggle={toggle} id="organise" label="Use organised notes" /><div className="space-y-3 text-sm">{review.sections.map((s, i) => <div key={i}><h3 className="font-semibold">{s.heading}</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{s.text}</p></div>)}</div><Choice picked={picked} toggle={toggle} id="summary" label="Use proposed summary" detail={review.summary} /></section>
+        <section>{review.sections.length>0&&<><Choice picked={picked} toggle={toggle} id="organise" label="Use organised notes" /><div className="space-y-3 text-sm">{review.sections.map((s, i) => <div key={i}><h3 className="font-semibold">{s.heading}</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{s.text}</p></div>)}</div></>}<Choice picked={picked} toggle={toggle} id="summary" label="Use proposed summary" detail={review.summary} /></section>
         {!!review.facts.length && <section><h3 className="font-display text-xl">Important facts</h3>{review.facts.map((f, i) => <Choice picked={picked} toggle={toggle} key={i} id={`fact:${i}`} label={`${f.key}: ${f.value}`} detail={f.evidence} />)}</section>}
         {!!review.mentions.length && <section><h3 className="font-display text-xl">Existing @links</h3>{review.mentions.map((m) => <Choice picked={picked} toggle={toggle} key={m.entryId} id={`mention:${m.entryId}`} label={`@${m.name}`} detail={m.evidence} />)}</section>}
         {!!review.entries.length && <section><h3 className="font-display text-xl">New lore entries</h3>{review.entries.map((e) => <Choice picked={picked} toggle={toggle} key={e.key} id={e.key} label={`${e.name} · ${e.type}`} detail={`${e.summary}\n${e.text}\nSource: ${e.evidence}`} />)}</section>}
@@ -94,7 +98,7 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
         {!!review.warnings.length && <section><h3 className="font-display text-xl">Needs attention</h3><ul className="mt-2 space-y-2 text-sm text-muted-foreground">{review.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></section>}
       </fieldset>}
       {missingDependency && <p className="text-sm text-destructive">Select the new entries needed by your chosen connections.</p>}
-      <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-background pt-3"><Button variant="outline" disabled={busy || applying} onClick={() => setOpen(false)}>Cancel</Button>{review && <Button disabled={applying || !selected.length || !!missingDependency} onClick={apply}>{applying ? "Saving…" : "Apply selected"}</Button>}</div>
+      <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-background pt-3"><Button variant="outline" disabled={busy || applying} onClick={() => setOpen(false)}>Cancel</Button>{!review&&<SparkButton actions={["write"]} variant="spark" disabled={busy||applying} onClick={()=>void analyse()}>{busy?"Reviewing…":error?"Retry review":"Start review"}</SparkButton>}{review && <Button disabled={applying || !selected.length || !!missingDependency} onClick={apply}>{applying ? "Saving…" : "Apply selected"}</Button>}</div>
     </DialogContent></Dialog>
   </>;
 }

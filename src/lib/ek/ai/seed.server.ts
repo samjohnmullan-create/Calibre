@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {LORE_REVIEW_MODELS} from "@/lib/ek/lore-review";
 
 export const seedSchema = z.object({
   name: z.string(),
@@ -15,7 +16,7 @@ export const STRUCTURED_VISION_MODEL="google/gemini-2.5-flash";
 // existing Spark pricing and task routing, and do not change the story streaming API.
 export function structuredModel(model:string,effort:"low"|"medium",hasImage:boolean):string{
  if(hasImage)return STRUCTURED_VISION_MODEL;
- if(Object.values(STRUCTURED_TEXT_MODELS).some(id=>id===model))return model;
+ if(LORE_REVIEW_MODELS.some(m=>m.id===model))return model;
  return STRUCTURED_TEXT_MODELS[effort];
 }
 export async function suggestSeed(input: { prompt: string; imageDataUrl: string | null; model?: string; effort?: "low" | "medium" }): Promise<SeedSuggestion> {
@@ -34,7 +35,7 @@ function statusError(status:number):GatewayError{
 }
 /** Shared structured Spark actions use the same server-only OpenRouter key as Species Creator.
  * No automatic retry on refusal, timeout, partial output or billing failures. */
-export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low"):Promise<z.infer<T>>{
+export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low",options?:{maxTokens?:number;label?:string}):Promise<z.infer<T>>{
  const apiKey=process.env.OPENROUTER_API_KEY?.trim();
  if(!apiKey)throw new GatewayError(503,"Calibre's server has no OpenRouter API key configured.");
  const selected=structuredModel(model,effort,!!imageDataUrl);
@@ -46,7 +47,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
   try{return await fetch("https://openrouter.ai/api/v1/chat/completions",{
    method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},
    body:JSON.stringify({model:selected,messages:[{role:"system",content:strict?instructions:instructions+"\nReturn only one JSON object matching this schema: "+JSON.stringify(outputSchema)},{role:"user",content}],
-    max_tokens:effort==="medium"?16000:12000,
+    max_tokens:Math.min(32000,Math.max(1000,options?.maxTokens??(effort==="medium"?16000:12000))),
     ...(selected===STRUCTURED_TEXT_MODELS.low?{reasoning:{enabled:false}}:{}),
     provider:{require_parameters:true},
     response_format:strict?{type:"json_schema",json_schema:{name:"calibre_spark_result",strict:true,schema:outputSchema}}:{type:"json_object"}
@@ -67,7 +68,10 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  }
  const data=await response.json().catch(()=>null),choice=data?.choices?.[0];
  if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw new GatewayError(422,"The selected provider declined the request.");
- if(choice?.finish_reason==="length")throw new GatewayError(422,"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.");
+ if(choice?.finish_reason==="length"){
+ console.warn("Spark output limit",{model:selected,task:options?.label??"structured",completionTokens:data?.usage?.completion_tokens,reasoningTokens:data?.usage?.completion_tokens_details?.reasoning_tokens});
+ throw new GatewayError(422,options?.label==="lore review"?"The selected model reached its output limit. Choose Facts & connections or a different model and run another review. Your original lore is unchanged.":"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.");
+ }
  const value=choice?.message?.content;
  if(typeof value!=="string"||!value.trim())throw new GatewayError(502,"OpenRouter returned no usable answer.");
  let json:unknown;

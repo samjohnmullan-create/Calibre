@@ -2,6 +2,17 @@ import { z } from "zod";
 import type { JSONContent } from "@tiptap/react";
 import type { Property } from "./api";
 
+export const LORE_REVIEW_MODELS = [
+ {id:"deepseek/deepseek-v4.1-flash",label:"DeepSeek V4.1 Flash"},
+ {id:"minimax/minimax-m3.1-flash",label:"MiniMax M3.1 Flash"},
+ {id:"z-ai/glm-5.3-flash",label:"GLM 5.3 Flash"},
+ {id:"moonshotai/kimi-k3.1-pro",label:"Kimi K3.1 Pro"},
+] as const;
+export const loreReviewModelSchema=z.enum(["auto",...LORE_REVIEW_MODELS.map(m=>m.id)] as const);
+export type LoreReviewModel=z.infer<typeof loreReviewModelSchema>;
+export const loreReviewScopeSchema=z.enum(["facts","full"]);
+export function reviewProperties(properties:Property[]):Property[]{return properties.filter(p=>!p.key.trim().startsWith("_")&&p.value.trim());}
+
 const fact = z.object({ key: z.string(), value: z.string(), evidence: z.string() });
 export const loreReviewSchema = z.object({
   summary: z.string(),
