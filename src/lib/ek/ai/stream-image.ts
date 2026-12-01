@@ -116,7 +116,7 @@ async function runStream(
   signal?.throwIfAborted();
   if (streamError) throw new Error(streamError);
   if (!sawAnyEvent) {
-    if (noReplay || res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark did not return a completed image. No automatic retry was sent.");
+    if (noReplay || res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark image generation did not finish. No automatic retry was sent.");
     const replay = await send(false);
     if (!replay.ok) {
       throw new Error(await imageResponseError(replay));
