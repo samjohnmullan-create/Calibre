@@ -50,7 +50,6 @@ export function SpeciesIdentityPanel({projectId,properties,entries,onChange,onCr
     }catch(e){toast.error(e instanceof Error?e.message:"Species could not be created.");}finally{setBusy(false);}
   }
 
-  if(!["character","ruler"].includes(type))return null;
   return <section className="rounded-xl border bg-card p-4 space-y-4" aria-label="Character identity and species">
     <h2 className="font-display text-2xl">Identity & species</h2>
     <label className="block text-sm font-medium">Species from this world
