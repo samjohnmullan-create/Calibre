@@ -3,8 +3,9 @@ import { guideIdentityLimit,type VisualGuide } from "@/lib/ek/visual-guide";
 import { PoseStudio } from "./PoseStudio";
 import { emptyPose,hasPosePlan,type PosePlan } from "@/lib/ek/pose-studio";
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
-import { TENCENT_IMAGE_MODEL, TENCENT_ASPECT_RATIOS, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode, type TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
-import { cloudArtworkModels, getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
+import { TENCENT_IMAGE_MODEL, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode, type TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
+import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
+import { SparkCloudModelPicker, SparkAspectRatioPicker } from "./SparkGenerationControls";
 import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, lorasForFamily, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
 import { useEffect, useState } from "react";
@@ -256,23 +257,12 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
             </section>}
             {open && !cloud && (!photo || spec.kind !== "portrait") && <ArtworkReferences projectId={projectId} entryId={entryId} />}
             {!spec.transparent && <fieldset disabled={gen || busy} className="space-y-2 rounded-md border p-3">
-              <Label htmlFor="art-cloud-model">Generation engine</Label>
-              <select id="art-cloud-model" value={cloudModel} onChange={e => setCloudModel(e.target.value)} className="w-full rounded-md border bg-background p-2 text-sm">
-                <option value="">Existing engine · Runpod / automatic</option>
-                <optgroup label="OpenRouter">{cloudArtworkModels.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>
-              </select>
+              <SparkCloudModelPicker value={cloudModel} onChange={setCloudModel} disabled={gen || busy} />
               {cloud && <>
                 {tencent && <>
-                  <TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen || busy} />
+                  <div className="grid gap-3 sm:grid-cols-2"><TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen || busy} /><SparkAspectRatioPicker value={tencentAspectRatio} onChange={setTencentAspectRatio} disabled={gen || busy} /></div>
                   <details className="space-y-2 rounded border p-3">
                     <summary className="cursor-pointer text-sm font-medium">Advanced output settings</summary>
-                    <label className="block text-sm">Aspect ratio
-                      <select className="mt-1 w-full rounded border bg-background p-2" value={tencentAspectRatio} disabled={gen || busy}
-                        onChange={event => setTencentAspectRatio(event.target.value as TencentAspectRatio | "")}>
-                        <option value="">Use the artwork format</option>
-                        {TENCENT_ASPECT_RATIOS.map(ratio => <option key={ratio}>{ratio}</option>)}
-                      </select>
-                    </label>
                     <label className="block text-sm">Seed (optional)
                       <input className="mt-1 w-full rounded border bg-background p-2" inputMode="numeric" maxLength={10}
                         value={tencentSeed} disabled={gen || busy} onChange={event => setTencentSeed(event.target.value)} placeholder="Random" />
@@ -283,7 +273,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
                       onChange={event => setTencentBodyPose(event.target.value)} placeholder="Standing side-on, arms relaxed, looking back at the camera" />
                   </label>}
                 </>}
-                <p className="text-xs text-muted-foreground">{cloud.description} {cloud.price}. Foreground generation; keep this window open.</p>
+
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={cloudUseReferences} disabled={gen || busy} onChange={event => setCloudUseReferences(event.target.checked)} /> Use saved references
                 </label>
