@@ -58,7 +58,7 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
     await onApprove(key,path);
     toast.success("Identity reference approved");
   }
-  return <section id="identity" className="scroll-mt-20 space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-label="Character identity sheet">
+  return <section id="identity-sheet-content" className="scroll-mt-20 space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-label="Character identity sheet">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 font-display text-xl"><Fingerprint className="h-5 w-5 text-primary" />Character identity</h2>
       <span className="text-xs text-muted-foreground">{paths.length}/4 unique reference images</span>

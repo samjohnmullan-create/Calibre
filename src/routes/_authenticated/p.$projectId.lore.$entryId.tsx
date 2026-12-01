@@ -1,3 +1,4 @@
+import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
 import { WardrobePanel } from "@/components/ek/WardrobePanel";
 import { CharacterMemories } from "@/components/ek/CharacterMemories";
@@ -121,6 +122,8 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
+  const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
+  const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
   const [speciesExceptions,setSpeciesExceptions]=useState(false);
   const snapshotDone = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -250,6 +253,14 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   const hasDeepDive = reading
     ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length > 0
     : packsFor(draft.type).length > 0;
+  function openSparkTool(tool:SparkEntryTool){
+    const tab=CHARACTER_SECTION_TABS[tool.section]??(tool.section==="entry-tags"?"profile":tool.section==="heraldry"?"art":undefined);
+    if(characterWorkspace&&tab)setCharacterTab(tab);
+    if(tool.speciesSection){const section=tool.speciesSection;setSpeciesTool(old=>({section,sequence:(old?.sequence??0)+1}));}
+    if(tool.launch==="outfit"){requestOutfit();return;}
+    if(tool.launch){const launch=tool.launch;setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=document.getElementById(tool.section);if(section instanceof HTMLDetailsElement)section.open=true;const nested=tool.nested?document.getElementById(tool.nested):null;if(nested instanceof HTMLDetailsElement)nested.open=true;(section??nested)?.scrollIntoView({block:"start"});}));
+  }
   const nav = [
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
     ...(["story","event"].includes(draft.type)?[{id:"scene-studio",label:"Scene Studio"}]:[]),
@@ -278,7 +289,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="h-9 w-auto gap-2" />
         <button aria-label="Favourite" onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-9 w-9 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
         <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
-        <LoreReviewPanel projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />
+
       </div>}
       <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><T.icon className="h-3.5 w-3.5" />{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
       {reading ? <h1 className="mt-1 break-words font-display text-4xl md:text-5xl">{draft.name}</h1>
@@ -288,16 +299,18 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
       <DossierVitals entry={shape} label={T.label} years={years} />
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} review={<LoreReviewPanel projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
       <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
         <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
-              artwork={!reading ? <ArtworkCreator projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
+              artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("profile")} title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
-          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
+          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator toolRequest={speciesTool} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
             references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
             scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
               onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
@@ -337,9 +350,9 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-2 lg:row-start-1")}>
           {!reading && <EntrySection id="generation-intelligence" hidden={hiddenTab("art")} title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
-            {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
-            {BANNER_GROUPS.includes(draft.type) && <EntrySection title="Heraldry"><BannerCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
-            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>
+            {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
+            {BANNER_GROUPS.includes(draft.type) && <EntrySection id="heraldry" hidden={hiddenTab("art")} title="Heraldry"><BannerCreator launchRequest={sparkLaunch.banner} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
+            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>
             <EntrySection id="active-period" hidden={hiddenTab("history")} title={T.category === "History" ? "When" : "Active period"}>
               <div className="mt-2 flex gap-2">
                 <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
@@ -347,7 +360,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
               </div>
             </EntrySection>
           </>}
-          <EntrySection hidden={hiddenTab("profile")} title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
+          <EntrySection id="entry-tags" hidden={hiddenTab("profile")} title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
           {!reading && ((T.geographic && !["landmark", "world", "continent"].includes(draft.type)) || ["faction", "civilisation"].includes(draft.type)) && (() => { const have = resourcesOf(draft.properties); return (
           <EntrySection title={["region", "biome", "territory"].includes(draft.type) ? "Natural resources & forage" : "Exports & trade"}>
             <p className="mt-1 text-xs text-muted-foreground">{["region", "biome", "territory"].includes(draft.type) ? "What the land yields — shown on the map's Economy view." : "What its markets sell — shown on the map's Economy & trade view."}</p>

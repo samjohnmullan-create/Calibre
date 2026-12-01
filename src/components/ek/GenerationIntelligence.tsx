@@ -27,7 +27,7 @@ export function GenerationIntelligence({projectId,entry}:{projectId:string;entry
   const facts=visualLoreFacts(entry.properties),inherited=inheritedSpeciesFacts(entry.properties,species);
   const overrides=speciesDefaultFacts(species,entry.properties).filter(p=>isSpeciesTraitExcluded(entry.properties,p.key)||!!loreFact(entry.properties,p.key));
   const pins=identityPaths(entry.properties).length;
-  return <details className="rounded-xl border bg-card p-4" id="generation-intelligence">
+  return <details className="rounded-xl border bg-card p-4" id="generation-profile">
     <summary className="cursor-pointer font-medium">Generation intelligence</summary>
     <div className="mt-3 space-y-3 text-sm">
       <p className="text-xs text-muted-foreground">Preview the canonical lore shared by Figure Creator, Wardrobe, portraits and artwork/reference sheets. This is a local preview of the current draft, not a paid AI request or the final model-specific prompt.</p>

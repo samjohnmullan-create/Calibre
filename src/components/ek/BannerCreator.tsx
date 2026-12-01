@@ -20,8 +20,9 @@ async function prepareBannerDownloads(source: string) {
   return { webp, png };
 }
 
-export function BannerCreator({ projectId, entryId, name, properties, onCommit, onBeforeGenerate }: { projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (properties: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void> }) {
+export function BannerCreator({ launchRequest = 0, projectId, entryId, name, properties, onCommit, onBeforeGenerate }: { launchRequest?: number; projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (properties: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [brief, setBrief] = useState("");

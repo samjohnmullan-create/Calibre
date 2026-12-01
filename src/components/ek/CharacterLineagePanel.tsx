@@ -94,7 +94,7 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
       <TraitChoices options={existingOptions} selected={inherit} onChange={setInherit} disabled={false}/>
       <Button type="button" size="sm" disabled={!chosen(existingOptions,inherit).length} onClick={()=>{onChange(applyParentTraits(properties,chosen(existingOptions,inherit),existingOptions));setInherit({});toast.success("Selected traits applied to character.");}}>Apply selected traits</Button>
     </details>}
-    {!readOnly&&!secret&&<details className="space-y-3 rounded border p-3" open={created?true:undefined}>
+    {!readOnly&&!secret&&<details id="create-offspring" className="space-y-3 rounded border p-3" open={created?true:undefined}>
       <summary className="cursor-pointer text-sm font-medium">Create a child lore entry</summary>
       <p className="text-xs text-muted-foreground">Create a new character with {name} and another existing character as parents. Shared species and race are prefilled when both match; mixed species need a creator decision.</p>
       <label className="block text-sm">Child name<Input className="mt-1" maxLength={120} value={childName} disabled={busy||drafting||!!created} onChange={e=>setChildName(e.target.value)}/></label>

@@ -74,8 +74,9 @@ async function toWebp(src: string, requireAlpha = false): Promise<Blob> {
   return new Promise((res, rej) => c.toBlob((b) => b?.type === "image/webp" ? res(b) : rej(new Error("Could not export a WebP image.")), "image/webp", 0.95));
 }
 
-export function FigureCreator({ projectId, entryId, name, properties, onCommit, outfitRequest = 0, onBeforeGenerate }: { projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; outfitRequest?: number; onBeforeGenerate?: () => Promise<void> }) {
+export function FigureCreator({ launchRequest = 0, projectId, entryId, name, properties, onCommit, outfitRequest = 0, onBeforeGenerate }: { launchRequest?: number; projectId: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; outfitRequest?: number; onBeforeGenerate?: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
   const [showClothing, setShowClothing] = useState(true);
   const [brief, setBrief] = useState("");
   const [creationMode, setCreationMode] = useState<FigureMode>("lore");

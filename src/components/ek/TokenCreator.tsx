@@ -36,12 +36,13 @@ async function toToken(source: string): Promise<Blob> {
   return new Promise((res, rej) => c.toBlob((b) => b ? res(b) : rej(new Error("Could not export the token.")), "image/webp", 0.9));
 }
 
-export function TokenCreator({ projectId, entryId, name, type = "", properties, onCommit, onBeforeGenerate }: { projectId: string; type?: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void> }) {
+export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type = "", properties, onCommit, onBeforeGenerate }: { launchRequest?: number; projectId: string; type?: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void> }) {
   const { data: styles = [] } = useStyles(projectId);
   const { data: role } = useMyRole(projectId);
   const canEdit = role === "owner" || role === "editor";
   const path = tokenPath(properties); const { data: url } = useSignedUrl(path);
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
   const [styleRef, setStyleRef] = useState(tokenStyle(properties) ?? DEFAULT_STYLE_REF);
   const [brief, setBrief] = useState("");
   const [frame, setFrame] = useState<string>();

@@ -58,12 +58,13 @@ const IDEAS: Record<string, string> = {
 };
 
 /** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
-export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, onSaved }: {
+export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number;
   projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
 }) {
   const qc = useQueryClient();
   const spec = artworkSpec(entry);
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
   const [brief, setBrief] = useState("");
   const [photo, setPhoto] = useState(false);
   const [cloudModel, setCloudModel] = useState("");
