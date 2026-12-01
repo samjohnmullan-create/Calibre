@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { OffspringDraftEditor } from "./OffspringDraftEditor";
+import { mergeOffspringTraits, type OffspringDraft } from "@/lib/ek/offspring-draft";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -34,6 +36,8 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   const {data:rels=[],isPending,error}=useRelationships(projectId);
   const [coParent,setCoParent]=useState("");
   const [childName,setChildName]=useState("");
+  const [draft,setDraft]=useState<OffspringDraft|null>(null);
+  const [drafting,setDrafting]=useState(false);
   const [inherit,setInherit]=useState<Record<string,string>>({});
   const [childPicks,setChildPicks]=useState<Record<string,string>>({});
   const [created,setCreated]=useState<{id:string;parents:string[]}|null>(null);
@@ -50,13 +54,15 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   const options=parentTraitOptions(sourceParents,entries,projectId);
   const speciesDefaults=childSpeciesDefaults(sourceParents,entries,projectId);
   async function createChild() {
-    if(readOnly||secret||submitting.current||linked||(!created&&(!childName.trim()||!partner)))return;
+    if(readOnly||secret||drafting||submitting.current||linked||(!created&&(!childName.trim()||!partner)))return;
     submitting.current=true;setBusy(true);
     let pending=created;
     try {
       if(!pending){
         await onBeforeCreate();
-        const child=await createEntry({project_id:projectId,name:childName.trim(),type:"character",properties:applyParentTraits(speciesDefaults,chosen(options,childPicks),options)});
+        const base=applyParentTraits(speciesDefaults,chosen(options,childPicks),options);
+        const paragraphs=draft?.lore.map(p=>p.trim()).filter(Boolean)??[];
+        const child=await createEntry({project_id:projectId,name:childName.trim(),type:"character",properties:draft?mergeOffspringTraits(base,draft.traits):base,...(draft?{summary:draft.summary.trim()||null,body:{type:"doc",content:paragraphs.map(text=>({type:"paragraph",content:[{type:"text",text}]}))},body_text:paragraphs.join("\n\n")}:{})});
         pending={id:child.id,parents:sourceParents.map(p=>p.id)};
         setCreated(pending);
         qc.setQueryData<LoreEntry[]>(qk.lore(projectId),old=>[child,...(old??[]).filter(e=>e.id!==child.id)]);
@@ -82,11 +88,12 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
     {!readOnly&&!secret&&<details className="space-y-3 rounded border p-3" open={created?true:undefined}>
       <summary className="cursor-pointer text-sm font-medium">Create a child lore entry</summary>
       <p className="text-xs text-muted-foreground">Create a new character with {name} and another existing character as parents. Shared species and race are prefilled when both match; mixed species need a creator decision.</p>
-      <label className="block text-sm">Child name<Input className="mt-1" maxLength={120} value={childName} disabled={busy||!!created} onChange={e=>setChildName(e.target.value)}/></label>
-      <label className="block text-sm">Other parent<select className="mt-1 min-h-10 w-full rounded border bg-background p-2" value={coParent} disabled={busy||!!created} onChange={e=>{setCoParent(e.target.value);setChildPicks({});}}><option value="">Select another character</option>{partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <label className="block text-sm">Child name<Input className="mt-1" maxLength={120} value={childName} disabled={busy||drafting||!!created} onChange={e=>setChildName(e.target.value)}/></label>
+      <label className="block text-sm">Other parent<select className="mt-1 min-h-10 w-full rounded border bg-background p-2" value={coParent} disabled={busy||drafting||!!created} onChange={e=>{setCoParent(e.target.value);setChildPicks({});setDraft(null);}}><option value="">Select another character</option>{partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       {partner&&<><p className="text-xs text-muted-foreground">{loreFact(speciesDefaults,"Species")?"Shared species: "+loreFact(speciesDefaults,"Species"):"No shared linked species — choose in the new dossier."}</p>
-      <TraitChoices options={options} selected={childPicks} onChange={setChildPicks} disabled={busy||!!created}/></>}
-      {!linked&&<Button type="button" disabled={busy||(!created&&(!childName.trim()||!partner))} onClick={()=>void createChild()}>{busy?"Saving…":created?"Retry parent links":"Create child & link parents"}</Button>}
+      <TraitChoices options={options} selected={childPicks} onChange={setChildPicks} disabled={busy||drafting||!!created}/>
+      {!created&&<OffspringDraftEditor key={partner.id} projectId={projectId} parentIds={[entryId,partner.id]} name={childName} disabled={busy} draft={draft} onDraft={d=>{setDraft(d);if(d?.name&&!childName.trim())setChildName(d.name);}} onBeforeGenerate={onBeforeCreate} onBusy={setDrafting}/>}</>}
+      {!linked&&<Button type="button" disabled={busy||drafting||(!created&&(!childName.trim()||!partner))} onClick={()=>void createChild()}>{busy?"Saving…":created?"Retry parent links":draft?"Approve draft & create child":"Create child & link parents"}</Button>}
       {created&&<Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:created.id}} className="block text-sm text-primary underline">Open new character{linked?"":" (parent links may be incomplete)"}</Link>}
     </details>}
     {!readOnly&&secret&&<p className="text-xs text-muted-foreground">Creating a public child from a hidden parent is disabled to avoid exposing secret lore.</p>}
