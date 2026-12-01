@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { EntrySection } from "./WorkspaceSections";
+export { EntrySection, SectionNav } from "./WorkspaceSections";
 import { useLoreIndex, useRelationships, type Property } from "@/lib/ek/api";
 import { BODY_FORMS, BODY_FORM_KEY, bodyForm, dossierFor, vitals, type EntryShape } from "@/lib/ek/archetypes";
 import { BLUEPRINTS, propValue, setProp } from "@/lib/ek/blueprints";
@@ -63,48 +64,6 @@ export function BodyFormPicker({ entry, properties, onChange }: { entry: EntrySh
             className={cn("rounded-full border px-3 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary", on && !chosen && "border-dashed")}>{f.id}</button>); })}
       </div>
     </section>
-  );
-}
-
-/** Jump links to the page's sections (in-page scrolling only). */
-export function EntrySection({ id, title, children, hidden = false }: { id?: string; title: string; children: ReactNode; hidden?: boolean }) {
-  return (
-    <details id={id} data-entry-section hidden={hidden} className={cn("group/entry scroll-mt-20 rounded-lg border bg-card",hidden&&"hidden")}>
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <span>{title}</span>
-        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open/entry:rotate-90" />
-      </summary>
-      <div className="min-w-0 border-t p-3 sm:p-4">{children}</div>
-    </details>
-  );
-}
-
-function revealEntrySection(id: string): HTMLElement | null {
-  const target = document.getElementById(id);
-  const disclosure = target?.closest<HTMLDetailsElement>("details[data-entry-section]");
-  if (disclosure) disclosure.open = true;
-  return disclosure ?? target;
-}
-
-export function SectionNav({ items }: { items: { id: string; label: string }[] }) {
-  useEffect(() => {
-    function revealHash() {
-      const id = window.location.hash.slice(1);
-      if (!id) return;
-      const target = revealEntrySection(id);
-      if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
-    }
-    revealHash();
-    window.addEventListener("hashchange", revealHash);
-    return () => window.removeEventListener("hashchange", revealHash);
-  }, []);
-
-  return (
-    <nav aria-label="On this page" className="-mx-5 mt-5 flex gap-1.5 overflow-x-auto px-5 pb-1">
-      {items.map(item => <a key={item.id} href={`#${item.id}`} onClick={event => {
-        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) revealEntrySection(item.id)?.scrollIntoView({ block: "start" });
-      }} className="shrink-0 rounded-full border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground">{item.label}</a>)}
-    </nav>
   );
 }
 

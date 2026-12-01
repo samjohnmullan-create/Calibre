@@ -1,0 +1,28 @@
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { EntrySection, revealEntrySection } from "@/components/ek/WorkspaceSections";
+import { SparkEntryToolkit, sparkEntryTools, type SparkEntryCapabilities } from "@/components/ek/SparkEntryToolkit";
+const caps: SparkEntryCapabilities = {type:"character",artworkLabel:"Portrait",portrait:true,individual:true,wardrobe:true,culture:true,heraldry:true,hasFigure:true,secret:false};
+describe("shared editor sections",()=>{
+ it("starts collapsed, retains child state and supports deep links",()=>{
+  render(<EntrySection id="test-section" title="Details"><input aria-label="Draft" defaultValue="original"/></EntrySection>);
+  const section=document.getElementById("test-section") as HTMLDetailsElement;
+  expect(section.open).toBe(false);
+  expect(revealEntrySection("test-section")).toBe(section);
+  expect(section.open).toBe(true);
+  const input=screen.getByLabelText("Draft") as HTMLInputElement;
+  fireEvent.change(input,{target:{value:"edited"}});
+  section.open=false;revealEntrySection("test-section");
+  expect(input.value).toBe("edited");
+ });
+ it("keeps every contextual tool accessible without starting generation",()=>{
+  const onOpen=vi.fn();
+  render(<SparkEntryToolkit capabilities={caps} review={<button>Review lore</button>} onOpen={onOpen}/>);
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:/More tools/}));
+  for(const tool of sparkEntryTools(caps)){
+   fireEvent.click(screen.getByRole("button",{name:new RegExp(tool.label.replace(/[.*+?^$${}()|[\]\\]/g,"\\$&"))}));
+   expect(onOpen).toHaveBeenLastCalledWith(tool);
+  }
+ });
+});
