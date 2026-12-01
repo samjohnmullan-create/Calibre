@@ -103,7 +103,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     let species, canonicalProfile:string;
     try {species=await loadVisualSpecies(caller.supabase,project_id,entry);canonicalProfile=visualLoreContext(entry,species);} catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
-    if (referenceSheet && !["character","ruler"].includes(entry.type)) return new Response("Reference sheets are for characters and rulers.",{status:400});
+    if (referenceSheet && !["character","ruler","species"].includes(entry.type)) return new Response("Reference sheets are available for characters, rulers, and species.",{status:400});
+    const speciesSheet = Boolean(referenceSheet && entry.type === "species");
     if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
     const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
@@ -118,7 +119,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
-    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet), canonicalProfile, identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
+    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);

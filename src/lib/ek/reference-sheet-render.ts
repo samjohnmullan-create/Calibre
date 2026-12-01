@@ -1,4 +1,4 @@
-import { referenceSheetFacts } from "./reference-sheet";
+import { referenceSheetFacts, type SheetSubject } from "./reference-sheet";
 type Panel = { label:string; image:Blob };
 async function decode(blob:Blob):Promise<HTMLImageElement>{
   const url=URL.createObjectURL(blob);
@@ -21,14 +21,14 @@ function wrap(ctx:CanvasRenderingContext2D,text:string,max:number):string[]{
   }
   if(line)lines.push(line);return lines;
 }
-export async function renderReferenceSheet(name:string,properties:unknown,panels:Panel[],includeFacts:boolean,quick=false):Promise<Blob>{
+export async function renderReferenceSheet(name:string,properties:unknown,panels:Panel[],includeFacts:boolean,quick=false,subject:SheetSubject="character"):Promise<Blob>{
   if(!panels.length)throw new Error("No artwork to assemble.");
   const images=await Promise.all(panels.map(p=>decode(p.image)));
   const width=2400, margin=64, gap=28, header=140, panelHeight=quick?1480:1420;
   const canvas=document.createElement("canvas");canvas.width=width;
   const measure=canvas.getContext("2d");if(!measure)throw new Error("Canvas unavailable.");
   measure.font="27px system-ui,sans-serif";
-  const facts=includeFacts?referenceSheetFacts(properties):[];
+  const facts=includeFacts?referenceSheetFacts(properties,subject):[];
   const cols=2, factWidth=(width-2*margin-gap)/cols;
   const rows=facts.map(f=>wrap(measure,f.label+": "+f.value,factWidth-12));
   let factsHeight=0;
@@ -39,8 +39,8 @@ export async function renderReferenceSheet(name:string,properties:unknown,panels
   const scale=Math.min(desired,2,8192/height,Math.sqrt(32_000_000/(width*height)));
   canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
   const ctx=canvas.getContext("2d")!;ctx.scale(canvas.width/width,canvas.height/height);ctx.fillStyle="#171b20";ctx.fillRect(0,0,width,height);
-  ctx.fillStyle="#f5eadb";ctx.font="bold 52px system-ui,sans-serif";ctx.fillText(name.slice(0,160)||"Character",margin,70,width-margin*2);
-  ctx.fillStyle="#b3b6b9";ctx.font="26px system-ui,sans-serif";ctx.fillText("CHARACTER REFERENCE  /  "+(quick?"GENERATED SHEET":"APPROVED IDENTITY VIEWS"),margin,112);
+  ctx.fillStyle="#f5eadb";ctx.font="bold 52px system-ui,sans-serif";ctx.fillText(name.slice(0,160)||(subject==="species"?"Species":"Character"),margin,70,width-margin*2);
+  ctx.fillStyle="#b3b6b9";ctx.font="26px system-ui,sans-serif";ctx.fillText(subject.toUpperCase()+" REFERENCE  /  "+(quick?"GENERATED SHEET":subject==="species"?"SELECTED ARTWORK":"APPROVED IDENTITY VIEWS"),margin,112);
   const count=panels.length,pw=(width-margin*2-gap*(count-1))/count;
   panels.forEach((p,i)=>{
     const x=margin+i*(pw+gap);ctx.fillStyle="#292e34";ctx.fillRect(x,header,pw,panelHeight);
