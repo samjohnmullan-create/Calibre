@@ -44,7 +44,7 @@ const direction:Record<string,string>={
  * No model call, no silent truncation, no extra implied traits. The first block retains
  * task framing; the focus section is a derived index, not a new source of canon.
  */
-export function compileModelPrompt(prompt:string,model:string):string {
+export function compileModelPrompt(prompt:string,model:string,parental=false):string {
   const at=prompt.indexOf(MARKER);
   if(at<0)return prompt;
   const line=prompt.indexOf("\n",at);
@@ -58,7 +58,7 @@ export function compileModelPrompt(prompt:string,model:string):string {
   // Do not repeat individual facts for overlays or edit tasks in the focus block.
   const contextual=family==="qwen"||/Create ONLY a transparent clothing overlay/i.test(prompt);
   const focus=contextual?[]:facts.filter(f=>priority(f.key)<3).map(f=>family==="sdxl"?f.key+": "+f.value:f.key+" = "+f.value);
-  const note=["MODEL-SPECIFIC GUIDANCE: "+(direction[family]??direction.generic),
+  const note=["MODEL-SPECIFIC GUIDANCE: "+(parental?"The references show different relatives, not the same subject. Preserve the offspring’s own canonical identity and use parent images solely for hereditary resemblance.":direction[family]??direction.generic),
     "The requested framing and output constraints always take precedence over this index. Locked visual DNA snapshots take precedence for their specified characteristics; creator overrides and reference rules apply to unlocked traits. Never transfer all species variants to one individual.",
     parsed.lockedTraits?.length?"LOCKED VISUAL DNA (mandatory when visible and relevant; garment-only output stays garment-only): "+JSON.stringify(parsed.lockedTraits):"",
     parsed.anatomicalMarkings?.some(m=>m.locked)?"LOCKED ANATOMICAL MARKINGS (subject’s own left/right; visible areas only; never reproduce body pixels in overlays): "+JSON.stringify(parsed.anatomicalMarkings.filter(m=>m.locked)):"",

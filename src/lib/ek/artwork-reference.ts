@@ -1,6 +1,6 @@
 import type { TencentReferenceMode } from "./ai/cloud-artwork-models";
 /** Canonical same-entry art. Gallery rows reference existing files, never copies. */
-export type ArtworkSource = { path: string; label: string; kind?: "species" };
+export type ArtworkSource = { path: string; label: string; kind?: "species" | "parent" };
 export type ArtworkEntry = { cover_path?: string | null; properties?: unknown };
 const IMAGE_KEYS = ["Figure image", "Clothing image", "Banner image", "Token image"];
 

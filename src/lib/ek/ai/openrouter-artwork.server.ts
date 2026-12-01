@@ -1,4 +1,5 @@
 import { compileModelPrompt } from "./model-prompt";
+import { parentalReferenceDirection } from "@/lib/ek/parental-references";
 import { getCloudArtworkModel, GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
 import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
@@ -41,7 +42,8 @@ export async function generateOpenRouterArtwork(
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
-  const direction = tencent?.referenceMode
+  const parental = refs.some(r=>r.kind==="parent");
+  const direction = parental ? parentalReferenceDirection(refs) : tencent?.referenceMode
     ? tencentReferenceDirection(refs, tencent.referenceMode)
     : referenceDirection(refs);
   const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
@@ -55,7 +57,7 @@ export async function generateOpenRouterArtwork(
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: [compileModelPrompt(prompt,model), direction, pose, photograph].filter(Boolean).join("\n\n"),
+      model, prompt: [compileModelPrompt(prompt,model,parental), direction, pose, photograph].filter(Boolean).join("\n\n"),
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),

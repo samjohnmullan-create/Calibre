@@ -11,7 +11,8 @@ import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { artworkSpec, type EntryShape } from "@/lib/ek/archetypes";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
-import { qk } from "@/lib/ek/api";
+import { qk, loreIndexQuery, relationshipsQuery } from "@/lib/ek/api";
+import { approvedParentFace, parentalCandidates, supportsParentalReferences } from "@/lib/ek/parental-references";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -65,12 +66,25 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [cloudReferencePaths, setCloudReferencePaths] = useState<string[] | undefined>(undefined);
   const [cloudUseReferences, setCloudUseReferences] = useState(true);
   const [referenceMode, setReferenceMode] = useState<TencentReferenceMode>();
+  const [familyResemblance,setFamilyResemblance]=useState(false);
+  const [parentA,setParentA]=useState(""); const [parentB,setParentB]=useState("");
+  const [parentBalance,setParentBalance]=useState(50);
   const [tencentAspectRatio, setTencentAspectRatio] = useState<TencentAspectRatio | "">("");
   const [tencentSeed, setTencentSeed] = useState("");
   const [tencentBodyPose, setTencentBodyPose] = useState("");
   const [faceCrop, setFaceCrop] = useState<TencentFaceCrop>();
   const tencent = cloud?.id === TENCENT_IMAGE_MODEL;
   const isIndividual = ["character", "ruler"].includes(entry.type);
+  const parentalSupported=isIndividual&&spec.kind==="portrait"&&supportsParentalReferences(cloud?.id);
+  const parental=familyResemblance&&parentalSupported&&cloudUseReferences;
+  const familyLore=useQuery({...loreIndexQuery(projectId),enabled:open&&parentalSupported});
+  const familyLinks=useQuery({...relationshipsQuery(projectId),enabled:open&&parentalSupported});
+  const parents=parentalCandidates(projectId,entryId,familyLinks.data??[],familyLore.data??[]).sort((a,b)=>a.name.localeCompare(b.name));
+  const readyParents=parents.filter(p=>approvedParentFace(projectId,p));
+  const selectedA=readyParents.find(p=>p.id===parentA)??(readyParents.length===2?readyParents[0]:undefined);
+  const selectedB=readyParents.find(p=>p.id===parentB)??(readyParents.length===2?readyParents[1]:undefined);
+  const pairReady=!!selectedA&&!!selectedB&&selectedA.id!==selectedB.id&&!familyLore.isError&&!familyLinks.isError;
+  useEffect(()=>{setFamilyResemblance(false);setParentA("");setParentB("");setParentBalance(50);},[entryId,cloudModel]);
   const canUseSharedTraits = ["species", "fauna"].includes(entry.type);
   const effectiveReferenceMode = referenceMode ?? (isIndividual ? "identity" : canUseSharedTraits ? "shared" : "match");
   const identityOnly = tencent && effectiveReferenceMode === "identity";
@@ -132,7 +146,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       if (!cloud && loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
-      if (cloud && cloudUseReferences && cloudReferencePaths?.length === 0) throw new Error("Select a reference or turn off reference images.");
+      if(parental&&(!pairReady||!selectedA||!selectedB))throw new Error("Select two linked parents with approved primary face images.");
+      if (cloud && !parental && cloudUseReferences && cloudReferencePaths?.length === 0) throw new Error("Select a reference or turn off reference images.");
       const seed = tencentSeed ? Number(tencentSeed) : undefined;
       if (tencent && seed !== undefined && (!Number.isInteger(seed) || seed < 1 || seed > 4294967295)) {
         throw new Error("Enter a whole-number seed between 1 and 4294967295, or leave it blank.");
@@ -142,12 +157,12 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
         tencent: {
           aspectRatio: tencentAspectRatio || undefined,
           seed,
-          referenceMode: cloudUseReferences ? effectiveReferenceMode : undefined,
+          referenceMode: cloudUseReferences && !parental ? effectiveReferenceMode : undefined,
           bodyPose: tencentBodyPose.trim() || undefined,
-          faceCrop: identityOnly && cloudUseReferences ? faceCrop : undefined,
+          faceCrop: identityOnly && cloudUseReferences && !parental ? faceCrop : undefined,
         },
       } : {};
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: cloudUseReferences ? cloudReferencePaths : [] } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -240,7 +255,8 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={cloudUseReferences} disabled={gen || busy} onChange={event => setCloudUseReferences(event.target.checked)} /> Use saved references
                 </label>
-                {cloudUseReferences && <>
+                {cloudUseReferences&&parentalSupported&&<div className="space-y-2 rounded border p-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={familyResemblance} disabled={gen||busy} onChange={e=>setFamilyResemblance(e.target.checked)}/> Family resemblance (biological parents)</label>{parental&&<><p className="text-xs text-muted-foreground">Creates one unique offspring using both approved parental faces. Your character’s own pinned face and locked traits take priority. No parent images are copied into the gallery.</p>{familyLore.isPending||familyLinks.isPending?<p className="text-xs">Loading family links…</p>:familyLore.isError||familyLinks.isError?<p role="alert" className="text-xs text-destructive">Could not load family links.</p>:<>{parents.length<2&&<p className="text-xs text-muted-foreground">Link two biological parents in Family lineage first.</p>}{parents.filter(p=>!approvedParentFace(projectId,p)).map(p=><p key={p.id} className="text-xs text-muted-foreground">{p.name}: pin a primary face in the identity sheet.</p>)}<label className="block text-xs">Parent A<select className="mt-1 w-full rounded border bg-background p-2" value={selectedA?.id??""} onChange={e=>setParentA(e.target.value)}><option value="">Choose parent</option>{readyParents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs">Parent B<select className="mt-1 w-full rounded border bg-background p-2" value={selectedB?.id??""} onChange={e=>setParentB(e.target.value)}><option value="">Choose parent</option>{readyParents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs">Resemblance preference · {parentBalance===50?"Balanced":parentBalance<50?"More like parent A":"More like parent B"}<input type="range" aria-label="Parental resemblance preference" min={0} max={100} step={10} value={parentBalance} onChange={e=>setParentBalance(Number(e.target.value))} className="w-full"/></label><p className="text-xs text-muted-foreground">Artistic prompt preference, not a precise genetic percentage or model weight.</p></>}</>}</div>}
+                {cloudUseReferences && !parental && <>
                   {tencent && (isIndividual || canUseSharedTraits) && <label className="block text-sm">Reference use
                     <select className="mt-1 w-full rounded border bg-background p-2" value={effectiveReferenceMode} disabled={gen || busy}
                       onChange={event => setReferenceMode(event.target.value as TencentReferenceMode)}>
@@ -311,7 +327,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady)} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>
