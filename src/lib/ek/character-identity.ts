@@ -39,7 +39,7 @@ export function prioritizeIdentity<T extends { path: string; label: string }>(so
     return source ? [source] : [];
   });
   // Once a sheet has pins, use those alone by default; unrelated gallery art remains manually selectable.
-  return paths.length ? pinned : sources.filter(source => !source.path.includes("/reference-sheet-") && !source.label.startsWith("Reference sheet · "));
+  return paths.length ? pinned : sources.filter(source => !source.path.includes("/reference-sheet-") && !source.label.startsWith("Reference sheet · ") && !source.path.includes("/evolution-") && !source.label.startsWith("Life stage · "));
 }
 
 

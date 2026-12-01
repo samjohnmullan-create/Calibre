@@ -11,6 +11,7 @@ import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { artworkSpec, type EntryShape } from "@/lib/ek/archetypes";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
+import { lifeStages,evolutionCaption,type LifeStage } from "@/lib/ek/character-evolution";
 import { wardrobeLibrary,outfitDirectionForPortrait,wardrobeAssetKind } from "@/lib/ek/smart-wardrobe";
 import { qk, loreIndexQuery, relationshipsQuery } from "@/lib/ek/api";
 import { approvedParentFace, parentalCandidates, supportsParentalReferences } from "@/lib/ek/parental-references";
@@ -80,6 +81,12 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const parental=familyResemblance&&parentalSupported&&cloudUseReferences;
   const familyLore=useQuery({...loreIndexQuery(projectId),enabled:open&&isIndividual&&spec.kind==="portrait"});
   const [outfitId,setOutfitId]=useState("");
+  const [evolutionId,setEvolutionId]=useState("");
+  const [draftStage,setDraftStage]=useState<Pick<LifeStage,"id"|"name"|"age">>();
+  const evolutionStages=lifeStages(entry.properties);
+  const evolution=evolutionStages.find(s=>s.id===evolutionId);
+  const evolutionError=evolutionId&&(!evolution||!cloud||parental)? "Life stages require a saved stage and cloud model, without family resemblance.":"";
+  useEffect(()=>{setEvolutionId("");setDraftStage(undefined);setDraft(undefined);},[entryId]);
   const outfits=wardrobeLibrary(familyLore.data??[],projectId).filter(e=>wardrobeAssetKind(e.properties)==="outfit");
   const selectedOutfit=outfits.find(e=>e.id===outfitId);
   let outfitText="",outfitError="";
@@ -136,7 +143,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   });
   async function viewJob(job: ImageJob) {
     if (!job.imageUrl) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setDraftStage(undefined);
     try {
       const response = await fetch(job.imageUrl);
       if (!response.ok) throw new Error("Preview expired. Refresh the queue and try again.");
@@ -147,9 +154,10 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   async function generate() {
-    setGen(true); setError(""); setFrame(undefined);
+    setGen(true); setError(""); setFrame(undefined); setDraft(undefined); setDraftStage(undefined);
     try {
       if (!cloud && photo && mode !== "generate" && referencePaths?.length === 0) throw new Error("Choose at least one reference image or use lore-only generation.");
+      if(evolutionError)throw new Error(evolutionError);
       if(outfitId&&outfitError)throw new Error(outfitError);
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
@@ -165,12 +173,12 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
         tencent: {
           aspectRatio: tencentAspectRatio || undefined,
           seed,
-          referenceMode: cloudUseReferences && !parental ? effectiveReferenceMode : undefined,
+          referenceMode: cloudUseReferences && !parental ? (evolution ? "identity" : effectiveReferenceMode) : undefined,
           bodyPose: tencentBodyPose.trim() || undefined,
           faceCrop: identityOnly && cloudUseReferences && !parental ? faceCrop : undefined,
         },
       } : {};
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(evolution?{evolutionStageId:evolution.id}:{}), ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -184,7 +192,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
       let final: string | undefined;
       await streamImage("/api/generate-artwork", payload, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this artwork.");
-      setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setFrame(undefined);
+      setDraft(URL.createObjectURL(await toArtworkBlob(final, spec.transparent))); setDraftStage(evolution?{id:evolution.id,name:evolution.name,age:evolution.age}:undefined); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
   }
   async function save() {
@@ -192,15 +200,16 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     try {
       const blob = await (await fetch(draft)).blob();
       const extension = spec.transparent ? "webp" : "jpg";
-      up = `${projectId}/covers/${entryId}-${crypto.randomUUID()}.${extension}`;
+      up = draftStage ? `${projectId}/gallery/${entryId}/evolution-${draftStage.id}-${crypto.randomUUID()}.jpg` : `${projectId}/covers/${entryId}-${crypto.randomUUID()}.${extension}`;
       const { error: upErr } = await supabase.storage.from("project-files").upload(up, blob, { contentType: spec.transparent ? "image/webp" : "image/jpeg" });
       if (upErr) throw upErr;
+      if(draftStage){const {error:dbErr}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:up,caption:evolutionCaption(draftStage)});if(dbErr)throw dbErr;}else{
       const { error: dbErr } = await supabase.from("lore_entries").update({ cover_path: up }).eq("id", entryId).eq("project_id", projectId).select("id").single();
       if (dbErr) throw dbErr;
-      onSaved(up);
+      onSaved(up); }
       qc.invalidateQueries({ queryKey: galleryKey(entryId) });
       qc.invalidateQueries({ queryKey: qk.entry(entryId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) });
-      toast.success(`${spec.label} saved as the cover`); setOpen(false); setDraft(undefined);
+      toast.success(draftStage?"Life-stage portrait saved to gallery":`${spec.label} saved as the cover`); setOpen(false); setDraft(undefined);
     } catch (e) { if (up) await supabase.storage.from("project-files").remove([up]); setError((e as Error).message); } finally { setBusy(false); }
   }
   async function download() {
@@ -288,6 +297,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="painted">Original painted fantasy</option>
                 <option value="photo">Photorealistic</option>
               </select>
+              {isIndividual&&<div className="space-y-2 rounded border p-2"><Label htmlFor="evolution-stage">Life stage</Label><select id="evolution-stage" className="w-full rounded border bg-background p-2 text-sm" value={evolutionId} onChange={e=>{setEvolutionId(e.target.value);if(e.target.value){setFamilyResemblance(false);setReferenceMode("identity");setFaceCrop(undefined);setCloudReferencePaths(undefined);if(!cloud)setCloudModel(TENCENT_IMAGE_MODEL);}}}><option value="">Current canonical appearance</option>{evolutionStages.map(s=><option key={s.id} value={s.id}>{s.name} · age {s.age}</option>)}</select>{!evolutionStages.length&&<p className="text-xs text-muted-foreground">Add a saved stage in Character evolution.</p>}{evolution&&<p className="text-xs text-muted-foreground">Historical portrait only. Save the result to the stage gallery; current cover and identity remain unchanged.</p>}{evolutionError&&<p role="alert" className="text-xs text-destructive">{evolutionError}</p>}</div>}
               {isIndividual&&<div className="space-y-2 rounded border p-2"><Label htmlFor="portrait-outfit">Saved outfit design</Label><select id="portrait-outfit" className="w-full rounded border bg-background p-2 text-sm" value={outfitId} onChange={e=>setOutfitId(e.target.value)}><option value="">Use character’s current clothing</option>{outfits.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>{familyLore.isError?<p className="text-xs text-destructive">Wardrobe library could not be loaded.</p>:!outfits.length&&!familyLore.isPending?<p className="text-xs text-muted-foreground">Save a reusable outfit in Smart wardrobe to use it here.</p>:null}{outfitText&&<details className="text-xs"><summary className="cursor-pointer">Preview selected clothing</summary><p className="mt-1 whitespace-pre-wrap break-words">{outfitText}</p></details>}{outfitError&&<p role="alert" className="text-xs text-destructive">{outfitError}</p>}<p className="text-xs text-muted-foreground">For this image only. No wardrobe, figure or DNA records will be changed. Clothing overrides in the photography settings take priority.</p></div>}
               {photo && <>
                 {tencent && <p className="text-xs text-muted-foreground">Tencent uses saved references for the selected identity or composition cues. Photorealistic controls the rendering style.</p>}
@@ -336,12 +346,12 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError || !!evolutionError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>
         </div>
-        <div className="flex justify-end border-t pt-4"><Button disabled={busy || gen || !draft} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Use as cover</Button></div>
+        <div className="flex justify-end border-t pt-4"><Button disabled={busy || gen || !draft} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{draftStage?"Save life-stage portrait":"Use as cover"}</Button></div>
       </DialogContent>
     </Dialog>
   </>;

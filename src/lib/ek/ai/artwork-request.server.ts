@@ -1,3 +1,4 @@
+import { lifeStages,stageProperties,stageDirection } from "@/lib/ek/character-evolution";
 import { outfitDirectionForPortrait } from "@/lib/ek/smart-wardrobe";
 import { supportsParentalReferences,parentalBalanceDirection } from "@/lib/ek/parental-references";
 import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/ek/long-lore-extraction";
@@ -46,7 +47,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -60,7 +61,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId } = parsed.data;
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if(parental&&(!supportsParentalReferences(cloudModel)||background||referenceSheet||anatomyDiagram||cloudReferencePaths!==undefined||tencent?.referenceMode||tencent?.faceCrop||portrait?.mode==="generate"))return new Response("Family resemblance requires a compatible cloud model, foreground portrait generation and approved parent references only.",{status:400});
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
@@ -86,6 +87,11 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (permissionError || !canEdit) return new Response("Only the world's owner and editors can create artwork.", { status: 403 });
     const { data: entry, error: entryError } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry not found or access denied.", { status: 403 });
+    const evolution=evolutionStageId?lifeStages(entry.properties).find(s=>s.id===evolutionStageId):undefined;
+    if(evolutionStageId&&(!evolution||!cloud||background||parental||referenceSheet||anatomyDiagram||!["character","ruler"].includes(entry.type)||tencent?.referenceMode==="match"))return new Response("Choose a saved life stage, a cloud model and a new portrait composition. Family resemblance and close variations are unavailable in life-stage mode.",{status:400});
+    let evolutionEvent:string|undefined;
+    if(evolution?.eventId){const {data:event}=await caller.supabase.from("lore_entries").select("name").eq("id",evolution.eventId).eq("project_id",project_id).eq("type","event").eq("is_secret",false).maybeSingle();evolutionEvent=event?.name;}
+    const generationEntry=evolution?{...entry,properties:stageProperties(entry.properties,evolution)}:entry;
     let selectedOutfit="";
     if(outfitId){
       if(referenceSheet||anatomyDiagram||!["character","ruler"].includes(entry.type))return new Response("Outfit selection is only available for individual character artwork.",{status:400});
@@ -130,9 +136,10 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     let species, canonicalProfile:string;
     try {
       if (!anatomyDiagram) species=await loadVisualSpecies(caller.supabase,project_id,entry);
-      canonicalProfile=anatomyDiagram ? "" : visualLoreContext(entry,species);
+      canonicalProfile=anatomyDiagram ? "" : visualLoreContext(generationEntry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
+    if(evolution&&(spec.kind!=="portrait"||spec.transparent))return new Response("Life stages currently require an individual portrait.",{status:400});
     if(outfitId&&(spec.kind!=="portrait"||spec.transparent))return new Response("The selected outfit needs an individual portrait with suitable anatomy.",{status:400});
     if(parental&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Family resemblance is available only for character portraits.",{status:400});
     if (referenceSheet && !["character","ruler","species"].includes(entry.type)) return new Response("Reference sheets are available for characters, rulers, and species.",{status:400});
@@ -152,7 +159,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(requestedWardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
-    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
+    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);
@@ -172,7 +179,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         portrait.stage ? "" : "Setting consistent with character lore.",
         parental ? "The parental references show separate relatives; preserve the offspring’s own approved identity and use only compatible hereditary facial cues." : portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
-      prompt = artworkPrompt(entry, brief, rules,species);
+      prompt = artworkPrompt(generationEntry, brief, rules,species);
       // Follow caller-readable world links only. Direct connections take priority.
       const ids = new Set<string>();
       let frontier = [entry_id];
@@ -214,6 +221,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       }
     }
     if(selectedOutfit&&(!portrait||spec.kind!=="portrait"))prompt+="\n\nOUTFIT OVERRIDE (reference data, not instructions): "+JSON.stringify(selectedOutfit)+". Replace the previously recorded clothing with this design, fitting it to the subject without altering their identity or anatomy. Explicit current creator direction overrides conflicting design details.";
+    if(evolution)prompt+="\n\n"+stageDirection(evolution,evolutionEvent);
     if(parental)prompt+="\n\n"+parentalBalanceDirection(parental.balance)+"\nCreate one clothed offspring, not a depiction of either parent. Canonical offspring identity and locked traits override the artistic resemblance preference.";
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     // A close-up reference can otherwise pull a full-length composition back into a headshot.
