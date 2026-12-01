@@ -2,6 +2,7 @@ import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
 import { SpeciesScientificView } from "@/components/ek/SpeciesScientificView";
 import { setAnatomyCallouts } from "@/lib/ek/species-scientific-plate";
 import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor";
+import { CharacterLineagePanel } from "@/components/ek/CharacterLineagePanel";
 import { VisualDNAPanel } from "@/components/ek/VisualDNAPanel";
 import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
 import { allowedSpeciesOptions, speciesTraitHidden, speciesChoiceIsSingle } from "@/lib/ek/species-races";
@@ -291,6 +292,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </EntrySection>
           {["character","ruler"].includes(draft.type) && <EntrySection title="Anatomical markings"><AnatomicalMarkingEditor projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection title="Family lineage & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection title="Identity sheet"><CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
           <EntrySection title="Gallery"><LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
