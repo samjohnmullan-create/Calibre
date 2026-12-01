@@ -47,7 +47,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], visible 
       <h2 className="font-display text-2xl">{title}</h2>
       <SparkButton actions={[FILL_ACTION]} variant="spark" size="sm" onClick={roll} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Flame className="h-4 w-4" />}Fill blanks with Spark</SparkButton>
     </div>
-    {shown.map((s) => <details key={s.id} open={s.id === "appearance" || s.id === "skin" || (!humanoid && s.id === "society")} className="rounded-lg border bg-card p-4">
+    {shown.map((s) => <details key={s.id} className="rounded-lg border bg-card p-4">
       <summary className="cursor-pointer font-medium">{s.label}</summary>
       <div className="mt-3 space-y-4">{s.fields.filter(f=>visible(f.key)).map((f) => { const have = traitValues(effective, f.key); const fromSpecies=inherited.some(p=>p.key===f.key); const allowed=allowedOptions(f.key);const options=allowed??f.options;const extra = have.filter((v) => !options.includes(v));const multi=f.multi&&!singleChoice(f.key); return (
         <div key={f.key}>

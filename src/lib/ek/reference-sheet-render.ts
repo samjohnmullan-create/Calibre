@@ -86,7 +86,8 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
     return { title: section.title, rows, height: 72 + rows.reduce((sum, row) => sum + row.height, 0) };
   });
 
-  const height = headerHeight + illustrationHeight + sections.reduce((sum, item) => sum + item.height, 0) + margin;
+  const captionHeight = illustration && plate.illustrationLabel ? 40 : 0;
+  const height = headerHeight + illustrationHeight + captionHeight + sections.reduce((sum, item) => sum + item.height, 0) + margin;
   const scale = Math.min(1, 8192 / height, Math.sqrt(16_000_000 / (width * height)));
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -110,6 +111,12 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
     ctx.fillRect(margin, y, contentWidth, illustrationHeight);
     fit(ctx, illustration, margin + 12, y + 12, contentWidth - 24, illustrationHeight - 24);
     y += illustrationHeight;
+    if (plate.illustrationLabel) {
+      ctx.fillStyle = "#215b53";
+      ctx.font = "bold 21px system-ui, sans-serif";
+      ctx.fillText(plate.illustrationLabel, margin, y + 28, contentWidth);
+      y += captionHeight;
+    }
   }
   for (const section of sections) {
     ctx.fillStyle = "#215b53";
