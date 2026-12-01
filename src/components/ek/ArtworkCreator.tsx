@@ -1,3 +1,5 @@
+import { useSparkPreferences } from "./useSparkPreferences";
+import { sparkPreferenceKey } from "@/lib/ek/spark-preferences";
 import { VisualPoseGuide } from "./VisualPoseGuide";
 import { guideIdentityLimit,type VisualGuide } from "@/lib/ek/visual-guide";
 import { PoseStudio } from "./PoseStudio";
@@ -67,9 +69,12 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   const [open, setOpen] = useState(false);
   useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
   const [brief, setBrief] = useState("");
-  const [photo, setPhoto] = useState(false);
-  const [cloudModel, setCloudModel] = useState("");
-  const [tencentResolution,setTencentResolution]=useState<TencentResolution>("1K");
+  const preferences=useSparkPreferences(sparkPreferenceKey(projectId,spec.kind));
+  const {photo,model:cloudModel,resolution:tencentResolution,ratio:tencentAspectRatio}=preferences.value;
+  const setPhoto=(photo:boolean)=>preferences.update({photo});
+  const setCloudModel=(model:string)=>preferences.update({model});
+  const setTencentResolution=(resolution:TencentResolution)=>preferences.update({resolution});
+  const setTencentAspectRatio=(ratio:TencentAspectRatio|"")=>preferences.update({ratio});
   const cloud = spec.transparent ? undefined : getCloudArtworkModel(cloudModel);
   const [cloudReferencePaths, setCloudReferencePaths] = useState<string[] | undefined>(undefined);
   const [cloudUseReferences, setCloudUseReferences] = useState(true);
@@ -77,7 +82,6 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   const [familyResemblance,setFamilyResemblance]=useState(false);
   const [parentA,setParentA]=useState(""); const [parentB,setParentB]=useState("");
   const [parentBalance,setParentBalance]=useState(50);
-  const [tencentAspectRatio, setTencentAspectRatio] = useState<TencentAspectRatio | "">("");
   const [tencentSeed, setTencentSeed] = useState("");
   const [tencentBodyPose, setTencentBodyPose] = useState("");
   const [faceCrop, setFaceCrop] = useState<TencentFaceCrop>();
