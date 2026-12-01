@@ -19,7 +19,7 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  if(limitError)return new Response(limitError,{status:400});
  let prompt:string,refs:LoadedReference[]=[];
  try{
- const ids=[...new Set([...plan.cast.flatMap(m=>[m.entryId,m.outfitId]),plan.locationId].filter((v):v is string=>!!v))];
+ const ids=[...new Set([...plan.cast.flatMap(m=>[m.entryId,m.outfitId]),...plan.props.map(p=>p.entryId),plan.locationId].filter((v):v is string=>!!v))];
  const {data,error}=await db.from("lore_entries").select("id,project_id,type,name,summary,body_text,properties,cover_path,is_secret").eq("project_id",projectId).eq("is_secret",false).in("id",ids);
  if(error)throw new Error("Scene lore could not be loaded.");
  const entries=data??[],cast:CastContext[]=[];
@@ -57,7 +57,8 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  }
  if(new Set(refs.map(r=>r.path)).size!==refs.length)throw new Error("Each selected scene reference must be a distinct image.");
  checkArtworkReferences(refs);
- prompt=scenePrompt(plan,cast,location);
+ const props=plan.props.map(p=>{const item=sceneEntry(entries,p.entryId,projectId,["artefact"]);return {name:item.name,context:visualLoreContext(item),placement:p.placement,notes:p.notes};});
+ prompt=scenePrompt(plan,cast,location,props);
  if(prompt.length>110000)throw new Error("The cast and location lore exceed the scene prompt budget. Shorten or split the entries; no details were silently removed.");
  }catch(e){return new Response((e as Error).message,{status:400});}
  const key=process.env.OPENROUTER_API_KEY;
