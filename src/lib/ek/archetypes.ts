@@ -2,7 +2,7 @@ import { visualLoreContext, withSpeciesDefaults, type VisualLoreEntry } from "./
 import { identityDescription } from "./character-identity";
 import type { Property } from "./api";
 import { SPECIES_BODY_PLAN } from "./species-questionnaire";
-import { wardrobeDirection, wardrobeOf } from "./wardrobe";
+import { wardrobeDirection, wardrobeOf, wardrobeAssetKind, wardrobeDesignText } from "./wardrobe";
 
 /**
  * What an entry *is* decides its dossier, attributes and Spark artwork.
@@ -113,7 +113,7 @@ export function artworkKind(entry: EntryShape): ArtworkKind {
   if (["faction", "religion", "magic", "language"].includes(t)) return "emblem";
   return "illustration";
 }
-export function artworkSpec(entry: EntryShape): ArtworkSpec { const kind = artworkKind(entry); return { kind, ...SPECS[kind] }; }
+export function artworkSpec(entry: EntryShape): ArtworkSpec { const kind = artworkKind(entry); const asset=entry.type==="artefact"?wardrobeAssetKind(entry.properties):null; return asset?{kind,...SPECS[kind],label:asset==="garment"?"Isolated garment artwork":"Isolated outfit collection",description:asset==="garment"?"One garment, isolated on transparent background; no person or mannequin.":"Separate garments arranged as a flat lay, isolated on transparent background; no person or mannequin."}:{ kind, ...SPECS[kind] }; }
 
 /** Property keys that hold files, layouts or machine data — never sent to Spark as description. */
 const NOT_DESCRIPTIVE = /image|path|style|wardrobe|banner|token|heraldry|^_|^Deep dive · /i;
@@ -165,8 +165,11 @@ export function artworkPrompt(entry: EntryShape, brief = "", portraitRules?: str
   const effective = withSpeciesDefaults(entry,species);
   const spec = artworkSpec(effective);
   const form = hasBodyForm(entry.type) ? bodyForm(effective) : null;
+  const asset=entry.type==="artefact"?wardrobeAssetKind(entry.properties):null;
+  const assetDirection=asset==="garment"?"Create one isolated garment or accessory, complete and fully visible, showing construction, fabric, stitching and fastenings. No wearer, body parts, mannequin, hanger, scenery, ground, labels or drop shadow. Fully transparent background.":asset==="outfit"?"Create a coherent flat lay of the recorded garments and accessories, individually visible with space between pieces. No wearer, mannequin, human body, scenery, labels or shadow. Fully transparent background. Follow every specified slot; None means no garment in that slot.":" ";
   return [
-    spec.kind === "portrait" && portraitRules ? portraitRules : RULES[spec.kind],
+    asset ? assetDirection : spec.kind === "portrait" && portraitRules ? portraitRules : RULES[spec.kind],
+    asset==="outfit"?wardrobeDesignText(wardrobeOf(propsOf(entry.properties))):"",
     form && FORM_NOTES[form] ? FORM_NOTES[form] : "",
     `SUBJECT: "${entry.name}" (${entry.type}). Make it unmistakably THIS ${entry.type}, distinct from generic ${spec.kind === "portrait" && portraitRules ? "stock imagery" : "fantasy stock"} — use every specific detail below.`,
     ["character","ruler"].includes(entry.type) ? identityDescription(entry.properties) : "",

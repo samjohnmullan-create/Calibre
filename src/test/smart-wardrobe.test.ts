@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
-import {applyGarmentTemplate,applyOutfitTemplate,garmentProperties,outfitProperties,wardrobeLibrary,readWardrobeSources} from "@/lib/ek/smart-wardrobe";
+import {applyGarmentTemplate,applyOutfitTemplate,garmentProperties,outfitProperties,wardrobeLibrary,readWardrobeSources,outfitDirectionForPortrait} from "@/lib/ek/smart-wardrobe";
 import {saveWardrobe,wardrobeOf} from "@/lib/ek/wardrobe";
 import {saveOutfit,outfitPath,savedOutfits} from "@/lib/ek/clothing";
 import {FIGURE_KEY} from "@/lib/ek/culture";
@@ -24,4 +24,18 @@ describe("reusable wardrobe",()=>{
   expect(()=>applyGarmentTemplate([],{...garment,is_secret:true})).toThrow();
   expect(()=>applyGarmentTemplate([],{...garment,summary:"x".repeat(501)})).toThrow("500-character");
  });
+});
+
+import {artworkPrompt,artworkSpec} from "@/lib/ek/archetypes";
+it("resolves complete current outfit directions for portraits without writing to the character",()=>{
+ const text=outfitDirectionForPortrait(outfit,"w");
+ expect(text).toContain("Torso: Uniform");expect(text).toContain("Feet: Boots");expect(text).toContain("Materials: Metal & leather");expect(text).toContain("House colours");
+ expect(()=>outfitDirectionForPortrait(outfit,"another")).toThrow();expect(()=>outfitDirectionForPortrait({...outfit,is_secret:true},"w")).toThrow();expect(()=>outfitDirectionForPortrait(garment,"w")).toThrow();
+});
+it("requests isolated transparent garment and complete outfit artwork rather than generic relic art",()=>{
+ expect(artworkSpec(garment)).toMatchObject({transparent:true,label:"Isolated garment artwork"});
+ expect(artworkPrompt(garment)).toContain("No wearer");
+ expect(artworkPrompt(garment)).toContain("Material");
+ expect(artworkPrompt(outfit)).toContain("flat lay");
+ expect(artworkPrompt(outfit)).toContain("Feet: Boots");
 });

@@ -40,3 +40,14 @@ export function mergeWardrobe(design: WardrobeDesign, suggestions: WardrobeDesig
 export function wardrobeDirection(design: WardrobeDesign): string {
   return WARDROBE_SLOTS.filter(s => design.slots[s.id]).map(s => `${s.label}: ${design.slots[s.id]}`).join("\n");
 }
+/** Stored with ordinary artefact lore; no image paths or rendered figure layers. */
+export const WARDROBE_ASSET_KEY="_wardrobe_asset_kind";
+export function wardrobeAssetKind(value:unknown):"garment"|"outfit"|null {
+ const kind=Array.isArray(value)?value.find(p=>p?.key===WARDROBE_ASSET_KEY)?.value:undefined;
+ return kind==="garment"||kind==="outfit"?kind:null;
+}
+export function wardrobeDesignText(design:WardrobeDesign):string {
+ const slots=wardrobeDirection(design);
+ if(!slots&&!design.brief.trim())return "";
+ return [slots,design.occasion?"Occasion: "+design.occasion:"",design.material?"Materials: "+design.material:"",design.brief.trim()?"Design notes: "+design.brief.trim():""].filter(Boolean).join("\n");
+}

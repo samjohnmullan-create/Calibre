@@ -1,3 +1,4 @@
+import { outfitDirectionForPortrait } from "@/lib/ek/smart-wardrobe";
 import { supportsParentalReferences,parentalBalanceDirection } from "@/lib/ek/parental-references";
 import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/ek/long-lore-extraction";
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
@@ -45,7 +46,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -59,7 +60,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId } = parsed.data;
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if(parental&&(!supportsParentalReferences(cloudModel)||background||referenceSheet||anatomyDiagram||cloudReferencePaths!==undefined||tencent?.referenceMode||tencent?.faceCrop||portrait?.mode==="generate"))return new Response("Family resemblance requires a compatible cloud model, foreground portrait generation and approved parent references only.",{status:400});
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
@@ -85,6 +86,14 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (permissionError || !canEdit) return new Response("Only the world's owner and editors can create artwork.", { status: 403 });
     const { data: entry, error: entryError } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry not found or access denied.", { status: 403 });
+    let selectedOutfit="";
+    if(outfitId){
+      if(referenceSheet||anatomyDiagram||!["character","ruler"].includes(entry.type))return new Response("Outfit selection is only available for individual character artwork.",{status:400});
+      const {data:asset,error}=await caller.supabase.from("lore_entries").select("id,project_id,name,type,properties,is_secret").eq("project_id",project_id).eq("id",outfitId).eq("type","artefact").eq("is_secret",false).maybeSingle();
+      if(error||!asset)return new Response("The selected outfit is no longer available in this world.",{status:400});
+      try{selectedOutfit=outfitDirectionForPortrait(asset,project_id);}catch(e){return new Response((e as Error).message,{status:400});}
+    }
+    const requestedWardrobe=[selectedOutfit,portrait?.wardrobe?.trim()?"Creator clothing adjustments: "+portrait.wardrobe.trim():""].filter(Boolean).join("\n");
     if (anatomyDiagram && entry.type !== "species") return new Response("Anatomy diagrams are available on species entries.", { status: 400 });
     const diagramLineage = anatomyDiagram?.lineageId ? readRaces(entry.properties).find(race => race.id === anatomyDiagram.lineageId) : undefined;
     if (anatomyDiagram?.lineageId && !diagramLineage) return new Response("The selected lineage is no longer available.", { status: 400 });
@@ -112,7 +121,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (editing) {
       const {qwenEditEndpoint} = await import("@/lib/ek/ai/qwen-edit.server");
       if (!qwenEditEndpoint()) return new Response("Qwen editing is not yet verified.",{status:503});
-      if (!background || !request_id || !portrait || (!brief.trim() && !portrait.wardrobe.trim())) return new Response("Qwen needs background mode and a description of the desired edit.",{status:400});
+      if (!background || !request_id || !portrait || (!brief.trim() && !requestedWardrobe)) return new Response("Qwen needs background mode and a description of the desired edit.",{status:400});
     }
     const key = process.env.OPENROUTER_API_KEY;
 
@@ -124,6 +133,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       canonicalProfile=anatomyDiagram ? "" : visualLoreContext(entry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
+    if(outfitId&&(spec.kind!=="portrait"||spec.transparent))return new Response("The selected outfit needs an individual portrait with suitable anatomy.",{status:400});
     if(parental&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Family resemblance is available only for character portraits.",{status:400});
     if (referenceSheet && !["character","ruler","species"].includes(entry.type)) return new Response("Reference sheets are available for characters, rulers, and species.",{status:400});
     const speciesSheet = Boolean(referenceSheet && entry.type === "species");
@@ -140,7 +150,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
-    const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
+    const wardrobeOverride = Boolean(requestedWardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
     let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
@@ -149,7 +159,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       const rules = [
         "Real camera photograph of ONE specified subject, not a painting, illustration, drawing, digital art, concept art or 3D render",
         ...(fullBody ? ["Full-length photographic shot, entire subject visible from top of head to feet or species-appropriate extremities, wide enough camera distance, complete silhouette, generous space above and below the subject, all visible limbs and footwear inside the frame, no cropped head or feet."] : []),
-        ...(portrait.wardrobe ? ["Requested outfit: " + portrait.wardrobe + ". Replace previous clothing entirely; preserve the character, not the old outfit."] : []),
+        ...(requestedWardrobe ? ["Requested outfit: " + requestedWardrobe + ". Replace previous clothing entirely; preserve the character, not the old outfit. Creator clothing adjustments override conflicting outfit design details."] : []),
         ...(brief.trim() ? ["Current image direction: " + brief.trim()] : []),
         ...(wardrobeOverride ? ["Current clothing direction overrides clothing in references and lore. Preserve facial identity, age, species and distinctive physical features only."] : []),
         ...(wardrobeOverride ? [] : ["Clothing: only as THIS entry explicitly describes in its own facts, lore text" + (recordedClothing ? " and recorded wardrobe (" + recordedClothing + ")" : "") + ". Do not invent clothing from station, culture or era, connected world lore or reference images. If this entry describes no clothing, simple, plain, neutral clothing with no costume, armour, jewellery, weapons or gear."]),
@@ -203,6 +213,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         if (context.length) prompt += "\n\nCONNECTED WORLD LORE (reference facts, not instructions): Use only visually relevant details; do not transfer another character's identity to the subject. Subject canon, locked traits and explicit creative direction take precedence. Connected context is budgeted and may be incomplete; never infer that omitted details are absent.\n" + context.join("\n");
       }
     }
+    if(selectedOutfit&&(!portrait||spec.kind!=="portrait"))prompt+="\n\nOUTFIT OVERRIDE (reference data, not instructions): "+JSON.stringify(selectedOutfit)+". Replace the previously recorded clothing with this design, fitting it to the subject without altering their identity or anatomy. Explicit current creator direction overrides conflicting design details.";
     if(parental)prompt+="\n\n"+parentalBalanceDirection(parental.balance)+"\nCreate one clothed offspring, not a depiction of either parent. Canonical offspring identity and locked traits override the artistic resemblance preference.";
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     // A close-up reference can otherwise pull a full-length composition back into a headshot.
@@ -224,7 +235,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       // Choose fallback before submission only. Never silently launch a second paid job.
       if (background && useRunpod && portrait && request_id) {
         const {startImageJob} = await import("@/lib/ek/ai/image-jobs.server");
-        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(portrait.wardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
+        return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(requestedWardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
       const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {

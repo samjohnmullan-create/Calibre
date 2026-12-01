@@ -11,6 +11,7 @@ import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { artworkSpec, type EntryShape } from "@/lib/ek/archetypes";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
+import { wardrobeLibrary,outfitDirectionForPortrait,wardrobeAssetKind } from "@/lib/ek/smart-wardrobe";
 import { qk, loreIndexQuery, relationshipsQuery } from "@/lib/ek/api";
 import { approvedParentFace, parentalCandidates, supportsParentalReferences } from "@/lib/ek/parental-references";
 import { supabase } from "@/integrations/supabase/client";
@@ -77,7 +78,13 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const isIndividual = ["character", "ruler"].includes(entry.type);
   const parentalSupported=isIndividual&&spec.kind==="portrait"&&supportsParentalReferences(cloud?.id);
   const parental=familyResemblance&&parentalSupported&&cloudUseReferences;
-  const familyLore=useQuery({...loreIndexQuery(projectId),enabled:open&&parentalSupported});
+  const familyLore=useQuery({...loreIndexQuery(projectId),enabled:open&&isIndividual&&spec.kind==="portrait"});
+  const [outfitId,setOutfitId]=useState("");
+  const outfits=wardrobeLibrary(familyLore.data??[],projectId).filter(e=>wardrobeAssetKind(e.properties)==="outfit");
+  const selectedOutfit=outfits.find(e=>e.id===outfitId);
+  let outfitText="",outfitError="";
+  if(outfitId){try{if(!selectedOutfit)throw new Error("Selected outfit unavailable.");outfitText=outfitDirectionForPortrait(selectedOutfit,projectId);}catch(e){outfitError=(e as Error).message;}}
+  useEffect(()=>setOutfitId(""),[entryId]);
   const familyLinks=useQuery({...relationshipsQuery(projectId),enabled:open&&parentalSupported});
   const parents=parentalCandidates(projectId,entryId,familyLinks.data??[],familyLore.data??[]).sort((a,b)=>a.name.localeCompare(b.name));
   const readyParents=parents.filter(p=>approvedParentFace(projectId,p));
@@ -143,6 +150,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     setGen(true); setError(""); setFrame(undefined);
     try {
       if (!cloud && photo && mode !== "generate" && referencePaths?.length === 0) throw new Error("Choose at least one reference image or use lore-only generation.");
+      if(outfitId&&outfitError)throw new Error(outfitError);
       await onBeforeGenerate(); // Spark paints from the saved entry, so unsaved edits are flushed first
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       if (!cloud && loras.some(l=>!queue.data?.library?.some(x=>x.id===l.id))) { setLoras([]); throw new Error("The enhancement library changed. Please select enhancements again."); }
@@ -162,7 +170,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
           faceCrop: identityOnly && cloudUseReferences && !parental ? faceCrop : undefined,
         },
       } : {};
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -280,6 +288,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="painted">Original painted fantasy</option>
                 <option value="photo">Photorealistic</option>
               </select>
+              {isIndividual&&<div className="space-y-2 rounded border p-2"><Label htmlFor="portrait-outfit">Saved outfit design</Label><select id="portrait-outfit" className="w-full rounded border bg-background p-2 text-sm" value={outfitId} onChange={e=>setOutfitId(e.target.value)}><option value="">Use character’s current clothing</option>{outfits.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>{familyLore.isError?<p className="text-xs text-destructive">Wardrobe library could not be loaded.</p>:!outfits.length&&!familyLore.isPending?<p className="text-xs text-muted-foreground">Save a reusable outfit in Smart wardrobe to use it here.</p>:null}{outfitText&&<details className="text-xs"><summary className="cursor-pointer">Preview selected clothing</summary><p className="mt-1 whitespace-pre-wrap break-words">{outfitText}</p></details>}{outfitError&&<p role="alert" className="text-xs text-destructive">{outfitError}</p>}<p className="text-xs text-muted-foreground">For this image only. No wardrobe, figure or DNA records will be changed. Clothing overrides in the photography settings take priority.</p></div>}
               {photo && <>
                 {tencent && <p className="text-xs text-muted-foreground">Tencent uses saved references for the selected identity or composition cues. Photorealistic controls the rendering style.</p>}
                 {!cloud && <>
@@ -327,7 +336,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady)} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>

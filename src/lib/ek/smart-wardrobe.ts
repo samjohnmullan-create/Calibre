@@ -1,8 +1,8 @@
 import type { Property } from "./api";
 import { CLOTHING_KEYS, OUTFIT_SOURCE_KEY, outfitPath, rememberOutfit, savedOutfits } from "./clothing";
-import { WARDROBE_KEY, WARDROBE_SLOTS, cleanWardrobe, saveWardrobe, wardrobeOf, wardrobeDirection, type WardrobeDesign, type WardrobeSlot } from "./wardrobe";
+import { WARDROBE_ASSET_KEY, wardrobeAssetKind, wardrobeDesignText, WARDROBE_KEY, WARDROBE_SLOTS, cleanWardrobe, saveWardrobe, wardrobeOf, wardrobeDirection, type WardrobeDesign, type WardrobeSlot } from "./wardrobe";
 
-export const WARDROBE_ASSET_KEY="_wardrobe_asset_kind";
+export { WARDROBE_ASSET_KEY, wardrobeAssetKind } from "./wardrobe";
 export const WARDROBE_SOURCE_KEY="_wardrobe_outfit_source";
 export const garmentSourceKey=(slot:WardrobeSlot)=>"_wardrobe_garment_"+slot;
 export const garmentFields=["Material","Colour","Texture","Condition","Layer","Cultural origin","Historical period","Species compatibility","Fitting notes"] as const;
@@ -10,9 +10,6 @@ export type GarmentField=typeof garmentFields[number];
 export type WardrobeAssetEntry={id:string;project_id:string;name:string;type:string;properties?:unknown;summary?:string|null;is_secret?:boolean};
 function props(value:unknown):Property[]{return Array.isArray(value)?value.filter(p=>p&&typeof p.key==="string"&&typeof p.value==="string"):[];}
 function read(value:unknown,key:string){return props(value).find(p=>p.key===key)?.value??"";}
-export function wardrobeAssetKind(value:unknown):"garment"|"outfit"|null {
- const kind=read(value,WARDROBE_ASSET_KEY);return kind==="garment"||kind==="outfit"?kind:null;
-}
 export function garmentSlot(value:unknown):WardrobeSlot|undefined {
  return WARDROBE_SLOTS.find(s=>s.id===read(value,"Wardrobe slot"))?.id;
 }
@@ -52,4 +49,14 @@ export function applyGarmentTemplate(properties:Property[],asset:WardrobeAssetEn
 }
 export function readWardrobeSources(properties:Property[]):string[]{
  return [...new Set([read(properties,WARDROBE_SOURCE_KEY),...WARDROBE_SLOTS.map(s=>read(properties,garmentSourceKey(s.id)))].filter(Boolean))];
+}
+
+/** Server and picker share the same availability and complete-design validation. */
+export function outfitDirectionForPortrait(asset:WardrobeAssetEntry,projectId:string):string {
+ if(asset.project_id!==projectId||asset.type!=="artefact"||asset.is_secret||wardrobeAssetKind(asset.properties)!=="outfit")throw new Error("Choose an available outfit from this world.");
+ const direction=wardrobeDesignText(wardrobeOf(props(asset.properties)));
+ if(!direction)throw new Error("This outfit has no recorded design.");
+ const text="Outfit: "+asset.name+"\n"+direction;
+ if(text.length>8000)throw new Error("The outfit design is too long. Shorten the source outfit before generating.");
+ return text;
 }
