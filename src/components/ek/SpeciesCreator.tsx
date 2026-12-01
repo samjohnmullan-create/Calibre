@@ -4,8 +4,10 @@ import { SpeciesQuestionnaire } from "@/components/ek/SpeciesQuestionnaire";
 import { SpeciesRaceManager, TraitVisibility } from "@/components/ek/SpeciesRaceManager";
 import type { Property } from "@/lib/ek/api";
 
-export function SpeciesCreator({properties,onChange,readOnly=false,references,scientificView}:{
+export function SpeciesCreator({properties,onChange,readOnly=false,references,scientificView,inheritedFrom=[]}:{
   properties: Property[];
+  /** Traits inherited live from the parent species when this species is a variant. */
+  inheritedFrom?: (Property & { source: string })[];
   onChange: (properties: Property[]) => void;
   readOnly?: boolean;
   references: ReactNode;
@@ -21,7 +23,7 @@ export function SpeciesCreator({properties,onChange,readOnly=false,references,sc
         <Button type="button" variant={section==="science"?"secondary":"ghost"} aria-pressed={section==="science"} onClick={()=>setSection("science")}>Scientific View</Button>
       </div>
       {section==="species" ? <>
-        <SpeciesQuestionnaire properties={properties} onChange={onChange} readOnly={readOnly}/>
+        <SpeciesQuestionnaire properties={properties} onChange={onChange} readOnly={readOnly} inheritedFrom={inheritedFrom}/>
         <TraitVisibility properties={properties} onChange={onChange} readOnly={readOnly}/>
       </> : section==="lineages" ? <SpeciesRaceManager properties={properties} onChange={onChange} readOnly={readOnly}/> : section==="references" ? references : scientificView}
     </section>

@@ -9,19 +9,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { Property } from "@/lib/ek/api";
 import { propValue, setProp } from "@/lib/ek/blueprints";
 import {
-  activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, packProgress, packsFor,
-  readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, type DeepEntry, type DeepPack,
+  activePacks, applicableFields, baselineFor, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, matureBaselineHints, packProgress, packsFor,
+  readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, SPECIES_LINK_FALLBACK_KEY, type DeepEntry, type DeepLineage, type DeepPack,
 } from "@/lib/ek/deep-dive";
 
 /** Optional boxes of descriptive detail. Values are ordinary lore facts; folding or hiding a box never deletes them. */
-export function DeepDivePacks({ type, properties, entries, onChange, readOnly }: {
+export function DeepDivePacks({ type, properties, entries, onChange, readOnly, lineage = {} }: {
   type: string; properties: Property[]; entries: DeepEntry[]; onChange: (props: Property[]) => void; readOnly: boolean;
+  /** Species tree links so variants and characters read baselines through parent species. */
+  lineage?: DeepLineage;
 }) {
   const [here, setHere] = useState<Record<string, boolean>>({});
   const available = packsFor(type);
   const active = activePacks(properties, type);
   const individual = isIndividual(type);
-  const progress = (pack: DeepPack) => packProgress(properties, pack, type, entries);
+  const isVariant = !individual && Boolean(lineage.selfId && lineage.parents?.has(lineage.selfId));
+  const progress = (pack: DeepPack) => packProgress(properties, pack, type, entries, lineage);
   const shown = available.filter(p => active.includes(p.id) && (!readOnly || progress(p).filled > 0));
   const offered = available.filter(p => !active.includes(p.id));
   if (!available.length || (readOnly && !shown.length)) return null;
@@ -34,12 +37,15 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
     return <div className="min-w-0"><p className="mb-1 text-sm font-medium">{label}</p>
       <Select value={value || "none"} onValueChange={id => onChange(setProp(properties, key, id === "none" ? "" : id))}>
         <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="none">No baseline</SelectItem>
+        <SelectContent><SelectItem value="none">{noneLabel(key)}</SelectItem>
           {value && !options.some(e => e.id === value) && <SelectItem value={value} disabled>Unavailable baseline</SelectItem>}
           {options.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
         </SelectContent>
       </Select></div>;
   };
+  // With no explicit species baseline, boxes follow the species chosen under Species and lineage.
+  const linkedSpecies = entries.find(e => e.id === propValue(properties, SPECIES_LINK_FALLBACK_KEY) && e.type === "species");
+  const noneLabel = (key: string) => key === SPECIES_KEY && linkedSpecies ? `Linked species (${linkedSpecies.name})` : "No baseline";
   const wantsSpecies = shown.some(p => p.baseline === "species");
   const wantsCulture = shown.some(p => p.baseline === "culture");
 
@@ -64,11 +70,14 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
             {!readOnly && <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={`Hide ${pack.label} pack (keep saved facts)`} title="Hide box; keep what you wrote" onClick={() => onChange(enablePack(properties, pack.id, false, type))}><X /></Button>}
           </div>
           {open && <div id={`pack-${pack.id}`} className="grid gap-x-5 gap-y-5 border-t px-3 py-4 sm:grid-cols-2 sm:px-4">
-            {!readOnly && fieldsFor(pack, type).some(f => f.adult) && <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type).length ? "Set Sex characteristics in Physiology & bonds to show these details." : ""}</p>}
-            {applicableFields(properties, pack, type, entries).map(field => {
+            {!readOnly && fieldsFor(pack, type).some(f => f.adult) && (individual
+              ? <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type, lineage).length ? "Set Sex characteristics in Physiology & bonds to show these details." : pack.baseline === "species" ? "Empty boxes show the species baseline; anything you write here overrides it for this character only." : ""}</p>
+              : <p className="text-xs text-muted-foreground sm:col-span-2">Adult content (18+), describing mature members of this species. Linked characters and variants inherit these as defaults and can override them.</p>)}
+            {applicableFields(properties, pack, type, entries, lineage).map(field => {
               const key = deepKey(pack.id, field.id);
               const id = `deep-${pack.id}-${field.id}`;
-              const resolved = resolveDeepField(properties, pack, field, entries, individual);
+              const resolved = resolveDeepField(properties, pack, field, entries, individual, lineage);
+              const hints = individual && pack.id === "mature-anatomy" ? matureBaselineHints(properties, field.id, entries, lineage) : [];
               const own = propValue(properties, key);
               if (readOnly && !resolved.value) return null;
               const selected = resolved.value.split(", ").filter(Boolean);
@@ -76,9 +85,12 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
               return <div key={key} className="min-w-0">
                 <div className="mb-1 flex min-h-7 flex-wrap items-center justify-between gap-1">
                   <label htmlFor={id} className="text-sm font-medium">{field.label}</label>
-                  {!readOnly && individual && pack.baseline && own && !field.personal && !field.individual && <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Use baseline for ${field.label}`} title="Use baseline" onClick={() => set("")}><RotateCcw className="h-3.5 w-3.5" /></Button>}
+                  {!readOnly && (individual ? Boolean(pack.baseline) : isVariant && pack.baseline === "species") && own && !field.personal && !field.individual && <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Use baseline for ${field.label}`} title="Use baseline" onClick={() => set("")}><RotateCcw className="h-3.5 w-3.5" /></Button>}
                 </div>
                 {resolved.inherited && <p className="mb-2 text-xs text-muted-foreground">From {resolved.source}</p>}
+                {hints.length > 0 && <div className="mb-2 space-y-1 rounded-md bg-muted/60 p-2 text-xs text-muted-foreground">
+                  {hints.map(h => <p key={h.id} className="break-words"><span className="font-medium text-foreground/80">{h.label}</span> · {h.source}: {h.value}</p>)}
+                </div>}
                 {readOnly ? <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{resolved.value}</p> : <>
                   {field.options && <div className="mb-2 flex flex-wrap gap-x-4 gap-y-2">{field.options.map(option => <label key={option} className="flex min-h-6 items-center gap-2 text-sm"><Checkbox checked={selected.includes(option)} onCheckedChange={checked => set((checked ? [...selected, option] : selected.filter(v => v !== option)).join(", "))} />{option}</label>)}</div>}
                   {field.short
@@ -96,9 +108,11 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
       <div className="mt-2 flex flex-wrap gap-2">
         {offered.map(pack => {
           const saved = savedInPack(properties, pack);
+          const fromBaseline = pack.baseline === "species" && (individual ? baselineFor(properties, entries, pack) : isVariant) ? Math.max(0, packProgress(properties, pack, type, entries, lineage).filled - saved) : 0;
           return <Button key={pack.id} variant="outline" size="sm" className="h-auto min-h-10 max-w-full whitespace-normal py-1.5 text-left" aria-label={`Add ${pack.label}`} onClick={() => { onChange(enablePack(properties, pack.id, true, type)); setOpen(pack.id, true); }}>
             <Plus className="h-4 w-4 shrink-0" /><span className="min-w-0">{pack.label}</span>
             {saved > 0 && <span className="shrink-0 text-xs font-normal text-muted-foreground">{saved} saved</span>}
+            {fromBaseline > 0 && <span className="shrink-0 text-xs font-normal text-muted-foreground">{fromBaseline} from species</span>}
           </Button>;
         })}
       </div>

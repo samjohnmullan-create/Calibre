@@ -45,25 +45,59 @@ export function propertiesOf(value: unknown): Property[] {
   return Array.isArray(value) ? value.filter((p): p is Property => p != null && typeof p.key === "string" && typeof p.value === "string") : [];
 }
 export interface DeepEntry { id: string; type: string; name: string; properties: unknown }
+/**
+ * Species variant links (child species id → parent species id, from `variant_of` relationships).
+ * When given, species baselines walk up the tree: a variant reads empty boxes from its parent, and a
+ * character linked to a variant reads through the variant to its ancestors. Own values always win.
+ */
+export interface DeepLineage { selfId?: string; parents?: ReadonlyMap<string, string> }
+/** The character's species link (same key as SPECIES_LINK_KEY in visual-lore.ts), used when no explicit deep-dive baseline is chosen. */
+export const SPECIES_LINK_FALLBACK_KEY = "_species_entry_id";
 /** Only canonical IDs from the caller's visible index are followed; never match ambiguous names. */
 export function baselineFor(props: Property[], entries: DeepEntry[], pack: DeepPack) {
   if (!pack.baseline) return undefined;
-  const key = pack.baseline === "culture" ? CULTURE_KEY : SPECIES_KEY;
-  const type = pack.baseline === "culture" ? "civilisation" : "species";
-  return entries.find(e => e.id === propValue(props, key) && e.type === type);
+  if (pack.baseline === "culture") return entries.find(e => e.id === propValue(props, CULTURE_KEY) && e.type === "civilisation");
+  // An explicit (even unavailable) baseline choice wins and fails closed; otherwise follow the linked species.
+  const id = propValue(props, SPECIES_KEY) || propValue(props, SPECIES_LINK_FALLBACK_KEY);
+  return id ? entries.find(e => e.id === id && e.type === "species") : undefined;
 }
-export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepField, entries: DeepEntry[], individual: boolean) {
-  const own = propValue(props, deepKey(pack.id, field.id));
-  if (own || !individual || field.personal || field.individual) return { value: own, inherited: false };
-  const baseline = baselineFor(props, entries, pack);
-  const value = baseline ? propValue(propertiesOf(baseline.properties), deepKey(pack.id, field.id)) : "";
-  return { value, inherited: Boolean(value), source: baseline?.name };
+/** Visible species ancestors of `id`, nearest first. Cycle-safe; unknown or non-species links stop the walk. */
+export function speciesAncestors(id: string, entries: DeepEntry[], parents?: ReadonlyMap<string, string>): DeepEntry[] {
+  if (!parents) return [];
+  const out: DeepEntry[] = [];
+  const seen = new Set([id]);
+  let cursor = parents.get(id);
+  while (cursor && !seen.has(cursor)) {
+    const next = entries.find(e => e.id === cursor && e.type === "species");
+    if (!next) break;
+    out.push(next); seen.add(cursor); cursor = parents.get(cursor);
+  }
+  return out;
+}
+export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepField, entries: DeepEntry[], individual: boolean, lineage: DeepLineage = {}) {
+  const key = deepKey(pack.id, field.id);
+  const own = propValue(props, key);
+  if (own || field.personal || field.individual) return { value: own, inherited: false };
+  let chain: DeepEntry[] = [];
+  if (individual) {
+    const baseline = baselineFor(props, entries, pack);
+    if (!baseline) return { value: "", inherited: false, source: undefined };
+    chain = [baseline, ...(pack.baseline === "species" ? speciesAncestors(baseline.id, entries, lineage.parents) : [])];
+  } else if (pack.baseline === "species" && lineage.selfId) {
+    chain = speciesAncestors(lineage.selfId, entries, lineage.parents);
+  }
+  if (!chain.length) return { value: own, inherited: false };
+  for (const entry of chain) {
+    const value = propValue(propertiesOf(entry.properties), key);
+    if (value) return { value, inherited: true, source: entry.name };
+  }
+  return { value: "", inherited: false, source: chain[0].name };
 }
 /** Sex characteristics as resolved for this entry (own value, else species baseline), split into choices. */
-export function sexCharacteristics(props: Property[], entries: DeepEntry[], type: string): string[] {
+export function sexCharacteristics(props: Property[], entries: DeepEntry[], type: string, lineage: DeepLineage = {}): string[] {
   const pack = DEEP_PACKS.find(p => p.id === "physiology"), field = pack?.fields.find(f => f.id === "sex-characteristics");
   if (!pack || !field) return [];
-  return resolveDeepField(props, pack, field, entries, isIndividual(type)).value.split(",").map(v => v.trim().toLowerCase()).filter(Boolean);
+  return resolveDeepField(props, pack, field, entries, isIndividual(type), lineage).value.split(",").map(v => v.trim().toLowerCase()).filter(Boolean);
 }
 /** Conservative: true only when Age or Apparent age clearly reads under 18. "18+", "300", "3 centuries" and "ancient" do not count. */
 export function readsUnderage(props: Property[]): boolean {
@@ -76,29 +110,50 @@ export function readsUnderage(props: Property[]): boolean {
   });
 }
 /** Fields that apply to this entry now. Fields hidden by sex or age keep their saved values. */
-export function applicableFields(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[]) {
+export function applicableFields(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[], lineage: DeepLineage = {}) {
   const fields = fieldsFor(pack, type);
   if (!fields.some(f => f.sex || f.adult)) return fields;
-  const sexes = sexCharacteristics(props, entries, type);
+  const sexes = sexCharacteristics(props, entries, type, lineage);
   const minor = readsUnderage(props);
   return fields.filter(f => !(f.adult && minor) && (!f.sex || f.sex.some(s => sexes.includes(s.toLowerCase()))));
 }
 /** How much of a box is answered, counting facts inherited from a baseline. */
-export function packProgress(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[]) {
-  const fields = applicableFields(props, pack, type, entries);
-  return { filled: fields.filter(f => resolveDeepField(props, pack, f, entries, isIndividual(type)).value).length, total: fields.length };
+export function packProgress(props: Property[], pack: DeepPack, type: string, entries: DeepEntry[], lineage: DeepLineage = {}) {
+  const fields = applicableFields(props, pack, type, entries, lineage);
+  return { filled: fields.filter(f => resolveDeepField(props, pack, f, entries, isIndividual(type), lineage).value).length, total: fields.length };
 }
 /** Facts this entry wrote itself in a box, shown on hidden boxes so nothing looks lost. */
 export function savedInPack(props: Property[], pack: DeepPack) {
   return pack.fields.filter(f => propValue(props, deepKey(pack.id, f.id))).length;
 }
-export function resolvedDeepProperties(entry: DeepEntry, entries: DeepEntry[]): Property[] {
+export function resolvedDeepProperties(entry: DeepEntry, entries: DeepEntry[], parents?: ReadonlyMap<string, string>): Property[] {
   const props = propertiesOf(entry.properties);
   const active = activePacks(props, entry.type);
-  return packsFor(entry.type).filter(p => active.includes(p.id)).flatMap(pack => applicableFields(props, pack, entry.type, entries).flatMap(field => {
-    const { value } = resolveDeepField(props, pack, field, entries, isIndividual(entry.type));
+  const lineage: DeepLineage = { selfId: entry.id, parents };
+  return packsFor(entry.type).filter(p => active.includes(p.id)).flatMap(pack => applicableFields(props, pack, entry.type, entries, lineage).flatMap(field => {
+    const { value } = resolveDeepField(props, pack, field, entries, isIndividual(entry.type), lineage);
     return value ? [{ key: deepKey(pack.id, field.id), value }] : [];
   }));
+}
+/**
+ * Personal Mature anatomy fields never inherit, but each one shows the species sexual-biology facts it
+ * builds on, so a character starts from their species baseline and records only what is personal.
+ */
+export const MATURE_BASELINE_FIELDS: Record<string, string[]> = {
+  "breast-size": ["mammary-configuration", "mammary-form"],
+  "dick-type": ["primary-organs", "organ-function"],
+  length: ["size-norms"],
+  "other-organs": ["primary-organs", "organ-function"],
+};
+export function matureBaselineHints(props: Property[], matureFieldId: string, entries: DeepEntry[], lineage: DeepLineage = {}) {
+  const pack = DEEP_PACKS.find(p => p.id === "sexual-biology");
+  if (!pack) return [];
+  return (MATURE_BASELINE_FIELDS[matureFieldId] ?? []).flatMap(id => {
+    const field = pack.fields.find(f => f.id === id);
+    if (!field) return [];
+    const resolved = resolveDeepField(props, pack, field, entries, true, lineage);
+    return resolved.value ? [{ id, label: field.label, value: resolved.value, source: resolved.inherited ? resolved.source ?? "species" : "this character" }] : [];
+  });
 }
 /** Keep one entry's deep-dive facts within a writing budget: long answers are trimmed, and facts past the budget are left out whole. */
 export function boundDeepFacts(facts: Property[], perFact = 1200, total = 9000): Property[] {

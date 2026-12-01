@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   activePacks, boundDeepFacts, DEEP_PACKS, deepKey, enablePack, fieldsFor, isPackOpen, packProgress, packsFor,
-  resolveDeepField, resolvedDeepProperties, savedInPack, SPECIES_KEY, CULTURE_KEY, PACKS_KEY,
+  resolveDeepField, resolvedDeepProperties, savedInPack, SPECIES_KEY, CULTURE_KEY, PACKS_KEY, SPECIES_LINK_FALLBACK_KEY, speciesAncestors,
 } from "@/lib/ek/deep-dive";
+import { SPECIES_LINK_KEY } from "@/lib/ek/visual-lore";
 import { artworkPrompt, describingFacts } from "@/lib/ek/archetypes";
 import { CULTURE_FIELDS, CULTURE_TYPES, figurePrompt } from "@/lib/ek/culture";
 import { BLUEPRINTS, setProp } from "@/lib/ek/blueprints";
@@ -185,5 +186,34 @@ describe("optional canonical deep-dive packs", () => {
     const backup = remapBackup({ schema: "forgeandink.project", schema_version: 1, lore_entries: [species, { id: "beck", name: "Beck", type: "character", properties: [{ key: SPECIES_KEY, value: species.id }] }] }, "new-world", { newId: () => `new-${++next}` });
     expect(backup.lore_entries[1]?.properties).toEqual([{ key: SPECIES_KEY, value: "new-1" }]);
     expect(backup.lore_entries[0]?.properties).toEqual(species.properties);
+  });
+});
+
+describe("deep-dive baselines through the species tree", () => {
+  const vitals = pack("vitals"), height = field("vitals", "height"), voice = field("vitals", "voice");
+  const root = { id: "root", name: "Elf", type: "species", properties: [{ key: deepKey("vitals", "height"), value: "180 cm" }, { key: deepKey("vitals", "voice"), value: "Lilting" }] };
+  const variant = { id: "var", name: "Wood elf", type: "species", properties: [{ key: deepKey("vitals", "voice"), value: "Birdsong" }] };
+  const parents = new Map([["var", "root"]]);
+  const entries = [root, variant];
+  it("a variant species reads empty boxes from its parent and its own value wins", () => {
+    expect(resolveDeepField(variant.properties, vitals, height, entries, false, { selfId: "var", parents })).toMatchObject({ value: "180 cm", inherited: true, source: "Elf" });
+    expect(resolveDeepField(variant.properties, vitals, voice, entries, false, { selfId: "var", parents })).toMatchObject({ value: "Birdsong", inherited: false });
+    expect(resolveDeepField(variant.properties, vitals, height, entries, false).value).toBe("");
+  });
+  it("a character linked to a variant reads through to the root species", () => {
+    const props = [{ key: SPECIES_KEY, value: "var" }];
+    expect(resolveDeepField(props, vitals, height, entries, true, { parents })).toMatchObject({ value: "180 cm", source: "Elf" });
+    expect(resolveDeepField(props, vitals, voice, entries, true, { parents })).toMatchObject({ value: "Birdsong", source: "Wood elf" });
+  });
+  it("follows the character's species link when no deep-dive baseline is chosen, but an explicit choice wins", () => {
+    expect(resolveDeepField([{ key: SPECIES_LINK_FALLBACK_KEY, value: "root" }], vitals, height, entries, true).value).toBe("180 cm");
+    expect(resolveDeepField([{ key: SPECIES_LINK_FALLBACK_KEY, value: "root" }, { key: SPECIES_KEY, value: "missing" }], vitals, height, entries, true).value).toBe("");
+    expect(SPECIES_LINK_FALLBACK_KEY).toBe(SPECIES_LINK_KEY);
+  });
+  it("ancestor walks stop at cycles", () => {
+    expect(speciesAncestors("a", [{ id: "a", name: "A", type: "species", properties: [] }, { id: "b", name: "B", type: "species", properties: [] }], new Map([["a", "b"], ["b", "a"]])).map(e => e.id)).toEqual(["b"]);
+  });
+  it("resolved story facts for a variant include inherited boxes", () => {
+    expect(resolvedDeepProperties(variant, entries, parents)).toEqual(expect.arrayContaining([{ key: deepKey("vitals", "height"), value: "180 cm" }, { key: deepKey("vitals", "voice"), value: "Birdsong" }]));
   });
 });
