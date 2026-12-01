@@ -25,6 +25,7 @@ import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedCoinsRouteImport } from './routes/_authenticated/coins'
 import { Route as AuthenticatedInviteRouteImport } from './routes/_authenticated/invite'
 import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticated/projects'
+import { Route as ApiDraftSpeciesRouteImport } from './routes/api/draft-species'
 import { Route as ApiGenerateArtworkRouteImport } from './routes/api/generate-artwork'
 import { Route as ApiGenerateBannerRouteImport } from './routes/api/generate-banner'
 import { Route as ApiGenerateClothingRouteImport } from './routes/api/generate-clothing'
@@ -43,6 +44,7 @@ import { Route as AuthenticatedPProjectIdIndexRouteImport } from './routes/_auth
 import { Route as AuthenticatedPProjectIdExploreRouteImport } from './routes/_authenticated/p.$projectId.explore'
 import { Route as AuthenticatedPProjectIdRelationshipsRouteImport } from './routes/_authenticated/p.$projectId.relationships'
 import { Route as AuthenticatedPProjectIdSettingsRouteImport } from './routes/_authenticated/p.$projectId.settings'
+import { Route as AuthenticatedPProjectIdSpeciesRouteImport } from './routes/_authenticated/p.$projectId.species'
 import { Route as AuthenticatedPProjectIdTimelineRouteImport } from './routes/_authenticated/p.$projectId.timeline'
 import { Route as AuthenticatedPProjectIdWriteRouteImport } from './routes/_authenticated/p.$projectId.write'
 import { Route as ApiPublicPaymentsWebhookRouteImport } from './routes/api/public/payments/webhook'
@@ -134,6 +136,11 @@ const AuthenticatedProjectsRoute = AuthenticatedProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
   getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const ApiDraftSpeciesRoute = ApiDraftSpeciesRouteImport.update({
+  id: '/api/draft-species',
+  path: '/api/draft-species',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGenerateArtworkRoute = ApiGenerateArtworkRouteImport.update({
   id: '/api/generate-artwork',
@@ -232,6 +239,12 @@ const AuthenticatedPProjectIdSettingsRoute =
     path: '/settings',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
+const AuthenticatedPProjectIdSpeciesRoute =
+  AuthenticatedPProjectIdSpeciesRouteImport.update({
+    id: '/species',
+    path: '/species',
+    getParentRoute: () => AuthenticatedPProjectIdRoute,
+  } as any)
 const AuthenticatedPProjectIdTimelineRoute =
   AuthenticatedPProjectIdTimelineRouteImport.update({
     id: '/timeline',
@@ -313,6 +326,7 @@ export interface FileRoutesByFullPath {
   '/coins': typeof AuthenticatedCoinsRoute
   '/invite': typeof AuthenticatedInviteRoute
   '/projects': typeof AuthenticatedProjectsRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -330,6 +344,7 @@ export interface FileRoutesByFullPath {
   '/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
   '/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
   '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
@@ -359,6 +374,7 @@ export interface FileRoutesByTo {
   '/coins': typeof AuthenticatedCoinsRoute
   '/invite': typeof AuthenticatedInviteRoute
   '/projects': typeof AuthenticatedProjectsRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -375,6 +391,7 @@ export interface FileRoutesByTo {
   '/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
   '/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
   '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
@@ -406,6 +423,7 @@ export interface FileRoutesById {
   '/_authenticated/coins': typeof AuthenticatedCoinsRoute
   '/_authenticated/invite': typeof AuthenticatedInviteRoute
   '/_authenticated/projects': typeof AuthenticatedProjectsRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -423,6 +441,7 @@ export interface FileRoutesById {
   '/_authenticated/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/_authenticated/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/_authenticated/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/_authenticated/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/_authenticated/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
   '/_authenticated/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
   '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
@@ -454,6 +473,7 @@ export interface FileRouteTypes {
     | '/coins'
     | '/invite'
     | '/projects'
+    | '/api/draft-species'
     | '/api/generate-artwork'
     | '/api/generate-banner'
     | '/api/generate-clothing'
@@ -471,6 +491,7 @@ export interface FileRouteTypes {
     | '/p/$projectId/explore'
     | '/p/$projectId/relationships'
     | '/p/$projectId/settings'
+    | '/p/$projectId/species'
     | '/p/$projectId/timeline'
     | '/p/$projectId/write'
     | '/api/public/payments/webhook'
@@ -500,6 +521,7 @@ export interface FileRouteTypes {
     | '/coins'
     | '/invite'
     | '/projects'
+    | '/api/draft-species'
     | '/api/generate-artwork'
     | '/api/generate-banner'
     | '/api/generate-clothing'
@@ -516,6 +538,7 @@ export interface FileRouteTypes {
     | '/p/$projectId/explore'
     | '/p/$projectId/relationships'
     | '/p/$projectId/settings'
+    | '/p/$projectId/species'
     | '/p/$projectId/timeline'
     | '/p/$projectId/write'
     | '/api/public/payments/webhook'
@@ -546,6 +569,7 @@ export interface FileRouteTypes {
     | '/_authenticated/coins'
     | '/_authenticated/invite'
     | '/_authenticated/projects'
+    | '/api/draft-species'
     | '/api/generate-artwork'
     | '/api/generate-banner'
     | '/api/generate-clothing'
@@ -563,6 +587,7 @@ export interface FileRouteTypes {
     | '/_authenticated/p/$projectId/explore'
     | '/_authenticated/p/$projectId/relationships'
     | '/_authenticated/p/$projectId/settings'
+    | '/_authenticated/p/$projectId/species'
     | '/_authenticated/p/$projectId/timeline'
     | '/_authenticated/p/$projectId/write'
     | '/api/public/payments/webhook'
@@ -590,6 +615,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   UpdatesRoute: typeof UpdatesRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  ApiDraftSpeciesRoute: typeof ApiDraftSpeciesRoute
   ApiGenerateArtworkRoute: typeof ApiGenerateArtworkRoute
   ApiGenerateBannerRoute: typeof ApiGenerateBannerRoute
   ApiGenerateClothingRoute: typeof ApiGenerateClothingRoute
@@ -723,6 +749,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedProjectsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/draft-species': {
+      id: '/api/draft-species'
+      path: '/api/draft-species'
+      fullPath: '/api/draft-species'
+      preLoaderRoute: typeof ApiDraftSpeciesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/generate-artwork': {
       id: '/api/generate-artwork'
       path: '/api/generate-artwork'
@@ -849,6 +882,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPProjectIdSettingsRouteImport
       parentRoute: typeof AuthenticatedPProjectIdRoute
     }
+    '/_authenticated/p/$projectId/species': {
+      id: '/_authenticated/p/$projectId/species'
+      path: '/species'
+      fullPath: '/p/$projectId/species'
+      preLoaderRoute: typeof AuthenticatedPProjectIdSpeciesRouteImport
+      parentRoute: typeof AuthenticatedPProjectIdRoute
+    }
     '/_authenticated/p/$projectId/timeline': {
       id: '/_authenticated/p/$projectId/timeline'
       path: '/timeline'
@@ -933,6 +973,7 @@ interface AuthenticatedPProjectIdRouteChildren {
   AuthenticatedPProjectIdExploreRoute: typeof AuthenticatedPProjectIdExploreRoute
   AuthenticatedPProjectIdRelationshipsRoute: typeof AuthenticatedPProjectIdRelationshipsRoute
   AuthenticatedPProjectIdSettingsRoute: typeof AuthenticatedPProjectIdSettingsRoute
+  AuthenticatedPProjectIdSpeciesRoute: typeof AuthenticatedPProjectIdSpeciesRoute
   AuthenticatedPProjectIdTimelineRoute: typeof AuthenticatedPProjectIdTimelineRoute
   AuthenticatedPProjectIdWriteRoute: typeof AuthenticatedPProjectIdWriteRoute
   AuthenticatedPProjectIdIndexRoute: typeof AuthenticatedPProjectIdIndexRoute
@@ -949,6 +990,7 @@ const AuthenticatedPProjectIdRouteChildren: AuthenticatedPProjectIdRouteChildren
     AuthenticatedPProjectIdRelationshipsRoute:
       AuthenticatedPProjectIdRelationshipsRoute,
     AuthenticatedPProjectIdSettingsRoute: AuthenticatedPProjectIdSettingsRoute,
+    AuthenticatedPProjectIdSpeciesRoute: AuthenticatedPProjectIdSpeciesRoute,
     AuthenticatedPProjectIdTimelineRoute: AuthenticatedPProjectIdTimelineRoute,
     AuthenticatedPProjectIdWriteRoute: AuthenticatedPProjectIdWriteRoute,
     AuthenticatedPProjectIdIndexRoute: AuthenticatedPProjectIdIndexRoute,
@@ -1002,6 +1044,7 @@ const rootRouteChildren: RootRouteChildren = {
   UpdatesRoute: UpdatesRoute,
   Char91DotwellKnownChar93OauthProtectedResourceRoute:
     Char91DotwellKnownChar93OauthProtectedResourceRoute,
+  ApiDraftSpeciesRoute: ApiDraftSpeciesRoute,
   ApiGenerateArtworkRoute: ApiGenerateArtworkRoute,
   ApiGenerateBannerRoute: ApiGenerateBannerRoute,
   ApiGenerateClothingRoute: ApiGenerateClothingRoute,
