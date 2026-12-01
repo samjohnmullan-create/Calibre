@@ -1,0 +1,36 @@
+import {useState} from "react";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {toast} from "sonner";
+import type {Property} from "@/lib/ek/api";
+import {loreFact} from "@/lib/ek/visual-lore";
+import {BLOODLINE_TRAITS,bloodlineRules,writeBloodlineRules,cleanBloodlineRule,phenotype,compareBloodlines,chooseBloodlineOutcomes,type BloodlineRule,type BloodlineSelection,type BloodlineTrait,type AllelePair,type InheritanceMode} from "@/lib/ek/bloodline";
+const initial:BloodlineRule={key:"Magical abilities",variant:"",baseline:"",mode:"recessive",mutationRate:0,genotype:"Aa"};
+export function BloodlineDesigner({properties,readOnly,onChange}:{properties:Property[];readOnly:boolean;onChange:(p:Property[])=>void}){
+ const rules=bloodlineRules(properties);
+ const [draft,setDraft]=useState<BloodlineRule|null>(null);
+ const [oldKey,setOldKey]=useState<BloodlineTrait|null>(null);
+ function save(){if(!draft||readOnly)return;try{const rule=cleanBloodlineRule(draft);if(!rule)throw new Error("Enter two distinct allele expressions and a mutation chance from 0 to 100.");
+ if(rules.some(r=>r.key===rule.key&&r.key!==oldKey))throw new Error("This trait already has an inheritance rule.");
+ onChange(writeBloodlineRules(properties,[...rules.filter(r=>r.key!==oldKey),rule]));setDraft(null);toast.success("Fictional inheritance rule saved.");
+ }catch(e){toast.error((e as Error).message);}}
+ return <details className="rounded border p-3 space-y-2"><summary className="cursor-pointer text-sm font-medium">Bloodline designer · {rules.length} traits</summary>
+ <p className="text-xs text-muted-foreground">Define fictional two-allele inheritance rules. Both biological parents must have the same rule to calculate a child’s probabilities; unknown genes are never inferred. These rules do not change the current character’s established appearance.</p>
+ {rules.map(r=><div key={r.key} className="rounded border p-2 space-y-1"><p className="text-sm font-medium">{r.key} · {r.genotype}</p><p className="text-xs">{r.mode} · A: {r.variant} · a: {r.baseline}</p><p className="text-xs">Expressed: {phenotype(r,r.genotype)} · mutation {r.mutationRate}% per allele</p>{loreFact(properties,r.key)&&loreFact(properties,r.key).trim().toLowerCase()!==phenotype(r,r.genotype).toLowerCase()&&<p className="text-xs text-amber-600 dark:text-amber-400">Recorded lore differs from the genotype expression. Review both; existing lore is unchanged.</p>}{!readOnly&&<div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={()=>{setOldKey(r.key);setDraft({...r});}}>Edit</Button><Button type="button" size="sm" variant="ghost" onClick={()=>{onChange(writeBloodlineRules(properties,rules.filter(v=>v.key!==r.key)));setDraft(null);}}>Remove rule</Button></div>}</div>)}
+ {!readOnly&&!draft&&<Button type="button" size="sm" variant="outline" disabled={rules.length>=BLOODLINE_TRAITS.length} onClick={()=>{setOldKey(null);setDraft({...initial,key:BLOODLINE_TRAITS.find(k=>!rules.some(r=>r.key===k))??"Bloodline trait"});}}>Add fictional trait</Button>}
+ {!readOnly&&draft&&<div className="rounded border p-2 space-y-2"><label className="block text-xs">Trait<select className="w-full rounded border bg-background p-2" value={draft.key} onChange={e=>setDraft({...draft,key:e.target.value as BloodlineTrait})}>{BLOODLINE_TRAITS.map(k=><option key={k}>{k}</option>)}</select></label>
+ <label className="block text-xs">Variant allele A<Input maxLength={160} value={draft.variant} onChange={e=>setDraft({...draft,variant:e.target.value})} placeholder="e.g. Storm magic"/></label><label className="block text-xs">Baseline allele a<Input maxLength={160} value={draft.baseline} onChange={e=>setDraft({...draft,baseline:e.target.value})} placeholder="e.g. No storm magic"/></label>
+ <label className="block text-xs">Expression<select className="w-full rounded border bg-background p-2" value={draft.mode} onChange={e=>setDraft({...draft,mode:e.target.value as InheritanceMode})}><option value="dominant">Dominant (one A expresses variant)</option><option value="recessive">Recessive (two A express variant)</option><option value="codominant">Codominant (Aa expresses both)</option></select></label>
+ <label className="block text-xs">This character's allele pair<select className="w-full rounded border bg-background p-2" value={draft.genotype} onChange={e=>setDraft({...draft,genotype:e.target.value as AllelePair})}><option>AA</option><option>Aa</option><option>aa</option></select></label>
+ <label className="block text-xs">Mutation probability per transmitted allele (%)<Input type="number" min={0} max={100} step="any" value={draft.mutationRate} onChange={e=>setDraft({...draft,mutationRate:Number(e.target.value)})}/></label><p className="text-xs text-muted-foreground">Mutation flips A ↔ a. It does not invent a new allele.</p><p className="text-xs">Expression preview: {phenotype(draft,draft.genotype)}</p><div className="flex gap-2"><Button type="button" size="sm" onClick={save}>Save rule</Button><Button type="button" size="sm" variant="ghost" onClick={()=>setDraft(null)}>Cancel</Button></div></div>}
+ </details>;
+}
+export function BloodlinePreview({a,b,selection,onChange,disabled}:{a:unknown;b:unknown;selection:BloodlineSelection;onChange:(s:BloodlineSelection)=>void;disabled:boolean}){
+ const pairs=compareBloodlines(a,b);
+ if(!pairs.length)return null;
+ return <details className="rounded border p-3 space-y-2"><summary className="cursor-pointer text-sm font-medium">Bloodline inheritance preview</summary>
+ <p className="text-xs text-muted-foreground">Select or roll a possible allele pair for each compatible trait. No results are saved until the child lore entry is created. Explicit manual trait choices take priority; conflicting genotype selections are skipped.</p>
+ <Button type="button" size="sm" variant="outline" disabled={disabled||!pairs.some(p=>p.outcomes.length)} onClick={()=>onChange(chooseBloodlineOutcomes(a,b))}>Roll inheritance</Button>
+ {pairs.map(p=><div key={p.key} className="space-y-2 rounded border p-2"><p className="text-sm font-medium">{p.key}</p>{p.outcomes.length?<><p className="text-xs">{p.left?.genotype} × {p.right?.genotype}</p>{p.outcomes.map(o=><div key={o.genotype} className="space-y-1"><div className="flex justify-between gap-2 text-xs"><span>{o.genotype} · {o.phenotype}</span><span>{Number((o.probability*100).toFixed(2))}%</span></div><div className="h-1.5 rounded bg-muted"><div className="h-full rounded bg-primary" style={{width:o.probability*100+"%"}}/></div></div>)}<select aria-label={p.key+" inheritance choice"} className="w-full rounded border bg-background p-2 text-xs" value={selection[p.key]??""} disabled={disabled} onChange={e=>onChange({...selection,[p.key]:e.target.value as AllelePair||undefined})}><option value="">Leave unspecified</option>{p.outcomes.map(o=><option key={o.genotype} value={o.genotype}>{o.genotype} · {o.phenotype}</option>)}</select></>:<p className="text-xs text-muted-foreground">Rule missing or incompatible between parents. Define the same variant, baseline, expression and mutation probability on both profiles; mixed-species inheritance is not guessed.</p>}</div>)}
+ </details>;
+}
