@@ -1,3 +1,4 @@
+import { SparkSelect } from "./SparkGenerationControls";
 import {SceneContinuity,StoryboardReview} from "./SceneContinuity";
 import {SceneStage} from "./SceneStage";
 import {useEffect,useState} from "react";
@@ -62,7 +63,7 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  return <section className="space-y-3">
  <p className="text-xs text-muted-foreground">Compose a scene with up to four established characters. Save the plan first, then generate and review artwork. Only the story or event gallery receives the approved image; individual character dossiers stay unchanged.</p>
  <fieldset disabled={disabled} className="space-y-3">
- <label className="block text-sm">Generation engine<select className={selectClass} value={plan.model} onChange={e=>edit({...plan,model:e.target.value as ScenePlan["model"]})}>{SCENE_MODELS.map(id=><option key={id} value={id}>{getCloudArtworkModel(id)?.label}</option>)}</select></label>
+ <SparkSelect label="Generation engine" value={plan.model} disabled={disabled} onChange={value=>edit({...plan,model:value as ScenePlan["model"]})} hint={getCloudArtworkModel(plan.model)?.price}>{SCENE_MODELS.map(id=><option key={id} value={id}>{getCloudArtworkModel(id)?.label}</option>)}</SparkSelect>
  <p className="text-xs text-muted-foreground">Reference slots: {sceneReferenceCount(plan)} / {getCloudArtworkModel(plan.model)?.maxReferences} · foreground generation</p>
  <SceneStage plan={plan} entries={entries.filter(e=>e.project_id===projectId&&!e.is_secret)} onChange={edit} disabled={disabled}/>
  <div className="flex gap-2"><select className={selectClass} value={pick} onChange={e=>setPick(e.target.value)}><option value="">Add a cast member</option>{people.filter(p=>!plan.cast.some(m=>m.entryId===p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><Button type="button" disabled={!pick||plan.cast.length>=4} onClick={()=>{edit({...plan,cast:[...plan.cast,newSceneMember(pick,plan.cast.length)]});setPick("");}}>Add</Button></div>

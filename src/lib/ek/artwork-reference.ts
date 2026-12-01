@@ -66,3 +66,10 @@ export function tencentReferenceDirection(sources: ArtworkSource[], mode: Tencen
     "Reference 1 is the primary shot. Match its composition, pose, crop, lighting and background where the current direction leaves those choices open. Keep the requested subject and apply authored lore and current changes.",
   ].join("\n");
 }
+
+/** Preserve manual priority, discard unavailable paths, and enforce the current model limit. */
+export function normalizeReferenceSelection(sources: ArtworkSource[], paths: string[], limit: number): string[] {
+ const available=new Set(sources.map(s=>s.path));
+ return [...new Set(paths)].filter(path=>available.has(path)).slice(0,Math.max(0,limit));
+}
+export function moveReferenceFirst(paths:string[],path:string):string[]{return paths.includes(path)?[path,...paths.filter(p=>p!==path)]:paths;}

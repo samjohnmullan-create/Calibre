@@ -1,3 +1,4 @@
+import { SparkSelect } from "./SparkGenerationControls";
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
 import { TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { useEffect, useState } from "react";
@@ -106,7 +107,7 @@ export function ReferenceSheetStudio({projectId,entryId,name,properties,sources,
             <label className="block text-sm font-medium">Generation method<select className="mt-1 w-full rounded border bg-background p-2" value={mode} onChange={e=>{const next=e.target.value as typeof mode;setMode(next);if(species)setPicked(old=>old.slice(0,next==="curated"?4:cloud.maxReferences));reset();}}><option value="quick">Quick sheet · one paid request</option><option value="curated">Curated sheet · free assembly</option></select></label>
             {mode==="quick"?<>
               <label className="block text-sm font-medium">Source<select className="mt-1 w-full rounded border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value as typeof source);reset();}}><option value="lore">Lore only</option><option value="identity" disabled={!pins.length}>{species?"Approved species references + lore":"Pinned identity + lore"}</option><option value="gallery" disabled={!sources.length}>Selected images + lore</option></select></label>
-              <label className="block text-sm font-medium">Model<select className="mt-1 w-full rounded border bg-background p-2" value={engine} onChange={e=>{setEngine(e.target.value);setPicked(old=>old.slice(0,getCloudArtworkModel(e.target.value)?.maxReferences??1));reset();}}>{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+              <SparkSelect label="Model" value={engine} disabled={busy} onChange={value=>{setEngine(value);setPicked(old=>old.slice(0,getCloudArtworkModel(value)?.maxReferences??1));reset();}}>{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</SparkSelect>
               {engine===TENCENT_IMAGE_MODEL&&<TencentResolutionPicker value={tencentResolution} onChange={value=>{setTencentResolution(value);reset();}} disabled={busy}/>}
               <p className="text-xs text-muted-foreground">{cloud.price}. Keep this window open. {source==="identity"?paths.length+(species?" approved images selected.":" pinned images selected."):""}</p>
               {picker}

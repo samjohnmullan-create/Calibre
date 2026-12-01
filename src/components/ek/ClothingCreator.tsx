@@ -1,3 +1,4 @@
+import { SparkSelect } from "./SparkGenerationControls";
 import { GarmentReferencePicker } from "./GarmentReferencePicker";
 import { garmentReferenceLimit } from "@/lib/ek/garment-references";
 import { SparkButton } from "@/components/ek/SparkButton";
@@ -192,13 +193,13 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
           </div>
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">{concept ? "Full dressed-character illustration. Download it or save it to the entry gallery." : "Transparent WebP export. Outfit layers fit this base figure only."}</p>
-            <div className="space-y-2"><Label>Image model</Label><Select value={model} onValueChange={v=>{
+            <div className="space-y-2"><SparkSelect label="Clothing image model" value={model} onChange={v=>{
               setModel(v as ClothingModel);
               setGarmentReferenceIds(old=>old.slice(0,garmentReferenceLimit(v as ClothingModel)));
               setDraft(undefined);
               setConceptBlob(undefined);
               setError("");
-            }} disabled={generating || saving}><SelectTrigger aria-label="Clothing image model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</SelectItem><SelectItem value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</SelectItem>{clothingModels.slice(2).map(id => <SelectItem key={id} value={id}>{getCloudArtworkModel(id)?.label} · outfit concept</SelectItem>)}</SelectContent></Select>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP. Base figure must be under 3 MB and up to 10 MP; output fit is checked before saving. Larger images may cost more.</p>}</div>
+            }} disabled={generating || saving}><option value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</option><option value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</option>{clothingModels.slice(2).map(id => <option key={id} value={id}>{getCloudArtworkModel(id)?.label} · outfit concept</option>)}</SparkSelect>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP. Base figure must be under 3 MB and up to 10 MP; output fit is checked before saving. Larger images may cost more.</p>}</div>
             <GarmentReferencePicker projectId={projectId} properties={properties} model={model} ids={garmentReferenceIds} onChange={setGarmentReferenceIds} disabled={generating||saving}/>
             <label className="block text-sm">Outfit name<input className="mt-1 w-full rounded border bg-background p-2" maxLength={80} value={outfitName} onChange={e=>setOutfitName(e.target.value)} placeholder="e.g. Winter travel gear" /></label>
             {wardrobeDirection(wardrobeOf(properties)) && <dl className="space-y-1 border-b pb-3 text-xs">{Object.entries(wardrobeOf(properties).slots).map(([slot, description]) => <div key={slot} className="flex gap-2"><dt className="w-16 shrink-0 capitalize text-muted-foreground">{slot}</dt><dd className="min-w-0 break-words">{description}</dd></div>)}</dl>}
