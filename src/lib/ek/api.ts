@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import type { Pt } from "./geometry";
 import { readAllPages, removeProjectFiles } from "./pagination";
+import { checkProjectName } from "./project-name";
 
 type T = Database["public"]["Tables"];
 export type Project = T["projects"]["Row"];
@@ -42,6 +43,33 @@ export const projectsQuery = () => queryOptions({ queryKey: qk.projects, retry: 
 export const projectQuery = (id: string) => queryOptions({ queryKey: qk.project(id), retry: 1, queryFn: async ({ signal }) => unwrap(await supabase.from("projects").select("*").eq("id", id).abortSignal(signal).single()) });
 export function useProjects() { return useQuery(projectsQuery()); }
 export function useProject(id: string) { return useQuery(projectQuery(id)); }
+/**
+ * Rename a world. RLS silently filters UPDATEs the caller may not make (0 rows, no error),
+ * so the updated row is selected back and a missing row is reported instead of a false "Saved".
+ */
+export async function renameProject(projectId: string, rawName: string, currentName?: string | null): Promise<Project> {
+  const check = checkProjectName(rawName, currentName);
+  if (!check.ok) throw new Error(check.error);
+  const { data, error } = await supabase.from("projects").update({ name: check.name }).eq("id", projectId).select("*").maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("You don't have permission to rename this world. Only its owner and editors can.");
+  return data;
+}
+/** Rename with every cached copy of the name updated at once (header, world switcher, worlds list). */
+export function useRenameProject(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, current }: { name: string; current?: string | null }) => renameProject(projectId, name, current),
+    onSuccess: (row) => {
+      qc.setQueryData<Project>(qk.project(projectId), (old) => (old ? { ...old, ...row } : row));
+      qc.setQueryData<Project[]>(qk.projects, (old) => old?.map((p) => (p.id === projectId ? { ...p, ...row } : p)));
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.projects });
+    },
+  });
+}
 /** Permanently delete a project: private files (maps, artwork, elevation/climate JSON) first, then the row — every table cascades. Owner only via RLS. */
 export async function deleteProject(projectId: string) {
   const bucket = supabase.storage.from("project-files");
