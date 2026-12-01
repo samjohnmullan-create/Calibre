@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { ReviewQueueProvider } from "@/components/ek/ReviewQueue";
 import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
 
 vi.mock("@/lib/ek/ai/lore-review.functions", () => ({ reviewLore: vi.fn() }));
@@ -18,7 +19,7 @@ describe("Spark review selection", () => {
   it("keeps the focused choice mounted when selecting and deselecting suggestions", async () => {
     const client = new QueryClient();
     client.setQueryData(["coins", "prices"], [{ action: "write", label: "Text", coins: 5 }]);
-    render(<QueryClientProvider client={client}><LoreReviewPanel projectId="project" entryId="entry" realmId={null} subject={{ name: "World", type: "world", summary: "A world", body: {}, properties: [] }} lore={[]} onApply={vi.fn()} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><ReviewQueueProvider watchAuth={false}><LoreReviewPanel projectId="project" entryId="entry" realmId={null} subject={{ name: "World", type: "world", summary: "A world", body: {}, properties: [] }} lore={[]} onApply={vi.fn()} /></ReviewQueueProvider></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: /Review with Spark/ }));
     fireEvent.click(screen.getByRole("button", {name:/Start review/}));
     const choice = await screen.findByRole("checkbox", { name: /Climate: Temperate/ });

@@ -1,3 +1,4 @@
+import { ReviewQueueProvider, ReviewQueueBar } from "@/components/ek/ReviewQueue";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
@@ -69,7 +70,7 @@ function ProjectShell() {
   const more = nav.filter((n) => !tabs.includes(n));
 
   return (
-    <FieldGuideProvider projectId={projectId}>
+    <ReviewQueueProvider><FieldGuideProvider projectId={projectId}>
     <div className="material-workspace flex h-[100dvh] bg-background">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 md:flex">
@@ -124,6 +125,7 @@ function ProjectShell() {
             <div className="flex shrink-0 items-center"><FieldGuideButton variant="icon" /><Button variant="ghost" size="icon" aria-label="Search" onClick={() => setSearchOpen(true)}><Search className="h-5 w-5" /></Button></div>
           </header>
         )}
+        <ReviewQueueBar projectId={projectId}/>
         <main className={cn("min-h-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto pb-20 md:pb-0")}>
           <Outlet />
         </main>
@@ -159,6 +161,6 @@ function ProjectShell() {
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       <SearchPalette projectId={projectId} open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
-    </FieldGuideProvider>
+    </FieldGuideProvider></ReviewQueueProvider>
   );
 }
