@@ -1,5 +1,6 @@
 import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
 import { SpeciesScientificView } from "@/components/ek/SpeciesScientificView";
+import { setAnatomyCallouts } from "@/lib/ek/species-scientific-plate";
 import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor";
 import { VisualDNAPanel } from "@/components/ek/VisualDNAPanel";
 import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
@@ -277,7 +278,8 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
           {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
             references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
-            scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush} />} /></EntrySection>}
+            scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
+              onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
           {!reading && hasBodyForm(draft.type) && <EntrySection title="Artwork body form">
             <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />
           </EntrySection>}

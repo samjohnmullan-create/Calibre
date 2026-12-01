@@ -7,9 +7,10 @@ import { artworkSources } from "@/lib/ek/artwork-reference";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
 import { raceLabel, raceResolvedProperties, readRaces, setRace } from "@/lib/ek/species-races";
 import { readSpeciesVisuals } from "@/lib/ek/species-visual-library";
-import { anatomyDiagramScope, scientificSections, type ScientificPlate } from "@/lib/ek/species-scientific-plate";
+import { anatomyDiagramScope, readAnatomyCallouts, scientificSections, type AnatomyCallout, type ScientificPlate } from "@/lib/ek/species-scientific-plate";
 import { renderScientificPlate } from "@/lib/ek/reference-sheet-render";
 import { supabase } from "@/integrations/supabase/client";
+import { AnatomyCallouts } from "@/components/ek/AnatomyCallouts";
 import { EntrySection } from "@/components/ek/LoreDossier";
 import { AnatomyDiagramGenerator } from "@/components/ek/AnatomyDiagramGenerator";
 
@@ -19,15 +20,17 @@ async function downloadIllustration(path: string): Promise<Blob> {
   return data;
 }
 
-export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties, onBeforeGenerate }: {
+export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties, onBeforeGenerate, onCalloutsChange }: {
   projectId: string;
   entryId: string;
   name: string;
   coverPath: string | null;
   properties: Property[];
   onBeforeGenerate?: () => Promise<void>;
+  onCalloutsChange?: (path: string, callouts: AnatomyCallout[]) => void;
 }) {
   const [lineageId, setLineageId] = useState("");
+  const [editingCallouts, setEditingCallouts] = useState<string>();
   const [artwork, setArtwork] = useState<string | undefined>();
   const [includeReproduction, setIncludeReproduction] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -48,11 +51,14 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
   const { data: preview, isError: previewFailed } = useSignedUrl(imagePath ?? null);
   const prepared = usePreparedArtwork(imagePath ?? undefined, downloadIllustration);
   const selectedProperties = lineage ? raceResolvedProperties(properties, setRace([], lineage)) : properties;
+  const isDiagram = !!imagePath && anatomyDiagramScope(imagePath) !== undefined;
+  const draftSections = scientificSections(selectedProperties, false);
   const plate: ScientificPlate = {
     name: name.trim() || "Unnamed species",
     subject: lineage?.name ?? "Species overview",
-    illustrationLabel: imagePath && anatomyDiagramScope(imagePath) !== undefined ? sources.find(source => source.path === imagePath)?.label : undefined,
-    sections: scientificSections(selectedProperties, includeReproduction),
+    illustrationLabel: isDiagram ? sources.find(source => source.path === imagePath)?.label : undefined,
+    callouts: imagePath && isDiagram ? readAnatomyCallouts(properties, imagePath) : [],
+    sections: includeReproduction ? scientificSections(selectedProperties, true) : draftSections,
   };
   const canExport = !exporting && (!!plate.sections.length || !!imagePath) && (!imagePath || !!prepared?.value);
 
@@ -82,7 +88,10 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
         <div className="flex flex-wrap gap-2">
           {onBeforeGenerate && <AnatomyDiagramGenerator projectId={projectId} entryId={entryId} lineageId={lineage?.id}
             subject={lineage ? plate.name + " · " + lineage.name : plate.name} sources={referencePaths}
-            preferredPath={imagePath ?? ""} onBeforeGenerate={onBeforeGenerate} onApproved={setArtwork} />}
+            preferredPath={imagePath ?? ""} sections={draftSections} onBeforeGenerate={onBeforeGenerate} onApproved={(path, callouts) => {
+              if (callouts.length) onCalloutsChange?.(path, callouts);
+              setArtwork(path);
+            }} />}
           <Button type="button" variant="outline" size="sm" disabled={!canExport} onClick={() => void exportPlate()}>
             {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export PNG
           </Button>
@@ -125,9 +134,15 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
         </header>
         {imagePath && <figure className="border-b bg-muted/20 p-3 sm:p-5">
           {preview
-            ? <img src={preview} alt={plate.name + " reference artwork"} className="mx-auto max-h-[28rem] max-w-full object-contain" />
+            ? <AnatomyCallouts key={imagePath} src={preview} alt={plate.name + " reference artwork"} callouts={plate.callouts ?? []}
+              sections={draftSections} onChange={editingCallouts === imagePath && onCalloutsChange ? labels => onCalloutsChange(imagePath, labels) : undefined} />
             : <p role="status" className="text-sm text-muted-foreground">{previewFailed ? "Artwork preview unavailable." : "Loading illustration…"}</p>}
-          {plate.illustrationLabel && <figcaption className="mt-2 text-center text-xs text-muted-foreground">{plate.illustrationLabel}</figcaption>}
+          {plate.illustrationLabel && <figcaption className="mt-2 flex flex-wrap items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+            {plate.illustrationLabel}
+            {preview && onCalloutsChange && <Button type="button" size="sm" variant="outline" aria-pressed={editingCallouts === imagePath} onClick={() => setEditingCallouts(current => current === imagePath ? undefined : imagePath)}>
+              {editingCallouts === imagePath ? "Done editing labels" : "Edit labels"}
+            </Button>}
+          </figcaption>}
         </figure>}
         {plate.sections.length
           ? <div className="space-y-5 p-4 sm:p-5">

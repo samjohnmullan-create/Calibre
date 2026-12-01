@@ -9,7 +9,9 @@ async function decode(blob:Blob):Promise<HTMLImageElement>{
 function fit(ctx:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:number,w:number,h:number){
   const scale=Math.min(w/img.naturalWidth,h/img.naturalHeight);
   const iw=img.naturalWidth*scale,ih=img.naturalHeight*scale;
-  ctx.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih);
+  const left=x+(w-iw)/2,top=y+(h-ih)/2;
+  ctx.drawImage(img,left,top,iw,ih);
+  return {left,top,width:iw,height:ih};
 }
 function wrap(ctx:CanvasRenderingContext2D,text:string,max:number):string[]{
   const lines:string[]=[];let line="";
@@ -86,8 +88,11 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
     return { title: section.title, rows, height: 72 + rows.reduce((sum, row) => sum + row.height, 0) };
   });
 
+  const callouts = illustration ? plate.callouts ?? [] : [];
+  const legend = callouts.map(item => wrap(ctx, item.label.trim() || "Unlabelled structure", contentWidth - 66));
+  const legendHeight = legend.length ? 68 + legend.reduce((sum, lines) => sum + lines.length * lineHeight + 12, 0) : 0;
   const captionHeight = illustration && plate.illustrationLabel ? 40 : 0;
-  const height = headerHeight + illustrationHeight + captionHeight + sections.reduce((sum, item) => sum + item.height, 0) + margin;
+  const height = headerHeight + illustrationHeight + captionHeight + legendHeight + sections.reduce((sum, item) => sum + item.height, 0) + margin;
   const scale = Math.min(1, 8192 / height, Math.sqrt(16_000_000 / (width * height)));
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -109,7 +114,10 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
   if (illustration) {
     ctx.fillStyle = "#eeeee5";
     ctx.fillRect(margin, y, contentWidth, illustrationHeight);
-    fit(ctx, illustration, margin + 12, y + 12, contentWidth - 24, illustrationHeight - 24);
+    const imageBounds = fit(ctx, illustration, margin + 12, y + 12, contentWidth - 24, illustrationHeight - 24);
+    callouts.forEach((item, index) => {
+      drawMarker(ctx, imageBounds.left + item.x * imageBounds.width, imageBounds.top + item.y * imageBounds.height, index + 1);
+    });
     y += illustrationHeight;
     if (plate.illustrationLabel) {
       ctx.fillStyle = "#215b53";
@@ -117,6 +125,19 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
       ctx.fillText(plate.illustrationLabel, margin, y + 28, contentWidth);
       y += captionHeight;
     }
+  }
+  if (legend.length) {
+    ctx.fillStyle = "#215b53";
+    ctx.font = "bold 28px system-ui, sans-serif";
+    ctx.fillText("Anatomy legend", margin, y + 43);
+    y += 68;
+    legend.forEach((lines, index) => {
+      drawMarker(ctx, margin + 18, y + 14, index + 1);
+      ctx.fillStyle = "#17251f";
+      ctx.font = "24px system-ui, sans-serif";
+      lines.forEach((line, lineIndex) => ctx.fillText(line, margin + 56, y + 22 + lineHeight * lineIndex));
+      y += lines.length * lineHeight + 12;
+    });
   }
   for (const section of sections) {
     ctx.fillStyle = "#215b53";
@@ -139,4 +160,21 @@ export async function renderScientificPlate(plate: ScientificPlate, artwork?: Bl
     }
   }
   return canvasPng(canvas);
+}
+
+function drawMarker(ctx: CanvasRenderingContext2D, x: number, y: number, index: number) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, 17, 0, 2 * Math.PI);
+  ctx.fillStyle = "#123d34";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#fff";
+  ctx.stroke();
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 17px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(index), x, y + 1);
+  ctx.restore();
 }

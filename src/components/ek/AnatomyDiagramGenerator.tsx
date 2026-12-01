@@ -6,14 +6,15 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
 import { cloudArtworkModels, getCloudArtworkModel, TENCENT_IMAGE_MODEL, type TencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { streamImage } from "@/lib/ek/ai/stream-image";
-import { anatomyDiagramFilename, anatomyDiagramLabels, anatomyDiagramViews, type AnatomyDiagramView } from "@/lib/ek/species-scientific-plate";
+import { anatomyDetailLabels, anatomyDetails, anatomyDiagramFilename, anatomyDiagramLabels, anatomyDiagramViews, type AnatomyCallout, type AnatomyDetail, type AnatomyDiagramView, type ScientificSection } from "@/lib/ek/species-scientific-plate";
 import type { ArtworkSource } from "@/lib/ek/artwork-reference";
 import { galleryKey } from "@/lib/ek/lore-gallery";
+import { AnatomyCallouts } from "@/components/ek/AnatomyCallouts";
 import { supabase } from "@/integrations/supabase/client";
 
 const diagramExtensions: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
-export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject, sources, preferredPath, onBeforeGenerate, onApproved }: {
+export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject, sources, preferredPath, onBeforeGenerate, onApproved, sections }: {
   projectId: string;
   entryId: string;
   lineageId?: string;
@@ -21,7 +22,8 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
   sources: ArtworkSource[];
   preferredPath: string;
   onBeforeGenerate: () => Promise<void>;
-  onApproved: (path: string) => void;
+  onApproved: (path: string, callouts: AnatomyCallout[]) => void;
+  sections: ScientificSection[];
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -29,6 +31,9 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
   const [model, setModel] = useState<string>(TENCENT_IMAGE_MODEL);
   const [resolution, setResolution] = useState<TencentResolution>("1K");
   const [reference, setReference] = useState("");
+  const [detailOne, setDetailOne] = useState<AnatomyDetail | "">("");
+  const [detailTwo, setDetailTwo] = useState<AnatomyDetail | "">("");
+  const [callouts, setCallouts] = useState<AnatomyCallout[]>([]);
   const [candidate, setCandidate] = useState<string>();
   const [working, setWorking] = useState<"generating" | "saving">();
   const [error, setError] = useState("");
@@ -36,6 +41,7 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
 
   function reset() {
     setCandidate(undefined);
+    setCallouts([]);
     setError("");
   }
 
@@ -54,7 +60,7 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
         cloudModel: model,
         ...(model === TENCENT_IMAGE_MODEL ? { cloudResolution: resolution } : {}),
         cloudReferencePaths: reference ? [reference] : [],
-        anatomyDiagram: { view, lineageId },
+        anatomyDiagram: { view, lineageId, details: view === "external" ? [detailOne, detailTwo].filter(Boolean) : undefined },
       }, (url, isFinal) => { if (isFinal) final = url; }, undefined, { Authorization: "Bearer " + data.session.access_token });
       if (!final) throw new Error("Spark returned no finished diagram.");
       setCandidate(final);
@@ -89,7 +95,7 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
         throw insertError;
       }
       await queryClient.invalidateQueries({ queryKey: galleryKey(entryId) });
-      onApproved(path);
+      onApproved(path, callouts.filter(item => item.label.trim()).map(item => ({ ...item, label: item.label.trim() })));
       reset();
       setOpen(false);
     } catch (failure) {
@@ -127,6 +133,14 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
               {sources.map((source, index) => <option key={source.path} value={source.path}>{index + 1}. {source.label}</option>)}
             </select>
           </label>
+          {view === "external" && ([[detailOne, setDetailOne, detailTwo], [detailTwo, setDetailTwo, detailOne]] as const).map(([detail, setDetail, other], index) =>
+            <label key={index} className="min-w-0 text-sm font-medium">Close-up {index + 1}
+              <select className="mt-1 w-full rounded-md border bg-background p-2" value={detail} onChange={event => setDetail(event.target.value as AnatomyDetail | "")}>
+                <option value="">Automatic from lore</option>
+                {anatomyDetails.map(item => <option key={item} value={item} disabled={item === other}>{anatomyDetailLabels[item]}</option>)}
+              </select>
+            </label>
+          )}
           <label className="min-w-0 text-sm font-medium sm:col-span-2">Model
             <select className="mt-1 w-full rounded-md border bg-background p-2" value={model} onChange={event => setModel(event.target.value)}>
               {cloudArtworkModels.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -137,7 +151,7 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
         <p className="text-xs text-muted-foreground">{getCloudArtworkModel(model)?.price}. Each generation uses Spark credits. Keep this window open.</p>
         {candidate && <figure className="space-y-2 rounded-md border bg-muted/20 p-2">
           <figcaption className="text-sm font-medium">AI draft · {anatomyDiagramLabels[view]}</figcaption>
-          <img src={candidate} alt={"Draft " + anatomyDiagramLabels[view] + " illustration"} className="mx-auto max-h-[48dvh] max-w-full object-contain" />
+          <AnatomyCallouts src={candidate} alt={"Draft " + anatomyDiagramLabels[view] + " illustration"} callouts={callouts} sections={sections} onChange={working ? undefined : setCallouts} />
         </figure>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
