@@ -1,4 +1,5 @@
 import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
+import { SpeciesScientificView } from "@/components/ek/SpeciesScientificView";
 import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor";
 import { VisualDNAPanel } from "@/components/ek/VisualDNAPanel";
 import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
@@ -265,7 +266,8 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         <div className="min-w-0 space-y-5 lg:space-y-8 lg:col-start-1">
           {!reading && ["character","ruler"].includes(draft.type) && <SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} />}
           {draft.type === "species" && <SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
-            references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />} />}
+            references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
+            scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} />} />}
           {!reading && hasBodyForm(draft.type) && (draft.type === "species" ? (
             <details className="rounded-lg border p-3">
               <summary className="cursor-pointer text-sm font-medium">Artwork body form</summary>

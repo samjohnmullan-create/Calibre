@@ -1,4 +1,5 @@
 import { referenceSheetFacts, type SheetSubject } from "./reference-sheet";
+import type { ScientificPlate } from "./species-scientific-plate";
 type Panel = { label:string; image:Blob };
 async function decode(blob:Blob):Promise<HTMLImageElement>{
   const url=URL.createObjectURL(blob);
@@ -51,5 +52,84 @@ export async function renderReferenceSheet(name:string,properties:unknown,panels
   if(facts.length){ctx.fillStyle="#f5eadb";ctx.font="bold 28px system-ui,sans-serif";ctx.fillText("CANONICAL DETAILS",margin,y);y+=45;ctx.font="27px system-ui,sans-serif";ctx.fillStyle="#d2d6d9";
     for(let i=0;i<rows.length;i+=cols){const group=rows.slice(i,i+cols);group.forEach((lines,j)=>lines.forEach((line,k)=>ctx.fillText(line,margin+j*(factWidth+gap),y+k*36)));y+=Math.max(...group.map(l=>l.length))*36+24;}
   }
-  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("PNG export failed.")),"image/png"));
+  return canvasPng(canvas);
+}
+
+function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => canvas.toBlob(blob => {
+    if (blob) resolve(blob);
+    else reject(new Error("PNG export failed."));
+  }, "image/png"));
+}
+
+export async function renderScientificPlate(plate: ScientificPlate, artwork?: Blob): Promise<Blob> {
+  const illustration = artwork ? await decode(artwork) : undefined;
+  const canvas = document.createElement("canvas");
+  const width = 1600, margin = 64, gap = 32, lineHeight = 31, headerHeight = 216;
+  const contentWidth = width - 2 * margin;
+  const columnWidth = (contentWidth - gap) / 2;
+  const illustrationHeight = illustration ? Math.max(300, Math.min(900, contentWidth * illustration.naturalHeight / illustration.naturalWidth)) : 0;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unavailable.");
+  ctx.font = "24px system-ui, sans-serif";
+
+  const sections = plate.sections.map(section => {
+    const facts = section.facts.map(fact => ({
+      label: fact.label,
+      lines: [fact.value, fact.notes].filter(Boolean).flatMap(text => wrap(ctx, text, columnWidth - 26)),
+    }));
+    const rows = [];
+    for (let i = 0; i < facts.length; i += 2) {
+      const cells = facts.slice(i, i + 2);
+      rows.push({ cells, height: 58 + lineHeight * Math.max(...cells.map(cell => cell.lines.length)) });
+    }
+    return { title: section.title, rows, height: 72 + rows.reduce((sum, row) => sum + row.height, 0) };
+  });
+
+  const height = headerHeight + illustrationHeight + sections.reduce((sum, item) => sum + item.height, 0) + margin;
+  const scale = Math.min(1, 8192 / height, Math.sqrt(16_000_000 / (width * height)));
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  ctx.scale(canvas.width / width, canvas.height / height);
+  ctx.fillStyle = "#f7f5ed";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#215b53";
+  ctx.font = "bold 24px system-ui, sans-serif";
+  ctx.fillText("ANATOMY PLATE", margin, 64);
+  ctx.fillStyle = "#17251f";
+  ctx.font = "bold 50px system-ui, sans-serif";
+  ctx.fillText(plate.name, margin, 125, contentWidth);
+  ctx.font = "28px system-ui, sans-serif";
+  ctx.fillText(plate.subject, margin, 172, contentWidth);
+  ctx.fillStyle = "#97aaa0";
+  ctx.fillRect(margin, 192, contentWidth, 2);
+
+  let y = headerHeight;
+  if (illustration) {
+    ctx.fillStyle = "#eeeee5";
+    ctx.fillRect(margin, y, contentWidth, illustrationHeight);
+    fit(ctx, illustration, margin + 12, y + 12, contentWidth - 24, illustrationHeight - 24);
+    y += illustrationHeight;
+  }
+  for (const section of sections) {
+    ctx.fillStyle = "#215b53";
+    ctx.font = "bold 28px system-ui, sans-serif";
+    ctx.fillText(section.title, margin, y + 44, contentWidth);
+    y += 72;
+    for (const row of section.rows) {
+      row.cells.forEach((cell, index) => {
+        const x = margin + index * (columnWidth + gap);
+        ctx.fillStyle = "#ebece3";
+        ctx.fillRect(x, y, columnWidth, row.height - 10);
+        ctx.fillStyle = "#215b53";
+        ctx.font = "bold 21px system-ui, sans-serif";
+        ctx.fillText(cell.label, x + 13, y + 27, columnWidth - 26);
+        ctx.fillStyle = "#17251f";
+        ctx.font = "24px system-ui, sans-serif";
+        cell.lines.forEach((line, lineIndex) => ctx.fillText(line, x + 13, y + 56 + lineHeight * lineIndex));
+      });
+      y += row.height;
+    }
+  }
+  return canvasPng(canvas);
 }
