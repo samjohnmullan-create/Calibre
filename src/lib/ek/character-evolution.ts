@@ -1,9 +1,10 @@
 import type {Property} from "./api";
 import {loreProperties,setLoreFact} from "./visual-lore";
 import {setVisualDNALock} from "./visual-dna";
+import {anatomyAtAge,writeMarkings} from "./anatomical-markings";
 
 export const EVOLUTION_KEY="_character_evolution";
-export const EVOLUTION_FIELDS=["Life stage","Apparent age","Height","Build","Weight","Hair colour","Hair length","Hair style","Facial hair","Skin texture","Skin tone","Distinctive features"] as const;
+export const EVOLUTION_FIELDS=["Life stage","Apparent age","Height","Build","Weight","Hair colour","Hair length","Hair style","Facial hair","Skin texture","Skin tone","Arm count","Leg count","Hands","Feet","Additional appendages","Distinctive features"] as const;
 export type EvolutionField=typeof EVOLUTION_FIELDS[number];
 export type LifeStage={id:string;name:string;age:number;year?:number;eventId?:string;notes:string;changes:Partial<Record<EvolutionField,string>>};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,13 +41,13 @@ export function stageProperties(properties:unknown,stage:LifeStage):Property[]{
   result=setVisualDNALock(result,key,null);
  }
  for(const {key,value} of overrides){result=setLoreFact(result,key,value);result=setVisualDNALock(result,key,value);}
- return result;
+ return writeMarkings(result,anatomyAtAge(properties,stage.age).active);
 }
 export function stageDirection(stage:LifeStage,eventName?:string):string{
  return ["CHARACTER EVOLUTION · HISTORICAL APPEARANCE",
   "Depict the SAME fictional character at this saved life stage, not a different person or a family member. Preserve recognizable stable facial geometry, species, distinctive identity and all unrelated locked traits. Reference images may show a different age; never copy that age or the reference outfit automatically.",
   "Stage facts: "+JSON.stringify({name:stage.name,ageYears:stage.age,year:stage.year,event:eventName,changes:stage.changes,notes:stage.notes}),
-  "The stage's age and specifically listed physical changes supersede the present-day appearance and conflicting narrative descriptions for this image only. Anatomical marking locks remain in force. Adapt apparent development to the recorded fictional species lifespan, without imposing human age categories. Do not portray later injuries unless recorded for this stage. Produce one fully clothed, non-sexual portrait appropriate to the specified age, with no nudity or sexualized styling. No chronological montage, captions or text."
+  "The stage's age and specifically listed physical changes supersede the present-day appearance and conflicting narrative descriptions for this image only. Only anatomical marking locks active at this age remain in force. Adapt apparent development to the recorded fictional species lifespan, without imposing human age categories. Do not portray later injuries unless recorded for this stage. Produce one fully clothed, non-sexual portrait appropriate to the specified age, with no nudity or sexualized styling. No chronological montage, captions or text."
  ].join("\n");
 }
 export function evolutionCaption(stage:Pick<LifeStage,"id"|"name"|"age">):string{return "Life stage · "+stage.name+" · age "+stage.age+" · "+stage.id;}

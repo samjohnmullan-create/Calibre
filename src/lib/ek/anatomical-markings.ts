@@ -1,7 +1,8 @@
 import type {Property} from "./api";
+import {readVisualDNALocks} from "./visual-dna";
 
 export const MARKINGS_KEY="_anatomical_markings";
-export const MARKING_TYPES=["Scar","Tattoo","Birthmark","Natural marking","Piercing","Brand","Other"] as const;
+export const MARKING_TYPES=["Scar","Tattoo","Birthmark","Natural marking","Piercing","Brand","Injury","Limb loss","Prosthetic","Healing","Transformation","Other"] as const;
 export const MARKING_REGIONS=["Head","Face","Neck","Shoulder","Upper arm","Forearm","Hand","Chest","Abdomen","Back","Hip","Thigh","Knee","Lower leg","Foot","Tail","Wing","Other"] as const;
 export const MARKING_SIDES=["Left","Right","Centre","Both","Not applicable"] as const;
 export const MARKING_VIEWS=["Front","Rear","Left profile","Right profile","Other"] as const;
@@ -17,7 +18,31 @@ export function normalizedPlacement(view:MarkingView,path:string,x:number,y:numb
  if(![x,y,width,height].every(Number.isFinite)||width<=0||height<=0)return undefined;
  return validPlacement({view,path,x:Math.round(Math.max(0,Math.min(1,x/width))*10000)/10000,y:Math.round(Math.max(0,Math.min(1,y/height))*10000)/10000});
 }
-export type AnatomicalMarking={id:string;type:string;region:string;side:string;location:string;shape:string;dimensions:string;orientation:string;colour:string;texture:string;notes:string;referencePath:string;locked:boolean;placement?:MarkingPlacement};
+export type AnatomicalMarking={id:string;type:string;region:string;side:string;location:string;shape:string;dimensions:string;orientation:string;colour:string;texture:string;notes:string;referencePath:string;locked:boolean;placement?:MarkingPlacement;fromAge?:number;untilAge?:number};
+const validAge=(value:unknown):value is number=>typeof value==="number"&&Number.isFinite(value)&&value>=0&&value<=1000000;
+export function markingAgeRangeValid(mark:Pick<AnatomicalMarking,"fromAge"|"untilAge">):boolean{
+ return (mark.fromAge===undefined||validAge(mark.fromAge))&&(mark.untilAge===undefined||validAge(mark.untilAge))&&(mark.fromAge===undefined||mark.untilAge===undefined||mark.fromAge<mark.untilAge);
+}
+export function markingAtAge(mark:AnatomicalMarking,age:number|undefined):boolean{
+ if(mark.fromAge===undefined&&mark.untilAge===undefined)return true;
+ return validAge(age)&&(mark.fromAge===undefined||age>=mark.fromAge)&&(mark.untilAge===undefined||age<mark.untilAge);
+}
+/** Only a plain, explicit numerical age qualifies; do not guess from a range, narrative or species lifespan. */
+export function canonicalMarkingAge(properties:unknown):number|undefined{
+ const lock=readVisualDNALocks(properties).find(p=>p.key.trim().toLowerCase()==="age");
+ const fact=Array.isArray(properties)?properties.find(p=>p?.key?.trim().toLowerCase()==="age"):undefined;
+ const value=lock?.value??fact?.value;
+ if(typeof value!=="string"||!/^\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)?\s*$/i.test(value))return undefined;
+ const age=Number.parseFloat(value);return validAge(age)?age:undefined;
+}
+export function markingAgeLabel(mark:AnatomicalMarking):string{
+ if(mark.fromAge===undefined&&mark.untilAge===undefined)return "Undated · all life stages";
+ return (mark.fromAge===undefined?"From earliest age":"From age "+mark.fromAge)+(mark.untilAge===undefined?" onward":" until age "+mark.untilAge+" (exclusive)");
+}
+export function anatomyAtAge(properties:unknown,age:number|undefined=canonicalMarkingAge(properties)){
+ const all=readMarkings(properties);
+ return {active:all.filter(m=>markingAtAge(m,age)),inactive:all.filter(m=>!markingAtAge(m,age)),age};
+}
 const textKeys=["type","region","side","location","shape","dimensions","orientation","colour","texture","notes","referencePath"] as const;
 export function readMarkings(properties:unknown):AnatomicalMarking[]{
  try{
@@ -29,7 +54,8 @@ export function readMarkings(properties:unknown):AnatomicalMarking[]{
  seen.add(v.id);
  const fields=Object.fromEntries(textKeys.map(k=>[k,typeof v[k]==="string"?v[k]:""]));
  const placement=validPlacement(v.placement);
- return [{id:v.id,...fields,locked:v.locked===true,...(placement?{placement}:{})} as AnatomicalMarking];
+ if(!markingAgeRangeValid(v))return [];
+ return [{id:v.id,...fields,locked:v.locked===true,...(placement?{placement}:{}),...(v.fromAge===undefined?{}:{fromAge:v.fromAge}),...(v.untilAge===undefined?{}:{untilAge:v.untilAge})} as AnatomicalMarking];
  });
  }catch{return [];}
 }
@@ -42,6 +68,7 @@ export function emptyMarking(id:string):AnatomicalMarking{
 export function upsertMarking(properties:Property[],mark:AnatomicalMarking):Property[]{
  const existing=readMarkings(properties),current=existing.find(m=>m.id===mark.id);
  if(current?.locked)throw new Error("Unlock this marking before editing.");
+ if(!markingAgeRangeValid(mark))throw new Error("Enter valid ages; the end age must be later than the start age.");
  if(!mark.type.trim()||!mark.region.trim())throw new Error("Specify a marking type and body region.");
  return writeMarkings(properties,current?existing.map(m=>m.id===mark.id?mark:m):[...existing,mark]);
 }
@@ -59,5 +86,18 @@ export function detachMarkingReferences(properties:Property[],paths:readonly str
 }
 /** Never send private file paths or internal ids as textual model context. */
 export function markingsForPrompt(properties:unknown){
- return readMarkings(properties).map(({id,referencePath,placement,...mark})=>({...mark,...(placement?{placementView:placement.view}: {})}));
+ return anatomyAtAge(properties).active.map(({id,referencePath,placement,fromAge,untilAge,...mark})=>({...mark,...(placement?{placementView:placement.view}: {})}));
+}
+
+/** Historical exclusion is explicit so current photos or prose cannot reintroduce future scars.
+ * No private paths, internal IDs or inactive graphic detail are sent to Spark. */
+export function historicalAnatomyDirection(properties:unknown,age:number):string{
+ const {active,inactive}=anatomyAtAge(properties,age);
+ const timed=active.filter(m=>m.fromAge!==undefined||m.untilAge!==undefined);
+ if(!timed.length&&!inactive.length)return "";
+ const describe=({type,region,side,location}:AnatomicalMarking)=>({type,region,side,location});
+ return ["HISTORICAL ANATOMY · age "+age,
+ "Active dated changes: "+JSON.stringify(timed.map(describe)),
+ "Inactive changes: "+JSON.stringify(inactive.map(describe)),
+ "Only active changes apply at this age. A dated record outside its interval is absent, even if depicted in current reference images or mentioned in the biography. Never restore a limb or remove a prosthetic solely because a current image differs from the active dated anatomy. The active dated record takes precedence over conflicting broad appearance descriptions for that body region. Keep all unrelated identity traits and markings. Depict injuries in a non-graphic way; never reveal covered areas to show them."].join("\n");
 }
