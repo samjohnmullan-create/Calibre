@@ -1,3 +1,4 @@
+import { SparkSelect } from "./SparkGenerationControls";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2 } from "lucide-react";
@@ -141,11 +142,7 @@ export function AnatomyDiagramGenerator({ projectId, entryId, lineageId, subject
               </select>
             </label>
           )}
-          <label className="min-w-0 text-sm font-medium sm:col-span-2">Model
-            <select className="mt-1 w-full rounded-md border bg-background p-2" value={model} onChange={event => setModel(event.target.value)}>
-              {cloudArtworkModels.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-          </label>
+          <div className="min-w-0 sm:col-span-2"><SparkSelect label="Model" value={model} onChange={setModel} disabled={!!working || !!candidate}>{cloudArtworkModels.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</SparkSelect></div>
           {model === TENCENT_IMAGE_MODEL && <TencentResolutionPicker value={resolution} onChange={setResolution} disabled={!!working || !!candidate} />}
         </fieldset>
         <p className="text-xs text-muted-foreground">{getCloudArtworkModel(model)?.price}. Each generation uses Spark credits. Keep this window open.</p>
