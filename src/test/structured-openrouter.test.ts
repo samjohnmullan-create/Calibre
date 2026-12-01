@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {z} from "zod";
-import {runStructured,structuredModel,STRUCTURED_TEXT_MODELS,STRUCTURED_VISION_MODEL} from "@/lib/ek/ai/seed.server";
+import {runStructured,structuredModel,structuredReasoning,STRUCTURED_TEXT_MODELS,STRUCTURED_VISION_MODEL} from "@/lib/ek/ai/seed.server";
 const schema=z.object({summary:z.string()});
 const reply=(content:string,finish="stop")=>Response.json({choices:[{message:{content},finish_reason:finish}]});
 describe("Calibre shared OpenRouter Spark gateway",()=>{
@@ -17,6 +17,14 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   expect(structuredModel("openai/gpt-6-astra","medium",false)).toBe(STRUCTURED_TEXT_MODELS.medium);
   const request=vi.fn().mockResolvedValue(reply('{"summary":"Map"}'));vi.stubGlobal("fetch",request);await runStructured(schema,"read map","source","data:image/png;base64,AAAA","openai/gpt-6-astra","medium");
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.messages[1].content[1].type).toBe("image_url");
+ });
+ it("uses economical automatic reasoning and keeps the explicit deep model",async()=>{
+  expect(structuredModel("openai/gpt-6-astra","medium",false)).toBe("minimax/minimax-m3.1-flash");
+  expect(structuredModel("moonshotai/kimi-k3.1-pro","low",false)).toBe("moonshotai/kimi-k3.1-pro");
+  expect(structuredReasoning("minimax/minimax-m3.1-flash")).toEqual({effort:"low",exclude:true});
+  const request=vi.fn().mockResolvedValue(reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);
+  await runStructured(schema,"review","source",null,"openai/gpt-6-astra","medium",{maxTokens:24000,label:"lore review"});
+  const body=JSON.parse(request.mock.calls[0][1].body);expect(body.provider.sort).toBe("throughput");expect(body.reasoning.effort).toBe("low");expect(body.max_tokens).toBe(24000);
  });
  it("explains missing configuration without calling a provider",async()=>{vi.stubEnv("OPENROUTER_API_KEY","");const request=vi.fn();vi.stubGlobal("fetch",request);await expect(runStructured(schema,"review","text",null)).rejects.toThrow("OpenRouter API key");expect(request).not.toHaveBeenCalled();});
  it("falls back only for a pre-inference schema rejection",async()=>{const request=vi.fn().mockResolvedValueOnce(Response.json({error:{message:"json_schema not supported"}},{status:400})).mockResolvedValueOnce(reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);await expect(runStructured(schema,"review","source",null)).resolves.toEqual({summary:"OK"});expect(request).toHaveBeenCalledTimes(2);expect(JSON.parse(request.mock.calls[1][1].body).response_format.type).toBe("json_object");});

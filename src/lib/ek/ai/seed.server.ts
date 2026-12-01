@@ -10,7 +10,7 @@ export const seedSchema = z.object({
 export type SeedSuggestion = z.infer<typeof seedSchema>;
 export class GatewayError extends Error { constructor(public status: number, message: string) { super(message); } }
 
-export const STRUCTURED_TEXT_MODELS={low:"deepseek/deepseek-v4.1-flash",medium:"moonshotai/kimi-k3.1-pro"} as const;
+export const STRUCTURED_TEXT_MODELS={low:"deepseek/deepseek-v4.1-flash",medium:"minimax/minimax-m3.1-flash"} as const;
 export const STRUCTURED_VISION_MODEL="google/gemini-2.5-flash";
 // Translate inherited Lovable task-model labels only at this server boundary. Keep
 // existing Spark pricing and task routing, and do not change the story streaming API.
@@ -18,6 +18,12 @@ export function structuredModel(model:string,effort:"low"|"medium",hasImage:bool
  if(hasImage)return STRUCTURED_VISION_MODEL;
  if(LORE_REVIEW_MODELS.some(m=>m.id===model))return model;
  return STRUCTURED_TEXT_MODELS[effort];
+}
+export function structuredReasoning(model:string):{enabled?:boolean;effort?:"low"|"medium";exclude?:boolean}|undefined {
+ if(model===STRUCTURED_TEXT_MODELS.low)return {enabled:false};
+ if(model==="minimax/minimax-m3.1-flash"||model==="z-ai/glm-5.3-flash")return {effort:"low",exclude:true};
+ if(model==="moonshotai/kimi-k3.1-pro")return {effort:"medium",exclude:true};
+ return undefined;
 }
 export async function suggestSeed(input: { prompt: string; imageDataUrl: string | null; model?: string; effort?: "low" | "medium" }): Promise<SeedSuggestion> {
   return runStructured(seedSchema,
@@ -43,13 +49,15 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  const content:Array<{type:"text";text:string}|{type:"image_url";image_url:{url:string}}>=[{type:"text",text}];
  if(imageDataUrl)content.push({type:"image_url",image_url:{url:imageDataUrl}});
  const signal=AbortSignal.timeout(115000);
+ const started=Date.now();
+ const reasoning=structuredReasoning(selected);
  const send=async(strict:boolean)=>{
   try{return await fetch("https://openrouter.ai/api/v1/chat/completions",{
    method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},
    body:JSON.stringify({model:selected,messages:[{role:"system",content:strict?instructions:instructions+"\nReturn only one JSON object matching this schema: "+JSON.stringify(outputSchema)},{role:"user",content}],
     max_tokens:Math.min(32000,Math.max(1000,options?.maxTokens??(effort==="medium"?16000:12000))),
-    ...(selected===STRUCTURED_TEXT_MODELS.low?{reasoning:{enabled:false}}:{}),
-    provider:{require_parameters:true},
+    ...(reasoning?{reasoning}:{}),
+    provider:{require_parameters:true,...(options?.label==="lore review"?{sort:"throughput"}:{})},
     response_format:strict?{type:"json_schema",json_schema:{name:"calibre_spark_result",strict:true,schema:outputSchema}}:{type:"json_object"}
    }),signal});
   }catch{throw new GatewayError(504,"OpenRouter did not respond in time. Try again.");}
@@ -67,6 +75,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
   throw statusError(response.status);
  }
  const data=await response.json().catch(()=>null),choice=data?.choices?.[0];
+ console.info("Spark structured response",{model:selected,task:options?.label??"structured",elapsedMs:Date.now()-started,finish:choice?.finish_reason,completionTokens:data?.usage?.completion_tokens,reasoningTokens:data?.usage?.completion_tokens_details?.reasoning_tokens});
  if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw new GatewayError(422,"The selected provider declined the request.");
  if(choice?.finish_reason==="length"){
  console.warn("Spark output limit",{model:selected,task:options?.label??"structured",completionTokens:data?.usage?.completion_tokens,reasoningTokens:data?.usage?.completion_tokens_details?.reasoning_tokens});
