@@ -1,3 +1,4 @@
+import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
 import { WardrobePanel } from "@/components/ek/WardrobePanel";
@@ -276,25 +277,22 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
 
   return (
     <div className="workspace-page lore-editor-page">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <EntryBreadcrumbs projectId={projectId} entryId={entry.id} type={draft.type} name={draft.name} />
-        <div className="flex items-center gap-2">
+      <WorkspaceEditorHeader breadcrumbs={<EntryBreadcrumbs projectId={projectId} entryId={entry.id} type={draft.type} name={draft.name} />} actions={<>
           {canEdit && <SaveStatus status={status} />}
           {status === "error" && canEdit && <Button variant="outline" size="sm" onClick={() => save()}>Retry save</Button>}
           {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => { if (!reading) void save(); setMode(reading ? "edit" : "read"); }}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
-        </div>
-      </div>
-      {!reading && <div className="mt-4 flex flex-wrap items-center gap-2">
+      </>} />
+      {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
         <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="h-9 w-auto gap-2" />
         <button aria-label="Favourite" onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-9 w-9 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
         <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
 
       </div>}
       <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><T.icon className="h-3.5 w-3.5" />{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
-      {reading ? <h1 className="mt-1 break-words font-display text-4xl md:text-5xl">{draft.name}</h1>
+      {reading ? <h1 className="mt-1 break-words font-display text-3xl sm:text-4xl md:text-5xl">{draft.name}</h1>
         : <input value={draft.name} onChange={(e) => update({ name: e.target.value })} aria-label="Name"
-          className="mt-1 w-full bg-transparent font-display rounded-sm text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-5xl" />}
+          className="mt-1 w-full bg-transparent font-display rounded-sm text-3xl sm:text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-5xl" />}
       {reading ? (draft.summary && <p className="mt-2 text-base text-muted-foreground">{draft.summary}</p>)
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
@@ -422,7 +420,7 @@ function SaveStatus({ status }: { status: string }) {
     saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved — name required or connection lost"],
   } as const;
   const [Icon, label] = map[status as keyof typeof map];
-  return <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5 text-xs", status === "error" ? "text-destructive" : "text-muted-foreground")}><Icon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{label}</span>;
+  return <span role="status" aria-live="polite" className={cn("inline-flex max-w-full items-center gap-1.5 text-xs", status === "error" ? "text-destructive" : "text-muted-foreground")}><Icon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{label}</span>;
 }
 
 function Cover({ projectId, entryId, path, onPath, readOnly, artwork }: { projectId: string; entryId: string; path: string | null; onPath: (p: string | null) => void; readOnly: boolean; artwork: React.ReactNode }) {

@@ -98,7 +98,8 @@ export function visualLoreFacts(properties:unknown):Property[] {
     return [{key,value}];
   });
 }
-const isImageFact=(fact:Property)=>!isClinicalSpeciesFact(fact.key);
+// Deep-dive packs are canonical writing context, not automatic visual context.
+const isImageFact=(fact:Property)=>!isClinicalSpeciesFact(fact.key)&&!/^Deep dive · /i.test(fact.key.trim());
 function imageTraitRules(properties:unknown) {
   return Object.entries(readSpeciesRules(properties))
     .filter(([key])=>!isClinicalSpeciesFact(key))

@@ -20,11 +20,23 @@ export function sparkEntryTools(c:SparkEntryCapabilities):SparkEntryTool[]{
  if(["story","event"].includes(c.type))tools.push({id:"scene",label:"Scene & storyboard",description:"Compose scenes with cast, memories, poses and locations.",section:"scene-studio"});
  return tools;
 }
+const TOOL_GROUPS = [
+ {label:"Lore & intelligence",ids:["tags","context","culture","offspring","biome"]},
+ {label:"Visual creation",ids:["identity","figure","wardrobe","outfit","species-reference","species-science"]},
+ {label:"Atlas & heraldry",ids:["token","banner"]},
+] as const;
 export function SparkEntryToolkit({capabilities,review,onOpen}:{capabilities:SparkEntryCapabilities;review:ReactNode;onOpen:(tool:SparkEntryTool)=>void}){
  const [expanded,setExpanded]=useState(false);const tools=sparkEntryTools(capabilities);
- return <section aria-label="Spark tools for this lore entry" className="mt-4 rounded-xl border border-primary/25 bg-card p-3 sm:p-4 space-y-3">
- <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="flex items-center gap-2 font-medium text-sm"><SparkIcon className="h-4 w-4 text-primary"/>Spark toolkit</h2><p className="mt-1 text-xs text-muted-foreground">Tools for this entry · opening a tool is free.</p></div><Button type="button" size="sm" variant="outline" aria-expanded={expanded} aria-controls="entry-spark-tools" onClick={()=>setExpanded(v=>!v)}>{expanded?"Show less":"All Spark tools ("+(tools.length+1)+")"}</Button></div>
- <div className="flex flex-wrap gap-2 items-center">{review}<Button type="button" variant="outline" size="sm" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{tools.find(t=>t.id==="scene")&&<Button type="button" variant="outline" size="sm" onClick={()=>onOpen(tools.find(t=>t.id==="scene")!)}>Scene Studio</Button>}</div>
- {expanded&&<div id="entry-spark-tools" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{tools.filter(t=>t.id!=="artwork"&&t.id!=="scene").map(t=><button key={t.id} type="button" className="min-h-16 rounded-md border bg-background/60 p-2.5 text-left hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>onOpen(t)}><span className="block font-medium text-sm">{t.label}</span><span className="mt-1 block text-xs text-muted-foreground">{t.description}</span></button>)}</div>}
- <p className="text-xs text-muted-foreground">Existing model controls, coin prices and review steps apply. Opening a tool never starts generation automatically.</p></section>;
+ const scene=tools.find(t=>t.id==="scene");
+ const extra=tools.filter(t=>t.id!=="artwork"&&t.id!=="scene");
+ return <section aria-label="Spark tools for this lore entry" className="mt-3 space-y-2 rounded-lg border border-primary/25 bg-card p-3">
+ <div className="flex flex-wrap items-center justify-between gap-2">
+ <h2 className="flex items-center gap-2 text-sm font-medium"><SparkIcon className="h-4 w-4 text-primary"/>Spark toolkit</h2>
+ <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-expanded={expanded} aria-controls="entry-spark-tools" onClick={()=>setExpanded(v=>!v)}>{expanded?"Hide tools":"More tools ("+extra.length+")"}</Button>
+ </div>
+ <div className="flex flex-wrap items-center gap-2">{review}<Button type="button" variant="outline" size="sm" className="min-h-11 whitespace-normal" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{scene&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(scene)}>Scene Studio</Button>}</div>
+ {expanded&&<div id="entry-spark-tools" className="space-y-3 border-t pt-3">
+ {TOOL_GROUPS.map(group=>{const items=extra.filter(t=>(group.ids as readonly string[]).includes(t.id));return items.length?<div key={group.label}><h3 className="mb-1.5 text-xs font-medium text-muted-foreground">{group.label}</h3><div className="grid gap-1.5 sm:grid-cols-2">{items.map(t=><button key={t.id} type="button" className="min-h-12 rounded-md border bg-background/60 p-2.5 text-left hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>onOpen(t)}><span className="block text-sm font-medium">{t.label}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t.description}</span></button>)}</div></div>:null;})}
+ <p className="text-xs text-muted-foreground">Opening a tool is free. Existing generation prices and review steps apply.</p></div>}
+ </section>;
 }

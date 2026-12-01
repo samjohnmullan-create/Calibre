@@ -3,6 +3,7 @@ import {
   activePacks, boundDeepFacts, DEEP_PACKS, deepKey, enablePack, fieldsFor, isPackOpen, packProgress, packsFor,
   resolveDeepField, resolvedDeepProperties, savedInPack, SPECIES_KEY, CULTURE_KEY, PACKS_KEY,
 } from "@/lib/ek/deep-dive";
+import { visualLoreContext } from "@/lib/ek/visual-lore";
 import { artworkPrompt, describingFacts } from "@/lib/ek/archetypes";
 import { CULTURE_FIELDS, CULTURE_TYPES, figurePrompt } from "@/lib/ek/culture";
 import { BLUEPRINTS, setProp } from "@/lib/ek/blueprints";
@@ -171,6 +172,15 @@ describe("optional canonical deep-dive packs", () => {
       expect(prompt).not.toContain("PRIVATE_BOUNDARY_FACT");
       expect(prompt).not.toContain("NEW_BOX_FACT");
     }
+  });
+  it("keeps deep-dive facts out of linked species visual context and inherited defaults", () => {
+    const linked = { name: "Moon folk", type: "species", properties: [
+      { key: deepKey("physiology", "boundaries"), value: "PRIVATE_SPECIES_FACT" },
+      { key: "Eyes", value: "Silver" },
+    ] };
+    const prompt = visualLoreContext({ name: "Ari", type: "character", properties: [] }, linked);
+    expect(prompt).not.toContain("PRIVATE_SPECIES_FACT");
+    expect(prompt).toContain("Silver");
   });
   it("reproductive anatomy offers non-graphic choices and stays outside visual prompts", () => {
     const anatomy = field("physiology", "reproductive-anatomy");

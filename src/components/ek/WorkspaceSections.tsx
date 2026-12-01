@@ -1,0 +1,40 @@
+import { ChevronRight } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+/** Keep children mounted: closing a section must not discard drafts or interrupt generation. */
+export function EntrySection({ id, title, children, hidden = false }: { id?: string; title: string; children: ReactNode; hidden?: boolean }) {
+  return <details id={id} data-entry-section hidden={hidden} className={cn("group/entry scroll-mt-20 rounded-lg border bg-card", hidden && "hidden")}>
+    <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <span className="min-w-0 break-words">{title}</span>
+      <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none group-open/entry:rotate-90" />
+    </summary>
+    <div className="min-w-0 border-t p-3 sm:p-4">{children}</div>
+  </details>;
+}
+
+export function revealEntrySection(id: string): HTMLElement | null {
+  const target = document.getElementById(id);
+  const disclosure = target?.closest<HTMLDetailsElement>("details[data-entry-section]");
+  if (disclosure) disclosure.open = true;
+  return disclosure ?? target;
+}
+
+export function SectionNav({ items }: { items: { id: string; label: string }[] }) {
+  useEffect(() => {
+    function revealHash() {
+      const id = window.location.hash.slice(1);
+      if (!id) return;
+      const target = revealEntrySection(id);
+      if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+    }
+    revealHash();
+    window.addEventListener("hashchange", revealHash);
+    return () => window.removeEventListener("hashchange", revealHash);
+  }, []);
+  return <nav aria-label="On this page" className="mt-4 flex min-w-0 gap-1.5 overflow-x-auto pb-2">
+    {items.map(item => <a key={item.id} href={`#${item.id}`} onClick={event => {
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) revealEntrySection(item.id)?.scrollIntoView({ block: "start" });
+    }} className="inline-flex min-h-11 shrink-0 items-center rounded-md border px-3 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{item.label}</a>)}
+  </nav>;
+}
