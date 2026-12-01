@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateOpenRouterArtwork, checkArtworkReferences } from "@/lib/ek/ai/openrouter-artwork.server";
 import { applyArtworkFaceCrop } from "@/lib/ek/ai/artwork-reference.server";
-import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
+import { generateClothing } from "@/lib/ek/ai/clothing-gateway.server";
+import { clothingPrompt } from "@/lib/ek/clothing";
+import { GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -178,4 +180,43 @@ it("keeps Tencent photographic rendering separate from the reference's art style
   await generateOpenRouterArtwork("mock", "A painted portrait of an archivist", "1024x1536", false, refs, undefined, TENCENT_IMAGE_MODEL,
     { tencent: { referenceMode: "match" } });
   expect(JSON.parse(fetcher.mock.calls[1][1].body).prompt).not.toContain("OUTPUT MEDIUM:");
+});
+
+describe("Grok and Muse artwork", () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+  const figure = new Blob(["private figure"], { type: "image/png" });
+
+  it.each([
+    [GROK_IMAGE_MODEL, { resolution: "1K", quality: "low" }],
+    [MUSE_IMAGE_MODEL, {}],
+  ])("uses the supported parameters for %s in artwork and wardrobe", async (model, settings) => {
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ data: [{ b64_json: png }] }))));
+    vi.stubGlobal("fetch", fetcher);
+    await generateOpenRouterArtwork("key", "Landscape atlas", "1536x1024", false, [], undefined, model);
+    const cover = JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(cover).toEqual(expect.objectContaining({ ...settings, model, aspect_ratio: "3:2", n: 1, stream: false }));
+    expect(cover.input_references).toBeUndefined();
+    expect(cover.background).toBeUndefined();
+    if (model === MUSE_IMAGE_MODEL) {
+      expect(cover.resolution).toBeUndefined();
+      expect(cover.quality).toBeUndefined();
+    }
+    const prompt = clothingPrompt({ name: "Archivist" }, "Court", "Linen & wool", "Blue cloak", undefined, undefined, true);
+    const result = await generateClothing("key", figure, prompt, "1024x1536", undefined, "high", model);
+    const wardrobe = JSON.parse(fetcher.mock.calls[1][1].body);
+    expect(wardrobe).toMatchObject({ ...settings, model, aspect_ratio: "2:3", input_references: [{type: "image_url", image_url: {url: expect.stringMatching(/^data:image\/png;base64,/)}}] });
+    expect(wardrobe.background).toBeUndefined();
+    expect(wardrobe.prompt).toContain("full-body wardrobe concept");
+    expect(wardrobe.prompt).toContain("Blue cloak");
+    expect(wardrobe.prompt).not.toContain("transparent clothing overlay");
+    expect(result.headers.get("X-Image-Format")).toBe("png");
+  });
+
+  it("rejects more than three Grok references before calling OpenRouter", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const refs = Array.from({ length: 4 }, (_, i) => ({ path: String(i), label: "Figure", image: figure }));
+    await expect(generateOpenRouterArtwork("key", "Character", "1024x1024", false, refs, undefined, GROK_IMAGE_MODEL)).rejects.toMatchObject({ status: 400 });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

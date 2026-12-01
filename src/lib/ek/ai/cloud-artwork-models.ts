@@ -1,7 +1,12 @@
+export const GROK_IMAGE_MODEL = "x-ai/grok-imagine-image-2.0";
+export const MUSE_IMAGE_MODEL = "meta/muse-image";
+
 // Explicit, server-allowlisted cloud image choices. Keep the legacy default unchanged.
 export const cloudArtworkModels = [
   { id: "bytedance-seed/seedream-5-0-pro", label: "Seedream 5.0 Pro", maxReferences: 4, price: "US$0.045/image + reference fees", description: "Realistic scenes and multi-image editing." },
   { id: "tencent/hy-image-v3.5-preview", label: "Tencent HY Image 3.5 Preview", maxReferences: 4, price: "Provider pricing", description: "General generation and multi-reference editing." },
+  { id: GROK_IMAGE_MODEL, label: "Grok Imagine Image 2.0", maxReferences: 3, price: "From US$0.04/image + reference fees", description: "Image generation and reference editing." },
+  { id: MUSE_IMAGE_MODEL, label: "Meta Muse Image", maxReferences: 4, price: "US$0.01/image", description: "Image composition and editing with references." },
   { id: "recraft/recraft-v4.1", label: "Recraft V4.1", maxReferences: 1, price: "US$0.035/image", description: "Concept art, design and photography." },
   { id: "recraft/recraft-v4", label: "Recraft V4", maxReferences: 1, price: "US$0.04/image", description: "Illustrations, symbols and typography." },
 ] as const;

@@ -1,7 +1,15 @@
+import { GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL } from "./ai/cloud-artwork-models";
 import type { Property } from "./api";
 import { FIGURE_KEY } from "./culture";
 import { visualLoreContext, type VisualLoreEntry } from "./visual-lore";
 import { WARDROBE_KEY, wardrobeDirection, wardrobeOf, type WardrobeDesign } from "./wardrobe";
+
+export const clothingModels = ["openai/gpt-image-2.6-flare", "sourceful/riverflow-v2.6-pro", GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL] as const;
+export type ClothingModel = typeof clothingModels[number];
+
+export function isWardrobeConceptModel(model: ClothingModel) {
+  return model === GROK_IMAGE_MODEL || model === MUSE_IMAGE_MODEL;
+}
 
 export const OUTFIT_KEY = "Clothing image";
 export const OUTFIT_SOURCE_KEY = "Clothing base figure";
@@ -20,11 +28,17 @@ export function saveOutfit(properties: Property[], path: string, source: string,
   if (properties.find(p => p.key === FIGURE_KEY)?.value !== source) throw new Error("The base figure changed. Generate clothing for the new figure.");
   return [...properties.filter(p => !CLOTHING_KEYS.includes(p.key)), { key: OUTFIT_KEY, value: path }, { key: OUTFIT_SOURCE_KEY, value: source }, { key: OUTFIT_BRIEF_KEY, value: brief }];
 }
-export function clothingPrompt(entry: { name: string; summary?: string | null; body_text?: string | null; properties?: unknown }, occasion: string, material: string, brief: string, design?: WardrobeDesign, species?: VisualLoreEntry|null): string {
+export function clothingPrompt(entry: { name: string; summary?: string | null; body_text?: string | null; properties?: unknown }, occasion: string, material: string, brief: string, design?: WardrobeDesign, species?: VisualLoreEntry|null, concept = false): string {
   const properties = Array.isArray(entry.properties) ? entry.properties as Property[] : [];
-  return [
+  const direction = concept ? [
+    "Make one full-body wardrobe concept illustration of the character in REFERENCE 1 wearing the requested outfit. Preserve their face, hair, body proportions, distinctive markings, pose, camera angle and framing. Use the reference for the character and replace any previous clothing with the outfit described here.",
+    "Show the whole dressed figure from head to feet with generous space around the silhouette, on a plain opaque studio background. Render clear garment construction, layers, textures and colours, with no labels, props or additional characters. Clothing must provide modest coverage.",
+  ] : [
     "REFERENCE 1 is the original base figure. Create ONLY a transparent clothing overlay fitted to this exact figure, in the identical canvas, front view, pose, proportions, scale and position. Do not reposition or crop anything.",
     "Render only garments, footwear and clothing accessories where they would sit on this figure. ALL body pixels, face, hair, hands, skin, markings and gaps between garments must be fully transparent. Do not draw a mannequin, person, scenery, floor, shadows, text or checkerboard. The original figure will be composited underneath; do not reproduce it. Preserve the reference's painterly style and lighting. Clothing must provide modest coverage.",
+  ];
+  return [
+    ...direction,
     `Occasion: ${occasion}. Materials: ${material === "Culture-led" ? "Choose from the recorded culture and advancement" : material}.`,
     visualLoreContext(entry,species),
     `Creator's clothing direction: ${brief || "Design a culturally appropriate outfit."}`,

@@ -4,11 +4,11 @@ import { z } from "zod";
 import { FIGURE_KEY, riverflowCanvasAllowed } from "@/lib/ek/culture";
 import { withSpeciesDefaults } from "@/lib/ek/visual-lore";
 import { isHumanoid } from "@/lib/ek/archetypes";
-import { clothingPrompt, CLOTHING_OCCASIONS, CLOTHING_MATERIALS } from "@/lib/ek/clothing";
+import { clothingPrompt, clothingModels, isWardrobeConceptModel, CLOTHING_OCCASIONS, CLOTHING_MATERIALS } from "@/lib/ek/clothing";
 import type { Property } from "@/lib/ek/api";
 import { cleanWardrobe } from "@/lib/ek/wardrobe";
 
-const schema = z.object({ model: z.enum(["openai/gpt-image-2.6-flare","sourceful/riverflow-v2.6-pro"]).default("openai/gpt-image-2.6-flare"), dimensions: z.object({width:z.number().int(),height:z.number().int()}).refine(d=>riverflowCanvasAllowed(d.width,d.height),"Image must be 256–4096 px and up to 10 MP").optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
+const schema = z.object({ model: z.enum(clothingModels).default(clothingModels[0]), dimensions: z.object({width:z.number().int(),height:z.number().int()}).refine(d=>riverflowCanvasAllowed(d.width,d.height),"Image must be 256–4096 px and up to 10 MP").optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), source: z.string(), size: z.enum(["1024x1536","1536x1024","1024x1024"]).default("1024x1536"), occasion: z.string().refine(v => CLOTHING_OCCASIONS.includes(v)), material: z.string().refine(v => CLOTHING_MATERIALS.includes(v)), brief: z.string().max(2000).default(""), design: z.object({ slots: z.record(z.string(), z.string().max(500)), occasion: z.string(), material: z.string(), brief: z.string().max(2000) }).optional(), stream: z.boolean().default(true) });
 export async function handleClothingRequest(request: Request): Promise<Response> {
 
     const { clientFromRequest } = await import("@/lib/ek/ai/user-client.server");
@@ -46,7 +46,7 @@ export async function handleClothingRequest(request: Request): Promise<Response>
     if(model===riverflowClothingModel && figure.size>3_000_000) return new Response("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.",{status:400});
     try{checkArtworkReferences([{path:base,label:"Base figure",image:figure}]);}catch(e){return new Response((e as Error).message,{status:400});}
     let prompt:string;
-    try {prompt=clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined,species);} catch(e){return new Response((e as Error).message,{status:400});}
+    try {prompt=clothingPrompt(entry,occasion,material,brief,parsed.data.design?cleanWardrobe(parsed.data.design):undefined,species,isWardrobeConceptModel(model));} catch(e){return new Response((e as Error).message,{status:400});}
     const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     const mode = await sparkModeOf(caller.userId);
     if ((await userTier(caller.userId)) < 2) return new Response("Clothing layers are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });

@@ -1,5 +1,5 @@
 import { compileModelPrompt } from "./model-prompt";
-import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
+import { getCloudArtworkModel, GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
 import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -36,6 +36,8 @@ export async function generateOpenRouterArtwork(
   if (!MODELS.has(model) && !cloud && !riverflow) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const recraft = model.startsWith("recraft/");
   const aspectRatio = size === "1024x1536" ? (recraft ? "3:4" : "2:3") : size === "1536x1024" ? (recraft ? "4:3" : "3:2") : "1:1";
+  const cloudSettings = model === GROK_IMAGE_MODEL ? { resolution: "1K", quality: "low" } :
+    recraft || model === MUSE_IMAGE_MODEL ? {} : { resolution: options?.cloudResolution ?? "1K" };
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
@@ -54,7 +56,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: [compileModelPrompt(prompt,model), direction, pose, photograph].filter(Boolean).join("\n\n"),
-      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? (recraft ? {} : { resolution: options?.cloudResolution ?? "1K" }) : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
