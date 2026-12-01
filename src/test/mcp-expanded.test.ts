@@ -4,6 +4,7 @@ import server from "@/lib/mcp";
 import createRelationship from "@/lib/mcp/tools/create-relationship";
 import updateCalendar from "@/lib/mcp/tools/update-calendar";
 import uploadImage from "@/lib/mcp/tools/upload-entry-image";
+import uploadGalleryImage from "@/lib/mcp/tools/upload-gallery-image";
 import createMap from "@/lib/mcp/tools/create-map";
 import updateMap from "@/lib/mcp/tools/update-map";
 import createManuscript from "@/lib/mcp/tools/create-manuscript";
@@ -29,7 +30,7 @@ function query(data: unknown) {
 }
 beforeEach(() => { vi.clearAllMocks(); mock.db.rpc.mockResolvedValue({ data: true, error: null }); });
 describe("expanded admin-only MCP actions", () => {
-  const tools = [createRelationship, updateRelationship, createMap, updateMap, createManuscript, updateManuscript, createChapter, updateChapter, createCalendar, updateCalendar, createEvent, updateEvent, getImage, uploadImage];
+  const tools = [createRelationship, updateRelationship, createMap, updateMap, createManuscript, updateManuscript, createChapter, updateChapter, createCalendar, updateCalendar, createEvent, updateEvent, getImage, uploadImage, uploadGalleryImage];
   for (const tool of tools) it(`${tool.name} rechecks admin rights even with stale discovery context`, async () => {
     expect(server.tools.some(t => t.name === tool.name)).toBe(true);
     mock.db.rpc.mockResolvedValue({ data: false, error: null });
@@ -54,9 +55,31 @@ describe("expanded admin-only MCP actions", () => {
     expect(MAX_IMAGE_BYTES).toBe(4194304);
     for (const input of ["https://example.com/x.png", "data:image/png;base64,AAAA", "AAAA", "A".repeat(5592409)]) expect(() => decodeImage(input)).toThrow();
   });
+  it("returns the existing private gallery image on retry without uploading again", async () => {
+    const saved = { id, caption: "Reference", created_at: "2026-11-19T00:00:00Z", storage_path: `${world}/gallery/file.png` };
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ id })).mockReturnValueOnce(query(saved));
+    const result = await uploadGalleryImage.handler({ project_id: world, entry_id: id, image_id: id, caption: "Reference", image_base64: "AAAA" }, ctx);
+    expect(result.structuredContent).toEqual({ image: { id, caption: saved.caption, created_at: saved.created_at }, already_exists: true });
+    expect(mock.db.storage.from).not.toHaveBeenCalled();
+  });
+  it("uploads gallery artwork and registers it against the lore entry without returning its storage path", async () => {
+    const saved = { id, caption: "Reference", created_at: "2026-11-19T00:00:00Z" };
+    const insert = { ...query(null), insert: vi.fn(), single: vi.fn(async () => ({ data: saved, error: null })) };
+    insert.select.mockReturnValue(insert); insert.insert.mockReturnValue(insert);
+    const bucket = { upload: vi.fn(async () => ({ error: null })) };
+    mock.db.storage.from.mockReturnValue(bucket);
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ id })).mockReturnValueOnce(query(null)).mockReturnValueOnce(insert);
+    const result = await uploadGalleryImage.handler({ project_id: world, entry_id: id, image_id: id, caption: "Reference", image_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6T7sAAAAASUVORK5CYII=" }, ctx);
+    expect(bucket.upload).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${world}/gallery/${id}/`)), expect.any(Uint8Array), { contentType: "image/png", upsert: false });
+    expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ project_id: world, lore_entry_id: id, id, caption: "Reference" }));
+    expect(result.structuredContent).toEqual({ image: saved, width: 1, height: 1, already_exists: false });
+  });
   it("accepts PNG bytes without resizing or cropping", () => {
     const image = decodeImage("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6T7sAAAAASUVORK5CYII=");
     expect(image).toMatchObject({ width: 1, height: 1, mime: "image/png" });
+  });
+  it("validates image-sized base64 without overflowing the regex stack", () => {
+    expect(() => decodeImage("A".repeat(5_500_000))).toThrow("Invalid or unsupported image");
   });
   it("rejects private image paths belonging to someone else's world", () => {
     expect(() => checkImagePath(world, `${user}/image.png`)).toThrow("this world");

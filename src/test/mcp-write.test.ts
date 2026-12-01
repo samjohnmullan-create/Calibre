@@ -5,6 +5,7 @@ import { withMcpClient } from "@lovable.dev/mcp-js/testing/server";
 import server from "@/lib/mcp";
 import createLore from "@/lib/mcp/tools/create-lore-entry";
 import updateLore from "@/lib/mcp/tools/update-lore-entry";
+import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
 
@@ -52,6 +53,27 @@ describe("admin-only assistant writing", () => {
     await expect(updateLore.handler(updateInput, ctx)).rejects.toThrow("changed");
     expect(mock.db.from).toHaveBeenCalledTimes(2);
   });
+  it("creates worlds using the authenticated owner and handles a duplicate request", async () => {
+    const saved = { id: world, name: "Vale", template: "world" };
+    const insert = { ...query(null), insert: vi.fn(), single: vi.fn(async () => ({ data: null, error: { code: "23505" } })) };
+    insert.select.mockReturnValue(insert); insert.insert.mockReturnValue(insert);
+    const existing = query(saved);
+    mock.db.from.mockReturnValueOnce(query(null)).mockReturnValueOnce(insert).mockReturnValueOnce(existing);
+    const result = await createWorld.handler({ world_id: world, name: "Vale", template: "world", description: undefined }, ctx);
+    expect(insert.insert).toHaveBeenCalledWith({ id: world, owner_id: user, name: "Vale", template: "world", description: undefined });
+    expect(existing.eq).toHaveBeenCalledWith("owner_id", user);
+    expect(result.structuredContent).toMatchObject({ world: saved, already_exists: true });
+  });
+  it("rejects world creation if admin rights were revoked after tool discovery", async () => {
+    mock.db.rpc.mockResolvedValue({ data: false, error: null });
+    await expect(createWorld.handler({ world_id: world, name: "Vale", template: "world", description: undefined }, ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("rejects a stale world update", async () => {
+    mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ updated_at: "2026-11-19T01:00:00Z" }));
+    await expect(updateWorld.handler({ project_id: world, expected_updated_at: "2026-11-19T00:00:00Z", name: "Vale", description: undefined }, ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
   it("preserves existing secret sections and mentions when appending text", () => {
     const body = { type: "doc", content: [{ type: "secret", content: [{ type: "text", text: "Hidden" }] }, { type: "mention", attrs: { id: entry } }] };
     expect(appendBody(body, "New lore")).toEqual({ type: "doc", content: [...body.content, { type: "paragraph", content: [{ type: "text", text: "New lore" }] }] });
@@ -64,7 +86,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 44 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 47 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
@@ -75,20 +97,20 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 44 : 23);
+    expect(names).toHaveLength(admin ? 47 : 23);
     expect(names).toContain("get_lore_entry");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
     expect(names.includes("update_lore_entry")).toBe(admin);
-    for (const name of ["create_relationship", "update_relationship", "create_map", "update_map", "create_manuscript", "update_manuscript", "create_chapter", "update_chapter", "create_calendar", "update_calendar", "create_timeline_event", "update_timeline_event", "get_entry_image", "upload_entry_image"]) expect(names.includes(name)).toBe(admin);
+    for (const name of ["create_world", "update_world", "create_relationship", "update_relationship", "create_map", "update_map", "create_manuscript", "update_manuscript", "create_chapter", "update_chapter", "create_calendar", "update_calendar", "create_timeline_event", "update_timeline_event", "get_entry_image", "upload_entry_image", "upload_gallery_image"]) expect(names.includes(name)).toBe(admin);
   });
   it("advertises paid tools only for administrators when enabled", async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION","true");
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?49:23);
+      expect(names).toHaveLength(admin?52:23);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
   });

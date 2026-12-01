@@ -64,11 +64,11 @@ function Consent() {
     <ul className="mt-5 space-y-2 text-sm">
       {scopes.map(s => <li key={s}>{s === "openid" ? "Identify your account" : s === "email" ? "Share your email address" : s === "profile" ? "Share your basic profile" : `Additional permission requested: ${s}`}</li>)}
       <li>Read your accessible worlds, lore and map details.</li>
-      <li>Regular accounts are read-only. Administrators can create and edit lore, relationships, map details, manuscripts, chapters, calendars and events only in worlds they own.</li>
-      <li>Administrators can view saved lore covers and map images and upload approved artwork (up to 4 MB) in their own worlds. Existing map images can only be replaced in the app.</li>
-      <li>No deletion, publishing or Spark coin spending.</li>
+      <li>Administrators can create worlds and edit their own worlds, including lore, maps, writing and timelines.</li>
+      <li>Administrators can view and upload lore covers, gallery images and initial map images up to 4 MB in worlds they own.</li>
+      <li>Paid image generation requires approval for each image when enabled.</li>
     </ul>
-    <p className="mt-5 text-sm text-muted-foreground">Your world permissions still apply. Hidden body sections and file locations are not included. Image access is restricted to administrators in their own worlds.</p>
+    <p className="mt-5 text-sm text-muted-foreground">Your world permissions still apply. The connection keeps hidden body sections and private file locations out of tool responses.</p>
     {error && <p role="alert" className="mt-4 text-sm text-destructive">{error}</p>}
     <div className="mt-7 flex flex-wrap gap-3"><Button disabled={busy} onClick={() => decide(true)}>{busy ? "Please wait…" : "Approve connection"}</Button><Button variant="outline" disabled={busy} onClick={() => decide(false)}>Cancel connection</Button></div>
     <Button variant="link" className="mt-3 px-0" disabled={busy} onClick={async () => { await supabase.auth.signOut(); window.location.reload(); }}>Use another account</Button>

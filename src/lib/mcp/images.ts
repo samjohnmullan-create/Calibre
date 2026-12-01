@@ -12,7 +12,7 @@ export function validateImage(bytes: Uint8Array) {
   } catch { return fail("Invalid or unsupported image; use PNG, JPEG or WebP up to 4 MB and 40 megapixels."); }
 }
 export function decodeImage(base64: string) {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64) || base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4) fail("Provide valid image base64, without a data URL prefix, up to 4 MB.");
+  if (base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) fail("Provide valid image base64, without a data URL prefix, up to 4 MB.");
   const raw = atob(base64);
   const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
   return { bytes, ...validateImage(bytes) };
@@ -21,6 +21,12 @@ export function encodeImage(bytes: Uint8Array) {
   let raw = "";
   for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(raw);
+}
+export async function galleryImageRecord(db: Db, worldId: string, id: string) {
+  const { data, error } = await db.from("lore_gallery_images").select("id,caption,storage_path,created_at")
+    .eq("project_id", worldId).eq("id", id).maybeSingle();
+  if (error || !data) fail("Gallery image not found in your world.");
+  return { id: data.id, name: data.caption, path: data.storage_path, created_at: data.created_at };
 }
 export async function imageRecord(db: Db, worldId: string, kind: "lore" | "map", id: string) {
   if (kind === "map") {
