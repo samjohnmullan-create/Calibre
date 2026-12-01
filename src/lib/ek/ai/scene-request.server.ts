@@ -1,6 +1,7 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
+import {readMemories,selectedMemoryContext} from "@/lib/ek/character-memories";
 import {visualLoreContext,selectedSpeciesId} from "@/lib/ek/visual-lore";
 import {lifeStages,stageProperties,stageDirection} from "@/lib/ek/character-evolution";
 import {historicalAnatomyDirection} from "@/lib/ek/anatomical-markings";
@@ -34,8 +35,14 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  const life=member.lifeStageId?lifeStages(person.properties).find(s=>s.id===member.lifeStageId):undefined;
  if(member.lifeStageId&&!life)throw new Error("A selected life stage is no longer available.");
  const projected=life?{...person,properties:stageProperties(person.properties,life)}:person;
+ const memoryIds=member.memoryIds??[];
+ const selectedMemories=readMemories(person.properties).filter(m=>memoryIds.includes(m.id));
+ const eventIds=[...new Set(selectedMemories.map(m=>m.eventId).filter((v):v is string=>!!v))];
+ let memoryEvents:import("@/lib/ek/character-memories").MemoryEvent[]=[];
+ if(eventIds.length){const {data,error}=await db.from("lore_entries").select("id,project_id,type,name,start_year,end_year,is_secret,summary").eq("project_id",projectId).eq("type","event").eq("is_secret",false).in("id",eventIds);if(error)throw new Error("Could not verify linked memory events.");memoryEvents=data??[];}
+ const memories=selectedMemoryContext(person.properties,memoryIds,{year:plan.year??life?.year,age:life?.age,historical:!!life},memoryEvents,projectId);
  const outfit=member.outfitId?outfitDirectionForPortrait(sceneEntry(entries,member.outfitId,projectId,["artefact"]),projectId):undefined;
- cast.push({name:person.name,member,profile:visualLoreContext(projected,species),lifeStage:life?[stageDirection(life),historicalAnatomyDirection(person.properties,life.age)].filter(Boolean).join("\n").replace("Produce one fully clothed, non-sexual portrait appropriate to the specified age, with no nudity or sexualized styling. No chronological montage, captions or text.","Keep this cast member clothed and non-sexual at the specified age."):undefined,outfit});
+ cast.push({name:person.name,member,memories,profile:visualLoreContext(projected,species),lifeStage:life?[stageDirection(life),historicalAnatomyDirection(person.properties,life.age)].filter(Boolean).join("\n").replace("Produce one fully clothed, non-sexual portrait appropriate to the specified age, with no nudity or sexualized styling. No chronological montage, captions or text.","Keep this cast member clothed and non-sexual at the specified age."):undefined,outfit});
  if(member.useIdentity){
  const pinned=identityValue(person.properties,"_identity_face"),path=pinned||person.cover_path;
  if(!path)throw new Error(person.name+" has no primary face or cover. Add one or turn off their identity reference.");
