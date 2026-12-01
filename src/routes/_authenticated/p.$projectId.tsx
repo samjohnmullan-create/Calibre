@@ -22,6 +22,7 @@ import { CoinBadge } from "@/components/ek/CoinBadge";
 import { FounderAccountBadge } from "@/components/ek/Founding50";
 import { requireBeta } from "@/lib/ek/beta";
 import { FieldGuideButton, FieldGuideProvider } from "@/components/ek/FieldGuide";
+import { activeWorkspace, workspaceNavigation, WORKSPACE_GROUPS, type WorkspaceItem } from "@/lib/ek/workspace-navigation";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId")({
   beforeLoad: requireBeta,
@@ -31,15 +32,21 @@ export const Route = createFileRoute("/_authenticated/p/$projectId")({
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false }, component: ProjectShell });
 
-const NAV = [
-  { to: "/p/$projectId", label: "Home", icon: Home, exact: true },
-  { to: "/p/$projectId/atlas", label: "Atlas", icon: Map, feature: "atlas" as const },
-  { to: "/p/$projectId/lore", label: "Lore", icon: ScrollText },
-  { to: "/p/$projectId/species", label: "Species", icon: Dna },
-  { feature: "timeline" as const, to: "/p/$projectId/timeline", label: "Timeline", icon: Clock },
-  { feature: "relationships" as const, to: "/p/$projectId/relationships", label: "Relationships", icon: Network },
-  { feature: "write" as const, to: "/p/$projectId/write", label: "Write", icon: PenLine },
-] as const;
+const ICONS = { home: Home, atlas: Map, lore: ScrollText, species: Dna, timeline: Clock, relationships: Network, write: PenLine, scenes: Clapperboard } as const;
+
+function WorkspaceLink({ item, projectId, selected, mobile = false, onClick }: { item: WorkspaceItem; projectId: string; selected: boolean; mobile?: boolean; onClick?: () => void }) {
+  const Icon = ICONS[item.id];
+  const className = cn(mobile
+    ? "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-2 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+    : "flex min-h-11 min-w-0 items-center gap-3 rounded-md px-3 py-2 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+    selected ? (mobile ? "bg-accent text-primary font-semibold" : "bg-sidebar-accent font-semibold text-sidebar-accent-foreground")
+      : (mobile ? "text-muted-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent/60"));
+  const children = <><Icon aria-hidden className={cn("shrink-0", mobile ? "h-5 w-5" : "h-4 w-4")} /><span className="truncate">{item.label}</span></>;
+  const common = { params: { projectId }, onClick, className, "aria-current": selected ? "page" as const : undefined };
+  if (item.id === "scenes") return <Link {...common} to="/p/$projectId/lore" search={{ studio: "scenes" }}>{children}</Link>;
+  if (item.id === "lore") return <Link {...common} to="/p/$projectId/lore" search={{}}>{children}</Link>;
+  return <Link {...common} to={item.to}>{children}</Link>;
+}
 
 function ProjectShell() {
   const { projectId } = Route.useParams();
@@ -52,32 +59,23 @@ function ProjectShell() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isAtlasMap = /\/atlas\/(?!import)[^/]+$/.test(loc.pathname);
-  const sceneActive=loc.pathname.replace(/\/$/,"")===`/p/${projectId}/lore`&&new URLSearchParams(loc.searchStr).get("studio")==="scenes";
-  const active = (to: string, exact?: boolean) => {
-    if(to==="/p/$projectId/lore"&&sceneActive)return false;
-    const path = to.replace("$projectId", projectId);
-    return exact ? loc.pathname === path || loc.pathname === path + "/" : loc.pathname.startsWith(path);
-  };
+  const selected = activeWorkspace(projectId, loc.pathname, loc.searchStr);
   async function signOut() {
     await qc.cancelQueries(); qc.clear(); await supabase.auth.signOut(); navigate({ to: "/auth", replace: true });
   }
   const { data: prefs } = usePrefs();
-  const on = (n: (typeof NAV)[number]) => !("feature" in n) || prefs?.features[n.feature] !== false;
-  const nav = NAV.filter(on);
-  const mobileTabs = nav.filter((n) => n.to !== "/p/$projectId/species");
-  const w = mobileTabs.find((n) => n.to.endsWith("/write"));
-  const tabs: (typeof NAV)[number][] = w ? [...mobileTabs.filter((n) => n !== w).slice(0, 3), w] : mobileTabs.slice(0, 4);
-  const more = nav.filter((n) => !tabs.includes(n));
+  const { visible: nav, tabs, more } = workspaceNavigation(prefs?.features);
+
 
   return (
     <ReviewQueueProvider><FieldGuideProvider projectId={projectId}>
     <div className="material-workspace flex h-[100dvh] bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 md:flex">
         <div className="px-6 pt-6"><Link to="/projects"><Brand /></Link></div>
         <DropdownMenu>
           <DropdownMenuTrigger className="mx-4 mt-6 flex items-center justify-between rounded-md border bg-background px-3 py-3 text-left text-sm hover:bg-sidebar-accent">
-            <span className="truncate font-medium">{project?.name ?? "…"}</span><ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="truncate font-medium">{project?.name ?? "…"}</span><ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">
             {projects?.map((p) => (
@@ -90,17 +88,14 @@ function ProjectShell() {
         <Button variant="outline" onClick={() => setSearchOpen(true)} className="mx-4 mt-4 h-11 justify-start gap-2 text-muted-foreground">
           <Search className="h-4 w-4" />Search your world
         </Button>
-        <nav className="mt-6 flex-1 space-y-1 px-4" aria-label="Project navigation">
-          {nav.map((n, i) => (
-            <div key={n.to}>
-              {i > 0 && nav[i - 1].to === "/p/$projectId" && <p className="eyebrow mb-2 mt-6 px-3">Worldbuilding</p>}
-              {n.to.endsWith("/write") && <p className="eyebrow mb-2 mt-6 px-3">Storytelling</p>}
-              <Link to={n.to} params={{ projectId }} aria-current={active(n.to, "exact" in n) ? "page" : undefined} className={cn("flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm transition", active(n.to, "exact" in n) ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent/60")}>
-                <n.icon className="h-4 w-4" />{n.label}
-              </Link>
-            </div>
-          ))}
-          <Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}} aria-current={sceneActive?"page":undefined} className={cn("flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm transition",sceneActive?"bg-sidebar-accent font-semibold text-sidebar-accent-foreground":"text-sidebar-foreground hover:bg-sidebar-accent/60")}><Clapperboard className="h-4 w-4"/>Scene Studio</Link>
+        <nav className="mt-4 flex-1 space-y-3 px-3 pb-3" aria-label="Project navigation">
+          {WORKSPACE_GROUPS.map(group => {
+            const items = nav.filter(n => n.group === group);
+            return items.length ? <div key={group} className="space-y-0.5">
+              {group !== "Overview" && <p className="eyebrow mb-1 px-3 pt-2">{group}</p>}
+              {items.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} />)}
+            </div> : null;
+          })}
         </nav>
         <div className="border-t p-4">
           <FieldGuideButton />
@@ -126,17 +121,13 @@ function ProjectShell() {
           </header>
         )}
         <ReviewQueueBar projectId={projectId}/>
-        <main className={cn("min-h-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto pb-20 md:pb-0")}>
+        <main className={cn("min-h-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0")}>
           <Outlet />
         </main>
         {/* Mobile tab bar */}
-        <nav className={cn("fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-background/60 pb-[env(safe-area-inset-bottom)] backdrop-blur-[4px] backdrop-saturate-150 md:hidden", isAtlasMap && "hidden")}>
-          {tabs.map((n) => (
-            <Link key={n.to} to={n.to} params={{ projectId }} className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px]", active(n.to, "exact" in n) ? "text-primary" : "text-muted-foreground")}>
-              <n.icon className="h-5 w-5" />{n.label}
-            </Link>
-          ))}
-          <Button variant="ghost" onClick={() => setMoreOpen(true)} aria-label="More pages" className={cn("h-auto flex-col gap-0.5 rounded-none py-2 text-[11px]", (sceneActive||more.some((n) => active(n.to))) ? "text-primary bg-accent" : "text-muted-foreground")}><MoreHorizontal className="h-5 w-5" />More</Button>
+        <nav aria-label="Mobile project navigation" className={cn("fixed inset-x-0 bottom-0 z-40 flex border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-[4px] md:hidden", isAtlasMap && "hidden")}>
+          {tabs.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} mobile />)}
+          <Button variant="ghost" onClick={() => setMoreOpen(true)} aria-label="More workspaces" aria-expanded={moreOpen} className={cn("h-auto min-h-12 min-w-0 flex-1 flex-col gap-0.5 rounded-none px-1 py-2 text-[11px]", (more.some(n => selected === n.id) || loc.pathname === `/p/${projectId}/settings`) ? "text-primary bg-accent" : "text-muted-foreground")}><MoreHorizontal aria-hidden className="h-5 w-5" />More</Button>
         </nav>
       </div>
 
@@ -145,14 +136,20 @@ function ProjectShell() {
           <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
           <div className="grid gap-1 p-2 pb-6">
             <FounderAccountBadge />
-            <Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}} onClick={()=>setMoreOpen(false)} className={cn("flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent",sceneActive&&"bg-accent")}><Clapperboard className="h-5 w-5 text-primary"/>Scene Studio</Link>
-            {more.map((n) => (
-              <Link key={n.to} to={n.to} params={{ projectId }} onClick={() => setMoreOpen(false)} className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><n.icon className="h-5 w-5 text-primary" />{n.label}</Link>
-            ))}
+            {WORKSPACE_GROUPS.map(group => {
+              const items = more.filter(n => n.group === group);
+              return items.length ? <div key={group} className="space-y-0.5">
+                <p className="eyebrow px-3 pt-2">{group}</p>
+                {items.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} onClick={() => setMoreOpen(false)} />)}
+              </div> : null;
+            })}
+            <div className="mx-3 my-1 border-t" />
+            <p className="eyebrow px-3 pt-2">Preferences</p>
             <Link to="/p/$projectId/settings" params={{ projectId }} onClick={() => setMoreOpen(false)} className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><Settings className="h-5 w-5" />Settings & export</Link>
             <FieldGuideButton variant="sheet" onOpened={() => setMoreOpen(false)} />
             <button type="button" onClick={() => { setMoreOpen(false); setFeedbackOpen(true); }} className="flex items-center gap-3 rounded-md px-3 py-3 text-left hover:bg-accent"><MessageSquareHeart className="h-5 w-5" />Send feedback</button>
             <ThemePickerButton className="h-12 justify-start" />
+            <div className="px-3 py-2"><p className="mb-1 text-xs font-medium text-muted-foreground">Spark mode</p><SparkModeSwitch compact /></div>
             <Link to="/projects" className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><ChevronsUpDown className="h-5 w-5" />Switch project</Link>
             <Button variant="ghost" onClick={signOut} className="h-12 justify-start"><LogOut />Sign out</Button>
           </div>
