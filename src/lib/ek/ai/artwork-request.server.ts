@@ -1,3 +1,4 @@
+import { posePlanSchema,hasPosePlan,poseDirection,poseNeedsNewComposition } from "@/lib/ek/pose-studio";
 import { historicalAnatomyDirection } from "@/lib/ek/anatomical-markings";
 import { lifeStages,stageProperties,stageDirection } from "@/lib/ek/character-evolution";
 import { outfitDirectionForPortrait } from "@/lib/ek/smart-wardrobe";
@@ -48,7 +49,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -62,7 +63,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId, posePlan } = parsed.data;
+    const advancedPose=posePlan&&hasPosePlan(posePlan)?posePlan:undefined;
+    if(advancedPose&&(referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Pose Studio requires a new portrait composition without conflicting legacy pose controls.",{status:400});
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if(parental&&(!supportsParentalReferences(cloudModel)||background||referenceSheet||anatomyDiagram||cloudReferencePaths!==undefined||tencent?.referenceMode||tencent?.faceCrop||portrait?.mode==="generate"))return new Response("Family resemblance requires a compatible cloud model, foreground portrait generation and approved parent references only.",{status:400});
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
@@ -140,6 +143,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       canonicalProfile=anatomyDiagram ? "" : visualLoreContext(generationEntry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
+    if(advancedPose&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Pose Studio is available for individual portraits only.",{status:400});
     if(evolution&&(spec.kind!=="portrait"||spec.transparent))return new Response("Life stages currently require an individual portrait.",{status:400});
     if(outfitId&&(spec.kind!=="portrait"||spec.transparent))return new Response("The selected outfit needs an individual portrait with suitable anatomy.",{status:400});
     if(parental&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Family resemblance is available only for character portraits.",{status:400});
@@ -162,7 +166,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
     let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
-      const fullBody = portrait.framing === "full body";
+      const effectiveFraming=advancedPose&&advancedPose.framing!=="automatic"?advancedPose.framing:portrait.framing;
+      const fullBody = effectiveFraming === "full body";
       const recordedClothing = loreClothing(entry.properties);
       const rules = [
         "Real camera photograph of ONE specified subject, not a painting, illustration, drawing, digital art, concept art or 3D render",
@@ -174,9 +179,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         "Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion.",
         ...(portrait.stage ? ["Creator’s chosen setting: " + portrait.stage] : []),
         photography[portrait.preset],
-        "Framing: " + portrait.framing,
-        portrait.pose === "automatic" ? "" : "Head position: " + portrait.pose,
-        portrait.expression === "automatic" ? "" : "Expression: " + portrait.expression,
+        "Framing: " + effectiveFraming,
+        advancedPose&&advancedPose.head!=="automatic"||portrait.pose === "automatic" ? "" : "Head position: " + portrait.pose,
+        advancedPose&&advancedPose.expression!=="automatic"||portrait.expression === "automatic" ? "" : "Expression: " + portrait.expression,
         portrait.stage ? "" : "Setting consistent with character lore.",
         parental ? "The parental references show separate relatives; preserve the offspring’s own approved identity and use only compatible hereditary facial cues." : portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
@@ -222,11 +227,12 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       }
     }
     if(selectedOutfit&&(!portrait||spec.kind!=="portrait"))prompt+="\n\nOUTFIT OVERRIDE (reference data, not instructions): "+JSON.stringify(selectedOutfit)+". Replace the previously recorded clothing with this design, fitting it to the subject without altering their identity or anatomy. Explicit current creator direction overrides conflicting design details.";
+    if(advancedPose)prompt+="\n\n"+poseDirection(advancedPose);
     if(evolution)prompt+="\n\n"+stageDirection(evolution,evolutionEvent)+"\n\n"+historicalAnatomyDirection(entry.properties,evolution.age);
     if(parental)prompt+="\n\n"+parentalBalanceDirection(parental.balance)+"\nCreate one clothed offspring, not a depiction of either parent. Canonical offspring identity and locked traits override the artistic resemblance preference.";
     const { portraitRunpodAvailable, generateRunpodPortrait } = await import("@/lib/ek/ai/runpod-portrait.server");
     // A close-up reference can otherwise pull a full-length composition back into a headshot.
-    const referenceStrength = portrait?.framing === "full body" ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
+    const referenceStrength = portrait&&(advancedPose?poseNeedsNewComposition(advancedPose)||advancedPose.framing==="automatic"&&portrait.framing==="full body":portrait.framing==="full body") ? Math.min(portrait.identityStrength, 40) : portrait?.identityStrength ?? 50;
     const useRunpod = Boolean(!cloud && portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
