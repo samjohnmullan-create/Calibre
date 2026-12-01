@@ -1,0 +1,71 @@
+import type {SupabaseClient} from "@supabase/supabase-js";
+import type {Database} from "@/integrations/supabase/types";
+import {readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
+import {visualLoreContext,selectedSpeciesId} from "@/lib/ek/visual-lore";
+import {lifeStages,stageProperties,stageDirection} from "@/lib/ek/character-evolution";
+import {historicalAnatomyDirection} from "@/lib/ek/anatomical-markings";
+import {outfitDirectionForPortrait} from "@/lib/ek/smart-wardrobe";
+import {identityValue} from "@/lib/ek/character-identity";
+import {loadArtworkReferences,type LoadedReference} from "./artwork-reference.server";
+import {generateOpenRouterArtwork,checkArtworkReferences,ArtworkProviderError} from "./openrouter-artwork.server";
+import {reserveCoins,refundCoins,sparkModeOf} from "./coins.server";
+import {NOT_ENOUGH_COINS,RATE_LIMITED} from "@/lib/ek/coins";
+export async function generateScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,entryId:string){
+ const {data:host,error}=await db.from("lore_entries").select("id,type,properties,is_secret").eq("project_id",projectId).eq("id",entryId).maybeSingle();
+ if(error||!host||!["story","event"].includes(host.type))return new Response("Open an accessible Story note or Event to generate a saved scene.",{status:400});
+ const parsed=sceneSchema.safeParse(readScene(host.properties));
+ if(!parsed.success)return new Response("Save a scene with a valid cast first.",{status:400});
+ const plan=parsed.data,limitError=sceneReferenceError(plan);
+ if(limitError)return new Response(limitError,{status:400});
+ let prompt:string,refs:LoadedReference[]=[];
+ try{
+ const ids=[...new Set([...plan.cast.flatMap(m=>[m.entryId,m.outfitId]),plan.locationId].filter((v):v is string=>!!v))];
+ const {data,error}=await db.from("lore_entries").select("id,project_id,type,name,summary,body_text,properties,cover_path,is_secret").eq("project_id",projectId).eq("is_secret",false).in("id",ids);
+ if(error)throw new Error("Scene lore could not be loaded.");
+ const entries=data??[],cast:CastContext[]=[];
+ for(const member of plan.cast){
+ const person=sceneEntry(entries,member.entryId,projectId,["character","ruler"]);
+ const speciesId=selectedSpeciesId(person.properties);
+ let species=null;
+ if(speciesId){
+ const {data:linked,error}=await db.from("lore_entries").select("id,name,type,summary,body_text,properties").eq("project_id",projectId).eq("type","species").eq("is_secret",false).eq("id",speciesId).maybeSingle();
+ if(error||!linked)throw new Error("A cast member has an unavailable linked species.");species=linked;
+ }
+ const life=member.lifeStageId?lifeStages(person.properties).find(s=>s.id===member.lifeStageId):undefined;
+ if(member.lifeStageId&&!life)throw new Error("A selected life stage is no longer available.");
+ const projected=life?{...person,properties:stageProperties(person.properties,life)}:person;
+ const outfit=member.outfitId?outfitDirectionForPortrait(sceneEntry(entries,member.outfitId,projectId,["artefact"]),projectId):undefined;
+ cast.push({name:person.name,member,profile:visualLoreContext(projected,species),lifeStage:life?[stageDirection(life),historicalAnatomyDirection(person.properties,life.age)].filter(Boolean).join("\n").replace("Produce one fully clothed, non-sexual portrait appropriate to the specified age, with no nudity or sexualized styling. No chronological montage, captions or text.","Keep this cast member clothed and non-sexual at the specified age."):undefined,outfit});
+ if(member.useIdentity){
+ const pinned=identityValue(person.properties,"_identity_face"),path=pinned||person.cover_path;
+ if(!path)throw new Error(person.name+" has no primary face or cover. Add one or turn off their identity reference.");
+ const [image]=await loadArtworkReferences(db,projectId,person.id,person,undefined,{paths:[path],limit:1});
+ if(!image)throw new Error("Could not load "+person.name+"'s identity reference.");
+ refs.push({...image,kind:"scene-cast",label:"Cast "+cast.length+": "+person.name});
+ }
+ }
+ let location;
+ if(plan.locationId){
+ const place=sceneEntry(entries,plan.locationId,projectId,SCENE_LOCATIONS);
+ location={name:place.name,context:visualLoreContext(place)};
+ if(plan.locationReference){
+ if(!place.cover_path)throw new Error("The selected location has no cover artwork.");
+ const [image]=await loadArtworkReferences(db,projectId,place.id,place,undefined,{paths:[place.cover_path],limit:1});
+ if(!image)throw new Error("Location artwork could not be loaded.");
+ refs.push({...image,kind:"scene-location",label:"Location: "+place.name});
+ }
+ }
+ if(new Set(refs.map(r=>r.path)).size!==refs.length)throw new Error("Each selected scene reference must be a distinct image.");
+ checkArtworkReferences(refs);
+ prompt=scenePrompt(plan,cast,location);
+ if(prompt.length>110000)throw new Error("The cast and location lore exceed the scene prompt budget. Shorten or split the entries; no details were silently removed.");
+ }catch(e){return new Response((e as Error).message,{status:400});}
+ const key=process.env.OPENROUTER_API_KEY;
+ if(!key||!process.env.SUPABASE_SERVICE_ROLE_KEY)return new Response("Spark scene generation is not configured.",{status:503});
+ let coinId:string|null;
+ try{coinId=await reserveCoins(userId,"cover",await sparkModeOf(userId));}catch{return new Response("Spark coin accounting is unavailable.",{status:503});}
+ if(coinId==="limited")return new Response(RATE_LIMITED,{status:429});
+ if(!coinId)return new Response(NOT_ENOUGH_COINS,{status:402});
+ try{return await generateOpenRouterArtwork(key,prompt,sceneSize(plan),false,refs,request.signal,plan.model,{scene:true});}
+ catch(e){await refundCoins(coinId);return new Response(e instanceof ArtworkProviderError?e.message:"Scene generation did not finish.",{status:e instanceof ArtworkProviderError?e.status:502});}
+}

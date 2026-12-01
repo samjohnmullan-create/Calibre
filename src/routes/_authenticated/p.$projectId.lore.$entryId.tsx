@@ -1,3 +1,4 @@
+import { SceneStudio } from "@/components/ek/SceneStudio";
 import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
 import { SpeciesScientificView } from "@/components/ek/SpeciesScientificView";
 import { setAnatomyCallouts } from "@/lib/ek/species-scientific-plate";
@@ -288,6 +289,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
           {!reading && hasBodyForm(draft.type) && <EntrySection title="Artwork body form">
             <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />
           </EntrySection>}
+          {["story","event"].includes(draft.type)&&<EntrySection title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
           <EntrySection id="story" title={reading ? "Story" : "Writing"}>
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
