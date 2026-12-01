@@ -1,3 +1,4 @@
+import { OutfitBuilder } from "./OutfitBuilder";
 import { useRef,useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -56,6 +57,7 @@ export function SmartWardrobeLibrary({projectId,entryId,properties,entries,readO
  return <section className="space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-label="Reusable wardrobe">
   <div className="flex items-center gap-2"><Shirt className="h-5 w-5 text-primary"/><h3 className="font-medium">World wardrobe library</h3></div>
   <p className="text-xs text-muted-foreground">Garments and outfit designs are reusable lore entries. Applying a design copies its text, not another character's fitted image. Review anatomy and cultural compatibility before regenerating artwork.</p>
+  {!readOnly&&<OutfitBuilder projectId={projectId} entryId={entryId} entries={entries} properties={properties} onChange={onChange}/>}
   {sourceIds.length>0&&<div className="space-y-1"><p className="text-xs font-medium">Previously copied from</p>{sourceIds.map(id=>{const e=library.find(p=>p.id===id);return e?<Link key={id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:id}} className="block text-sm text-primary underline">{e.name}</Link>:<p key={id} className="text-xs text-muted-foreground">Source no longer available (copied design retained)</p>;})}</div>}
   <label className="block text-sm">Search wardrobe<Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Uniform, boots, ceremonial robes…" /></label>
   <label className="block text-sm">Choose a garment or outfit<select className="mt-1 min-h-11 w-full rounded border bg-background p-2 text-sm" value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}>
