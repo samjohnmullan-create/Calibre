@@ -67,9 +67,9 @@ export function BodyFormPicker({ entry, properties, onChange }: { entry: EntrySh
 }
 
 /** Jump links to the page's sections (in-page scrolling only). */
-export function EntrySection({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+export function EntrySection({ id, title, children, hidden = false }: { id?: string; title: string; children: ReactNode; hidden?: boolean }) {
   return (
-    <details id={id} data-entry-section className="group/entry scroll-mt-20 rounded-lg border bg-card">
+    <details id={id} data-entry-section hidden={hidden} className={cn("group/entry scroll-mt-20 rounded-lg border bg-card",hidden&&"hidden")}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         <span>{title}</span>
         <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open/entry:rotate-90" />

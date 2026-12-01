@@ -1,3 +1,5 @@
+import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
+import { WardrobePanel } from "@/components/ek/WardrobePanel";
 import { CharacterMemories } from "@/components/ek/CharacterMemories";
 import { SceneStudio } from "@/components/ek/SceneStudio";
 import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
@@ -118,6 +120,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   }));
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [outfitRequest, setOutfitRequest] = useState(0);
+  const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [speciesExceptions,setSpeciesExceptions]=useState(false);
   const snapshotDone = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -220,6 +223,16 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   const shape: EntryShape = withSpeciesDefaults({ name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties },linkedSpecies);
   const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_QUESTION_KEYS : [];
   const humanoid = isHumanoid(shape);
+  const characterWorkspace=["character","ruler"].includes(draft.type);
+  const wardrobeAvailable=humanoid&&CULTURE_TYPES.includes(draft.type);
+  const selectedTab=characterTab==="wardrobe"&&!wardrobeAvailable?"profile":characterTab;
+  const hiddenTab=(tab:CharacterTab)=>characterWorkspace&&selectedTab!==tab;
+  useEffect(()=>{
+    if(!characterWorkspace)return;
+    function reveal(){const id=window.location.hash.slice(1),tab=CHARACTER_SECTION_TABS[id];if(!tab)return;setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>{const target=document.getElementById(id);const details=target?.closest<HTMLDetailsElement>("details[data-entry-section]");if(details)details.open=true;(details??target)?.scrollIntoView({block:"start"});}));}
+    reveal();window.addEventListener("hashchange",reveal);return ()=>window.removeEventListener("hashchange",reveal);
+  },[characterWorkspace]);
+  function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");const section=document.getElementById("figure-wardrobe") as HTMLDetailsElement|null;if(section)section.open=true;setOutfitRequest(n=>n+1);}
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
   const dossier = dossierFor(shape, T.label);
@@ -239,6 +252,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
     : packsFor(draft.type).length > 0;
   const nav = [
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
+    ...(["story","event"].includes(draft.type)?[{id:"scene-studio",label:"Scene Studio"}]:[]),
     { id: "story", label: reading ? "Story" : "Writing" },
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
@@ -274,65 +288,66 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
       <DossierVitals entry={shape} label={T.label} years={years} />
-      <SectionNav items={nav} />
+      {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
-      <div className={cn("mt-4 grid gap-2 lg:mt-6 lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
-        <div className="min-w-0 space-y-2 lg:col-start-1">
-          {(!reading || coverPath) && <EntrySection title="Cover artwork">
+      <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+        <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-1")}>
+          {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
               artwork={!reading ? <ArtworkCreator projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
-          {!reading && ["character","ruler"].includes(draft.type) && <EntrySection title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
+          {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("profile")} title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
           {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
             references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
             scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
               onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
-          {!reading && hasBodyForm(draft.type) && <EntrySection title="Artwork body form">
+          {!reading && hasBodyForm(draft.type) && <EntrySection id="body-form" hidden={hiddenTab("biology")} title="Artwork body form">
             <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />
           </EntrySection>}
-          {["story","event"].includes(draft.type)&&<EntrySection title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
-          <EntrySection id="story" title={reading ? "Story" : "Writing"}>
+          {["story","event"].includes(draft.type)&&<EntrySection id="scene-studio" title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
+          <EntrySection id="story" hidden={hiddenTab("profile")} title={reading ? "Story" : "Writing"}>
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
               : <p className="text-sm text-muted-foreground">Nothing has been written about {draft.name || "this entry"} yet.</p>)
               : <LoreEditor key="editor" projectId={projectId} content={draft.body} onChange={(body) => update({ body })} entries={lore.filter((e) => e.id !== entry.id)}
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </EntrySection>
-          {["character","ruler"].includes(draft.type) && <EntrySection title="Anatomical markings"><AnatomicalMarkingEditor projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="anatomical-markings" hidden={hiddenTab("biology")} title="Anatomical markings & injury history"><AnatomicalMarkingEditor projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
           {draft.type==="species"&&<EntrySection title="Species inheritance"><BloodlineDesigner key={entry.id} properties={draft.properties} speciesMode readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {["character","ruler"].includes(draft.type) && <EntrySection title="Family lineage & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
-          {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {["character","ruler"].includes(draft.type) && <EntrySection title="Character evolution"><CharacterEvolutionPanel key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {["character","ruler"].includes(draft.type) && <EntrySection title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
-          {["character","ruler"].includes(draft.type) && <EntrySection title="Identity sheet"><CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
-          {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection title="Smart wardrobe"><SmartWardrobeLibrary key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="family-lineage" hidden={hiddenTab("family")} title="Family lineage, bloodlines & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
+          {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" hidden={hiddenTab("history")} title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="character-evolution" hidden={hiddenTab("biology")} title="Character evolution"><CharacterEvolutionPanel key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="visual-dna" hidden={hiddenTab("biology")} title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="identity" hidden={hiddenTab("art")} title="Identity sheet & references"><CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
+          {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="smart-wardrobe" hidden={hiddenTab("wardrobe")} title="Smart wardrobe & outfit builder"><SmartWardrobeLibrary key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
+          {characterWorkspace&&wardrobeAvailable&&!reading&&<EntrySection id="wardrobe-design" hidden={hiddenTab("wardrobe")} title="Wardrobe design"><WardrobePanel entryId={entry.id} properties={draft.properties} onChange={properties=>update({properties})} onGenerate={requestOutfit} hasFigure={Boolean(draft.properties.find(p=>p.key===FIGURE_KEY)?.value)}/></EntrySection>}
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}
-          <EntrySection title="Gallery"><LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
-          {reading ? (hasDetails && <EntrySection id="details" title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
-            {hasDetails && <EntrySection id="details" title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={identityKeys} inherited={inheritedTraits} /></EntrySection>}
-            {hasAttributes && <EntrySection id="attributes" title="Attributes"><div className="space-y-4">
+          <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery"><LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
+          {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
+            {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={identityKeys} inherited={inheritedTraits} /></EntrySection>}
+            {hasAttributes && <EntrySection id="attributes" hidden={hiddenTab("profile")} title="Attributes"><div className="space-y-4">
               <TraitChecklist visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
-              {sections.length > 0 && <CultureBlueprint visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={() => setOutfitRequest((n) => n + 1)}
+              {sections.length > 0 && <CultureBlueprint visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={!characterWorkspace}
                 sections={sections} humanoid={humanoid} title={humanoid ? (draft.type === "character" ? "Appearance & culture" : "Culture blueprint") : "Society & culture"} />}
               {draft.type === "biome" && <BiomePicker entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} onChange={(properties) => update({ properties })} onBeforeSpark={flush} />}
             </div></EntrySection>}
           </>}
-          <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} />
+          <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} /></div>
         </div>
-        <aside className="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
-          {!reading && <EntrySection title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
-          {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
-            {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection title="Figure and wardrobe"><FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
+        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-2 lg:row-start-1")}>
+          {!reading && <EntrySection id="generation-intelligence" hidden={hiddenTab("art")} title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
+          {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
+            {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
             {BANNER_GROUPS.includes(draft.type) && <EntrySection title="Heraldry"><BannerCreator projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
-            <EntrySection title="Map token"><TokenCreator projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>
-            <EntrySection title={T.category === "History" ? "When" : "Active period"}>
+            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>
+            <EntrySection id="active-period" hidden={hiddenTab("history")} title={T.category === "History" ? "When" : "Active period"}>
               <div className="mt-2 flex gap-2">
                 <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
                 <Input inputMode="numeric" aria-label="To year" placeholder="To year" value={draft.end_year ?? ""} onChange={(e) => update({ end_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
               </div>
             </EntrySection>
           </>}
-          <EntrySection title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
+          <EntrySection hidden={hiddenTab("profile")} title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
           {!reading && ((T.geographic && !["landmark", "world", "continent"].includes(draft.type)) || ["faction", "civilisation"].includes(draft.type)) && (() => { const have = resourcesOf(draft.properties); return (
           <EntrySection title={["region", "biome", "territory"].includes(draft.type) ? "Natural resources & forage" : "Exports & trade"}>
             <p className="mt-1 text-xs text-muted-foreground">{["region", "biome", "territory"].includes(draft.type) ? "What the land yields — shown on the map's Economy view." : "What its markets sell — shown on the map's Economy & trade view."}</p>
@@ -341,10 +356,10 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
                 className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
                 <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
           </EntrySection>); })()}
-          <EntrySection id="connections" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} readOnly={reading} /></EntrySection>
-          <EntrySection title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} /></EntrySection>
+          <EntrySection id="connections" hidden={hiddenTab("family")} title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} readOnly={reading} /></EntrySection>
+          <EntrySection id="appears" hidden={hiddenTab("history")} title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} /></EntrySection>
           {!reading && <>
-            <EntrySection title="Your own fields">
+            <EntrySection hidden={hiddenTab("profile")} title="Your own fields">
               <p className="mt-1 text-xs text-muted-foreground">Anything the guided fields don't cover. Save them as a template to offer them on every {T.label.toLowerCase()}.</p>
               <div className="mt-2 space-y-2">
                 {draft.properties.map((p, i) => (
@@ -357,14 +372,14 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
                 <Button size="sm" variant="ghost" onClick={() => update({ properties: [...draft.properties, { key: "", value: "" }] })}>+ Add field</Button>
               </div>
             </EntrySection>
-            <EntrySection title="Revision history"><Revisions entry={entry} onRestore={(s) => { setDraft((d) => ({ ...d, ...s })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 50); }} /></EntrySection>
-            <AlertDialog>
+            <EntrySection id="revisions" hidden={hiddenTab("history")} title="Revision history"><Revisions entry={entry} onRestore={(s) => { setDraft((d) => ({ ...d, ...s })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 50); }} /></EntrySection>
+            <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><AlertDialog>
               <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-destructive"><Trash2 className="mr-1.5 h-4 w-4" />Delete entry</Button></AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader><AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>Its relationships are removed and map markers become unlinked notes. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
                 <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter>
               </AlertDialogContent>
-            </AlertDialog>
+            </AlertDialog></div>
           </>}
         </aside>
       </div>

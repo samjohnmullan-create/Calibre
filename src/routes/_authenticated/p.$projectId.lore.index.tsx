@@ -1,3 +1,4 @@
+import { SceneLibrary } from "@/components/ek/SceneLibrary";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -19,7 +20,8 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
   loader: async ({ context, params }) => { await context.queryClient.ensureQueryData(loreIndexQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
-  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" } => ({
+    ...(s.studio==="scenes"?{studio:"scenes" as const}:{}),
     ...(typeof s.tag === "string" && s.tag ? { tag: s.tag } : {}),
     ...(typeof s.cat === "string" && s.cat ? { cat: s.cat } : {}),
   }),
@@ -48,6 +50,7 @@ function LoreLibrary() {
     (!cat || typeDef(e.type).category === cat) && (!tag || e.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) &&
     (!q || e.name.toLowerCase().includes(q.toLowerCase()) || (e.summary ?? "").toLowerCase().includes(q.toLowerCase())));
   const counts = (c: string) => lore.filter((e) => typeDef(e.type).category === c).length;
+  if(search.studio==="scenes")return <SceneLibrary key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
 
   return (
     <div className="workspace-page">
@@ -58,6 +61,7 @@ function LoreLibrary() {
             <Button size="sm" variant="ghost" aria-pressed={view === "cards"} onClick={() => setView("cards")} className={cn(view === "cards" && "bg-accent")}><LayoutGrid />Cards</Button>
             <Button size="sm" variant="ghost" aria-pressed={view === "tree"} onClick={() => setView("tree")} className={cn(view === "tree" && "bg-accent")}><ListTree />Tree</Button>
           </div>
+          <Button variant="outline" asChild><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}}>Scene Studio</Link></Button>
           <Button onClick={() => setOpen(true)}><Plus className="mr-1 h-4 w-4" />New entry</Button>
         </div>
       </div>

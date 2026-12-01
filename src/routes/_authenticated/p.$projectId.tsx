@@ -3,7 +3,7 @@ import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Home, Map, ScrollText, Dna, Clock, Network, PenLine, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
+import { Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
@@ -51,7 +51,9 @@ function ProjectShell() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isAtlasMap = /\/atlas\/(?!import)[^/]+$/.test(loc.pathname);
+  const sceneActive=loc.pathname.replace(/\/$/,"")===`/p/${projectId}/lore`&&new URLSearchParams(loc.searchStr).get("studio")==="scenes";
   const active = (to: string, exact?: boolean) => {
+    if(to==="/p/$projectId/lore"&&sceneActive)return false;
     const path = to.replace("$projectId", projectId);
     return exact ? loc.pathname === path || loc.pathname === path + "/" : loc.pathname.startsWith(path);
   };
@@ -97,6 +99,7 @@ function ProjectShell() {
               </Link>
             </div>
           ))}
+          <Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}} aria-current={sceneActive?"page":undefined} className={cn("flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm transition",sceneActive?"bg-sidebar-accent font-semibold text-sidebar-accent-foreground":"text-sidebar-foreground hover:bg-sidebar-accent/60")}><Clapperboard className="h-4 w-4"/>Scene Studio</Link>
         </nav>
         <div className="border-t p-4">
           <FieldGuideButton />
@@ -131,15 +134,16 @@ function ProjectShell() {
               <n.icon className="h-5 w-5" />{n.label}
             </Link>
           ))}
-          <Button variant="ghost" onClick={() => setMoreOpen(true)} aria-label="More pages" className={cn("h-auto flex-col gap-0.5 rounded-none py-2 text-[11px]", more.some((n) => active(n.to)) ? "text-primary bg-accent" : "text-muted-foreground")}><MoreHorizontal className="h-5 w-5" />More</Button>
+          <Button variant="ghost" onClick={() => setMoreOpen(true)} aria-label="More pages" className={cn("h-auto flex-col gap-0.5 rounded-none py-2 text-[11px]", (sceneActive||more.some((n) => active(n.to))) ? "text-primary bg-accent" : "text-muted-foreground")}><MoreHorizontal className="h-5 w-5" />More</Button>
         </nav>
       </div>
 
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent side="bottom" className="rounded-t-2xl">
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-2xl">
           <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
           <div className="grid gap-1 p-2 pb-6">
             <FounderAccountBadge />
+            <Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}} onClick={()=>setMoreOpen(false)} className={cn("flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent",sceneActive&&"bg-accent")}><Clapperboard className="h-5 w-5 text-primary"/>Scene Studio</Link>
             {more.map((n) => (
               <Link key={n.to} to={n.to} params={{ projectId }} onClick={() => setMoreOpen(false)} className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><n.icon className="h-5 w-5 text-primary" />{n.label}</Link>
             ))}

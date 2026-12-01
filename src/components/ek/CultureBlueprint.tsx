@@ -23,10 +23,10 @@ import { ArtworkReferences } from "./ArtworkReferences";
 import { hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 import { FILL_ACTION } from "@/lib/ek/artwork-generation";
 
-export function CultureBlueprint({ entryId, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, onGenerateOutfit, sections, humanoid = true, title = "Culture blueprint" }: {
+export function CultureBlueprint({ entryId, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, onGenerateOutfit, sections, humanoid = true, showWardrobe = true, title = "Culture blueprint" }: {
   entryId: string; properties: Property[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined; singleChoice?: (key:string)=>boolean; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
   /** Section ids to show — creature peoples skip appearance, skin and the wardrobe. */
-  sections?: string[]; humanoid?: boolean; title?: string;
+  sections?: string[]; humanoid?: boolean; showWardrobe?: boolean; title?: string;
 }) {
   const effective = [...properties,...inherited];
   function updateField(key:string,next:Property[]){onChange(setSpeciesTraitOverride(properties,key,traitValues(next,key).join(", ")));}
@@ -61,7 +61,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], visible 
           </div>
         </div>); })}</div>
     </details>)}
-    {humanoid && <WardrobePanel entryId={entryId} properties={properties} onChange={onChange} onGenerate={onGenerateOutfit} hasFigure={Boolean(properties.find(p => p.key === FIGURE_KEY)?.value)} />}
+    {humanoid && showWardrobe && <WardrobePanel entryId={entryId} properties={properties} onChange={onChange} onGenerate={onGenerateOutfit} hasFigure={Boolean(properties.find(p => p.key === FIGURE_KEY)?.value)} />}
   </section>;
 }
 
