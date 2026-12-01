@@ -1,0 +1,26 @@
+name: Phase One pull request checks
+on:
+  pull_request:
+    branches: [calibre-import]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Navigation regression tests
+        run: bun run test src/test/workspace-navigation.test.ts
+      - name: Full test suite
+        run: bun run test
+      - name: Compile application
+        if: always()
+        run: bun run build
