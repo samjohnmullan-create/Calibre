@@ -131,7 +131,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
  traitKeys?:ReadonlySet<string>;
  groupKind?:SpeciesGroupKind;
 }){
- const [expanded,setExpanded]=useState<string[]>(["anatomy"]);
+ const [expanded,setExpanded]=useState<string[]>([]);
  const [editing,setEditing]=useState("");
  const [showAll,setShowAll]=useState(false);
  const [editingScope,setEditingScope]=useState("");
@@ -175,7 +175,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
    {parent&&(inherited||parentRule)&&<p className="rounded bg-muted p-2 text-xs break-words">Species default · {[inherited,parentRule&&speciesRuleSummary(parentRule)].filter(Boolean).join(" · ")}</p>}
    {groupBlocked&&<p className="text-xs font-medium text-muted-foreground">Saved difference · inactive under the species rule</p>}
    <QuestionValue question={question} value={value} readOnly={fieldReadOnly} onChange={next=>onChange(setLoreFact(properties,key,next))}/>
-   {hasNotes&&(!fieldReadOnly||notes)&&<details open={notes?true:undefined} className="text-xs">
+   {hasNotes&&(!fieldReadOnly||notes)&&<details className="text-xs">
     <summary className="w-fit cursor-pointer py-1 text-muted-foreground">{notes?"Notes":"Add notes"}</summary>
     <Textarea rows={2} aria-label={notesKey} value={notes} readOnly={fieldReadOnly} onChange={e=>onChange(setLoreFact(properties,notesKey,e.target.value))}/>
    </details>}
@@ -199,25 +199,24 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
    <h2 className="font-display text-2xl">Species creator</h2>
    {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies.</p>}
    <label className="flex min-h-10 w-fit items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>Show all fields</label>
-   <div className="rounded-lg border p-3">{renderQuestion(SPECIES_BODY_PLAN)}</div>
+   <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}</div></details>
   </>}
   {SPECIES_QUESTIONNAIRE.map(section=>{
    const questions=section.questions.filter(q=>(parent||q!==SPECIES_BODY_PLAN)&&visible(q));
    if(!questions.length)return null;
    const filled=questions.filter(q=>isFilled(q.key)).length;
-   const open=!!parent||expanded.includes(section.id);
+   const open=expanded.includes(section.id);
    return <div key={section.id} className="rounded-lg border">
-    {parent?<h3 className="p-3 text-sm font-medium">{section.title}</h3>:
-     <button type="button" className="flex min-h-11 w-full items-center justify-between gap-2 p-3 text-left text-sm font-medium" aria-expanded={open}
+    <button type="button" className="flex min-h-11 w-full items-center justify-between gap-2 p-3 text-left text-sm font-medium" aria-expanded={open}
       onClick={()=>setExpanded(old=>open?old.filter(id=>id!==section.id):[...old,section.id])}>
       <span>{section.title}</span><span className="text-xs text-muted-foreground">{filled}/{questions.length} · {open?"−":"+"}</span>
-     </button>}
+     </button>
     {open&&<div className="space-y-5 divide-y border-t p-3 [&>div+div]:pt-4">{questions.map(renderQuestion)}</div>}
    </div>;
   })}
-  {!!otherTraits.length&&<div className="space-y-4 rounded-lg border p-3">
-   <h3 className="text-sm font-medium">Other saved differences</h3>
-   {otherTraits.map(key=>renderQuestion({key,hint:"Custom lineage trait"}))}
-  </div>}
+  {!!otherTraits.length&&<details className="rounded-lg border p-3">
+   <summary className="cursor-pointer text-sm font-medium">Other saved differences</summary>
+   <div className="mt-3 space-y-4">{otherTraits.map(key=>renderQuestion({key,hint:"Custom lineage trait"}))}</div>
+  </details>}
  </section>;
 }

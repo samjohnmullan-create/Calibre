@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EntrySection } from "@/components/ek/LoreDossier";
 import { ChevronDown, Plus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,9 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Property } from "@/lib/ek/api";
 import { propValue, setProp } from "@/lib/ek/blueprints";
-import { usePackBoxes } from "@/lib/ek/prefs";
 import {
-  activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, isPackOpen, packProgress, packsFor,
+  activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, packProgress, packsFor,
   readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, type DeepEntry, type DeepPack,
 } from "@/lib/ek/deep-dive";
 
@@ -17,7 +17,6 @@ import {
 export function DeepDivePacks({ type, properties, entries, onChange, readOnly }: {
   type: string; properties: Property[]; entries: DeepEntry[]; onChange: (props: Property[]) => void; readOnly: boolean;
 }) {
-  const [remembered, remember] = usePackBoxes();
   const [here, setHere] = useState<Record<string, boolean>>({});
   const available = packsFor(type);
   const active = activePacks(properties, type);
@@ -27,8 +26,8 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
   const offered = available.filter(p => !active.includes(p.id));
   if (!available.length || (readOnly && !shown.length)) return null;
 
-  const isOpen = (pack: DeepPack) => isPackOpen(pack, type, { ...remembered, ...here });
-  const setOpen = (id: string, open: boolean) => { setHere(old => ({ ...old, [id]: open })); remember(id, open); };
+  const isOpen = (pack: DeepPack) => !!here[pack.id];
+  const setOpen = (id: string, open: boolean) => { setHere(old => ({ ...old, [id]: open })); };
   const baselineSelect = (key: string, targetType: string, label: string) => {
     const value = propValue(properties, key);
     const options = entries.filter(e => e.type === targetType);
@@ -44,7 +43,7 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
   const wantsSpecies = shown.some(p => p.baseline === "species");
   const wantsCulture = shown.some(p => p.baseline === "culture");
 
-  return <section id="deep-dive" aria-label="Deep-dive packs" className="scroll-mt-20 border-t pt-6">
+  return <EntrySection id="deep-dive" title="Deep dive">
     <h2 className="font-display text-2xl">Deep-dive packs</h2>
     {!readOnly && <p className="mt-1 text-sm text-muted-foreground">Optional boxes of extra detail. Open one, fill in what matters and fold it away. Hiding a box keeps what you wrote.</p>}
     {!readOnly && individual && (wantsSpecies || wantsCulture) && <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -104,5 +103,5 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
         })}
       </div>
     </div>}
-  </section>;
+  </EntrySection>;
 }

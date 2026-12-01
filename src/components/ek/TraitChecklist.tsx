@@ -6,6 +6,7 @@ import type { Property } from "@/lib/ek/api";
 import { setSpeciesTraitOverride } from "@/lib/ek/visual-lore";
 import { TRAIT_GROUPS, groupOptions, savedOptions, selected, toggleTrait, traitTemplate, type TraitGroup } from "@/lib/ek/traits";
 import { typeDef } from "@/lib/ek/lore-types";
+import { EntrySection } from "@/components/ek/LoreDossier";
 import { useTemplate } from "@/components/ek/TypeBlueprint";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -45,8 +46,8 @@ export function TraitChecklist({ projectId, type, properties, inherited = [], vi
           const worldOpts = savedOptions(saved, g.key).map((s) => s.toLowerCase());
           const custom = adding[g.key] ?? "";const allowed=allowedOptions(g.key);const options=allowed?[...new Set([...allowed,...selected(effective,g.key)])]:groupOptions(g,effective,saved);
           return (
-            <fieldset key={g.key}>
-              <legend className="text-sm font-medium">{g.label}{inherited.some(p=>p.key===g.key)?" · Inherited":""} <span className="font-normal text-muted-foreground">· {g.hint}</span></legend>
+            <EntrySection key={g.key} title={g.label + (inherited.some(p => p.key === g.key) ? " · Inherited" : "")}>
+              <p className="text-xs text-muted-foreground">{g.hint}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {options.map((o) => { const active = on.includes(o.toLowerCase()); const isCustom = !g.options.includes(o);
                   return <span key={o} className="inline-flex items-center">
@@ -62,7 +63,7 @@ export function TraitChecklist({ projectId, type, properties, inherited = [], vi
                 <Button type="submit" size="sm" variant="ghost" disabled={!custom.trim()}><Plus />Add</Button>
               </form>}
               {g.economy && <p className="mt-1 text-xs text-muted-foreground">Places linked to this entry show these on the map's Economy & trade view.</p>}
-            </fieldset>
+            </EntrySection>
           );
         })}
       </div>

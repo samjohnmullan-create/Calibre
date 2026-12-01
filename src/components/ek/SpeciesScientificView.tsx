@@ -10,6 +10,7 @@ import { readSpeciesVisuals } from "@/lib/ek/species-visual-library";
 import { anatomyDiagramScope, scientificSections, type ScientificPlate } from "@/lib/ek/species-scientific-plate";
 import { renderScientificPlate } from "@/lib/ek/reference-sheet-render";
 import { supabase } from "@/integrations/supabase/client";
+import { EntrySection } from "@/components/ek/LoreDossier";
 import { AnatomyDiagramGenerator } from "@/components/ek/AnatomyDiagramGenerator";
 
 async function downloadIllustration(path: string): Promise<Blob> {
@@ -130,8 +131,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
         </figure>}
         {plate.sections.length
           ? <div className="space-y-5 p-4 sm:p-5">
-            {plate.sections.map(section => <section key={section.title}>
-              <h4 className="mb-2 font-display text-lg">{section.title}</h4>
+            {plate.sections.map(section => <EntrySection key={section.title} title={section.title}>
               <dl className="grid gap-2 sm:grid-cols-2">
                 {section.facts.map(fact => <div key={fact.label} className="min-w-0 rounded-md border p-2.5">
                   <dt className="text-xs font-medium text-muted-foreground">{fact.label}</dt>
@@ -139,7 +139,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
                   {fact.notes && <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-muted-foreground">{fact.notes}</dd>}
                 </div>)}
               </dl>
-            </section>)}
+            </EntrySection>)}
           </div>
           : <p className="p-4 text-sm text-muted-foreground">Add anatomy or measurements in Species traits to fill this plate.</p>}
       </article>
