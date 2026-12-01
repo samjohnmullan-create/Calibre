@@ -26,13 +26,15 @@ export const loreReviewSchema = z.object({
 export type LoreReview = z.infer<typeof loreReviewSchema>;
 export type ReviewSubject = { name: string; type: string; summary: string | null; properties: Property[]; body: JSONContent | null };
 
+export function reviewChoiceIds(review:LoreReview):string[]{return [...new Set([...(review.sections.length?["organise"]:[]),...(review.summary.trim()?["summary"]:[]),...review.facts.map((_,i)=>"fact:"+i),...review.mentions.map(m=>"mention:"+m.entryId),...review.entries.map(e=>e.key),...review.relationships.map((_,i)=>"rel:"+i)])];}
+
 /** Only empty facts are filled; authored values remain authoritative. */
 export function mergeReviewFacts(properties: Property[], facts: { key: string; value: string }[]): Property[] {
   const out = properties.map((p) => ({ ...p }));
   for (const f of facts) {
-    const key = f.key.trim(); if (!key || !f.value.trim()) continue;
+    const key = f.key.trim(); if (!key || key.startsWith("_") || !f.value.trim()) continue;
     const existing = out.find((p) => p.key.trim().toLowerCase() === key.toLowerCase());
-    if (existing) { if (!existing.value.trim()) existing.value = f.value; }
+    if (existing) { if (!existing.value.trim()) {existing.key=key;existing.value=f.value;} }
     else out.push({ key, value: f.value });
   }
   return out;

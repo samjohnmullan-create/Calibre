@@ -30,5 +30,11 @@ describe("Spark review selection", () => {
     fireEvent.click(choice);
     expect(choice).toHaveFocus();
     expect(choice).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("button",{name:"Select all"}));
+    expect(choice).toHaveAttribute("aria-checked","true");
+    expect(screen.getByRole("button",{name:"Apply selected"})).toBeEnabled();
+    fireEvent.click(screen.getByRole("button",{name:"Deselect all"}));
+    expect(choice).toHaveAttribute("aria-checked","false");
+    expect(screen.getByRole("button",{name:"Apply selected"})).toBeDisabled();
   });
 });

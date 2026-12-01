@@ -23,10 +23,10 @@ import { ArtworkReferences } from "./ArtworkReferences";
 import { hasUsableAlpha } from "@/lib/ek/clothing-artwork";
 import { FILL_ACTION } from "@/lib/ek/artwork-generation";
 
-export function CultureBlueprint({ entryId, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, onGenerateOutfit, sections, humanoid = true, showWardrobe = true, title = "Culture blueprint" }: {
+export function CultureBlueprint({ entryId, properties, inherited = [], visible = () => true, allowedOptions = () => undefined, singleChoice = () => false, onChange, onGenerateOutfit, sections, humanoid = true, showWardrobe = true, onBeforeGenerate, title = "Culture blueprint" }: {
   entryId: string; properties: Property[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined; singleChoice?: (key:string)=>boolean; onChange: (p: Property[]) => void; onGenerateOutfit: () => void;
   /** Section ids to show — creature peoples skip appearance, skin and the wardrobe. */
-  sections?: string[]; humanoid?: boolean; showWardrobe?: boolean; title?: string;
+  sections?: string[]; humanoid?: boolean; showWardrobe?: boolean; onBeforeGenerate?:()=>Promise<void>; title?: string;
 }) {
   const effective = [...properties,...inherited];
   function updateField(key:string,next:Property[]){onChange(setSpeciesTraitOverride(properties,key,traitValues(next,key).join(", ")));}
@@ -36,6 +36,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], visible 
   async function roll() {
     setBusy(true);
     try {
+      await onBeforeGenerate?.();
       const r = await suggestCulture({ data: { entryId } });
       if (!r.ok) throw new Error(r.error);
       onChange(mergeSuggested(properties, r.traits.filter(t=>visible(t.key)&&!traitValues(effective,t.key).length&&(!allowedOptions(t.key)||t.value.split(",").every(v=>allowedOptions(t.key)!.some(o=>o.toLowerCase()===v.trim().toLowerCase()))))));

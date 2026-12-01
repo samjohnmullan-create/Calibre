@@ -1,0 +1,46 @@
+import type {Property} from "./api";
+import type {EntryShape} from "./archetypes";
+import {BLUEPRINTS} from "./blueprints";
+import {CULTURE_SECTIONS} from "./culture";
+import {cultureSectionIds,traitGroupsFor} from "./traits";
+import {SPECIES_QUESTIONNAIRE} from "./species-questionnaire";
+import {allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,anatomyTraitIrrelevant} from "./species-races";
+import {CHARACTER_FIELDS,inheritedSpeciesFacts,isSpeciesTraitExcluded,loreFact,loreProperties,withSpeciesDefaults,type VisualLoreEntry} from "./visual-lore";
+import {isVisualDNALocked} from "./visual-dna";
+
+export type ReviewField={key:string;hint:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[]};
+const norm=(value:string)=>value.trim().toLowerCase();
+/** Use the same property names and available questions as the actual lore editors. */
+export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null):ReviewField[]{
+ const props=loreProperties(entry.properties),inherited=inheritedSpeciesFacts(props,species),effective=withSpeciesDefaults(entry,species);
+ const fields=new Map<string,ReviewField>();
+ const add=(f:ReviewField)=>{if(!fields.has(norm(f.key)))fields.set(norm(f.key),f);};
+ if(entry.type==="species")for(const section of SPECIES_QUESTIONNAIRE)for(const q of section.questions)add({key:q.key,hint:q.hint,options:q.options,multi:q.multi,count:q.count,units:q.units});
+ if(["character","ruler"].includes(entry.type))for(const f of CHARACTER_FIELDS)add({key:f.key,hint:f.key,options:f.options,multi:false});
+ for(const s of CULTURE_SECTIONS.filter(s=>cultureSectionIds(effective).includes(s.id)))for(const f of s.fields)add({key:f.key,hint:f.label,options:f.options,multi:f.multi});
+ for(const f of traitGroupsFor(effective))add({key:f.key,hint:f.hint,options:f.options,multi:true});
+ for(const f of BLUEPRINTS[entry.type]?.fields??[])add({key:f.key,hint:f.hint});
+ return [...fields.values()].flatMap(f=>{
+  if(loreFact(props,f.key).trim()||loreFact(inherited,f.key).trim()||isVisualDNALocked(props,f.key)||isSpeciesTraitExcluded(props,f.key)||speciesTraitHidden(f.key,species?.properties,props)||anatomyTraitIrrelevant(f.key,key=>loreFact(effective.properties,key)))return [];
+  const options=allowedSpeciesOptions(f.key,species?.properties,props);
+  return [{...f,...(options?{options,restricted:true}:{}),...(speciesChoiceIsSingle(f.key,species?.properties,props)?{multi:false}:{})}];
+ });
+}
+export function normaliseReviewValue(field:ReviewField,value:string):string{
+ const raw=value.trim();if(!raw||raw.length>2000)return "";
+ if(field.count)return /^\d+$/.test(raw)?raw:"";
+ if(field.units?.length&&!field.units.some(unit=>new RegExp("(?:^|\\s)"+unit+"$","i").test(raw)))return "";
+ if(!field.options?.length)return raw;
+ const parts=field.multi?raw.split(","): [raw];
+ const values=parts.map(v=>v.trim()).filter(Boolean).map(v=>field.options!.find(o=>norm(o)===norm(v))??(!field.restricted?v:""));
+ if(values.some(v=>!v))return "";
+ return [...new Set(values)].join(", ");
+}
+export function cleanReviewFieldFacts(facts:{key:string;value:string;evidence:string}[],fields:ReviewField[]){
+ const available=new Map(fields.map(f=>[norm(f.key),f])),seen=new Set<string>();
+ return facts.flatMap(f=>{
+ const field=available.get(norm(f.key));if(!field||seen.has(norm(field.key))||!f.evidence.trim())return [];
+ const value=normaliseReviewValue(field,f.value);if(!value)return [];
+ seen.add(norm(field.key));return [{key:field.key,value,evidence:f.evidence.trim().slice(0,500)}];
+ });
+}
