@@ -1,3 +1,5 @@
+import { GarmentReferencePicker } from "./GarmentReferencePicker";
+import { garmentReferenceLimit } from "@/lib/ek/garment-references";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -45,6 +47,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
   const [outfitName,setOutfitName]=useState("");
   const [model, setModel] = useState<ClothingModel>(clothingModels[0]);
   const concept = isWardrobeConceptModel(model);
+  const [garmentReferenceIds,setGarmentReferenceIds]=useState<string[]>([]);
   const library=savedOutfits(properties).filter(x=>x.source===basePath&&x.path.startsWith(projectId+"/clothing/"+entryId+"/"));
   const [occasion, setOccasion] = useState("Everyday");
   const [material, setMaterial] = useState("Culture-led");
@@ -58,7 +61,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
   const [error, setError] = useState("");
   function openOutfit() {
     const design = wardrobeOf(latest.current);
-    setOutfitName("");setOccasion(design.occasion); setMaterial(design.material); setBrief(design.brief); setError(""); setOpen(true);
+    setGarmentReferenceIds([]);setOutfitName("");setOccasion(design.occasion); setMaterial(design.material); setBrief(design.brief); setError(""); setOpen(true);
   }
   useEffect(() => { if (outfitRequest > 0) openOutfit(); }, [outfitRequest]);
   useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
@@ -85,7 +88,7 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
       const size=ratio<0.85?"1024x1536":ratio>1.2?"1536x1024":"1024x1024";
       const dimensions=model==="sourceful/riverflow-v2.6-pro"?{width:figure.naturalWidth,height:figure.naturalHeight}:undefined;
       if(dimensions&&!riverflowCanvasAllowed(dimensions.width,dimensions.height))throw new Error("Riverflow wardrobe supports base figures 256–4096 px and up to 10 MP.");
-      await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, size, occasion, material, brief, design, model, dimensions }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-clothing", { project_id: projectId, entry_id: entryId, source: basePath, size, occasion, material, brief, design, model, dimensions, garmentReferenceIds }, (src, done) => { setFrame(src); if (done) final = src; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this outfit.");
       if (concept) {
         const blob = await (await fetch(final)).blob();
@@ -191,10 +194,12 @@ export function ClothingCreator({ projectId, entryId, name, properties, onCommit
             <p className="text-xs text-muted-foreground">{concept ? "Full dressed-character illustration. Download it or save it to the entry gallery." : "Transparent WebP export. Outfit layers fit this base figure only."}</p>
             <div className="space-y-2"><Label>Image model</Label><Select value={model} onValueChange={v=>{
               setModel(v as ClothingModel);
+              setGarmentReferenceIds(old=>old.slice(0,garmentReferenceLimit(v as ClothingModel)));
               setDraft(undefined);
               setConceptBlob(undefined);
               setError("");
             }} disabled={generating || saving}><SelectTrigger aria-label="Clothing image model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="openai/gpt-image-2.6-flare">GPT Image 2.6 Flare</SelectItem><SelectItem value="sourceful/riverflow-v2.6-pro">Riverflow V2.6 Pro · trial</SelectItem>{clothingModels.slice(2).map(id => <SelectItem key={id} value={id}>{getCloudArtworkModel(id)?.label} · outfit concept</SelectItem>)}</SelectContent></Select>{model==="sourceful/riverflow-v2.6-pro"&&<p className="text-xs text-muted-foreground">Native WebP. Base figure must be under 3 MB and up to 10 MP; output fit is checked before saving. Larger images may cost more.</p>}</div>
+            <GarmentReferencePicker projectId={projectId} properties={properties} model={model} ids={garmentReferenceIds} onChange={setGarmentReferenceIds} disabled={generating||saving}/>
             <label className="block text-sm">Outfit name<input className="mt-1 w-full rounded border bg-background p-2" maxLength={80} value={outfitName} onChange={e=>setOutfitName(e.target.value)} placeholder="e.g. Winter travel gear" /></label>
             {wardrobeDirection(wardrobeOf(properties)) && <dl className="space-y-1 border-b pb-3 text-xs">{Object.entries(wardrobeOf(properties).slots).map(([slot, description]) => <div key={slot} className="flex gap-2"><dt className="w-16 shrink-0 capitalize text-muted-foreground">{slot}</dt><dd className="min-w-0 break-words">{description}</dd></div>)}</dl>}
             <div className="space-y-2"><Label>Occasion</Label><Select value={occasion} onValueChange={setOccasion} disabled={generating || saving}><SelectTrigger aria-label="Clothing occasion"><SelectValue /></SelectTrigger><SelectContent>{CLOTHING_OCCASIONS.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div>
