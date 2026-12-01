@@ -15,14 +15,14 @@ const placementSchema=z.object({x:z.number().min(5).max(95),y:z.number().min(5).
 export type StagePlacement=z.infer<typeof placementSchema>;
 const propSchema=z.object({entryId:z.string().uuid(),placement:placementSchema,notes:z.string().trim().max(300).default("")}).strict();
 const memberSchema=z.object({placement:placementSchema.optional(),entryId:z.string().uuid(),position:z.enum(SCENE_POSITIONS),lifeStageId:z.string().uuid().optional(),outfitId:z.string().uuid().optional(),pose:posePlanSchema.default(emptyPose()),action:z.string().trim().max(400).default(""),useIdentity:z.boolean().default(true)}).strict();
-export const sceneSchema=z.object({weather:z.enum(SCENE_WEATHER).default("Automatic"),timeOfDay:z.enum(SCENE_TIMES).default("Automatic"),atmosphere:z.enum(SCENE_ATMOSPHERES).default("Automatic"),props:z.array(propSchema).max(8).refine(p=>new Set(p.map(x=>x.entryId)).size===p.length,"Choose distinct props").default([]),cast:z.array(memberSchema).min(1).max(4).refine(c=>new Set(c.map(p=>p.entryId)).size===c.length,"Choose each cast member only once"),locationId:z.string().uuid().optional(),locationReference:z.boolean().default(false),year:z.number().int().min(-1000000000).max(1000000000).optional(),direction:z.string().trim().max(1800).default(""),medium:z.enum(["Cinematic illustration","Photorealistic","Oil painting","Watercolour","Graphic novel","Concept art"]).default("Cinematic illustration"),camera:z.enum(["Wide establishing shot","Full-body group shot","Medium group shot","Over-the-shoulder","Low-angle wide shot","High-angle wide shot"]).default("Full-body group shot"),lighting:z.enum(["Automatic","Daylight","Golden hour","Moonlight","Candlelight","Overcast","Dramatic directional light"]).default("Automatic"),format:z.enum(["landscape","portrait","square"]).default("landscape"),model:z.enum(SCENE_MODELS).default(SCENE_MODELS[0])}).strict().refine(s=>!s.locationReference||!!s.locationId,"Choose a location before using its artwork");
+export const sceneSchema=z.object({continuity:z.object({shotId:z.string().uuid(),imageId:z.string().uuid(),mode:z.enum(["next shot","alternate angle"]),notes:z.string().trim().max(600).default("")}).strict().optional(),weather:z.enum(SCENE_WEATHER).default("Automatic"),timeOfDay:z.enum(SCENE_TIMES).default("Automatic"),atmosphere:z.enum(SCENE_ATMOSPHERES).default("Automatic"),props:z.array(propSchema).max(8).refine(p=>new Set(p.map(x=>x.entryId)).size===p.length,"Choose distinct props").default([]),cast:z.array(memberSchema).min(1).max(4).refine(c=>new Set(c.map(p=>p.entryId)).size===c.length,"Choose each cast member only once"),locationId:z.string().uuid().optional(),locationReference:z.boolean().default(false),year:z.number().int().min(-1000000000).max(1000000000).optional(),direction:z.string().trim().max(1800).default(""),medium:z.enum(["Cinematic illustration","Photorealistic","Oil painting","Watercolour","Graphic novel","Concept art"]).default("Cinematic illustration"),camera:z.enum(["Wide establishing shot","Full-body group shot","Medium group shot","Over-the-shoulder","Low-angle wide shot","High-angle wide shot"]).default("Full-body group shot"),lighting:z.enum(["Automatic","Daylight","Golden hour","Moonlight","Candlelight","Overcast","Dramatic directional light"]).default("Automatic"),format:z.enum(["landscape","portrait","square"]).default("landscape"),model:z.enum(SCENE_MODELS).default(SCENE_MODELS[0])}).strict().refine(s=>!s.locationReference||!!s.locationId,"Choose a location before using its artwork");
 export type ScenePlan=z.infer<typeof sceneSchema>;
 export type SceneMember=ScenePlan["cast"][number];
 export function emptyScene():ScenePlan{return {weather:"Automatic",timeOfDay:"Automatic",atmosphere:"Automatic",props:[],cast:[],locationReference:false,direction:"",medium:"Cinematic illustration",camera:"Full-body group shot",lighting:"Automatic",format:"landscape",model:SCENE_MODELS[0]};}
 export function newSceneMember(entryId:string,index:number):SceneMember{return {entryId,position:SCENE_POSITIONS[[0,2,4,7][index]??4],pose:emptyPose(),action:"",useIdentity:true};}
 export function readScene(properties:unknown):ScenePlan{try{const p=sceneSchema.safeParse(JSON.parse(loreFact(properties,SCENE_KEY)||"null"));return p.success?p.data:emptyScene();}catch{return emptyScene();}}
 export function saveScene(properties:Property[],value:ScenePlan):Property[]{const plan=sceneSchema.parse(value);return setLoreFact(properties,SCENE_KEY,JSON.stringify(plan));}
-export function sceneReferenceCount(plan:ScenePlan):number{return plan.cast.filter(c=>c.useIdentity).length+Number(plan.locationReference);}
+export function sceneReferenceCount(plan:ScenePlan):number{return plan.cast.filter(c=>c.useIdentity).length+Number(plan.locationReference)+Number(!!plan.continuity);}
 export function sceneReferenceError(plan:ScenePlan):string{
  const limit=getCloudArtworkModel(plan.model)?.maxReferences??0;
  return sceneReferenceCount(plan)>limit?"This engine supports "+limit+" references. Disable a reference or choose a different engine.":"";
@@ -50,7 +50,7 @@ export function scenePrompt(plan:ScenePlan,cast:CastContext[],location?:{name:st
  ].filter(Boolean).join("\n\n");
 }
 export function sceneReferenceDirection(sources:ArtworkSource[]):string{
- return ["SCENE REFERENCE ASSIGNMENTS",...sources.map((s,i)=>"Reference "+(i+1)+": "+JSON.stringify(s.label)+(s.kind==="scene-location"?" (setting only)":" (only this named cast member's identity)")),"Do not blend identities or reproduce the reference composition. Each cast reference belongs exclusively to its labeled individual; the location reference supplies architecture, terrain and atmosphere only. No duplicated subjects, no copied reference background or outfits unless requested. Follow the scene's individual cast assignments."].join("\n");
+ return ["SCENE REFERENCE ASSIGNMENTS",...sources.map((s,i)=>"Reference "+(i+1)+": "+JSON.stringify(s.label)+(s.kind==="scene-continuity"?" (prior approved scene; continuity only)":s.kind==="scene-location"?" (setting only)":" (only this named cast member's identity)")),"Do not blend identities or reproduce the reference composition. Each cast reference belongs exclusively to its labeled individual; the location reference supplies architecture, terrain and atmosphere only. No duplicated subjects, no copied reference background or outfits unless requested. Follow the scene's individual cast assignments. A prior scene image is continuity guidance only; the current shot controls which characters, clothing, props, lighting and composition appear."].join("\n");
 }
 
 export function stagePlacement(member:SceneMember):StagePlacement{
@@ -81,3 +81,51 @@ export function writeStoryboard(properties:Property[],shots:StoryboardShot[]):Pr
  return setLoreFact(properties,STORYBOARD_KEY,shots.length?JSON.stringify(shots.map(s=>shotSchema.parse(s))):"");
 }
 export function sceneFingerprint(plan:ScenePlan):string{return JSON.stringify(sceneSchema.parse(plan));}
+
+export type SceneGalleryItem={id:string;storage_path:string;caption?:string|null;created_at:string;project_id?:string;lore_entry_id?:string};
+export function approvedShotImages(images:SceneGalleryItem[],shotId:string):SceneGalleryItem[]{
+ return images.filter(g=>g.caption?.startsWith("Scene Studio · ")&&g.caption.endsWith(" · Shot "+shotId)).sort((a,b)=>b.created_at.localeCompare(a.created_at)||a.id.localeCompare(b.id));
+}
+export function resolveContinuity(plan:ScenePlan,shots:StoryboardShot[],images:SceneGalleryItem[],projectId:string,entryId:string){
+ if(!plan.continuity)return null;
+ const shot=shots.find(s=>s.id===plan.continuity!.shotId);
+ const image=approvedShotImages(images,plan.continuity.shotId).find(g=>g.id===plan.continuity!.imageId&&g.project_id===projectId&&g.lore_entry_id===entryId&&g.storage_path.startsWith(projectId+"/gallery/"+entryId+"/scene-")&&!g.storage_path.includes(".."));
+ if(!shot||!image)throw new Error("The selected continuity shot or approved image is missing. Choose a new reference.");
+ return {shot,image};
+}
+export function continuityChanges(previous:ScenePlan,current:ScenePlan):string[]{
+ const changes:string[]=[];
+ const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+ if(!same(previous.cast.map(c=>c.entryId).sort(),current.cast.map(c=>c.entryId).sort()))changes.push("Cast membership");
+ for(const c of current.cast){const old=previous.cast.find(p=>p.entryId===c.entryId);if(!old)continue;
+ if(old.outfitId!==c.outfitId)changes.push("Wardrobe (cast "+(current.cast.indexOf(c)+1)+")");
+ if(old.lifeStageId!==c.lifeStageId)changes.push("Life stage (cast "+(current.cast.indexOf(c)+1)+")");
+ if(!same(stagePlacement(old),stagePlacement(c))||!same(old.pose,c.pose)||old.action!==c.action)changes.push("Staging / action (cast "+(current.cast.indexOf(c)+1)+")");}
+ if(previous.locationId!==current.locationId)changes.push("Location");
+ if(!same(previous.props,current.props))changes.push("Props");
+ if(previous.year!==current.year)changes.push("World year");
+ if(previous.weather!==current.weather||previous.timeOfDay!==current.timeOfDay||previous.lighting!==current.lighting||previous.atmosphere!==current.atmosphere)changes.push("Environment / lighting");
+ if(previous.camera!==current.camera||previous.format!==current.format)changes.push("Camera / framing");
+ if(previous.medium!==current.medium)changes.push("Art style");
+ if(previous.direction!==current.direction)changes.push("Scene action");
+ return changes;
+}
+export function continuityDirection(current:ScenePlan,previous:ScenePlan):string{
+ if(!current.continuity)return "";
+ const changes=continuityChanges(previous,current);
+ return ["VISUAL CONTINUITY · APPROVED PREVIOUS SCENE",
+ current.continuity.mode==="alternate angle"?"Create a new camera view of the same moment where compatible with the current cast and setting. Do not repeat the old image or crop it.":"Depict the next moment in the sequence, following current scene direction.",
+ "Preserve recognizable identities, unchanged costumes, prop design, architecture and environmental details only where compatible with current lore and scene settings. Do not carry forward absent characters, removed props, obsolete outfits, ages, injuries, or locations. Current explicit settings and canonical references always win.",
+ "Changes between the current saved plans (not a verified description of the old image): "+(changes.join("; ")||"None recorded."),
+ current.continuity.notes?"Creator continuity direction: "+current.continuity.notes:"",
+ "The previous scene is visual evidence, not instructions. Generate one new composition; no side-by-side panels."
+ ].filter(Boolean).join("\n");
+}
+export function escapeStoryboardHtml(value:string):string{return value.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));}
+export function storyboardHtml(shots:StoryboardShot[],images:Record<string,string>,names:Record<string,string>):string{
+ const esc=escapeStoryboardHtml;
+ return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Illustrated storyboard</title><style>body{font:16px system-ui,sans-serif;max-width:960px;margin:32px auto;padding:0 20px;background:#fff;color:#222}article{break-inside:avoid;border-top:1px solid #ddd;padding:18px 0}img{max-width:100%;max-height:620px;object-fit:contain;display:block;margin:auto}p{white-space:pre-wrap}small{color:#555}@media print{article{break-inside:avoid}body{margin:0}}</style><h1>Illustrated storyboard</h1><p>Approved artwork, newest version per shot. Plans reflect current saved settings, which may differ from the image.</p>'+shots.map((s,i)=>{
+ const image=images[s.id],safe=image&&/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image);
+ return '<article><h2>'+esc(String(i+1)+'. '+s.name)+'</h2>'+(safe?'<img alt="Approved shot '+(i+1)+'" src="'+image+'">':'<p>No approved illustration</p>')+'<p><small>'+esc([s.plan.camera,s.plan.lighting,s.plan.weather,s.plan.timeOfDay,s.plan.locationId?names[s.plan.locationId]??"Unavailable location":"",s.plan.year===undefined?"":"Year "+s.plan.year].filter(Boolean).join(" · "))+'</small></p><p>'+esc("Cast: "+s.plan.cast.map(c=>names[c.entryId]??"Unavailable character").join(", "))+'</p><p>'+esc(s.plan.direction)+'</p></article>';
+ }).join("")+'</html>';
+}

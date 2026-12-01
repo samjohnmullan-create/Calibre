@@ -1,6 +1,6 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
-import {readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
+import {readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
 import {visualLoreContext,selectedSpeciesId} from "@/lib/ek/visual-lore";
 import {lifeStages,stageProperties,stageDirection} from "@/lib/ek/character-evolution";
 import {historicalAnatomyDirection} from "@/lib/ek/anatomical-markings";
@@ -55,10 +55,21 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  refs.push({...image,kind:"scene-location",label:"Location: "+place.name});
  }
  }
+ let continuityText="";
+ if(plan.continuity){
+ const {data:gallery,error}=await db.from("lore_gallery_images").select("id,storage_path,caption,created_at,project_id,lore_entry_id").eq("project_id",projectId).eq("lore_entry_id",entryId).eq("id",plan.continuity.imageId);
+ if(error)throw new Error("Could not verify the previous approved scene.");
+ const resolved=resolveContinuity(plan,readStoryboard(host.properties),gallery??[],projectId,entryId);
+ if(!resolved)throw new Error("Continuity reference unavailable.");
+ const [image]=await loadArtworkReferences(db,projectId,entryId,host,undefined,{paths:[resolved.image.storage_path],limit:1});
+ if(!image)throw new Error("Could not load the previous approved scene.");
+ refs.push({...image,kind:"scene-continuity",label:"Previous approved storyboard image"});
+ continuityText=continuityDirection(plan,resolved.shot.plan);
+ }
  if(new Set(refs.map(r=>r.path)).size!==refs.length)throw new Error("Each selected scene reference must be a distinct image.");
  checkArtworkReferences(refs);
  const props=plan.props.map(p=>{const item=sceneEntry(entries,p.entryId,projectId,["artefact"]);return {name:item.name,context:visualLoreContext(item),placement:p.placement,notes:p.notes};});
- prompt=scenePrompt(plan,cast,location,props);
+ prompt=[scenePrompt(plan,cast,location,props),continuityText].filter(Boolean).join("\n\n");
  if(prompt.length>110000)throw new Error("The cast and location lore exceed the scene prompt budget. Shorten or split the entries; no details were silently removed.");
  }catch(e){return new Response((e as Error).message,{status:400});}
  const key=process.env.OPENROUTER_API_KEY;

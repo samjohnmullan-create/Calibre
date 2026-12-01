@@ -1,3 +1,4 @@
+import {SceneContinuity,StoryboardReview} from "./SceneContinuity";
 import {SceneStage} from "./SceneStage";
 import {useEffect,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
@@ -7,7 +8,7 @@ import {Textarea} from "@/components/ui/textarea";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {supabase} from "@/integrations/supabase/client";
 import {useSignedUrl,type LoreEntry,type Property} from "@/lib/ek/api";
-import {galleryKey} from "@/lib/ek/lore-gallery";
+import {galleryKey,useLoreGallery} from "@/lib/ek/lore-gallery";
 import {streamImage} from "@/lib/ek/ai/stream-image";
 import {lifeStages} from "@/lib/ek/character-evolution";
 import {wardrobeLibrary,wardrobeAssetKind} from "@/lib/ek/smart-wardrobe";
@@ -22,6 +23,7 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  const [approvedPlan,setApprovedPlan]=useState("");
  const [propPick,setPropPick]=useState(""),[shotName,setShotName]=useState(""),[activeShot,setActiveShot]=useState("");
  const shots=readStoryboard(properties);
+ const {data:gallery=[],isPending:galleryLoading,error:galleryError}=useLoreGallery(projectId,entryId);
  const artefacts=entries.filter(e=>e.project_id===projectId&&!e.is_secret&&e.type==="artefact").sort((a,b)=>a.name.localeCompare(b.name));
  const qc=useQueryClient();
  const people=entries.filter(e=>e.project_id===projectId&&!e.is_secret&&["character","ruler"].includes(e.type)).sort((a,b)=>a.name.localeCompare(b.name));
@@ -76,9 +78,12 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  {plan.locationId&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={plan.locationReference} disabled={!places.find(p=>p.id===plan.locationId)?.cover_path} onChange={e=>edit({...plan,locationReference:e.target.checked})}/>Use location cover as an additional reference</label>}
  <label className="block text-xs">World year (optional)<Input type="number" step={1} value={year} onChange={e=>{setYear(e.target.value);setPreview("");setApprovedPlan("");}}/></label>
  <div className="grid gap-2 sm:grid-cols-2">{([{key:"medium",values:["Cinematic illustration","Photorealistic","Oil painting","Watercolour","Graphic novel","Concept art"]},{key:"camera",values:["Wide establishing shot","Full-body group shot","Medium group shot","Over-the-shoulder","Low-angle wide shot","High-angle wide shot"]},{key:"lighting",values:["Automatic","Daylight","Golden hour","Moonlight","Candlelight","Overcast","Dramatic directional light"]},{key:"format",values:["landscape","portrait","square"]},{key:"weather",values:SCENE_WEATHER},{key:"timeOfDay",values:SCENE_TIMES},{key:"atmosphere",values:SCENE_ATMOSPHERES}] as const).map(f=><label key={f.key} className="block text-xs capitalize">{f.key}<select className={selectClass} value={plan[f.key]} onChange={e=>edit({...plan,[f.key]:e.target.value} as ScenePlan)}>{f.values.map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
+ <SceneContinuity plan={plan} shots={shots} gallery={gallery} activeShot={activeShot} onChange={edit} disabled={disabled||galleryLoading||!!galleryError}/>
+ {galleryError&&<p className="text-xs text-destructive">Scene gallery could not be loaded.</p>}
  <label className="block text-sm">Scene direction<Textarea rows={4} maxLength={1800} value={plan.direction} onChange={e=>edit({...plan,direction:e.target.value})} placeholder="Describe the encounter, environment, mood and interactions…"/></label>
  <details className="space-y-2 rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Storyboard & reusable shots · {shots.length}/20</summary><p className="text-xs text-muted-foreground">Save complete compositions as ordered shots. Load a shot, save its current plan, then generate individually. Existing character references and wardrobe selections are reused, not re-generated.</p>{shots.map((s,i)=><div key={s.id} className="flex flex-wrap gap-1 rounded border p-2 items-center"><Button type="button" size="sm" variant={activeShot===s.id?"default":"outline"} className="flex-1 min-w-0 truncate" onClick={()=>loadShot(s)}>{i+1}. {s.name}</Button><Button type="button" size="sm" variant="ghost" aria-label="Move shot earlier" disabled={i===0} onClick={()=>moveShot(s.id,-1)}>↑</Button><Button type="button" size="sm" variant="ghost" aria-label="Move shot later" disabled={i===shots.length-1} onClick={()=>moveShot(s.id,1)}>↓</Button><Button type="button" size="sm" variant="ghost" onClick={()=>{if(window.confirm("Remove this saved shot? Existing gallery images remain.")){onChange(writeStoryboard(properties,shots.filter(x=>x.id!==s.id)));if(activeShot===s.id){setActiveShot("");setShotName("");}}}}>Remove</Button></div>)}<Input value={shotName} maxLength={80} placeholder="Shot name, e.g. Arrival at the castle" onChange={e=>setShotName(e.target.value)}/><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={!shotName.trim()||!plan.cast.length||shots.length>=20} onClick={()=>saveShot()}>Save as new shot</Button>{activeShot&&<Button type="button" size="sm" variant="outline" disabled={!shotName.trim()||!plan.cast.length} onClick={()=>saveShot(true)}>Update selected shot</Button>}</div></details>
  </fieldset>
+ <StoryboardReview shots={shots} gallery={gallery} entries={entries.filter(e=>e.project_id===projectId&&!e.is_secret)} disabled={busy||saving||galleryLoading||!!galleryError}/>
  {referenceError&&<p role="alert" className="text-xs text-destructive">{referenceError}</p>}
  {!readOnly&&<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={disabled||saved||!plan.cast.length} onClick={save}>Save scene plan</Button><SparkButton actions={["cover"]} variant="spark" disabled={disabled||!saved||!plan.cast.length||!!referenceError} onClick={()=>void generate()}>{busy?"Generating scene…":"Generate scene"}</SparkButton></div>}
  {preview&&<div className="space-y-2"><img src={preview} alt="Generated scene for review" className="max-h-96 w-full rounded border object-contain"/><Button type="button" disabled={saving||busy||readOnly} onClick={()=>void saveImage()}>{saving?"Saving…":"Approve & save to scene gallery"}</Button></div>}
