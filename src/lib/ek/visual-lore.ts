@@ -5,6 +5,7 @@ import { raceResolvedProperties, selectedRace, setRace, speciesTraitHidden, sele
 import type { Property } from "./api";
 import { isClinicalSpeciesFact, readSpeciesRules, resolveSpeciesRule, speciesRuleSummary } from "./species-questionnaire";
 import { identityFields } from "./character-identity";
+import { DEEP_PREFIX } from "./deep-dive";
 
 /** One canonical link, kept in the existing lore property store. Display text remains compatible with older entries. */
 export const SPECIES_LINK_KEY = "_species_entry_id";
@@ -94,7 +95,8 @@ export function visualLoreFacts(properties:unknown):Property[] {
     const key=p.key.trim(), value=p.value.trim();
     if(!key||!value)return [];
     if(identity.has(key))return [{key:identity.get(key)!,value}];
-    if(key.startsWith("_")||INTERNAL.has(normalized(key))||/^(?:https?:\/\/|data:image\/)/i.test(value)||/^[\w/.-]+\.(?:png|webp|jpe?g|gif|svg)$/i.test(value))return [];
+    // Deep-dive boxes (including adult sexual biology) are writing context only: never visual facts or species defaults.
+    if(key.startsWith("_")||key.startsWith(DEEP_PREFIX)||INTERNAL.has(normalized(key))||/^(?:https?:\/\/|data:image\/)/i.test(value)||/^[\w/.-]+\.(?:png|webp|jpe?g|gif|svg)$/i.test(value))return [];
     return [{key,value}];
   });
 }

@@ -70,6 +70,8 @@ export const REL_TYPES: RelTypeDef[] = [
   { key: "lover_of", label: "lover of", inverse: "lover of" },
   { key: "formerly_married_to", label: "formerly married to", inverse: "formerly married to" },
   { key: "descended_from", label: "descended from", inverse: "ancestor of" },
+  // Species hierarchy (source = variant, target = parent species); see species-tree.ts.
+  { key: "variant_of", label: "variant of", inverse: "has variant" },
   { key: "friend_of", label: "friend of", inverse: "friend of" },
   { key: "rival_of", label: "rival of", inverse: "rival of" },
   { key: "mentor_of", label: "mentor of", inverse: "student of" },

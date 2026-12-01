@@ -12,12 +12,12 @@ import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
 import { allowedSpeciesOptions, speciesTraitHidden, speciesChoiceIsSingle } from "@/lib/ek/species-races";
 import { artworkSpec } from "@/lib/ek/archetypes";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Star, Trash2, ImagePlus, History, Check, Loader2, AlertCircle, X, EyeOff, BookOpenText, PencilLine } from "lucide-react";
 import type { JSONContent } from "@tiptap/react";
 import { supabase } from "@/integrations/supabase/client";
-import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
+import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useMyRole, useRelationships, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { typeDef } from "@/lib/ek/lore-types";
 import { RESOURCES, resourcesOf, toggleResource } from "@/lib/ek/economy";
@@ -39,6 +39,8 @@ import { RelationshipsPanel } from "@/components/ek/RelationshipsPanel";
 import { TypeSelect } from "@/components/ek/TypeSelect";
 import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
+import { SpeciesFamilyPanel } from "@/components/ek/SpeciesFamilyPanel";
+import { ancestors, effectiveSpecies, inheritedVariantTraits, speciesParents } from "@/lib/ek/species-tree";
 import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 import { templateFields } from "@/lib/ek/blueprints";
 import { TraitChecklist } from "@/components/ek/TraitChecklist";
@@ -96,6 +98,10 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   const qc = useQueryClient();
   const invalidate = useInvalidateLore(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
+  const { data: rels = [] } = useRelationships(projectId);
+  const speciesList = useMemo(() => lore.filter(e => e.type === "species" && e.project_id === projectId), [lore, projectId]);
+  // Species tree (variant_of links): variants and characters of a variant read empty traits from ancestors.
+  const speciesTree = useMemo(() => speciesParents(rels, new Set(speciesList.map(s => s.id))), [rels, speciesList]);
   const { data: role } = useMyRole(projectId);
   const canEdit = role === "owner" || role === "editor";
   const [mode, setMode] = useState<"edit" | "read">("edit");
@@ -210,12 +216,18 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   }
 
   const T = typeDef(draft.type);
-  const linkedSpecies = ["character","ruler"].includes(draft.type) ? lore.find(e=>e.id===selectedSpeciesId(draft.properties)&&e.type==="species"&&e.project_id===projectId) : undefined;
+  const linkedSpeciesEntry = ["character","ruler"].includes(draft.type) ? speciesList.find(e=>e.id===selectedSpeciesId(draft.properties)) : undefined;
+  const linkedSpecies = linkedSpeciesEntry ? effectiveSpecies(linkedSpeciesEntry, ancestors(linkedSpeciesEntry.id, speciesTree, speciesList)) : undefined;
+  const variantChain = draft.type === "species" ? ancestors(entry.id, speciesTree, speciesList) : [];
+  const variantInherited = variantChain.length ? inheritedVariantTraits(draft.properties, variantChain) : [];
   const speciesVisible=(key:string)=>speciesExceptions||draft.properties.some(p=>p.key.toLowerCase()===key.toLowerCase()&&p.value.trim())||!speciesTraitHidden(key,linkedSpecies?.properties,draft.properties);
   const speciesOptions=(key:string)=>speciesExceptions?undefined:allowedSpeciesOptions(key,linkedSpecies?.properties,draft.properties);
   const speciesSingle=(key:string)=>speciesChoiceIsSingle(key,linkedSpecies?.properties,draft.properties);
-  const inheritedTraits=inheritedSpeciesFacts(draft.properties,linkedSpecies);
-  const shape: EntryShape = withSpeciesDefaults({ name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties },linkedSpecies);
+  const inheritedTraits=draft.type === "species" ? variantInherited.map(({ key, value }) => ({ key, value })) : inheritedSpeciesFacts(draft.properties,linkedSpecies);
+  const shape: EntryShape = draft.type === "species"
+    ? { name: draft.name, type: draft.type, summary: draft.summary, properties: [...draft.properties, ...inheritedTraits] }
+    : withSpeciesDefaults({ name: draft.name, type: draft.type, summary: draft.summary, properties: draft.properties },linkedSpecies);
+  const deepLineage = { selfId: entry.id, parents: speciesTree };
   const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_QUESTION_KEYS : [];
   const humanoid = isHumanoid(shape);
   const sections = cultureSectionIds(shape);
@@ -233,10 +245,10 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
     : templateKeys.length > 0 || looseKeys.length > 0;
   const hasAttributes = !reading && Boolean(traitGroups.length || sections.length || draft.type === "biome");
   const hasDeepDive = reading
-    ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length > 0
+    ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore, speciesTree).length > 0
     : packsFor(draft.type).length > 0;
   const nav = [
-    ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
+    ...(draft.type === "species" ? [{ id: "species-family", label: "Family" }, { id: "species-editor", label: "Species editor" }] : []),
     { id: "story", label: reading ? "Story" : "Writing" },
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
@@ -281,7 +293,8 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
               artwork={!reading ? <ArtworkCreator projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
-          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
+          {draft.type === "species" && (!reading || variantChain.length > 0 || speciesTree.size > 0) && <EntrySection id="species-family" title="Family & variants"><SpeciesFamilyPanel projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} species={speciesList} parents={speciesTree} readOnly={reading} onChange={(properties) => update({ properties })} /></EntrySection>}
+          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator inheritedFrom={variantInherited} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
             references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
             scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
               onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
@@ -313,7 +326,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
               {draft.type === "biome" && <BiomePicker entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} onChange={(properties) => update({ properties })} onBeforeSpark={flush} />}
             </div></EntrySection>}
           </>}
-          <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} />
+          <DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} lineage={deepLineage} readOnly={reading} onChange={(properties) => update({ properties })} />
         </div>
         <aside className="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
           {!reading && <EntrySection title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}

@@ -123,11 +123,13 @@ function QuestionValue({question,value,onChange,readOnly}:{question:SpeciesQuest
  </div>;
 }
 
-export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage"}:{
+export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage",inheritedFrom=[]}:{
  properties:Property[];
  onChange:(properties:Property[])=>void;
  readOnly?:boolean;
  parent?:Property[];
+ /** Traits a variant species reads live from its parent species (nearest ancestor first). */
+ inheritedFrom?:(Property&{source:string})[];
  traitKeys?:ReadonlySet<string>;
  groupKind?:SpeciesGroupKind;
 }){
@@ -138,7 +140,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
  const access=useMemo(()=>speciesGroupAccess(parent??properties),[parent,properties]);
  const rules=readSpeciesRules(properties);
  const parentRules=readSpeciesRules(parent);
- const fact=(key:string)=>(loreFact(properties,key)||loreFact(parent,key)).toLowerCase();
+ const fact=(key:string)=>(loreFact(properties,key)||loreFact(parent,key)||loreFact(inheritedFrom,key)).toLowerCase();
  const isFilled=(key:string)=>!!(loreFact(properties,key)||rules[key]||loreFact(properties,key+" notes"));
  function visible(question:SpeciesQuestion){
   const key=question.key;
@@ -173,6 +175,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
    </label>}
    <p className="text-xs text-muted-foreground">{question.hint}</p>
    {parent&&(inherited||parentRule)&&<p className="rounded bg-muted p-2 text-xs break-words">Species default · {[inherited,parentRule&&speciesRuleSummary(parentRule)].filter(Boolean).join(" · ")}</p>}
+   {!parent&&!value&&(()=>{const from=inheritedFrom.find(p=>p.key.trim().toLowerCase()===key.trim().toLowerCase());return from?<p className="rounded bg-muted p-2 text-xs break-words">Inherited from {from.source} · {from.value}{!readOnly?" · set a value here to override":""}</p>:null;})()}
    {groupBlocked&&<p className="text-xs font-medium text-muted-foreground">Saved difference · inactive under the species rule</p>}
    <QuestionValue question={question} value={value} readOnly={fieldReadOnly} onChange={next=>onChange(setLoreFact(properties,key,next))}/>
    {hasNotes&&(!fieldReadOnly||notes)&&<details className="text-xs">

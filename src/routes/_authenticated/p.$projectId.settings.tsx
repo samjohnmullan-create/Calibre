@@ -1,11 +1,12 @@
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { projectQuery } from "@/lib/ek/api";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, Trash2 } from "lucide-react";
+import { Check, Download, Loader2, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { deleteProject, qk, useProject } from "@/lib/ek/api";
+import { deleteProject, qk, useMyRole, useProject, useRenameProject } from "@/lib/ek/api";
+import { checkProjectName, PROJECT_NAME_MAX } from "@/lib/ek/project-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -34,18 +35,9 @@ function Settings() {
   const { data: project } = useProject(projectId);
   const { data: prefs } = usePrefs();
   const savePrefs = useSavePrefs();
-  const [name, setName] = useState("");
   const [exporting, setExporting] = useState(false);
   const [preparedExport, setPreparedExport] = useState<Blob>();
   const qc = useQueryClient(); const navigate = useNavigate();
-  useEffect(() => { if (project) setName(project.name); }, [project]);
-
-  async function rename(e: React.FormEvent) {
-    e.preventDefault();
-    const { error } = await supabase.from("projects").update({ name: name.trim() }).eq("id", projectId);
-    if (error) return toast.error(error.message);
-    qc.invalidateQueries({ queryKey: qk.project(projectId) }); qc.invalidateQueries({ queryKey: qk.projects }); toast.success("Saved");
-  }
   async function exportJson() {
     setExporting(true); setPreparedExport(undefined);
     try {
@@ -91,7 +83,7 @@ function Settings() {
   return (
     <div className="mx-auto max-w-2xl space-y-10 px-5 py-8 md:px-10">
       <div><p className="eyebrow">Project</p><h1 className="mt-1 text-3xl font-semibold">Settings & export</h1></div>
-      <form onSubmit={rename} className="flex gap-2"><Input value={name} onChange={(e) => setName(e.target.value)} className="h-11" /><Button className="h-11" disabled={!name.trim()}>Rename</Button></form>
+      {project && <RenameWorld projectId={projectId} currentName={project.name} />}
       <section className="space-y-3"><h2 className="text-xl font-semibold">Workspace sections</h2><p className="text-sm text-muted-foreground">Lore is always included. Choose which sections appear across your projects. Your existing work stays saved when a section is off and returns when you switch it on.</p>{prefs && <FeatureToggles value={prefs.features} disabled={savePrefs.isPending} onChange={(features) => savePrefs.mutate({ ...prefs, features }, { onError: () => toast.error("Couldn't save your sections") })} />}</section>
       {project && <Collaborators projectId={projectId} ownerId={project.owner_id} />}
       <section><h2 className="text-xl font-semibold">Export</h2>
@@ -106,5 +98,56 @@ function Settings() {
           <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete {project?.name}?</AlertDialogTitle><AlertDialogDescription>All lore, maps and overlays in this project are permanently removed.</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></section>
     </div>
+  );
+}
+
+/** World name: validated, shows saving/saved/error states, and updates every cached copy of the name on success. */
+function RenameWorld({ projectId, currentName }: { projectId: string; currentName: string }) {
+  const { data: role, isPending: roleLoading } = useMyRole(projectId);
+  const canEdit = role === "owner" || role === "editor";
+  const rename = useRenameProject(projectId);
+  const inputId = useId();
+  // null = not edited, so a fresh server name (e.g. renamed in another tab) shows without clobbering typing.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const value = draft ?? currentName;
+  const check = checkProjectName(value, currentName);
+  const unchanged = draft === null || check.name === currentName.replace(/\s+/g, " ").trim();
+  const error = rename.error ? (rename.error as Error).message : !unchanged && !check.ok ? check.error : "";
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canEdit || unchanged || !check.ok || rename.isPending) return;
+    setSaved(false);
+    rename.mutate({ name: check.name, current: currentName }, {
+      onSuccess: (row) => { setDraft(null); setSaved(true); toast.success(`World renamed to ${row.name}`); },
+      onError: (err) => toast.error((err as Error).message),
+    });
+  }
+
+  return (
+    <section aria-labelledby={`${inputId}-heading`} className="space-y-2">
+      <h2 id={`${inputId}-heading`} className="text-xl font-semibold">World name</h2>
+      <form onSubmit={submit} className="space-y-2" noValidate>
+        <label htmlFor={inputId} className="sr-only">World name</label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input id={inputId} value={value} readOnly={!canEdit} aria-invalid={Boolean(error)} aria-describedby={`${inputId}-help`}
+            onChange={(e) => { setDraft(e.target.value); setSaved(false); rename.reset(); }}
+            onKeyDown={(e) => { if (e.key === "Escape" && draft !== null) { setDraft(null); rename.reset(); } }}
+            className="h-11" />
+          {canEdit && <div className="flex gap-2">
+            <Button type="submit" className="h-11" disabled={unchanged || !check.ok || rename.isPending}>
+              {rename.isPending ? <><Loader2 className="h-4 w-4 animate-spin" />Saving…</> : "Rename world"}
+            </Button>
+            {draft !== null && !rename.isPending && <Button type="button" variant="ghost" className="h-11" onClick={() => { setDraft(null); rename.reset(); }}>Cancel</Button>}
+          </div>}
+        </div>
+        <p id={`${inputId}-help`} role={error ? "alert" : undefined} className={error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+          {error || (roleLoading ? "\u00a0" : !canEdit ? "Only the world's owner and editors can rename it."
+            : saved ? <span className="inline-flex items-center gap-1"><Check className="h-4 w-4" />Saved. The new name shows everywhere in this world.</span>
+            : `Shown in the header, world switcher and exports. ${check.name.length}/${PROJECT_NAME_MAX} characters.`)}
+        </p>
+      </form>
+    </section>
   );
 }
