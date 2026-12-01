@@ -1,3 +1,5 @@
+import { VisualPoseGuide } from "./VisualPoseGuide";
+import { guideIdentityLimit,type VisualGuide } from "@/lib/ek/visual-guide";
 import { PoseStudio } from "./PoseStudio";
 import { emptyPose,hasPosePlan,type PosePlan } from "@/lib/ek/pose-studio";
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
@@ -125,6 +127,10 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
   const [expression, setExpression] = useState("automatic");
   const [stage, setStage] = useState("");
   const [posePlan,setPosePlan]=useState<PosePlan>(emptyPose);
+  const [visualGuide,setVisualGuide]=useState<VisualGuide>();
+  const guideSupported=!!cloud&&cloud.maxReferences>=2&&!parental&&(!tencent||!cloudUseReferences||effectiveReferenceMode!=="match");
+  const guideError=visualGuide&&!guideSupported?"Remove the visual guide or select a compatible cloud model without family resemblance or close variation.":"";
+  useEffect(()=>setVisualGuide(undefined),[entryId]);
   const poseActive=isIndividual&&spec.kind==="portrait"&&hasPosePlan(posePlan);
   const poseError=poseActive&&!cloud&&photo&&family==="qwen"?"Pose Studio is for new portraits. Choose another engine or reset the pose to use Qwen edit.":poseActive&&tencent&&cloudUseReferences&&!parental&&effectiveReferenceMode==="match"?"Select Tencent identity references rather than close variation for a new pose.":"";
   useEffect(()=>setPosePlan(emptyPose()),[entryId]);
@@ -163,6 +169,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
     setGen(true); setError(""); setFrame(undefined); setDraft(undefined); setDraftStage(undefined);
     try {
       if (!cloud && photo && mode !== "generate" && referencePaths?.length === 0) throw new Error("Choose at least one reference image or use lore-only generation.");
+      if(guideError)throw new Error(guideError);
       if(poseError)throw new Error(poseError);
       if(evolutionError)throw new Error(evolutionError);
       if(outfitId&&outfitError)throw new Error(outfitError);
@@ -181,11 +188,11 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
           aspectRatio: tencentAspectRatio || undefined,
           seed,
           referenceMode: cloudUseReferences && !parental ? (evolution ? "identity" : effectiveReferenceMode) : undefined,
-          bodyPose: poseActive?undefined:tencentBodyPose.trim() || undefined,
+          bodyPose: poseActive||visualGuide?undefined:tencentBodyPose.trim() || undefined,
           faceCrop: identityOnly && cloudUseReferences && !parental ? faceCrop : undefined,
         },
       } : {};
-      const payload = { project_id: projectId, entry_id: entryId, brief, ...(poseActive?{posePlan}:{}), ...(evolution?{evolutionStageId:evolution.id}:{}), ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
+      const payload = { project_id: projectId, entry_id: entryId, brief, ...(visualGuide?{visualGuide}:{}), ...(poseActive?{posePlan}:{}), ...(evolution?{evolutionStageId:evolution.id}:{}), ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
       if (!cloud && spec.kind === "portrait" && photo && background) {
         const requestId = crypto.randomUUID();
         try {
@@ -270,7 +277,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                         value={tencentSeed} disabled={gen || busy} onChange={event => setTencentSeed(event.target.value)} placeholder="Random" />
                     </label>
                   </details>
-                  {isIndividual && !poseActive && <label className="block text-sm">Body pose (optional)
+                  {isIndividual && !poseActive && !visualGuide && <label className="block text-sm">Body pose (optional)
                     <Textarea className="mt-1" rows={2} maxLength={320} disabled={gen || busy} value={tencentBodyPose}
                       onChange={event => setTencentBodyPose(event.target.value)} placeholder="Standing side-on, arms relaxed, looking back at the camera" />
                   </label>}
@@ -292,7 +299,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                   {identityOnly && <p className="text-xs text-muted-foreground">Use the first image for the face and an optional second for build or markings. Set the new pose in Body pose.</p>}
                   <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths}
                     onSelection={paths => { setCloudReferencePaths(paths); setFaceCrop(undefined); }}
-                    limit={identityOnly ? 2 : cloud.maxReferences} disabled={gen || busy} crop={faceCrop}
+                    limit={guideIdentityLimit(cloud.maxReferences,identityOnly,!!visualGuide)} disabled={gen || busy} crop={faceCrop}
                     onCrop={identityOnly ? (crop, paths) => { if (crop) setCloudReferencePaths(paths); setFaceCrop(crop); } : undefined} />
                 </>}
               </>}
@@ -304,7 +311,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
                 <option value="painted">Original painted fantasy</option>
                 <option value="photo">Photorealistic</option>
               </select>
-              {isIndividual&&<><PoseStudio projectId={projectId} value={posePlan} onChange={next=>{setPosePlan(next);if(hasPosePlan(next)&&tencent){setReferenceMode("identity");setFaceCrop(undefined);}}} disabled={gen||busy}/>{poseError&&<p role="alert" className="text-xs text-destructive">{poseError}</p>}</>}
+              {isIndividual&&<><PoseStudio projectId={projectId} value={posePlan} onChange={next=>{setPosePlan(next);if(hasPosePlan(next)&&tencent){setReferenceMode("identity");setFaceCrop(undefined);}}} disabled={gen||busy}/>{poseError&&<p role="alert" className="text-xs text-destructive">{poseError}</p>}<VisualPoseGuide projectId={projectId} value={visualGuide} supported={guideSupported} disabled={gen||busy} onChange={next=>{setVisualGuide(next);setFaceCrop(undefined);setCloudReferencePaths(undefined);if(next&&tencent)setReferenceMode("identity");}}/>{guideError&&<p role="alert" className="text-xs text-destructive">{guideError}</p>}</>}
               {isIndividual&&<div className="space-y-2 rounded border p-2"><Label htmlFor="evolution-stage">Life stage</Label><select id="evolution-stage" className="w-full rounded border bg-background p-2 text-sm" value={evolutionId} onChange={e=>{setEvolutionId(e.target.value);if(e.target.value){setFamilyResemblance(false);setReferenceMode("identity");setFaceCrop(undefined);setCloudReferencePaths(undefined);if(!cloud)setCloudModel(TENCENT_IMAGE_MODEL);}}}><option value="">Current canonical appearance</option>{evolutionStages.map(s=><option key={s.id} value={s.id}>{s.name} · age {s.age}</option>)}</select>{!evolutionStages.length&&<p className="text-xs text-muted-foreground">Add a saved stage in Character evolution.</p>}{evolution&&<p className="text-xs text-muted-foreground">Historical portrait only. Save the result to the stage gallery; current cover and identity remain unchanged.</p>}{evolutionError&&<p role="alert" className="text-xs text-destructive">{evolutionError}</p>}</div>}
               {isIndividual&&<div className="space-y-2 rounded border p-2"><Label htmlFor="portrait-outfit">Saved outfit design</Label><select id="portrait-outfit" className="w-full rounded border bg-background p-2 text-sm" value={outfitId} onChange={e=>setOutfitId(e.target.value)}><option value="">Use character’s current clothing</option>{outfits.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>{familyLore.isError?<p className="text-xs text-destructive">Wardrobe library could not be loaded.</p>:!outfits.length&&!familyLore.isPending?<p className="text-xs text-muted-foreground">Save a reusable outfit in Smart wardrobe to use it here.</p>:null}{outfitText&&<details className="text-xs"><summary className="cursor-pointer">Preview selected clothing</summary><p className="mt-1 whitespace-pre-wrap break-words">{outfitText}</p></details>}{outfitError&&<p role="alert" className="text-xs text-destructive">{outfitError}</p>}<p className="text-xs text-muted-foreground">For this image only. No wardrobe, figure or DNA records will be changed. Clothing overrides in the photography settings take priority.</p></div>}
               {photo && <>
@@ -354,7 +361,7 @@ export function ArtworkCreator({ projectId, entryId, entry, onBeforeGenerate, on
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>

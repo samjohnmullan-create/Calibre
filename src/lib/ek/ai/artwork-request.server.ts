@@ -1,3 +1,4 @@
+import { visualGuideSchema,guideIdentityLimit } from "@/lib/ek/visual-guide";
 import { posePlanSchema,hasPosePlan,poseDirection,poseNeedsNewComposition } from "@/lib/ek/pose-studio";
 import { historicalAnatomyDirection } from "@/lib/ek/anatomical-markings";
 import { lifeStages,stageProperties,stageDirection } from "@/lib/ek/character-evolution";
@@ -49,7 +50,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ visualGuide:visualGuideSchema.optional(), posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -63,10 +64,11 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId, posePlan } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId, posePlan, visualGuide } = parsed.data;
     const advancedPose=posePlan&&hasPosePlan(posePlan)?posePlan:undefined;
     if(advancedPose&&(referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Pose Studio requires a new portrait composition without conflicting legacy pose controls.",{status:400});
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
+    if(visualGuide&&(!cloud||cloud.maxReferences<2||parental||background||referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Visual guides require a compatible multi-reference cloud portrait engine and new composition mode.",{status:400});
     if(parental&&(!supportsParentalReferences(cloudModel)||background||referenceSheet||anatomyDiagram||cloudReferencePaths!==undefined||tencent?.referenceMode||tencent?.faceCrop||portrait?.mode==="generate"))return new Response("Family resemblance requires a compatible cloud model, foreground portrait generation and approved parent references only.",{status:400});
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
     if (anatomyDiagram && (!cloud || portrait || referenceSheet || background || tencent || (cloudReferencePaths?.length ?? 0) > 1)) {
@@ -143,6 +145,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       canonicalProfile=anatomyDiagram ? "" : visualLoreContext(generationEntry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
+    if(visualGuide&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Visual guides are available for individual portraits only.",{status:400});
     if(advancedPose&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Pose Studio is available for individual portraits only.",{status:400});
     if(evolution&&(spec.kind!=="portrait"||spec.transparent))return new Response("Life stages currently require an individual portrait.",{status:400});
     if(outfitId&&(spec.kind!=="portrait"||spec.transparent))return new Response("The selected outfit needs an individual portrait with suitable anatomy.",{status:400});
@@ -154,11 +157,12 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = parental ? await (await import("@/lib/ek/ai/parental-references.server")).loadParentalReferences(caller.supabase,project_id,entry_id,entry,parental.parentIds) : cloud ? (cloudReferencePaths?.length === 0 || (anatomyDiagram && !cloudReferencePaths?.length) ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: identityOnly ? 2 : cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      references = parental ? await (await import("@/lib/ek/ai/parental-references.server")).loadParentalReferences(caller.supabase,project_id,entry_id,entry,parental.parentIds) : cloud ? (cloudReferencePaths?.length === 0 || (anatomyDiagram && !cloudReferencePaths?.length) ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: guideIdentityLimit(cloud.maxReferences,identityOnly,!!visualGuide), preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
       // Automatic cloud references only. Explicit selection and lore-only modes remain unchanged.
       // Runpod identity adapters cannot yet separate species anatomy from individual faces.
-      if(!parental&&species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing&&!tencent?.referenceMode)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
+      if(!visualGuide&&!parental&&species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing&&!tencent?.referenceMode)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
       if (tencent?.faceCrop) references = applyArtworkFaceCrop(references, tencent.faceCrop);
+      if(visualGuide)references=[...references,(await import("./visual-guide.server")).loadVisualGuide(visualGuide)];
       checkArtworkReferences(references);
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }

@@ -1,3 +1,4 @@
+import { visualGuideDirection } from "@/lib/ek/visual-guide";
 import { clothingReferenceDirection } from "@/lib/ek/garment-references";
 import { compileModelPrompt } from "./model-prompt";
 import { parentalReferenceDirection } from "@/lib/ek/parental-references";
@@ -45,7 +46,8 @@ export async function generateOpenRouterArtwork(
   ));
   const parental = refs.some(r=>r.kind==="parent");
   const garments=refs.some(r=>r.kind==="garment");
-  const direction = garments ? clothingReferenceDirection(refs) : parental ? parentalReferenceDirection(refs) : tencent?.referenceMode
+  const visualGuide=refs.some(r=>r.kind==="pose"||r.kind==="expression");
+  const direction = visualGuide ? visualGuideDirection(refs) : garments ? clothingReferenceDirection(refs) : parental ? parentalReferenceDirection(refs) : tencent?.referenceMode
     ? tencentReferenceDirection(refs, tencent.referenceMode)
     : referenceDirection(refs);
   const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
@@ -59,7 +61,7 @@ export async function generateOpenRouterArtwork(
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: [compileModelPrompt(prompt,model,parental,garments), direction, pose, photograph].filter(Boolean).join("\n\n"),
+      model, prompt: [compileModelPrompt(prompt,model,parental,garments,visualGuide), direction, pose, photograph].filter(Boolean).join("\n\n"),
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
