@@ -7,7 +7,7 @@ import { emptyPose,hasPosePlan,type PosePlan } from "@/lib/ek/pose-studio";
 import { TencentResolutionPicker } from "@/components/ek/TencentResolutionPicker";
 import { TENCENT_IMAGE_MODEL, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode, type TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
 import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
-import { SparkCloudModelPicker, SparkAspectRatioPicker } from "./SparkGenerationControls";
+import { SparkCloudModelPicker, SparkAspectRatioPicker, SparkSelect } from "./SparkGenerationControls";
 import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, lorasForFamily, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
 import { useEffect, useState } from "react";
@@ -283,15 +283,12 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
                 </label>
                 {cloudUseReferences&&parentalSupported&&<div className="space-y-2 rounded border p-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={familyResemblance} disabled={gen||busy} onChange={e=>setFamilyResemblance(e.target.checked)}/> Family resemblance (biological parents)</label>{parental&&<><p className="text-xs text-muted-foreground">Creates one unique offspring using both approved parental faces. Your character’s own pinned face and locked traits take priority. No parent images are copied into the gallery.</p>{familyLore.isPending||familyLinks.isPending?<p className="text-xs">Loading family links…</p>:familyLore.isError||familyLinks.isError?<p role="alert" className="text-xs text-destructive">Could not load family links.</p>:<>{parents.length<2&&<p className="text-xs text-muted-foreground">Link two biological parents in Family lineage first.</p>}{parents.filter(p=>!approvedParentFace(projectId,p)).map(p=><p key={p.id} className="text-xs text-muted-foreground">{p.name}: pin a primary face in the identity sheet.</p>)}<label className="block text-xs">Parent A<select className="mt-1 w-full rounded border bg-background p-2" value={selectedA?.id??""} onChange={e=>setParentA(e.target.value)}><option value="">Choose parent</option>{readyParents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs">Parent B<select className="mt-1 w-full rounded border bg-background p-2" value={selectedB?.id??""} onChange={e=>setParentB(e.target.value)}><option value="">Choose parent</option>{readyParents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block text-xs">Resemblance preference · {parentBalance===50?"Balanced":parentBalance<50?"More like parent A":"More like parent B"}<input type="range" aria-label="Parental resemblance preference" min={0} max={100} step={10} value={parentBalance} onChange={e=>setParentBalance(Number(e.target.value))} className="w-full"/></label><p className="text-xs text-muted-foreground">Artistic prompt preference, not a precise genetic percentage or model weight.</p></>}</>}</div>}
                 {cloudUseReferences && !parental && <>
-                  {tencent && (isIndividual || canUseSharedTraits) && <label className="block text-sm">Reference use
-                    <select className="mt-1 w-full rounded border bg-background p-2" value={effectiveReferenceMode} disabled={gen || busy}
-                      onChange={event => setReferenceMode(event.target.value as TencentReferenceMode)}>
+                  {tencent && (isIndividual || canUseSharedTraits) && <SparkSelect label="What should the reference preserve?" value={effectiveReferenceMode} disabled={gen || busy} onChange={value=>setReferenceMode(value as TencentReferenceMode)} hint={effectiveReferenceMode==="identity"?"Preserve identity and physical traits; request a new pose, outfit and setting.":effectiveReferenceMode==="shared"?"Preserve shared species traits, not an individual face.":"Keep the original composition unless your direction changes it."}>
                       {isIndividual && <option value="identity">Identity only · new shot</option>}
                       {canUseSharedTraits && <option value="shared">Shared traits only</option>}
                       <option value="match">Match the reference</option>
-                    </select>
-                  </label>}
-                  {identityOnly && <p className="text-xs text-muted-foreground">Use the first image for the face and an optional second for build or markings. Set the new pose in Body pose.</p>}
+                    </SparkSelect>}
+                  {identityOnly && <p className="text-xs text-muted-foreground">Use the first image for the face and an optional second for build or markings. Crop the primary face to reduce composition copying. Set the new pose in Body pose. This is prompt guidance, not a numeric provider weight.</p>}
                   <ArtworkReferences projectId={projectId} entryId={entryId} selection={cloudReferencePaths}
                     onSelection={paths => { setCloudReferencePaths(paths); setFaceCrop(undefined); }}
                     limit={guideIdentityLimit(cloud.maxReferences,identityOnly,!!visualGuide)} disabled={gen || busy} crop={faceCrop}

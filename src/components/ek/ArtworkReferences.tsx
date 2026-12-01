@@ -1,6 +1,7 @@
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { useEntry, useSignedUrl } from "@/lib/ek/api";
-import { artworkSources, type ArtworkSource } from "@/lib/ek/artwork-reference";
+import { artworkSources, normalizeReferenceSelection, moveReferenceFirst, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { prioritizeIdentity } from "@/lib/ek/character-identity";
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
 import type { TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
@@ -29,13 +30,16 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
   const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
   const primary = sources.find(source => source.path === picked[0]);
+  const validPicked=normalizeReferenceSelection(sources,picked,limit);
+  const invalid=validPicked.length!==picked.length;
   const displayed=onSelection?[...sources.filter(s=>picked.includes(s.path)),...sources.filter(s=>!picked.includes(s.path)).slice(0,visible)]:sources.slice(0,visible);
   return <div className="space-y-2">
     <p className="eyebrow">References · {onSelection ? picked.length + "/" + limit : sources.length}</p>
     {onSelection && <>
       <p className="text-xs text-muted-foreground">Tap images to choose references. Selection 1 is primary; remove and reselect an image to change its order.</p>
-      <button type="button" disabled={disabled} className="text-xs underline" onClick={() => onSelection(undefined)}>Reset to automatic</button>
-      {selection?.some(path => !sources.some(s => s.path === path)) && <p role="alert" className="text-xs text-destructive">A selected image is missing. Reset or select again.</p>}
+      <div className="flex flex-wrap gap-1"><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onSelection(undefined)}>Automatic</Button><Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onSelection(normalizeReferenceSelection(sources,[...validPicked,...sources.map(s=>s.path)],limit))}>Fill available slots</Button><Button type="button" size="sm" variant="ghost" disabled={disabled||!picked.length} onClick={()=>onSelection([])}>Clear</Button>{invalid&&<Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>onSelection(validPicked)}>Fix selection</Button>}</div>
+      {validPicked.length>1&&<label className="block text-xs font-medium">Primary reference<select className="mt-1 min-h-11 w-full rounded-md border bg-background px-2 text-sm" value={validPicked[0]} disabled={disabled} onChange={e=>onSelection(moveReferenceFirst(validPicked,e.target.value))}>{validPicked.map((path,i)=><option key={path} value={path}>{i+1}. {sources.find(s=>s.path===path)?.label}</option>)}</select></label>}
+      {selection?.some(path => !sources.some(s => s.path === path)) && <p role="alert" className="text-xs text-destructive">A selected image is missing. Use Fix selection or choose again.</p>}
     </>}
     <div className="flex gap-2 overflow-x-auto pb-1">{displayed.map(source => {
       const index = picked.indexOf(source.path);
