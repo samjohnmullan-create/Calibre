@@ -2,6 +2,9 @@ import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/e
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
 import { referenceSheetDirection, sheetStyles } from "@/lib/ek/reference-sheet";
 import { identityDescription } from "@/lib/ek/character-identity";
+import { anatomyDiagramPrompt, anatomyDiagramScope, anatomyDiagramViews } from "@/lib/ek/species-scientific-plate";
+import { raceResolvedProperties, readRaces, setRace } from "@/lib/ek/species-races";
+import { readSpeciesVisuals } from "@/lib/ek/species-visual-library";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, TENCENT_RESOLUTIONS, TENCENT_ASPECT_RATIOS, TENCENT_REFERENCE_MODES, TENCENT_FACE_CROP_MAX_LENGTH, supportsTencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
@@ -41,7 +44,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -55,9 +58,12 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, tencent } = parsed.data;
+    const { project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent } = parsed.data;
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
+    if (anatomyDiagram && (!cloud || portrait || referenceSheet || background || tencent || (cloudReferencePaths?.length ?? 0) > 1)) {
+      return new Response("Anatomy diagrams require a cloud model and support one optional reference.", { status: 400 });
+    }
     if(!supportsTencentResolution(cloudModel,cloudResolution))return new Response("Resolution selection is only supported for Tencent.",{status:400});
     if (tencent && cloudModel !== TENCENT_IMAGE_MODEL) return new Response("These artwork controls require Tencent.", {status:400});
     if (tencent?.faceCrop && (tencent.referenceMode !== "identity" || tencent.faceCrop.path !== cloudReferencePaths?.[0])) {
@@ -77,6 +83,16 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (permissionError || !canEdit) return new Response("Only the world's owner and editors can create artwork.", { status: 403 });
     const { data: entry, error: entryError } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry not found or access denied.", { status: 403 });
+    if (anatomyDiagram && entry.type !== "species") return new Response("Anatomy diagrams are available on species entries.", { status: 400 });
+    const diagramLineage = anatomyDiagram?.lineageId ? readRaces(entry.properties).find(race => race.id === anatomyDiagram.lineageId) : undefined;
+    if (anatomyDiagram?.lineageId && !diagramLineage) return new Response("The selected lineage is no longer available.", { status: 400 });
+    if (anatomyDiagram && cloudReferencePaths?.length) {
+      const path = cloudReferencePaths[0];
+      const approval = readSpeciesVisuals(entry.properties).find(item => item.path === path);
+      if (anatomyDiagramScope(path) !== undefined || (approval?.raceId && approval.raceId !== diagramLineage?.id)) {
+        return new Response("Select source artwork that matches the selected species or lineage.", { status: 400 });
+      }
+    }
     if (background && request_id) {
       const { existingImageJob } = await import("@/lib/ek/ai/image-jobs.server");
       const existing = await existingImageJob(request_id,caller.userId,project_id,entry_id);
@@ -101,16 +117,19 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return new Response("Spark coin accounting is not configured on the server.", { status: 503 });
     const {loadVisualSpecies}=await import("@/lib/ek/ai/visual-lore.server");
     let species, canonicalProfile:string;
-    try {species=await loadVisualSpecies(caller.supabase,project_id,entry);canonicalProfile=visualLoreContext(entry,species);} catch(e){return new Response((e as Error).message,{status:400});}
+    try {
+      if (!anatomyDiagram) species=await loadVisualSpecies(caller.supabase,project_id,entry);
+      canonicalProfile=anatomyDiagram ? "" : visualLoreContext(entry,species);
+    } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
     if (referenceSheet && !["character","ruler","species"].includes(entry.type)) return new Response("Reference sheets are available for characters, rulers, and species.",{status:400});
     const speciesSheet = Boolean(referenceSheet && entry.type === "species");
-    if (cloud && spec.transparent && !referenceSheet) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
+    if (cloud && spec.transparent && !referenceSheet && !anatomyDiagram) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
     const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError } = await import("@/lib/ek/ai/openrouter-artwork.server");
     const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = cloud ? (cloudReferencePaths?.length === 0 ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: identityOnly ? 2 : cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      references = cloud ? (cloudReferencePaths?.length === 0 || (anatomyDiagram && !cloudReferencePaths?.length) ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, { paths: cloudReferencePaths, limit: identityOnly ? 2 : cloud.maxReferences, preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
       // Automatic cloud references only. Explicit selection and lore-only modes remain unchanged.
       // Runpod identity adapters cannot yet separate species anatomy from individual faces.
       if(species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing&&!tencent?.referenceMode)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
@@ -119,7 +138,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       if (editing && (!references.length || references.reduce((n,r)=>n+r.image.size,0)>6*1024*1024)) return new Response("Qwen editing needs existing artwork, up to three images totaling 6 MB.",{status:400});
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
-    let prompt = referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
+    const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
+    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);
@@ -192,7 +212,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     let coinId: string | null;
     try {
       const mode = await sparkModeOf(caller.userId);
-      coinId = await reserveCoins(caller.userId, spec.transparent ? "image" : "cover", mode);
+      coinId = await reserveCoins(caller.userId, spec.transparent && !anatomyDiagram ? "image" : "cover", mode);
     } catch { return new Response("Spark coin accounting is unavailable. Check server configuration.", { status: 503 }); }
     if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
@@ -207,7 +227,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
         photographic: Boolean(portrait && spec.kind === "portrait"),
       } : undefined;
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet ? "1536x1024" : spec.size, referenceSheet ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), anatomyDiagram ? "1024x1024" : referenceSheet ? "1536x1024" : spec.size, referenceSheet || anatomyDiagram ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;

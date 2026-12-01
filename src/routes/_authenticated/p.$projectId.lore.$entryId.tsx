@@ -267,7 +267,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
           {!reading && ["character","ruler"].includes(draft.type) && <SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} />}
           {draft.type === "species" && <SpeciesCreator properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
             references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
-            scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} />} />}
+            scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush} />} />}
           {!reading && hasBodyForm(draft.type) && (draft.type === "species" ? (
             <details className="rounded-lg border p-3">
               <summary className="cursor-pointer text-sm font-medium">Artwork body form</summary>

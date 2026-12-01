@@ -7,9 +7,10 @@ import { artworkSources } from "@/lib/ek/artwork-reference";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
 import { raceLabel, raceResolvedProperties, readRaces, setRace } from "@/lib/ek/species-races";
 import { readSpeciesVisuals } from "@/lib/ek/species-visual-library";
-import { scientificSections, type ScientificPlate } from "@/lib/ek/species-scientific-plate";
+import { anatomyDiagramScope, scientificSections, type ScientificPlate } from "@/lib/ek/species-scientific-plate";
 import { renderScientificPlate } from "@/lib/ek/reference-sheet-render";
 import { supabase } from "@/integrations/supabase/client";
+import { AnatomyDiagramGenerator } from "@/components/ek/AnatomyDiagramGenerator";
 
 async function downloadIllustration(path: string): Promise<Blob> {
   const { data, error } = await supabase.storage.from("project-files").download(path);
@@ -17,12 +18,13 @@ async function downloadIllustration(path: string): Promise<Blob> {
   return data;
 }
 
-export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties }: {
+export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties, onBeforeGenerate }: {
   projectId: string;
   entryId: string;
   name: string;
   coverPath: string | null;
   properties: Property[];
+  onBeforeGenerate?: () => Promise<void>;
 }) {
   const [lineageId, setLineageId] = useState("");
   const [artwork, setArtwork] = useState<string | undefined>();
@@ -34,7 +36,12 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
   const lineage = lineages.find(item => item.id === lineageId);
   const approvals = readSpeciesVisuals(properties);
   const sources = artworkSources({ cover_path: coverPath, properties }, gallery.data ?? [])
-    .filter(source => !approvals.some(item => item.path === source.path && item.raceId && item.raceId !== lineage?.id));
+    .filter(source => {
+      const diagramScope = anatomyDiagramScope(source.path);
+      return (diagramScope === undefined || diagramScope === (lineage?.id ?? "")) &&
+        !approvals.some(item => item.path === source.path && item.raceId && item.raceId !== lineage?.id);
+    });
+  const referencePaths = sources.filter(source => anatomyDiagramScope(source.path) === undefined);
   const apparentCover = !lineage && sources.some(source => source.path === coverPath) ? coverPath : undefined;
   const imagePath = sources.some(source => source.path === artwork) ? artwork : artwork === undefined ? apparentCover : undefined;
   const { data: preview, isError: previewFailed } = useSignedUrl(imagePath ?? null);
@@ -43,6 +50,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
   const plate: ScientificPlate = {
     name: name.trim() || "Unnamed species",
     subject: lineage?.name ?? "Species overview",
+    illustrationLabel: imagePath && anatomyDiagramScope(imagePath) !== undefined ? sources.find(source => source.path === imagePath)?.label : undefined,
     sections: scientificSections(selectedProperties, includeReproduction),
   };
   const canExport = !exporting && (!!plate.sections.length || !!imagePath) && (!imagePath || !!prepared?.value);
@@ -68,11 +76,16 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="species-scientific-title" className="font-display text-2xl">Scientific View</h2>
-          <p className="text-sm text-muted-foreground">Build an anatomy plate from the species’ recorded traits and existing artwork.</p>
+          <p className="text-sm text-muted-foreground">Build an anatomy plate from the species’ recorded traits and a diagram or existing artwork.</p>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={!canExport} onClick={() => void exportPlate()}>
-          {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export PNG
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {onBeforeGenerate && <AnatomyDiagramGenerator projectId={projectId} entryId={entryId} lineageId={lineage?.id}
+            subject={lineage ? plate.name + " · " + lineage.name : plate.name} sources={referencePaths}
+            preferredPath={imagePath ?? ""} onBeforeGenerate={onBeforeGenerate} onApproved={setArtwork} />}
+          <Button type="button" variant="outline" size="sm" disabled={!canExport} onClick={() => void exportPlate()}>
+            {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export PNG
+          </Button>
+        </div>
       </div>
       <fieldset disabled={exporting} className="grid min-w-0 gap-3 sm:grid-cols-2">
         {lineages.length > 0 && <label className="block min-w-0 text-sm font-medium">
@@ -113,6 +126,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
           {preview
             ? <img src={preview} alt={plate.name + " reference artwork"} className="mx-auto max-h-[28rem] max-w-full object-contain" />
             : <p role="status" className="text-sm text-muted-foreground">{previewFailed ? "Artwork preview unavailable." : "Loading illustration…"}</p>}
+          {plate.illustrationLabel && <figcaption className="mt-2 text-center text-xs text-muted-foreground">{plate.illustrationLabel}</figcaption>}
         </figure>}
         {plate.sections.length
           ? <div className="space-y-5 p-4 sm:p-5">
