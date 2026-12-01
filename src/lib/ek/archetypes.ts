@@ -171,6 +171,7 @@ export function artworkPrompt(entry: EntryShape, brief = "", portraitRules?: str
     `SUBJECT: "${entry.name}" (${entry.type}). Make it unmistakably THIS ${entry.type}, distinct from generic ${spec.kind === "portrait" && portraitRules ? "stock imagery" : "fantasy stock"} — use every specific detail below.`,
     ["character","ruler"].includes(entry.type) ? identityDescription(entry.properties) : "",
     visualLoreContext(entry,species),
+    !portraitRules && (spec.kind==="portrait"||spec.kind==="culture") && loreClothing(entry.properties) ? "Recorded wardrobe design: "+loreClothing(entry.properties)+". Fit the specified clothing to this subject and preserve their individual identity." : "",
     `Creator's direction: ${brief.trim() || "Stay faithful to the facts and lore."}`,
     "Never include text, letters, numbers, watermarks or signatures.",
   ].filter(Boolean).join("\n\n");
