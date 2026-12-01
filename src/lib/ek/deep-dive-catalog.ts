@@ -141,6 +141,54 @@ export const DEEP_PACKS: DeepPack[] = [
       "Produces eggs", "Produces spores", "Magic-channelling", "Electric or charged", "Venomous", "Arousal changes colour or glow",
     ] }),
   ] },
+  // Opt-in only (never core). Reusable species baseline for mature worlds: characters linked to the
+  // species, and variants of it, inherit every empty field and may override it. Adult-only on people.
+  { id: "sexual-biology", label: "Sexual biology (mature)", types: [...people, "species"], baseline: "species", fields: [
+    f("mammary-configuration", "Mammary configuration", "How many, where and in which sexes: one pair on the chest, rows along the torso, none at all; when they develop or swell.", { ...adult, options: [
+      "None", "One pair", "Two pairs", "Three pairs", "Four or more pairs", "Single central", "Odd number",
+      "Chest-placed", "Rows along the torso", "Abdominal", "Side-placed", "Under the arms", "Hidden beneath plating or scales",
+      "Females only", "All sexes", "Develop only when nursing", "Seasonal", "Vestigial in males", "Varies by variant or race",
+    ] }),
+    f("mammary-form", "Mammary form & lactation", "Shape and surface typical of the species; nipples or teats; whether and how they nurse or produce milk.", { ...adult, options: [
+      "Breasts", "Teats", "Nipples only", "Nippleless", "Milk patches", "Pouch-set", "Multiple nipples each",
+      "Smooth skin", "Furred", "Scaled", "Feathered", "Chitin-plated", "Bark or plant-like", "Translucent", "Bioluminescent",
+      "Lactate after birth", "Lactate in all sexes", "Lactate on demand", "Crop milk", "Nectar or sap", "Magical or alchemical milk", "Do not nurse",
+    ] }),
+    f("primary-organs", "Primary sexual organs", "The typical organs of each sex: shape, placement, covering. Characters record their own variations in Mature anatomy.", { ...adult, options: [
+      "Penis", "Vulva", "Both in one body", "Cloaca", "Vent", "Genital slit", "Sheath", "Hemipenes", "Pseudopenis", "Ovipositor", "Claspers", "Tentacles",
+      "Knotted", "Barbed", "Ridged", "Ringed", "Flared", "Tapered", "Prehensile", "Retractable", "Internal until aroused", "Hidden seam",
+      "Furred", "Scaled", "Smooth hide", "Chitin", "Slick", "Bioluminescent", "Crystalline", "Living metal", "Energy-form", "Plant-like", "Fungal",
+      "Same in every sex", "Changes with form or shape", "Varies by variant or race",
+    ] }),
+    f("organ-function", "How the organs work", "Arousal response, erection or eversion, lubrication, knotting or tie, how fertilisation happens and what it feels like to them.", adult),
+    f("size-norms", "Typical size ranges", "Species norms by sex (with units) so characters can sit above, below or at the norm.", adult),
+    f("intimate-dimorphism", "Intimate dimorphism", "How intimate anatomy differs between the sexes, and any sex that changes, alternates or blends.", { ...adult, options: [
+      "Strong differences", "Slight differences", "None", "One sex carries both", "Sex changes over life", "Sex changes with season or moon", "Chosen or magical sex",
+    ] }),
+    f("reproductive-cycle", "Reproductive cycle", "How fertility works over time: always fertile, monthly cycles, seasonal heat, rut, induced ovulation, magic or moon-bound.", { ...adult, options: [
+      "Always fertile", "Monthly cycle", "Estrous cycle", "Seasonal heat", "Rut", "Moon-bound", "Induced by mating", "Triggered by magic", "Once in a lifetime", "Rarely fertile", "Infertile without a ritual or bond",
+    ] }),
+    f("heat-signals", "Heat, rut & signals", "How a cycle shows: scent, colour, swelling, glow, behaviour, appetite; how long it lasts and how others notice.", adult),
+    f("gestation", "Gestation & offspring", "Live birth, eggs, spores or budding; how long it takes; usual litter or clutch size; twins or broods; who carries.", { ...adult, options: [
+      "Live birth", "Eggs", "Clutch", "Brood pouch", "Spores or seeds", "Budding", "Magical conception", "Single offspring", "Twins common", "Litters", "Large broods", "Either partner can carry",
+    ] }),
+    f("fertility", "Fertility & sexual maturity", "When adults become fertile, how fertile they are, and how that changes across a long life.", adult),
+    f("erogenous-zones", "Erogenous zones", "Species-typical sensitive places, especially non-human ones: horns, tail base, wings, frills, antennae, scent glands.", { ...adult, options: [
+      "Neck", "Ears", "Lips", "Chest", "Inner thighs", "Lower back", "Spine", "Tail base", "Tail", "Horns", "Horn bases", "Wings", "Wing joints",
+      "Antennae", "Crest or frills", "Fins", "Gills", "Scales along the spine", "Scent glands", "Tentacles", "Markings", "Whole skin", "Mind or magic link",
+    ] }),
+    f("fluids-scent", "Fluids, scent & textures", "Taste, scent, temperature and texture; pheromones, musk, glowing or magical fluids.", { ...adult, options: [
+      "Self-lubricating", "Musk", "Pheromones", "Sweet", "Spiced", "Floral", "Smoky", "Glowing fluids", "Iridescent fluids", "Warm", "Cool", "Hot to the touch",
+      "Aphrodisiac", "Mildly venomous", "Numbing", "Magic-charged", "Slick skin", "Velvety", "Ridged texture",
+    ] }),
+    f("compatibility", "Interspecies compatibility", "Which peoples they can mate with, whether hybrids are possible or fertile, and what passes on.", { ...adult, options: [
+      "Compatible with humans", "Compatible with kindred species only", "Compatible with most humanoids", "Physically incompatible", "Hybrids possible",
+      "Hybrids fertile", "Hybrids sterile", "Hybrids need magic", "This species' traits dominate", "Other parent's traits dominate", "Unpredictable mixing",
+    ] }),
+    f("mating-behaviour", "Mating behaviour", "Courtship displays, consent customs, pair-bonding, imprinting, frequency and aftercare typical of the species.", adult),
+    f("magical-variations", "Fantasy & magical variations", "Shapeshifting anatomy, form-dependent organs, magic that alters arousal or fertility, constructs and synthetic bodies.", adult),
+    f("variation", "Individual & variant variation", "What commonly differs between individuals, races and variants, and what characters most often override.", adult),
+  ] },
   { id: "combat", label: "Combat & weaponry", types: [...living, "faction"], baseline: "species", fields: [
     f("weapons", "Natural weapons & reach", "Claws, horns, venom, reach and limitations"),
     f("defence", "Defence & vulnerabilities", "Armour, resistances, vulnerable materials or conditions"),
