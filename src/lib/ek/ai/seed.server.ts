@@ -1,8 +1,4 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { NoObjectGeneratedError, Output, streamText } from "ai";
 import { z } from "zod";
-import { createLovableAiGatewayRunIdFetch } from "./run-id.server";
 
 export const seedSchema = z.object({
   name: z.string(),
@@ -11,50 +7,72 @@ export const seedSchema = z.object({
   rationale: z.string(),
 });
 export type SeedSuggestion = z.infer<typeof seedSchema>;
-
 export class GatewayError extends Error { constructor(public status: number, message: string) { super(message); } }
 
+export const STRUCTURED_TEXT_MODELS={low:"deepseek/deepseek-v4.1-flash",medium:"moonshotai/kimi-k3.1-pro"} as const;
+export const STRUCTURED_VISION_MODEL="google/gemini-2.5-flash";
+// Translate inherited Lovable task-model labels only at this server boundary. Keep
+// existing Spark pricing and task routing, and do not change the story streaming API.
+export function structuredModel(model:string,effort:"low"|"medium",hasImage:boolean):string{
+ if(hasImage)return STRUCTURED_VISION_MODEL;
+ if(Object.values(STRUCTURED_TEXT_MODELS).some(id=>id===model))return model;
+ return STRUCTURED_TEXT_MODELS[effort];
+}
 export async function suggestSeed(input: { prompt: string; imageDataUrl: string | null; model?: string; effort?: "low" | "medium" }): Promise<SeedSuggestion> {
   return runStructured(seedSchema,
     "You are a worldbuilding assistant for a fictional map. Propose ONE new place that fits the surrounding world, the visible terrain in the map crop, and the existing names' linguistic style. " +
     "Never reuse an existing name. Summary: 1-3 evocative sentences. Properties: fill the requested property keys with short plausible values (use an empty string if unknowable). Rationale: one sentence on why it fits what you see.",
     input.prompt, input.imageDataUrl, input.model, input.effort);
 }
-
-/** One structured (schema-validated) Lovable AI call with an optional image. */
-export async function runStructured<T extends z.ZodTypeAny>(schema: T, instructions: string, text: string, imageDataUrl: string | null, model = "openai/gpt-6-astra", effort: "low" | "medium" = "low"): Promise<z.infer<T>> {
-  const apiKey = process.env.LOVABLE_API_KEY;
-  if (!apiKey) throw new GatewayError(401, "AI is not configured for this app.");
-  const runIdFetch = createLovableAiGatewayRunIdFetch();
-  const provider = createOpenAI({
-    baseURL: "https://ai.gateway.lovable.dev/v1", apiKey,
-    headers: { "Lovable-API-Key": apiKey, "X-Lovable-AIG-SDK": "vercel-ai-sdk" },
-    fetch: runIdFetch.fetch,
-  });
-  const content: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [{ type: "text", text }];
-  if (imageDataUrl) content.push({ type: "image", image: imageDataUrl });
-  // Gemini is served on Chat Completions only; OpenAI models use Responses.
-  const chatModel = model.startsWith("google/")
-    ? createOpenAICompatible({ name: "lovable", baseURL: "https://ai.gateway.lovable.dev/v1", apiKey, supportsStructuredOutputs: true,
-        headers: { "Lovable-API-Key": apiKey, "X-Lovable-AIG-SDK": "vercel-ai-sdk" }, fetch: runIdFetch.fetch }).chatModel(model)
-    : provider.responses(model);
-  const result = streamText({
-    model: chatModel,
-    instructions,
-    messages: [{ role: "user", content }],
-    output: Output.object({ schema }),
-    maxRetries: 0,
-    providerOptions: { openai: { forceReasoning: true, reasoningEffort: effort, reasoningSummary: "auto", store: false, include: ["reasoning.encrypted_content"] } },
-  });
-  try {
-    return (await result.output) as z.infer<T>;
-  } catch (e) {
-    if (NoObjectGeneratedError.isInstance(e)) throw new GatewayError(500, "The AI returned an unusable answer. Try again.");
-    const status = (e as { statusCode?: number }).statusCode ?? 500;
-    console.error("seed AI error", e);
-    if (status === 402) throw new GatewayError(402, "Spark is temporarily unavailable. Please try again later.");
-    if (status === 429) throw new GatewayError(429, "The AI is busy right now. Wait a moment and try again.");
-    if (status === 403) throw new GatewayError(403, "AI access is blocked for this workspace.");
-    throw new GatewayError(status, "The AI request failed.");
-  }
+function statusError(status:number):GatewayError{
+ if(status===401)return new GatewayError(401,"OpenRouter rejected Calibre’s API key. Check the server configuration.");
+ if(status===402)return new GatewayError(402,"OpenRouter credits are unavailable.");
+ if(status===403)return new GatewayError(403,"OpenRouter refused access to the selected model.");
+ if(status===429)return new GatewayError(429,"The OpenRouter model is busy. Try again shortly.");
+ if([400,404,422].includes(status))return new GatewayError(status,"No available OpenRouter provider accepted this structured request.");
+ return new GatewayError(status,"The OpenRouter request failed.");
+}
+/** Shared structured Spark actions use the same server-only OpenRouter key as Species Creator.
+ * No automatic retry on refusal, timeout, partial output or billing failures. */
+export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low"):Promise<z.infer<T>>{
+ const apiKey=process.env.OPENROUTER_API_KEY?.trim();
+ if(!apiKey)throw new GatewayError(503,"Calibre's server has no OpenRouter API key configured.");
+ const selected=structuredModel(model,effort,!!imageDataUrl);
+ const {$schema,...outputSchema}=z.toJSONSchema(schema);
+ const content:Array<{type:"text";text:string}|{type:"image_url";image_url:{url:string}}>=[{type:"text",text}];
+ if(imageDataUrl)content.push({type:"image_url",image_url:{url:imageDataUrl}});
+ const signal=AbortSignal.timeout(115000);
+ const send=async(strict:boolean)=>{
+  try{return await fetch("https://openrouter.ai/api/v1/chat/completions",{
+   method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},
+   body:JSON.stringify({model:selected,messages:[{role:"system",content:strict?instructions:instructions+"\nReturn only one JSON object matching this schema: "+JSON.stringify(outputSchema)},{role:"user",content}],
+    max_tokens:effort==="medium"?16000:12000,
+    ...(selected===STRUCTURED_TEXT_MODELS.low?{reasoning:{enabled:false}}:{}),
+    provider:{require_parameters:true},
+    response_format:strict?{type:"json_schema",json_schema:{name:"calibre_spark_result",strict:true,schema:outputSchema}}:{type:"json_object"}
+   }),signal});
+  }catch{throw new GatewayError(504,"OpenRouter did not respond in time. Try again.");}
+ };
+ let response=await send(true);
+ // As in Species Creator: only retry confirmed pre-inference schema/routing rejections.
+ if([400,404,422].includes(response.status)){
+  const detail=await response.json().catch(()=>null);
+  const message=typeof detail?.error?.message==="string"?detail.error.message:"";
+  if(/no endpoints found.*(?:support.*parameters|matching)|(?:json_schema|structured outputs?).*(?:not supported|unsupported)|(?:unsupported|not supported).*(?:json_schema|structured outputs?)/i.test(message))response=await send(false);
+ }
+ if(!response.ok){
+  if(!response.bodyUsed)await response.body?.cancel().catch(()=>{});
+  console.warn("Spark OpenRouter status",{model:selected,status:response.status});
+  throw statusError(response.status);
+ }
+ const data=await response.json().catch(()=>null),choice=data?.choices?.[0];
+ if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw new GatewayError(422,"The selected provider declined the request.");
+ if(choice?.finish_reason==="length")throw new GatewayError(422,"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.");
+ const value=choice?.message?.content;
+ if(typeof value!=="string"||!value.trim())throw new GatewayError(502,"OpenRouter returned no usable answer.");
+ let json:unknown;
+ try{const fence=value.trim().match(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i);json=JSON.parse(fence?.[1]??value);}catch{throw new GatewayError(502,"The AI returned an unreadable answer. Try again.");}
+ const parsed=schema.safeParse(json);
+ if(!parsed.success)throw new GatewayError(502,"The AI returned an invalid answer. Try again.");
+ return parsed.data;
 }
