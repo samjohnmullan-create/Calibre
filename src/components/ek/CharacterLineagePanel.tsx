@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { BloodlineDesigner,BloodlinePreview } from "./BloodlineDesigner";
-import { applyBloodlineSelection,type BloodlineSelection } from "@/lib/ek/bloodline";
+import { linkedPublicSpecies,mixedSpeciesParents,applyHybridChoice } from "@/lib/ek/hybrid-ancestry";
+import { applyBloodlineSelection,speciesBloodlineTemplates,type BloodlineSelection } from "@/lib/ek/bloodline";
 import { OffspringDraftEditor } from "./OffspringDraftEditor";
 import { mergeOffspringTraits, type OffspringDraft } from "@/lib/ek/offspring-draft";
 import { Link } from "@tanstack/react-router";
@@ -43,6 +44,8 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   const [inherit,setInherit]=useState<Record<string,string>>({});
   const [childPicks,setChildPicks]=useState<Record<string,string>>({});
   const [bloodlineSelection,setBloodlineSelection]=useState<BloodlineSelection>({});
+  const [recordHybrid,setRecordHybrid]=useState(false);
+  const [hybridSpecies,setHybridSpecies]=useState("");
   const [created,setCreated]=useState<{id:string;parents:string[]}|null>(null);
   const [linked,setLinked]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -56,6 +59,8 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   const existingOptions=parentTraitOptions(parents,entries,projectId).filter(o=>!loreFact(properties,o.key).trim()&&!isVisualDNALocked(properties,o.key)&&!isSpeciesTraitExcluded(properties,o.key));
   const options=parentTraitOptions(sourceParents,entries,projectId);
   const speciesDefaults=childSpeciesDefaults(sourceParents,entries,projectId);
+  const linkedSpecies=linkedPublicSpecies(current,entries,projectId);
+  const hybridOrigins=mixedSpeciesParents(sourceParents,entries,projectId);
   async function createChild() {
     if(readOnly||secret||drafting||submitting.current||linked||(!created&&(!childName.trim()||!partner)))return;
     submitting.current=true;setBusy(true);
@@ -63,7 +68,7 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
     try {
       if(!pending){
         await onBeforeCreate();
-        const base=applyBloodlineSelection(applyParentTraits(speciesDefaults,chosen(options,childPicks),options),properties,partner?.properties,bloodlineSelection);
+        const base=applyBloodlineSelection(applyParentTraits(applyHybridChoice(speciesDefaults,sourceParents,entries,projectId,hybridSpecies,recordHybrid),chosen(options,childPicks),options),properties,partner?.properties,bloodlineSelection);
         const paragraphs=draft?.lore.map(p=>p.trim()).filter(Boolean)??[];
         const child=await createEntry({project_id:projectId,name:childName.trim(),type:"character",properties:draft?mergeOffspringTraits(base,draft.traits):base,...(draft?{summary:draft.summary.trim()||null,body:{type:"doc",content:paragraphs.map(text=>({type:"paragraph",content:[{type:"text",text}]}))},body_text:paragraphs.join("\n\n")}:{})});
         pending={id:child.id,parents:sourceParents.map(p=>p.id)};
@@ -84,7 +89,7 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
       {parents.length?parents.map(p=><Link key={p.id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:p.id}} className="block text-sm text-primary underline">{p.name}</Link>):!isPending&&!error&&<p className="text-xs text-muted-foreground">No biological parents linked. Use Connections → Add → Other → Parent of to link an existing parent.</p>}
       {adoptive.map(p=><p key={p.id} className="text-xs text-muted-foreground">Adoptive parent: {p.name} (not used for biological inheritance)</p>)}
     </div>
-    <BloodlineDesigner properties={properties} readOnly={readOnly||busy||drafting} onChange={p=>{onChange(p);setBloodlineSelection({});}}/>
+    <BloodlineDesigner properties={properties} templates={speciesBloodlineTemplates(linkedSpecies?.properties)} readOnly={readOnly||busy||drafting} onChange={p=>{onChange(p);setBloodlineSelection({});}}/>
     {!readOnly&&!!existingOptions.length&&<details className="space-y-2 rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Inherit traits from linked parents</summary>
       <TraitChoices options={existingOptions} selected={inherit} onChange={setInherit} disabled={false}/>
       <Button type="button" size="sm" disabled={!chosen(existingOptions,inherit).length} onClick={()=>{onChange(applyParentTraits(properties,chosen(existingOptions,inherit),existingOptions));setInherit({});toast.success("Selected traits applied to character.");}}>Apply selected traits</Button>
@@ -93,8 +98,9 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
       <summary className="cursor-pointer text-sm font-medium">Create a child lore entry</summary>
       <p className="text-xs text-muted-foreground">Create a new character with {name} and another existing character as parents. Shared species and race are prefilled when both match; mixed species need a creator decision.</p>
       <label className="block text-sm">Child name<Input className="mt-1" maxLength={120} value={childName} disabled={busy||drafting||!!created} onChange={e=>setChildName(e.target.value)}/></label>
-      <label className="block text-sm">Other parent<select className="mt-1 min-h-10 w-full rounded border bg-background p-2" value={coParent} disabled={busy||drafting||!!created} onChange={e=>{setCoParent(e.target.value);setChildPicks({});setBloodlineSelection({});setDraft(null);}}><option value="">Select another character</option>{partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <label className="block text-sm">Other parent<select className="mt-1 min-h-10 w-full rounded border bg-background p-2" value={coParent} disabled={busy||drafting||!!created} onChange={e=>{setCoParent(e.target.value);setChildPicks({});setBloodlineSelection({});setRecordHybrid(false);setHybridSpecies("");setDraft(null);}}><option value="">Select another character</option>{partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       {partner&&<><p className="text-xs text-muted-foreground">{loreFact(speciesDefaults,"Species")?"Shared species: "+loreFact(speciesDefaults,"Species"):"No shared linked species — choose in the new dossier."}</p>
+      {hybridOrigins.length===2&&<div className="space-y-2 rounded border p-2"><p className="text-xs font-medium">Mixed species: {hybridOrigins.map(e=>e.name).join(" × ")}</p><label className="flex gap-2 text-xs"><input type="checkbox" checked={recordHybrid} disabled={busy||drafting||!!created} onChange={e=>{setRecordHybrid(e.target.checked);setHybridSpecies("");}}/>Confirm this cross is possible in your world and record ancestry</label>{recordHybrid&&<label className="block text-xs">Child species (optional)<select className="w-full rounded border bg-background p-2" value={hybridSpecies} disabled={busy||drafting||!!created} onChange={e=>setHybridSpecies(e.target.value)}><option value="">Leave species unassigned</option>{entries.filter(e=>e.project_id===projectId&&e.type==="species"&&!e.is_secret).sort((a,b)=>a.name.localeCompare(b.name)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select><span className="text-muted-foreground">Choose an existing parent or hybrid species. No new species or biological compatibility is inferred.</span></label>}</div>}
       <TraitChoices options={options} selected={childPicks} onChange={setChildPicks} disabled={busy||drafting||!!created}/>
       <BloodlinePreview a={properties} b={partner.properties} selection={bloodlineSelection} onChange={setBloodlineSelection} disabled={busy||drafting||!!created}/>
       {!created&&<OffspringDraftEditor key={partner.id} projectId={projectId} parentIds={[entryId,partner.id]} name={childName} disabled={busy} draft={draft} onDraft={d=>{setDraft(d);if(d?.name&&!childName.trim())setChildName(d.name);}} onBeforeGenerate={onBeforeCreate} onBusy={setDrafting}/>}</>}

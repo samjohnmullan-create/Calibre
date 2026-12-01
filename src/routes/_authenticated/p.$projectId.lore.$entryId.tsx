@@ -5,6 +5,7 @@ import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor
 import { SmartWardrobeLibrary, WardrobeAssetDetails } from "@/components/ek/SmartWardrobeLibrary";
 import { wardrobeAssetKind } from "@/lib/ek/smart-wardrobe";
 import { CharacterEvolutionPanel } from "@/components/ek/CharacterEvolutionPanel";
+import { BloodlineDesigner } from "@/components/ek/BloodlineDesigner";
 import { CharacterLineagePanel } from "@/components/ek/CharacterLineagePanel";
 import { VisualDNAPanel } from "@/components/ek/VisualDNAPanel";
 import { SpeciesVisualLibrary } from "@/components/ek/SpeciesVisualLibrary";
@@ -295,6 +296,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </EntrySection>
           {["character","ruler"].includes(draft.type) && <EntrySection title="Anatomical markings"><AnatomicalMarkingEditor projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
+          {draft.type==="species"&&<EntrySection title="Species inheritance"><BloodlineDesigner key={entry.id} properties={draft.properties} speciesMode readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection title="Family lineage & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection title="Character evolution"><CharacterEvolutionPanel key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}

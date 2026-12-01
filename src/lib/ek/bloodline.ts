@@ -68,3 +68,22 @@ export function applyBloodlineSelection(base:Property[],a:unknown,b:unknown,sele
  }
  return inherited.length?writeBloodlineRules(next,inherited):next;
 }
+
+export const BLOODLINE_TEMPLATE_KEY="_fictional_species_inheritance";
+export type BloodlineTemplate=Omit<BloodlineRule,"genotype">;
+export function speciesBloodlineTemplates(properties:unknown):BloodlineTemplate[]{
+ try{const raw=JSON.parse(loreFact(properties,BLOODLINE_TEMPLATE_KEY)||"[]");if(!Array.isArray(raw))return [];
+ const seen=new Set<string>();return raw.flatMap(v=>{const rule=cleanBloodlineRule({...v,genotype:"aa"});if(!rule||seen.has(rule.key))return [];seen.add(rule.key);const {genotype,...template}=rule;return [template];});}catch{return [];}
+}
+export function writeSpeciesBloodlineTemplates(properties:Property[],templates:BloodlineTemplate[]):Property[]{
+ const rules=templates.map(t=>cleanBloodlineRule({...t,genotype:"aa"}));
+ if(rules.some(r=>!r)||new Set(rules.map(r=>r?.key)).size!==rules.length)throw new Error("Use distinct valid species rules.");
+ return setLoreFact(properties,BLOODLINE_TEMPLATE_KEY,rules.length?JSON.stringify(rules.map(r=>{const {genotype,...t}=r!;return t;})):"");
+}
+export function bloodlineStatus(properties:unknown,key:BloodlineTrait):{label:string;status:"expressed"|"carrier"|"baseline"|"unknown"}{
+ const rule=bloodlineRules(properties).find(r=>r.key===key);
+ if(!rule)return {label:"Unknown",status:"unknown"};
+ if(rule.genotype==="aa")return {label:"aa · Baseline",status:"baseline"};
+ if(rule.genotype==="Aa"&&rule.mode==="recessive")return {label:"Aa · Carrier",status:"carrier"};
+ return {label:rule.genotype+" · Expressed",status:"expressed"};
+}
