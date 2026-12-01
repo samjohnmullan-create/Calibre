@@ -2,7 +2,7 @@ import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/e
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
 import { referenceSheetDirection, sheetStyles } from "@/lib/ek/reference-sheet";
 import { identityDescription } from "@/lib/ek/character-identity";
-import { anatomyDiagramPrompt, anatomyDiagramScope, anatomyDiagramViews } from "@/lib/ek/species-scientific-plate";
+import { anatomyDetails, anatomyDiagramPrompt, anatomyDiagramScope, anatomyDiagramViews } from "@/lib/ek/species-scientific-plate";
 import { raceResolvedProperties, readRaces, setRace } from "@/lib/ek/species-races";
 import { readSpeciesVisuals } from "@/lib/ek/species-visual-library";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL, TENCENT_RESOLUTIONS, TENCENT_ASPECT_RATIOS, TENCENT_REFERENCE_MODES, TENCENT_FACE_CROP_MAX_LENGTH, supportsTencentResolution } from "@/lib/ek/ai/cloud-artwork-models";
@@ -44,7 +44,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -139,7 +139,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(portrait?.wardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
-    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
+    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(entry, brief,undefined,species);
     if (portrait && spec.kind === "portrait") {
       const fullBody = portrait.framing === "full body";
       const recordedClothing = loreClothing(entry.properties);
@@ -227,7 +227,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
         photographic: Boolean(portrait && spec.kind === "portrait"),
       } : undefined;
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), anatomyDiagram ? "1024x1024" : referenceSheet ? "1536x1024" : spec.size, referenceSheet || anatomyDiagram ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
+      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet || anatomyDiagram?.view === "external" ? "1536x1024" : anatomyDiagram ? "1024x1024" : spec.size, referenceSheet || anatomyDiagram ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;

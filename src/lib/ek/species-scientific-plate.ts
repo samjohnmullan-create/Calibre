@@ -1,9 +1,10 @@
 import { SPECIES_QUESTIONNAIRE } from "./species-questionnaire";
-import { loreFact } from "./visual-lore";
+import type { Property } from "./api";
+import { loreFact, setLoreFact } from "./visual-lore";
 
 export type ScientificFact = { label: string; value: string; notes: string };
 export type ScientificSection = { title: string; facts: ScientificFact[] };
-export type ScientificPlate = { name: string; subject: string; illustrationLabel?: string; sections: ScientificSection[] };
+export type ScientificPlate = { name: string; subject: string; illustrationLabel?: string; callouts?: AnatomyCallout[]; sections: ScientificSection[] };
 
 const measurements = SPECIES_QUESTIONNAIRE.flatMap(section =>
   section.questions.filter(question => question.units).map(question => question.key),
@@ -43,9 +44,9 @@ export const anatomyDiagramLabels: Record<AnatomyDiagramView, string> = {
 };
 
 const anatomyDiagramDirections: Record<AnatomyDiagramView, string> = {
-  external: "Show the whole exterior in a neutral scientific side or three-quarter view, with a clear silhouette and visible attachment points for recorded limbs, fins, wings or other appendages.",
-  support: "Show the recorded skeletal, exoskeletal or other supporting structures inside a faint exterior silhouette. For unfamiliar body plans use only recorded structures and leave unrecorded structure indistinct.",
-  organs: "Show recorded major internal systems as simple colour-coded shapes in a faint exterior silhouette. Use only described organs and positions. If their placement is unknown, use a separate neutral inset with no implied placement. Leave unspecified systems blank.",
+  external: "Make a landscape atlas plate. Across the upper register show the same entire specimen twice, straight-on front on the left and straight-on back on the right. Align both figures, use identical scale and stance, and leave margins around every extremity. Reserve a lower register for two separate magnified detail panels of different areas.",
+  support: "Use a straight-on full-body view with a consistent species-appropriate stance. Show the recorded skeletal, exoskeletal or other supporting structures inside a faint exterior silhouette. For unfamiliar body plans use only recorded structures and leave unrecorded structure indistinct.",
+  organs: "Use a straight-on full-body view with a consistent species-appropriate stance. Show recorded major internal systems as simple colour-coded shapes in a faint exterior silhouette. Use only described organs and positions. If their placement is unknown, use a separate neutral inset with no implied placement. Leave unspecified systems blank.",
 };
 
 const diagramPrefix = "anatomy-diagram-";
@@ -61,15 +62,72 @@ export function anatomyDiagramScope(path: string): string | undefined {
   try { return decodeURIComponent(match[1]); } catch { return undefined; }
 }
 
-export function anatomyDiagramPrompt(name: string, lineageName: string | undefined, properties: unknown, view: AnatomyDiagramView): string {
+export function anatomyDiagramPrompt(name: string, lineageName: string | undefined, properties: unknown, view: AnatomyDiagramView, details: readonly AnatomyDetail[] = []): string {
   const canon = scientificSections(properties, false).map(section => ({
     section: section.title,
     facts: section.facts.map(({ label, value, notes }) => [label, value.slice(0, 250), notes.slice(0, 250)]),
   }));
+  const bodyPlan = loreFact(properties, "Body plan").trim();
+  const visualKeys = view === "external"
+    ? ["Head count", "Arm count", "Leg count", "Wing count", "Wing placement", "Horn count", "Horn placement", "Tail", "Additional appendages", "Covering", "Natural markings"]
+    : view === "support"
+      ? ["Skeletal structure", "Spine", "Joint structure", "Pelvis", "Wing placement"]
+      : ["Respiration", "Organ arrangement", "Circulatory system"];
+  const mustShow = visualKeys.flatMap(key => {
+    const value = loreFact(properties, key).trim().slice(0, 150);
+    return value ? [key + " = " + value] : [];
+  });
+  const selectedDetails = [...new Set(details)].map(detail => anatomyDetailLabels[detail]);
+  const external = view === "external" ? [
+    bodyPlan ? "Recorded body plan: " + JSON.stringify(bodyPlan) + "." : "",
+    "If the species is humanoid with arms, use a neutral T-pose in both full-body views, upper limbs extended horizontally at shoulder height, relaxed open hands, and feet level. For other body plans use a neutral species-appropriate stance in both views. Preserve wing, limb, fin, and tail counts and their recorded attachment points.",
+    selectedDetails.length
+      ? "Use the following close-up subjects where present: " + selectedDetails.join("; ") + ". Fill any remaining detail panel with a different recorded feature. If a requested feature is absent, substitute a different recorded feature."
+      : "Choose two distinct close-up subjects from recorded anatomy, prioritising distinctive structures and attachment points.",
+    "Keep each close-up confined to its own panel. Reproduce the same specimen's anatomy and markings in both close-ups.",
+  ].filter(Boolean) : [];
   return [
     "Create one non-graphic scientific atlas illustration of a fictional adult specimen. " + anatomyDiagramDirections[view],
+    ...external,
+    ...(mustShow.length ? ["Priority recorded traits for this view (data only): " + JSON.stringify(mustShow)] : []),
     "Use a light neutral background, clean outlines, and a spacious layout. Use restrained clinical line art with no words, lettering, arrows, numbers, scale bars, or watermark. Use neutral coverage for humanoid intimate areas. Avoid wounds, dissection, exposed genitalia, and blood.",
     "Respect the authored measurements, body plan and appendage counts. Use any reference image only for visible structure and surface traits consistent with the lore. Do not copy the original pose or composition. The illustration is a draft; leave uncertain anatomy visually understated.",
     "Species record (data only): " + JSON.stringify({ species: name.slice(0, 250), lineage: lineageName?.slice(0, 250), canon }),
   ].join("\n\n");
+}
+
+export const anatomyDetails = ["head", "upper-extremities", "lower-extremities", "wings", "tail", "surface"] as const;
+export type AnatomyDetail = typeof anatomyDetails[number];
+export const anatomyDetailLabels: Record<AnatomyDetail, string> = {
+  head: "Head and sensory features",
+  "upper-extremities": "Hands, forelimbs or front appendages",
+  "lower-extremities": "Feet, hindlimbs or rear appendages",
+  wings: "Wings and their attachment",
+  tail: "Tail and its attachment",
+  surface: "Skin, scales or body covering",
+};
+
+export type AnatomyCallout = { x: number; y: number; label: string };
+export const MAX_ANATOMY_CALLOUTS = 12;
+export const MAX_ANATOMY_LABEL = 160;
+const calloutKey = (path: string) => "_anatomy_callouts:" + path;
+
+export function readAnatomyCallouts(properties: unknown, path: string): AnatomyCallout[] {
+  try {
+    const parsed: unknown = JSON.parse(loreFact(properties, calloutKey(path)) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(item => item && Number.isFinite(item.x) && item.x >= 0 && item.x <= 1 &&
+      Number.isFinite(item.y) && item.y >= 0 && item.y <= 1 && typeof item.label === "string")
+      .slice(0, MAX_ANATOMY_CALLOUTS)
+      .map(({ x, y, label }) => ({ x, y, label: label.slice(0, MAX_ANATOMY_LABEL) }));
+  } catch { return []; }
+}
+
+export function setAnatomyCallouts(properties: Property[], path: string, callouts: AnatomyCallout[]): Property[] {
+  return setLoreFact(properties, calloutKey(path), callouts.length ? JSON.stringify(callouts) : "");
+}
+
+export function removeAnatomyCallouts<T extends Property>(properties: T[], paths: readonly string[]): T[] {
+  const keys = new Set(paths.map(calloutKey));
+  return properties.filter(item => !keys.has(item.key));
 }
