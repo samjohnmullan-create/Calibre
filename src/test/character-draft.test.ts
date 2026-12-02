@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JSONContent } from "@tiptap/react";
 import {
-  applyCharacterSuggestions, characterDraftTargets, characterMemorySuggestions, characterStoryText, cleanCharacterSuggestions,
+  applyCharacterSuggestions, characterDraftTargets, characterMemorySuggestions, characterRemainingFields, characterRetryTargets, characterStoryText, cleanCharacterSuggestions,
   type CharacterDraftMode, type CharacterDraftSubject,
 } from "@/lib/ek/character-draft";
 import { readMemories, selectedMemoryContext } from "@/lib/ek/character-memories";
@@ -68,6 +68,21 @@ describe("guided character drafts", () => {
     expect(saved).toHaveLength(1);
     expect(selectedMemoryContext(result.properties, [saved[0].id], { year: 126 }, [], "world")).toContain("spare lantern");
     expect(suggestions[1].memory?.private).toBe(true);
+  });
+
+  it("retries only selected missing fields and validates edited suggestions on apply", () => {
+    const targets = characterDraftTargets(subject, "fill");
+    const earlier = cleanCharacterSuggestions({ suggestions: [{ id: "field:Diet", value: "Omnivore" }] }, targets);
+    expect(characterRemainingFields(targets, earlier)).toContainEqual({
+      id: "field:Staples", label: "Staples", section: "Diet & sustenance",
+    });
+    expect(characterRetryTargets(targets, earlier, ["field:Diet"])).toEqual([]);
+    const scoped = characterRetryTargets(targets, earlier, ["field:Staples"]);
+    expect(scoped.map(({ id }) => id)).toEqual(["field:Staples"]);
+    const [suggestion] = cleanCharacterSuggestions({ suggestions: [{ id: "field:Staples", value: "Dairy" }] }, scoped);
+    const updated = applyCharacterSuggestions(subject, "fill", [{ ...suggestion, value: "  grains, dairy  " }]);
+    expect(loreFact(updated.properties, "Staples")).toBe("Grains, Dairy");
+    expect(() => applyCharacterSuggestions(subject, "fill", [{ ...suggestion, value: " " }])).toThrow("Staples");
   });
 
   it("supplies a new name, summary and appearance from scratch and rejects unrelated internal fields", () => {

@@ -31,3 +31,43 @@ export function selectedMemoryContext(properties:unknown,ids:string[],when:{year
  const memories=readMemories(properties);
  return ids.map(id=>{const m=memories.find(m=>m.id===id);if(!m)throw new Error("A selected character memory no longer exists.");const status=memoryAvailability(m,when,events,projectId);if(!status.ok)throw new Error(m.title+": "+status.reason);return JSON.stringify({title:m.title,kind:m.kind,year:m.year,age:m.age,event:status.event?{name:status.event.name,year:status.event.start_year,summary:status.event.summary}:undefined,personalAccount:m.account,emotion:m.emotion,lastingEffect:m.effect});}).join("\n");
 }
+
+const COMMON_SCENE_WORDS = new Set([
+  "about", "after", "again", "also", "before", "being", "could", "during", "every", "from", "have", "into",
+  "just", "might", "moment", "over", "really", "scene", "should", "some", "than", "that", "their", "them",
+  "then", "there", "these", "they", "this", "those", "through", "under", "very", "what", "when", "where",
+  "which", "while", "with", "would", "your",
+]);
+function sceneWords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[\p{L}]{4,}/gu) ?? [])
+    .filter((word) => !COMMON_SCENE_WORDS.has(word)));
+}
+
+export function suggestSceneMemories(
+  memories: readonly CharacterMemory[], when: Parameters<typeof memoryAvailability>[1], events: MemoryEvent[],
+  projectId: string, scene: { direction: string; action: string; location?: string; locationId?: string; entryId?: string },
+  selectedIds: readonly string[],
+) {
+  if ((when.year !== undefined && !Number.isInteger(when.year)) || (when.age !== undefined && !Number.isFinite(when.age))) return [];
+  const terms = sceneWords([scene.action, scene.location, scene.direction].filter(Boolean).join(" "));
+  return memories.flatMap((memory) => {
+    if (selectedIds.includes(memory.id)) return [];
+    const { ok, event } = memoryAvailability(memory, when, events, projectId);
+    if (!ok) return [];
+    const linkedToScene = event && (event.id === scene.entryId || event.id === scene.locationId);
+    const memoryTerms = sceneWords([memory.title, memory.account, memory.emotion, memory.effect, event?.name, event?.summary]
+      .filter(Boolean).join(" "));
+    const matches = [...terms].filter((word) => memoryTerms.has(word));
+    const memoryYears = [memory.year, event?.start_year, event?.end_year].filter((year): year is number => typeof year === "number");
+    const yearGap = when.year !== undefined && memoryYears.length ? when.year - Math.max(...memoryYears) : Infinity;
+    const ageGap = when.age !== undefined && memory.age !== undefined ? when.age - memory.age : Infinity;
+    const recent = Math.min(yearGap, ageGap);
+    const score = Number(!!linkedToScene) * 20 + matches.length * 4 + (recent <= 3 ? 2 : 0);
+    if (!score) return [];
+    const reason = linkedToScene ? "Linked to this scene’s event."
+      : matches.length ? "Matches the scene’s direction, location or action on " + matches.slice(0, 3).join(", ") + "."
+        : recent === 0 ? "Happens in the same year or life stage as this scene."
+          : `Happens ${recent} ${recent === 1 ? "year" : "years"} before this scene.`;
+    return [{ memory, reason, score }];
+  }).sort((a, b) => b.score - a.score || a.memory.title.localeCompare(b.memory.title)).slice(0, 3);
+}

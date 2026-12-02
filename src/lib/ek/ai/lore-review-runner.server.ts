@@ -27,11 +27,13 @@ export function startLoreReviewJob(owner: string, input: JobInput, review: (mode
 export function startChargedReviewJob<T>(
   store: ReturnType<typeof openLoreReviewJobs<T>>, owner: string, input: JobInput,
   review: (mode: SparkMode) => Promise<{ ok: true; review: T } | { ok: false; error: string }>,
+  retry?: { id: string; expectedAt: number },
 ) {
-  const result = store.start(owner, input);
+  const result = retry ? store.beginRetry(owner, input.projectId, retry.id, retry.expectedAt) : store.start(owner, input);
   if (!result.ok) return result;
 
-  const { id } = result.job;
+  const { id, startedAt } = result.job;
+  const chargeRef = retry ? crypto.randomUUID() : id;
   // The provider request has its own timeout and does not use the browser's signal.
   setImmediate(() => {
     void run().catch((error: unknown) => {
@@ -45,17 +47,17 @@ export function startChargedReviewJob<T>(
     let chargeRecorded = false;
     try {
       const mode = await sparkModeOf(owner);
-      const reserved = await reserveCoins(owner, "write", mode, id);
+      const reserved = await reserveCoins(owner, "write", mode, chargeRef);
       if (!reserved || reserved === "limited") {
-        store.finish(id, { ok: false, error: reserved === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS });
+        store.finish(id, { ok: false, error: reserved === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS }, startedAt);
         return;
       }
       ledger = reserved;
-      chargeRecorded = store.rememberCharge(id, ledger);
+      chargeRecorded = store.rememberCharge(id, ledger, startedAt);
       if (!chargeRecorded) return;
-      store.finish(id, await review(mode));
+      store.finish(id, await review(mode), startedAt);
     } catch {
-      store.finish(id, { ok: false, error: "Spark could not finish this job. You can start it again." });
+      store.finish(id, { ok: false, error: "Spark could not finish this job. You can start it again." }, startedAt);
     } finally {
       if (ledger && !chargeRecorded) await refundCoins(ledger);
       if (chargeRecorded) await refundFailedReviews(owner, store);
