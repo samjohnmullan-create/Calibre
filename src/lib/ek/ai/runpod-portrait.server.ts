@@ -186,6 +186,12 @@ export function workerError(job: { error?: unknown; output?: { error?: unknown }
   return null;
 }
 
+export function previewRunpodPortraitPrompt(prompt: string, model: PortraitModel, loras: PortraitLoraSelection[]): string {
+  const compiled = compileModelPrompt(prompt, model);
+  const triggers = loras.map((selected) => portraitLoras.find((item) => item.id === selected.id)?.trigger).filter(Boolean);
+  return [compiled, ...triggers].join(", ");
+}
+
 export async function portraitPayload(prompt: string, refs: LoadedReference[], strength: number, portraitModel: PortraitModel, wardrobeOverride: boolean, webhook?: string, loras: PortraitLoraSelection[] = [], quality: PortraitQuality = "standard") {
   const prefix = randomUUID();
   const images = await Promise.all(refs.map(async (ref, i) => ({
