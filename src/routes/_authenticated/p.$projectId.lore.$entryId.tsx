@@ -1,4 +1,4 @@
-import { parseSparkActivity, type SparkActivityTool } from "@/lib/ek/spark-activity";
+import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
@@ -71,12 +71,12 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated/p/$projectId/lore/$entryId")({
   staticData: { sitemap: false },
   validateSearch: parseSparkActivity,
-  loaderDeps: ({ search }) => ({ spark: search.spark }),
+  loaderDeps: ({ search }) => ({ spark: search.spark, sparkJob: search.sparkJob }),
   loader: async ({ context, params, deps }) => {
     void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId));
     const entry = await context.queryClient.ensureQueryData(entryQuery(params.entryId));
     if (entry.type === "species" && entry.project_id === params.projectId) {
-      throw redirect({ to: "/p/$projectId/species", params: { projectId: params.projectId }, search: { entry: entry.id, spark: deps.spark }, replace: true });
+      throw redirect({ to: "/p/$projectId/species", params: { projectId: params.projectId }, search: { entry: entry.id, spark: deps.spark, sparkJob: deps.sparkJob }, replace: true });
     }
   },
   errorComponent: PageLoadError,
@@ -90,8 +90,8 @@ type Draft = Pick<LoreEntry, "name" | "type" | "summary" | "tags" | "is_favorite
 function EntryPage() {
   const { projectId, entryId } = Route.useParams();
   const { data: entry } = useSuspenseQuery(entryQuery(entryId));
-  const { spark } = Route.useSearch();
-  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} activity={spark} />;
+  const { spark, sparkJob } = Route.useSearch();
+  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} activity={spark} activityJob={sparkJob} />;
 }
 
 function yearsLabel(from: number | null, to: number | null): string | null {
@@ -100,7 +100,7 @@ function yearsLabel(from: number | null, to: number | null): string | null {
   return to !== null && to !== from ? `${from}–${to}` : String(from);
 }
 
-export function EntryEditor({ projectId, entry, activity }: { projectId: string; entry: LoreEntry; activity?: SparkActivityTool }) {
+export function EntryEditor({ projectId, entry, activity, activityJob }: { projectId: string; entry: LoreEntry; activity?: SparkActivityTool; activityJob?: string }) {
   const navigate = useNavigate();
   const openedType = useRef(entry.type);
   const qc = useQueryClient();
@@ -129,11 +129,21 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [reviewLaunch, setReviewLaunch] = useState(0);
+  const [sheetLaunch, setSheetLaunch] = useState<ReferenceSheetLaunch>();
+  const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
   useEffect(() => {
     if (!canEdit || !activity) return;
     setMode("edit");
     if (activity === "review") setReviewLaunch((sequence) => sequence + 1);
-    else {
+    else if (activity === "reference-sheet") {
+      setCharacterTab("art");
+      const launch: ReferenceSheetLaunch = {
+        jobId: activityJob,
+        consume: () => setSheetLaunch((current) => current === launch ? undefined : current),
+      };
+      setSheetLaunch(launch);
+      if (entry.type === "species") setSpeciesTool((current) => ({ section: "references", sequence: (current?.sequence ?? 0) + 1 }));
+    } else {
       setCharacterTab("art");
       setSparkLaunch((launch) => ({ ...launch, [activity]: launch[activity] + 1 }));
     }
@@ -142,8 +152,7 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
     } else {
       void navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: {}, replace: true });
     }
-  }, [activity, canEdit, entry.id, entry.type, navigate, projectId]);
-  const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
+  }, [activity, activityJob, canEdit, entry.id, entry.type, navigate, projectId]);
   const [speciesExceptions,setSpeciesExceptions]=useState(false);
   const snapshotDone = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -356,7 +365,7 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("profile")} title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
           {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator toolRequest={speciesTool} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
-            references={<SpeciesVisualLibrary projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
+            references={<SpeciesVisualLibrary sheetLaunch={sheetLaunch} projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
             scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
               onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
           {!reading && hasBodyForm(draft.type) && <EntrySection id="body-form" hidden={hiddenTab("biology")} title="Artwork body form">
@@ -376,7 +385,7 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
           {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" hidden={hiddenTab("history")} title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="character-evolution" hidden={hiddenTab("biology")} title="Character evolution"><CharacterEvolutionPanel key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="visual-dna" hidden={hiddenTab("biology")} title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
-          {["character","ruler"].includes(draft.type) && <EntrySection id="identity" hidden={hiddenTab("art")} title="Identity sheet & references"><CharacterIdentitySheet projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
+          {["character","ruler"].includes(draft.type) && <EntrySection id="identity" hidden={hiddenTab("art")} title="Identity sheet & references"><CharacterIdentitySheet sheetLaunch={sheetLaunch} projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
           {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="smart-wardrobe" hidden={hiddenTab("wardrobe")} title="Smart wardrobe & outfit builder"><SmartWardrobeLibrary key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {characterWorkspace&&wardrobeAvailable&&!reading&&<EntrySection id="wardrobe-design" hidden={hiddenTab("wardrobe")} title="Wardrobe design"><WardrobePanel entryId={entry.id} properties={draft.properties} onChange={properties=>update({properties})} onGenerate={requestOutfit} hasFigure={Boolean(draft.properties.find(p=>p.key===FIGURE_KEY)?.value)}/></EntrySection>}
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}

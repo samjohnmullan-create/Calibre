@@ -1,3 +1,4 @@
+import type { ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { ReferenceSheetStudio } from "./ReferenceSheetStudio";
 import { IdentityViewGenerator } from "./IdentityViewGenerator";
 import { useState } from "react";
@@ -17,7 +18,8 @@ function IdentityPicture({ path, label }: { path: string; label: string }) {
     {url ? <img src={url} alt={label} className="h-full w-full object-contain" loading="lazy" /> : isError ? <span className="p-2 text-xs text-destructive">Image unavailable</span> : path ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImageIcon className="h-7 w-7 text-muted-foreground" />}
   </div>;
 }
-export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, properties, readOnly, canGenerate, onChange, onBeforePin, onApprove }: {
+export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, coverPath, properties, readOnly, canGenerate, onChange, onBeforePin, onApprove }: {
+  sheetLaunch?: ReferenceSheetLaunch;
   projectId: string; entryId: string; name:string; coverPath: string | null; properties: Property[]; readOnly: boolean; canGenerate: boolean;
   onApprove: (key: IdentitySlot, value: string) => Promise<void>;
   onChange: (key: string, value: string) => void; onBeforePin: () => Promise<void>;
@@ -63,7 +65,7 @@ export function CharacterIdentitySheet({ projectId, entryId, name, coverPath, pr
       <h2 className="flex items-center gap-2 font-display text-xl"><Fingerprint className="h-5 w-5 text-primary" />Character identity</h2>
       <span className="text-xs text-muted-foreground">{paths.length}/4 unique reference images</span>
       <button type="button" aria-expanded={expanded} className="rounded border px-3 py-1 text-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?"Hide identity details":"Show identity details"}</button>
-      {!readOnly && <ReferenceSheetStudio projectId={projectId} entryId={entryId} name={name} properties={properties} sources={sources} onBeforeGenerate={onBeforePin} />}
+      {!readOnly && <ReferenceSheetStudio launch={sheetLaunch} projectId={projectId} entryId={entryId} name={name} properties={properties} sources={sources} onBeforeGenerate={onBeforePin} />}
     </div>
     {expanded && <>
     <p className="text-sm text-muted-foreground">Save the character’s permanent appearance. Spark prioritises these pinned images in automatic portrait reference mode, rather than the latest cover or unrelated gallery art. Manual selection still overrides them.</p>

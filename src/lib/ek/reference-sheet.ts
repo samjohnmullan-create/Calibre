@@ -30,3 +30,5 @@ export function referenceSheetFacts(properties: unknown, subject: SheetSubject =
   return [...known.map(key=>({label:key,value:identityValue(properties,key)})),...identityFields.map(field=>({label:field.label,value:identityValue(properties,field.key)}))].filter(f=>f.value.trim()).map(f=>({...f,value:f.value.trim().slice(0,500)}));
 }
 export function isReferenceSheetLabel(label: string): boolean { return label.startsWith(REFERENCE_SHEET_PREFIX); }
+
+export type QueuedReferenceSheet = { subject: SheetSubject; name: string; facts: ReturnType<typeof referenceSheetFacts> };

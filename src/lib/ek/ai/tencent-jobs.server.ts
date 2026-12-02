@@ -1,3 +1,4 @@
+import type { QueuedReferenceSheet } from "@/lib/ek/reference-sheet";
 import { openSparkJobDatabase, sparkJobDatabasePath } from "./spark-job-database.server";
 import { refundCoins, reserveCoins, sparkModeOf } from "./coins.server";
 import { ArtworkProviderError } from "./openrouter-artwork.server";
@@ -5,8 +6,8 @@ import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { TENCENT_IMAGE_MODEL } from "./cloud-artwork-models";
 
 type JobScope = { userId: string; projectId: string; entryId: string };
-type JobInput = JobScope & { id: string };
-type Job = { id: string; entryId: string; createdAt: string; status: "running" | "completed" | "failed" | "expired"; error: string | null };
+type JobInput = JobScope & { id: string; sheet?: QueuedReferenceSheet };
+type Job = { id: string; entryId: string; createdAt: string; status: "running" | "completed" | "failed" | "expired"; error: string | null; sheet: string | null };
 const deadline = 5 * 60 * 1000;
 const retention = 7 * 24 * 60 * 60 * 1000;
 const maxResultsPerAccount = 12;
@@ -17,12 +18,23 @@ export function openTencentJobs(path: string, now = Date.now) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS tencent_jobs (
       id TEXT PRIMARY KEY, userId TEXT NOT NULL, projectId TEXT NOT NULL, entryId TEXT NOT NULL,
-      created INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, ledger TEXT, mime TEXT, result BLOB
+      created INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, ledger TEXT, mime TEXT, result BLOB, sheet TEXT
     );
     CREATE INDEX IF NOT EXISTS tencent_jobs_owner ON tencent_jobs(userId, projectId, entryId, created DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS tencent_jobs_running ON tencent_jobs(userId, projectId, entryId) WHERE status = 'running';
   `);
-  const summary = "id, entryId, strftime('%Y-%m-%dT%H:%M:%fZ', created / 1000.0, 'unixepoch') AS createdAt, status, error";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (!db.prepare("PRAGMA table_info(tencent_jobs)").all().some((column) => column.name === "sheet")) {
+      db.exec("ALTER TABLE tencent_jobs ADD COLUMN sheet TEXT");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
+  const summary = "id, entryId, strftime('%Y-%m-%dT%H:%M:%fZ', created / 1000.0, 'unixepoch') AS createdAt, status, error, sheet";
   function expire(userId: string) {
     db.prepare("UPDATE tencent_jobs SET status = 'failed', error = ? WHERE userId = ? AND status = 'running' AND created < ?")
       .run("Tencent generation was interrupted. You can queue a new draft.", userId, now() - deadline);
@@ -56,8 +68,8 @@ export function openTencentJobs(path: string, now = Date.now) {
           `).run(input.userId);
           if (!expired.changes) return { error: "The Tencent queue is temporarily full. Refresh the queue before retrying." };
         }
-        db.prepare("INSERT INTO tencent_jobs (id, userId, projectId, entryId, created, status) VALUES (?, ?, ?, ?, ?, 'running')")
-          .run(input.id, input.userId, input.projectId, input.entryId, now());
+        db.prepare("INSERT INTO tencent_jobs (id, userId, projectId, entryId, created, status, sheet) VALUES (?, ?, ?, ?, ?, 'running', ?)")
+          .run(input.id, input.userId, input.projectId, input.entryId, now(), input.sheet ? JSON.stringify(input.sheet) : null);
         return { job: existing(input)!, start: true as const };
       } catch (error) {
         db.exec("ROLLBACK");
@@ -111,7 +123,7 @@ async function refundFailures(userId: string) {
 export async function listTencentJobs(userId: string, projectId: string, entryId?: string) {
   const jobs = tencentJobs().list(userId, projectId, entryId);
   await refundFailures(userId).catch(() => {});
-  return jobs.map((job) => ({ ...job, model: TENCENT_IMAGE_MODEL }));
+  return jobs.map(({ sheet, ...job }) => ({ ...job, model: TENCENT_IMAGE_MODEL, sheet: sheet ? JSON.parse(sheet) as QueuedReferenceSheet : null }));
 }
 
 export function startTencentJob(input: JobInput, generate: () => Promise<Response>): Response {

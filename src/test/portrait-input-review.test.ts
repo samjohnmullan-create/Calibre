@@ -17,7 +17,7 @@ const stylePath = project + "/gallery/lighting.png";
 const posePath = project + "/gallery/pose.png";
 const lore = {
   name: "Iria", type: "character", summary: "An archivist", body_text: "Iria has a white streak over her left temple.",
-  properties: [{ key: "Eye colour", value: "Copper" }, { key: "Sex", value: "Female" }], cover_path: facePath,
+  properties: [{ key: "Eye colour", value: "Copper" }, { key: "Sex", value: "Female" }, { key: "Eyes", value: "Copper" }], cover_path: facePath,
 };
 let loreType = lore.type;
 vi.mock("@/lib/ek/ai/tencent-jobs.server", () => ({ tencentJobs: () => ({ existing: () => undefined }), startTencentJob }));
@@ -140,13 +140,38 @@ it("queues a standard Tencent cover with its landscape default and saved referen
   expect(reserveCoins).not.toHaveBeenCalled();
 });
 
-it("keeps transparent artwork and reference sheets out of the standard Tencent cover queue", async () => {
+it("rejects transparent artwork and prevents other providers from using the Tencent sheet queue", async () => {
   loreType = "artefact";
   const options = { reviewInputs: undefined, portrait: undefined, styleReferencePath: undefined, tencent: undefined,
     background: true, request_id: requestId };
   expect((await handleArtworkRequest(request(options))).status).toBe(400);
   loreType = "character";
-  expect((await handleArtworkRequest(request({ ...options, referenceSheet: "photorealistic" }))).status).toBe(400);
+  expect((await handleArtworkRequest(request({ ...options, referenceSheet: "photorealistic",
+    cloudModel: "bytedance-seed/seedream-5-0-pro", cloudResolution: undefined }))).status).toBe(400);
   expect(startTencentJob).not.toHaveBeenCalled();
   expect(reserveCoins).not.toHaveBeenCalled();
+});
+
+it.each([
+  { subject: "character", facts: [{ label: "Eyes", value: "Copper" }], includeSheetFacts: true },
+  { subject: "species", facts: [], includeSheetFacts: false },
+])("queues a Tencent reference sheet for $subject with the requested fact settings", async ({ subject, facts, includeSheetFacts }) => {
+  loreType = subject;
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]).toString("base64");
+  const fetchImage = vi.fn().mockResolvedValue(Response.json({ data: [{ b64_json: png }] }));
+  vi.stubGlobal("fetch", fetchImage);
+  const response = await handleArtworkRequest(request({
+    reviewInputs: undefined, portrait: undefined, styleReferencePath: undefined, tencent: undefined,
+    background: true, request_id: requestId, referenceSheet: "photorealistic", includeSheetFacts,
+  }));
+  expect(response.status).toBe(202);
+  expect(startTencentJob.mock.calls[0][0]).toMatchObject({
+    id: requestId, entryId: entry, sheet: { name: "Iria", subject, facts },
+  });
+  expect(fetchImage).not.toHaveBeenCalled();
+  const draft = await startTencentJob.mock.calls[0][1]();
+  expect(draft.headers.get("Content-Type")).toBe("image/png");
+  expect(JSON.parse(fetchImage.mock.calls[0][1].body)).toMatchObject({
+    model: TENCENT_IMAGE_MODEL, resolution: "2K", aspect_ratio: "3:2", input_references: [{ type: "image_url" }],
+  });
 });

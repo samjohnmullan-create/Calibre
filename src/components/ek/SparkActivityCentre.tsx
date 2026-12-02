@@ -17,7 +17,7 @@ type Activity = {
   id: string;
   entryId: string;
   name: string;
-  kind: "review" | "artwork";
+  kind: "review" | "artwork" | "reference-sheet";
   time: number;
   group: Exclude<Filter, "All">;
   status: string;
@@ -45,7 +45,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
       error: job.error,
     })),
     ...(images.data ?? []).map((job): Activity => ({
-      id: job.id, entryId: job.entryId, name: job.name, kind: "artwork", time: job.createdAt,
+      id: job.id, entryId: job.entryId, name: job.name, kind: job.referenceSheet ? "reference-sheet" : "artwork", time: job.createdAt,
       group: job.status === "completed" ? "Ready" : job.status === "failed" ? "Failed" : "Active",
       status: imageActivityStatus(job.status), model: job.model, error: job.status === "completed" ? null : job.error,
     })),
@@ -97,12 +97,12 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
           : !error && <p className="text-sm text-muted-foreground">{filter === "All" ? "No background Spark jobs in this world yet." : "No jobs match this filter."}</p>)}
         {visible.map((job) => {
           const Icon = job.kind === "review" ? ScrollText : ImageIcon;
-          const label = job.kind === "review" ? "Open review" : "Open image queue";
+          const label = job.kind === "review" ? "Open review" : job.kind === "reference-sheet" ? "Open reference sheet" : "Open image queue";
           return <div key={`${job.kind}:${job.id}`} className="flex flex-wrap items-start gap-3 rounded-lg border bg-card p-3">
             <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div className="min-w-0 flex-1 basis-40">
               <div className="break-words font-medium">{job.name}</div>
-              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : job.model === TENCENT_IMAGE_MODEL ? "Tencent image" : "Runpod image"} · {job.status}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : job.kind === "reference-sheet" ? "Tencent reference sheet" : job.model === TENCENT_IMAGE_MODEL ? "Tencent image" : "Runpod image"} · {job.status}</p>
               {job.model && <p className="mt-0.5 break-words text-xs text-muted-foreground">{job.model}</p>}
               {job.error && <p className="mt-1 break-words text-xs text-destructive">{job.error}</p>}
               <time className="mt-1 block text-xs text-muted-foreground" dateTime={new Date(job.time).toISOString()}>
@@ -112,7 +112,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
             <div className="flex flex-wrap gap-1">
               <Button asChild variant="outline" size="sm">
                 <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: job.entryId }}
-                  search={{ spark: job.kind }} onClick={() => setOpen(false)}>{label}</Link>
+                  search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" ? job.id : undefined }} onClick={() => setOpen(false)}>{label}</Link>
               </Button>
               {job.kind === "review" && job.group !== "Active" && <Button variant="ghost" size="sm" onClick={() => {
                 if (job.group === "Failed" || window.confirm("Discard this unapplied review?")) {
