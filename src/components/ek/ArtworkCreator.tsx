@@ -153,8 +153,9 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   const poseError=poseActive&&!cloud&&photo&&family==="qwen"?"Pose Studio is for new portraits. Choose another engine or reset the pose to use Qwen edit.":poseActive&&tencent&&cloudUseReferences&&!parental&&effectiveReferenceMode==="match"?"Select Tencent identity references rather than close variation for a new pose.":"";
   useEffect(()=>setPosePlan(emptyPose()),[entryId]);
   const poseGuideAttached = !!visualGuide || !!activePoseReference;
-  const canQueueTencent = tencent && spec.kind === "portrait" && !parental && !evolution && !poseGuideAttached;
-  const queuePortrait = background && ((!cloud && spec.kind === "portrait" && photo) || canQueueTencent);
+  const canQueueTencent = tencent && !spec.transparent && !parental && !evolution && !poseGuideAttached;
+  const queueArtwork = background && ((!cloud && spec.kind === "portrait" && photo) || canQueueTencent);
+  const queuedArtworkLabel = spec.kind === "portrait" ? "portrait" : "cover";
   const [identityStrength, setIdentityStrength] = useState(50);
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
@@ -168,7 +169,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
 
   const queueKey = ["spark-image-jobs", projectId, entryId];
   const queue = useQuery({
-    queryKey: queueKey, enabled: open && spec.kind === "portrait",
+    queryKey: queueKey, enabled: open && !spec.transparent,
     refetchInterval: query => query.state.data?.jobs?.some(j=>!["completed","failed"].includes(j.status)) ? 8000 : false, staleTime:15000, refetchOnWindowFocus: true,
     queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean;library?:{id:string;strength:number}[]}> => {
       const { data } = await supabase.auth.getSession();
@@ -256,7 +257,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   }
 
   function reviewSettings() {
-    try { return JSON.stringify([artworkPayload(), queuePortrait, entry]); }
+    try { return JSON.stringify([artworkPayload(), queueArtwork, entry]); }
     catch { return ""; }
   }
 
@@ -268,7 +269,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
       const response = await fetch("/api/generate-artwork", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ ...payload, reviewInputs: true, ...(queuePortrait ? { background: true, request_id: crypto.randomUUID() } : {}) }),
+        body: JSON.stringify({ ...payload, reviewInputs: true, ...(queueArtwork ? { background: true, request_id: crypto.randomUUID() } : {}) }),
       });
       if (!response.ok) throw new Error(await imageResponseError(response));
       setInputReview({ result: await response.json() as Review, settings });
@@ -297,12 +298,14 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
     setGen(true); setError(""); setFrame(undefined); setDraft(undefined); setDraftStage(undefined);
     try {
       const { payload, session } = await prepareArtworkRequest();
-      if (queuePortrait) {
+      if (queueArtwork) {
         const requestId = crypto.randomUUID();
         try {
           const response = await fetch("/api/generate-artwork", {method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer " + session.access_token},body:JSON.stringify({...payload,background:true,request_id:requestId})});
           if (!response.ok) { const msg = await response.text(); setError(msg); return; }
-          toast.success("Portrait queued. You can close this window or lock your phone.");
+          toast.success(spec.kind === "portrait" ? "Portrait queued" : "Cover queued", {
+            description: "You can close this window or lock your phone.",
+          });
         } catch { setError("Connection interrupted. Check your queue before submitting again; the job may already be running."); }
         finally {
           void qc.invalidateQueries({ queryKey: queueKey });
@@ -353,7 +356,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
             {gen && <span role="status" className="absolute bottom-4 flex items-center gap-2 rounded bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is painting…</span>}
           </div>
           <div className="min-w-0 space-y-3 md:space-y-4">
-            {spec.kind === "portrait" && <section className="space-y-2 rounded-md border p-3">
+            {!spec.transparent && <section className="space-y-2 rounded-md border p-3">
               <div className="flex items-center justify-between"><strong className="text-sm">Generation queue</strong><Button variant="ghost" size="sm" onClick={() => void queue.refetch()} disabled={queue.isFetching}>Refresh</Button></div>
               <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Find finished artwork here or in Spark activity.</p>
               {queue.isError && <p className="text-xs text-destructive">Queue unavailable. Refresh to try again.</p>}
@@ -467,7 +470,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
             {portraitReviewAvailable && <PortraitInputReview review={inputReview?.result}
               stale={!!inputReview && inputReview.settings !== reviewSettings()} loading={reviewing}
               error={reviewError} disabled={gen || busy} onReview={() => void reviewInputs()} />}
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || reviewing || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{queuePortrait ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || reviewing || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{queueArtwork ? `Queue ${queuedArtworkLabel}` : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>

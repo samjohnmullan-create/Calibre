@@ -260,9 +260,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const useRunpod = Boolean(!cloud && portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
-    const queueTencent = background && cloud?.id === TENCENT_IMAGE_MODEL && spec.kind === "portrait" && !spec.transparent;
-    if (background && !useRunpod && !queueTencent) return new Response("Background generation requires a compatible Runpod or Tencent portrait.", { status: 409 });
-    if (!useRunpod && !key) return new Response("No compatible portrait provider is configured on the server.", { status: 503 });
+    const queueTencent = background && cloud?.id === TENCENT_IMAGE_MODEL && !spec.transparent;
+    if (background && !useRunpod && !queueTencent) return new Response("Background generation requires a compatible Runpod portrait or Tencent cover.", { status: 409 });
+    if (!useRunpod && !key) return new Response("No compatible artwork provider is configured on the server.", { status: 503 });
     const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
       aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
       photographic: Boolean(portrait && spec.kind === "portrait"),
