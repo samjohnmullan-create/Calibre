@@ -1,6 +1,8 @@
 import type { PortraitLoraSelection } from "./portrait-loras";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import type { ImageActivity } from "@/lib/ek/spark-activity";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { refundCoins } from "./coins.server";
 import { qwenEditEndpoint, qwenEditPayload } from "./qwen-edit.server";
@@ -127,4 +129,36 @@ export async function listImageJobs(userId: string, projectId: string, entryId: 
   const {activePortraitLibrary}=await import("./portrait-library.server");
   const library=await activePortraitLibrary().catch(()=>[]);
   return json({jobs, qwenReady: Boolean(qwenEditEndpoint()),library:library.filter(x=>x.enabled).map(x=>({id:x.id,strength:x.strength}))});
+}
+
+export async function listProjectImageJobs(userId: string, projectId: string, supabase: SupabaseClient<Database>): Promise<ImageActivity[]> {
+  const base = () => table().select("*").eq("user_id", userId).eq("project_id", projectId);
+  const active = () => base().in("status", ["submitting", "queued", "running", "unknown"])
+    .order("updated_at", { ascending: true }).limit(30);
+  const recent = () => base().in("status", ["completed", "failed"]).order("created_at", { ascending: false }).limit(30);
+  const [pending, finished] = await Promise.all([active(), recent()]);
+  if (pending.error || finished.error) throw new Error("Image activity could not be loaded.");
+
+  const rows = [...pending.data, ...finished.data] as JobRow[];
+  if (!rows.length) return [];
+  // Recheck entry visibility with the caller's RLS before displaying service-role job records.
+  const entries = await supabase.from("lore_entries").select("id,name").eq("project_id", projectId)
+    .in("id", [...new Set(rows.map((row) => row.entry_id))]);
+  if (entries.error) throw new Error("Image activity could not be loaded.");
+  const names = new Map(entries.data.map((entry) => [entry.id, entry.name]));
+
+  const checks = (pending.data as JobRow[]).filter((row) => row.provider_job_id && names.has(row.entry_id)).slice(0, 5);
+  if (checks.length) {
+    await Promise.allSettled(checks.map((row) => reconcile(row, row.provider_job_id!)));
+    const updated = await base().in("id", checks.map((row) => row.id));
+    if (updated.error) throw new Error("Image activity could not be refreshed.");
+    const updates = new Map((updated.data as JobRow[]).map((row) => [row.id, row]));
+    for (const [index, row] of rows.entries()) rows[index] = updates.get(row.id) ?? row;
+  }
+  return rows.flatMap((row) => {
+    const name = names.get(row.entry_id);
+    if (name === undefined) return [];
+    return [{ id: row.id, entryId: row.entry_id, name, model: row.model, status: row.status,
+      createdAt: new Date(row.created_at).getTime(), error: row.error_message }];
+  });
 }

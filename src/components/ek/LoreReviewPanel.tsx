@@ -17,13 +17,14 @@ function Choice({ id, label, detail, picked, toggle }: { id: string; label: stri
   return <div className="flex items-start gap-3 border-b py-3"><Checkbox id={`review-${id}`} className="mt-1" checked={picked(id)} onCheckedChange={(v) => toggle(id, v === true)} /><Label htmlFor={`review-${id}`} className="min-w-0 flex-1 cursor-pointer leading-5"><span className="block font-medium break-words">{label}</span>{detail && <span className="mt-1 block text-xs font-normal text-muted-foreground break-words">{detail}</span>}</Label></div>;
 }
 
-export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, onApply }: { projectId: string; entryId: string; realmId: string | null; subject: ReviewSubject; lore: LoreEntry[]; onApply: (patch: Partial<ReviewSubject>) => Promise<void> }) {
+export function LoreReviewPanel({ launchRequest = 0, projectId, entryId, realmId, subject, lore, onApply }: { launchRequest?: number; projectId: string; entryId: string; realmId: string | null; subject: ReviewSubject; lore: LoreEntry[]; onApply: (patch: Partial<ReviewSubject>) => Promise<void> }) {
   const qc = useQueryClient();
   const { start, clear, jobs } = useReviewQueue();
   const [submitting, setSubmitting] = useState(false);
   const job=jobs.find(j=>j.projectId===projectId&&j.entryId===entryId);
   const busy=job?.status==="running"; const review=job?.review??null;
   const [open, setOpen] = useState(false); const [applying, setApplying] = useState(false);
+  useEffect(() => { if (launchRequest > 0) setOpen(true); }, [launchRequest]);
   const [localError, setError] = useState<string | null>(null); const error=localError??job?.error??null;
   const [selected, setSelected] = useState<string[]>([]);
   const [model,setModel]=useState<LoreReviewModel>("auto");

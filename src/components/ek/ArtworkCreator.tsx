@@ -1,3 +1,4 @@
+import { sparkActivityImagesKey } from "@/lib/ek/spark-activity";
 import { useSparkPreferences } from "./useSparkPreferences";
 import { sparkPreferenceKey } from "@/lib/ek/spark-preferences";
 import { VisualPoseGuide } from "./VisualPoseGuide";
@@ -206,7 +207,10 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
           if (!response.ok) { const msg = await response.text(); setError(msg); return; }
           toast.success("Portrait queued. You can close this window or lock your phone.");
         } catch { setError("Connection interrupted. Check your queue before submitting again; the job may already be running."); }
-        finally { void qc.invalidateQueries({queryKey:queueKey}); }
+        finally {
+          void qc.invalidateQueries({ queryKey: queueKey });
+          void qc.invalidateQueries({ queryKey: sparkActivityImagesKey(data.session.user.id, projectId) });
+        }
         return;
       }
       let final: string | undefined;
@@ -254,7 +258,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
           <div className="min-w-0 space-y-3 md:space-y-4">
             {spec.kind === "portrait" && <section className="space-y-2 rounded-md border p-3">
               <div className="flex items-center justify-between"><strong className="text-sm">Generation queue</strong><Button variant="ghost" size="sm" onClick={() => void queue.refetch()} disabled={queue.isFetching}>Refresh</Button></div>
-              <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Return to this character to view finished artwork.</p>
+              <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Find finished artwork here or in Spark activity.</p>
               {queue.isError && <p className="text-xs text-destructive">Queue unavailable. Refresh to try again.</p>}
               {!queue.isError && !queue.data?.jobs?.length && <p className="text-xs text-muted-foreground">{queue.isPending ? "Loading…" : "No background jobs yet."}</p>}
               <div className="max-h-56 space-y-2 overflow-y-auto">{queue.data?.jobs?.map(job => <div key={job.id} className="rounded border p-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="capitalize">{job.model} · {job.status}</span>{job.status === "completed" && <Button size="sm" variant="outline" disabled={busy || gen || !job.imageUrl} onClick={() => void viewJob(job)}>View</Button>}</div><p className="text-muted-foreground">{new Date(job.createdAt).toLocaleString()}</p>{job.error && job.status !== "completed" && <p className="text-muted-foreground">{job.error}</p>}</div>)}</div>
