@@ -85,18 +85,18 @@ function AtlasIndex() {
 function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: MapRow[]; projectId: string; depth: number; realmName?: string }) {
   const { data: url } = useSignedUrl(m.image_path);
   const kids = childrenOf(maps, m.id);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const calibration = m.calibration_status === "calibrated" ? "Calibrated" : m.calibration_status === "approximate" ? "Approximate position" : "Not calibrated";
   return (
     <div className={depth > 0 ? "ml-2 md:ml-4" : ""}>
       <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
-        <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
+        <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
           {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <MapIcon className="h-6 w-6 text-muted-foreground" />}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="break-words font-display text-2xl group-hover:text-primary">{m.name}</div>
+          <div className="break-words font-display text-xl group-hover:text-primary">{m.name}</div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
+            {m.scale === "world" ? "Open globe" : MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
             {m.parent_map_id && <Badge variant="outline">{calibration}</Badge>}
           </div>
         </div>

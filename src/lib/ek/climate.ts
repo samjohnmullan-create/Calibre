@@ -108,7 +108,7 @@ export function markFertile(green: Float32Array | null | undefined, shapes: { ki
   return out;
 }
 
-export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: number, lat: Latitudes, cellKm: number, green?: Float32Array | null): Climate {
+export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: number, lat: Latitudes, cellKm: number, green?: Float32Array | null, wrapLongitude = false): Climate {
   const temp = new Float32Array(gw * gh), rain = new Float32Array(gw * gh);
   const steps = Math.max(4, Math.min(120, Math.round(1500 / Math.max(cellKm, 1)))); // ~1500 km fetch
   const stride = Math.max(1, Math.round(steps / 60));
@@ -123,8 +123,10 @@ export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: num
       for (let s = 0; s < steps; s += stride) {
         x -= w.dx * stride; y -= w.dy * stride;
         const xi = Math.round(x), yi = Math.round(y);
-        if (xi < 0 || yi < 0 || xi >= gw || yi >= gh) break;
-        const kk = yi * gw + xi; if (!mask[kk]) { seaFound = true; break; }
+        if (yi < 0 || yi >= gh || (!wrapLongitude && (xi < 0 || xi >= gw))) break;
+        const column = wrapLongitude ? ((xi % gw) + gw) % gw : xi;
+        const kk = yi * gw + column; if (!mask[kk]) { seaFound = true; break; }
+
         path.push(kk);
       }
       m = seaFound ? 1 : 0.35;
@@ -284,7 +286,7 @@ export function applyBiome(ps: Property[], id: string): Property[] {
 }
 
 /** Prompt rules so generated maps place ice, deserts and forests where the latitudes say, at true scale. */
-export function planetPrompt(l: Latitudes, spanKm: number | null, satellite: boolean): string {
+export function planetPrompt(l: Latitudes, spanKm: number | null, satellite: boolean, globeTexture = false): string {
   const eq = equatorY(l); const pct = (lat: number) => Math.round(((l.north - lat) / (l.north - l.south)) * 100);
   const within = (lat: number) => lat < l.north && lat > l.south;
   const band = (lat: number, what: string) => (within(lat) ? `${Math.abs(lat)}°${lat > 0 ? "N" : "S"} is ${pct(lat)}% down from the top: ${what}.` : "");
@@ -304,7 +306,7 @@ export function planetPrompt(l: Latitudes, spanKm: number | null, satellite: boo
     lines.push(`TRUE SCALE — the image is about ${Math.round(spanKm).toLocaleString()} km across (${Math.round(spanKm / 1.609).toLocaleString()} miles).`);
     if (satellite) lines.push(
       "Seen from orbit at this scale: no individual trees, buildings, roads or towns are visible; forests are soft dark-green texture, deserts are smooth ochre with dune streaks, mountain ranges are fine wrinkled ridges with snowcaps, rivers only appear if very large.",
-      spanKm > 5000 ? "At continental scale, cloud systems are a few hundred km wide (thin swirls, not giant blobs); coastlines are crisp; colours shift smoothly across climate zones." : "At this regional scale, valleys, lakes and large river deltas are visible but settlements stay invisible except faint grey patches for great cities.",
+      globeTexture ? "Show the terrain and coastlines clearly at the selected scale, with no clouds." : spanKm > 5000 ? "At continental scale, cloud systems are a few hundred km wide (thin swirls, not giant blobs); coastlines are crisp; colours shift smoothly across climate zones." : "At this regional scale, valleys, lakes and large river deltas are visible but settlements stay invisible except faint grey patches for great cities.",
     );
     else lines.push("Size rivers, mountain ranges, forests and islands believably for this distance.");
   }

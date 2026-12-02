@@ -1,6 +1,6 @@
 import { useSurvey } from "./ClimateSurvey";
 import { SparkButton } from "@/components/ek/SparkButton";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2, Mountain, Trash2 } from "lucide-react";
@@ -12,21 +12,20 @@ import { Slider } from "@/components/ui/slider";
 import { SparkIcon } from "@/components/ek/SparkIcon";
 import { analyzeElevation } from "@/lib/ek/ai/elevation.functions";
 import { downscale, loadImage } from "@/lib/ek/ai/map-gen-client";
-import { cleanModel, matchesMapArtwork, contourPaths, elevColor as elevColorAny, elevationPath, fmtAlt, heightAt, heightfield, reliefImage, type ElevationModel, type ElevationRamp } from "@/lib/ek/elevation";
+import { cleanModel, matchesMapArtwork, validateElevationLand, contourPaths, elevColor as elevColorAny, elevationPath, fmtAlt, heightAt, heightfield, reliefImage, type ElevationModel, type ElevationRamp } from "@/lib/ek/elevation";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import type { Pt } from "@/lib/ek/geometry";
 import { blurField, greennessOf, markFertile, childLatitudes, LAT_PRESETS, NATURAL_BIOMES, classifyBiome, cleanLatitudes, climatePath, equatorY, latAt, simulate, windAt, type Latitudes } from "@/lib/ek/climate";
 import { transformOf } from "@/lib/ek/maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { MapRow } from "@/lib/ek/api";
+import { signedUrl, type MapRow } from "@/lib/ek/api";
 import { plannedBiomeAt, worldPlanPath } from "@/lib/ek/world-plan";
 import { loadLatitudes, loadWorldPlan } from "@/lib/ek/map-files";
 
 const GRID = 384;
-type View = "elevation" | "temperature" | "rainfall" | "biomes";
+type View = "elevation" | "temperature" | "biomes";
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
 const TEMP_RAMP: [number, [number, number, number]][] = [[-25, [70, 90, 170]], [-5, [120, 170, 220]], [5, [150, 210, 190]], [15, [230, 220, 120]], [22, [240, 150, 60]], [30, [200, 50, 40]]];
-const RAIN_RAMP: [number, [number, number, number]][] = [[0, [215, 180, 110]], [400, [220, 215, 140]], [900, [130, 190, 120]], [1800, [60, 150, 170]], [3000, [40, 80, 160]]];
 const fmtLat = (v: number) => `${Math.abs(Math.round(v))}°${v > 0 ? "N" : v < 0 ? "S" : ""}`;
 
 async function loadModel(path: string): Promise<ElevationModel | null> {
@@ -45,28 +44,30 @@ async function landGrid(url: string, gw: number, gh: number) {
 }
 
 /** Elevation lens: token-colored heat relief and crisp vector survey contours. */
-export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }: { map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
+export function useElevation({ map, url, spanKm, active, readForGlobe = false, canEdit, fertile = [] }: { map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
   const path = elevationPath(map.project_id, map.id);
   const qc = useQueryClient();
-  const { data: savedModel } = useQuery({ queryKey: ["elevation", path], queryFn: () => loadModel(path), enabled: active, staleTime: 5 * 60_000 });
+  const readData = active || readForGlobe;
+  const { data: savedModel, isPending: modelPending } = useQuery({ queryKey: ["elevation", path], queryFn: () => loadModel(path), enabled: readData, staleTime: 5 * 60_000 });
   const model = matchesMapArtwork(savedModel, map.image_path) ? savedModel : null;
   const analyze = useServerFn(analyzeElevation);
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<ElevationModel | null>(null);
+  const preview = draft?.sourceImagePath === map.image_path ? draft : null;
   const [showRelief, setShowRelief] = useState(true);
   const [showContours, setShowContours] = useState(true);
   const [strength, setStrength] = useState(100);
-  const gridId = useId().replace(/:/g, "");
   const [probe, setProbe] = useState<{ p: Pt; m: number; t?: number; rain?: number; biome?: string; wind?: string; lat: number } | null>(null);
   const W = map.width ?? 1024, H = map.height ?? 1024;
   const gw = GRID, gh = Math.max(8, Math.round(GRID * H / W));
 
   const latPath = climatePath(map.project_id, map.id);
-  const { data: savedLat } = useQuery({ queryKey: ["climate-lat", latPath], queryFn: () => loadLatitudes(latPath), enabled: active, staleTime: 5 * 60_000 });
+  const { data: savedLat, isPending: latPending } = useQuery({ queryKey: ["climate-lat", latPath], queryFn: () => loadLatitudes(latPath), enabled: readData, staleTime: 5 * 60_000 });
   const planPath = worldPlanPath(map.project_id, map.id);
-  const { data: savedPlan } = useQuery({ queryKey: ["world-plan", planPath], queryFn: () => loadWorldPlan(planPath), staleTime: 5 * 60_000, enabled: active });
+  const { data: savedPlan, isPending: planPending } = useQuery({ queryKey: ["world-plan", planPath], queryFn: () => loadWorldPlan(planPath), staleTime: 5 * 60_000, enabled: readData });
   const worldPlan = matchesMapArtwork(savedPlan, map.image_path) ? savedPlan : null;
   const parentLatPath = climatePath(map.project_id, map.parent_map_id ?? "none");
-  const { data: parentLat } = useQuery({ queryKey: ["climate-lat", parentLatPath], queryFn: () => loadLatitudes(parentLatPath), enabled: active && !!map.parent_map_id && !savedLat, staleTime: 5 * 60_000 });
+  const { data: parentLat } = useQuery({ queryKey: ["climate-lat", parentLatPath], queryFn: () => loadLatitudes(parentLatPath), enabled: readData && !!map.parent_map_id && !savedLat, staleTime: 5 * 60_000 });
   const inheritedLat = parentLat ? childLatitudes(parentLat, transformOf(map)) : null;
   const lat = savedLat ?? worldPlan?.latitudes ?? inheritedLat ?? cleanLatitudes({ north: 90, south: -90 });
   const [view, setView] = useState<View>("elevation");
@@ -77,7 +78,7 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
     const up = await supabase.storage.from("project-files").upload(latPath, new Blob([JSON.stringify(next)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
     if (up.error) toast.error("Couldn't save the latitudes.");
   }
-  const { data: mask } = useQuery({ queryKey: ["landgrid4", map.project_id, map.id, url, gw, gh], enabled: !!url && active, staleTime: Infinity, queryFn: () => url ? landGrid(url, gw, gh) : Promise.resolve(null) });
+  const { data: mask } = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && active, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
 
   const hf = useMemo(() => (mask ? (model ? heightfield(model, mask, gw, gh) : new Float32Array(gw * gh)) : null), [model, mask, gw, gh]);
   const cellKm = (spanKm ?? 3000) / gw;
@@ -86,8 +87,8 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
   const [img, setImg] = useState<string | null>(null);
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
-  const step = maximum > 3000 ? 500 : maximum > 1200 ? 250 : 100;
-  const contours = useMemo(() => active && view === "elevation" && model && showContours && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, view, model, showContours, hf, mask, gw, gh, step]);
+  const step = maximum > 3000 ? 500 : maximum > 1200 ? 250 : maximum >= 100 ? 100 : maximum >= 40 ? 25 : 10;
+  const contours = useMemo(() => active && view === "elevation" && model && showContours && !preview && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, view, model, showContours, preview, hf, mask, gw, gh, step]);
   useEffect(() => {
     if (!hf || !mask || !active) { setImg(null); return; }
     if (view !== "elevation") {
@@ -95,7 +96,7 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
       const px = new Uint8ClampedArray(gw * gh * 4);
       for (let k = 0; k < gw * gh; k++) {
         if (!mask[k]) continue;
-        const c = view === "temperature" ? elevColorAny(climate.temp[k], TEMP_RAMP) : view === "rainfall" ? elevColorAny(climate.rain[k], RAIN_RAMP) : hex(biomeAt(k).color);
+        const c = view === "temperature" ? elevColorAny(climate.temp[k], TEMP_RAMP) : hex(biomeAt(k).color);
         px[k * 4] = c[0]; px[k * 4 + 1] = c[1]; px[k * 4 + 2] = c[2]; px[k * 4 + 3] = 255;
       }
       const cv = document.createElement("canvas"); cv.width = gw; cv.height = gh;
@@ -126,21 +127,63 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
     setImg(cv.toDataURL("image/png"));
   }, [hf, mask, active, spanKm, gw, gh, view, climate, model, worldPlan, fertileField]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function runSpark() {
-    if (!url) return;
+  async function saveModel(next: ElevationModel) {
+    const { data: current, error } = await supabase.from("maps").select("image_path").eq("id", map.id).eq("project_id", map.project_id).single();
+    if (error || !current || current.image_path !== next.sourceImagePath) {
+      throw new Error("Atlas could not confirm this artwork is current. Reload before saving elevation.");
+    }
+    const saved = await supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(next)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+    if (saved.error) throw new Error("Couldn't save the elevation.");
+    qc.setQueryData(["elevation", path], next);
+  }
+
+  async function restorePlannedElevation() {
+    if (!worldPlan) return;
     setBusy(true);
     try {
-      const r = await analyze({ data: { mapId: map.id, imageDataUrl: await downscale(url, 1024) } });
-      if (!r.ok) { toast.error(r.error); return; }
-      const m = cleanModel({ ...r.model, sourceImagePath: map.image_path ?? undefined });
-      const up = await supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(m)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
-      if (up.error) { toast.error("Couldn't save the elevation."); return; }
-      qc.setQueryData(["elevation", path], m);
-      toast.success(`Spark found ${m.peaks.length} peaks and ${m.ridges.length} ranges`);
-    } catch { toast.error("Spark couldn't read the terrain."); } finally { setBusy(false); }
+      await saveModel(cleanModel({ ...worldPlan.elevation, sourceImagePath: map.image_path ?? undefined }));
+      toast.success("Planned elevation restored");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function runSpark() {
+    const sourceImagePath = map.image_path;
+    if (!sourceImagePath || !mask) return;
+    setBusy(true);
+    try {
+      const imageDataUrl = await downscale(await signedUrl(sourceImagePath), 1024);
+      const r = await analyze({ data: { mapId: map.id, sourceImagePath, imageDataUrl } });
+      if (!r.ok) { toast.error(r.error); return; }
+      const next = validateElevationLand(cleanModel({ ...r.model, sourceImagePath: r.sourceImagePath }), mask, gw, gh);
+      if (!next.peaks.length && !next.ridges.length && !next.plateaus.length) {
+        toast.error("Spark found no clear terrain features on this artwork.");
+        return;
+      }
+      setDraft(next);
+    } catch (error) { toast.error((error as Error).message || "Spark couldn't read the terrain."); } finally { setBusy(false); }
+  }
+
+  async function acceptDraft() {
+    if (!preview) return;
+    setBusy(true);
+    try {
+      await saveModel(preview);
+      setDraft(null); setProbe(null);
+      toast.success("Elevation saved for this map");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function clear() {
-    await supabase.storage.from("project-files").remove([path]);
+    const removed = await supabase.storage.from("project-files").remove([path]);
+    if (removed.error) { toast.error("Couldn't remove the saved elevation."); return; }
     qc.setQueryData(["elevation", path], null); setProbe(null);
   }
 
@@ -154,22 +197,24 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
   }
 
   const eq = equatorY(lat);
-  const under: ReactNode = active && (img || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
+  const under: ReactNode = active && view === "elevation" && preview ? (
+    <svg aria-label="Proposed elevation on the current map artwork" viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+      {preview.ridges.map(({ pts }, i) => <polyline key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="none" stroke="#f5b54a" strokeWidth={3} vectorEffect="non-scaling-stroke" />)}
+      {preview.plateaus.map(({ pts }, i) => <polygon key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="#e38b3233" stroke="#f5b54a" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
+      {preview.peaks.map(({ x, y }, i) => <circle key={i} cx={x * 1000} cy={y * 1000} r={3} fill="#f5b54a" stroke="#392615" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />)}
+    </svg>
+  ) : active && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
     {view !== "elevation" && <svg aria-label="Latitude lines" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
       {[-60, -30, 30, 60].filter((v) => v < lat.north && v > lat.south).map((v) => { const y = ((lat.north - v) / (lat.north - lat.south)) * 100; return <line key={v} x1="0" x2="100" y1={y} y2={y} stroke="white" strokeOpacity="0.45" strokeDasharray="1 1.5" strokeWidth="1" vectorEffect="non-scaling-stroke" />; })}
       {eq !== null && <line x1="0" x2="100" y1={eq * 100} y2={eq * 100} stroke="#f5b54a" strokeWidth="2" vectorEffect="non-scaling-stroke" data-equator />}
     </svg>}
     {view !== "elevation" && survey.overlay}
     {img && (showRelief || view !== "elevation") && <img src={img} alt="" width={W} height={H} style={{ opacity: (view === "elevation" ? strength : survey.opacity) / 100 }} className="absolute inset-0 h-full w-full max-w-none" />}
-    {contours && <svg aria-label="Elevation contour grid" viewBox={`0 0 ${gw} ${gh}`} preserveAspectRatio="none" className={`absolute inset-0 h-full w-full terrain-contours ${showRelief ? "terrain-contours-over-relief" : ""}`}>
-      <defs><pattern id={gridId} width="24" height="24" patternUnits="userSpaceOnUse">
-        <path d="M24 0H0V24" className="terrain-survey-grid" strokeWidth="0.35" opacity={showRelief ? 0.1 : 0.22} />
-        <path d="M0 2V0H2 M22 0H24V2 M0 22V24H2" className="terrain-survey-grid" strokeWidth="0.55" opacity={showRelief ? 0.25 : 0.6} />
-      </pattern></defs>
-      <rect width={gw} height={gh} fill={`url(#${gridId})`} stroke="none" />
-      <path d={contours.minor + contours.major} className="terrain-contour-case" strokeWidth="1.8" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.2 : 0.55} />
-      <path d={contours.minor} strokeWidth="0.65" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.35 : 0.65} />
-      <path d={contours.major} strokeWidth="1.2" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.65 : 0.95} />
+    {contours && (contours.major || contours.minor) && <svg aria-label="Elevation contour lines" viewBox={`0 0 ${gw} ${gh}`} preserveAspectRatio="none" className={`absolute inset-0 h-full w-full terrain-contours ${showRelief ? "terrain-contours-over-relief" : ""}`}>
+      {!showRelief && <path d={contours.major} className="terrain-contour-case" strokeWidth="2" vectorEffect="non-scaling-stroke" opacity={0.6} />}
+      <path d={contours.minor} strokeWidth="0.65" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.44 : 0.72} />
+      <path d={contours.major} strokeWidth="1.25" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.8 : 0.98} />
+
     </svg>}
   </div> : null;
   const highest = model?.peaks.reduce((a, b) => (b.m > (a?.m ?? -1) ? b : a), null as ElevationModel["peaks"][number] | null);
@@ -179,10 +224,10 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
       <p className="eyebrow mb-2 inline-flex items-center gap-1.5"><Mountain className="h-3.5 w-3.5" />Climate & land</p>
       <Select value={view} onValueChange={(v) => setView(v as View)}>
         <SelectTrigger aria-label="Climate view" className="mb-2 h-8 text-xs"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="elevation">Elevation</SelectItem><SelectItem value="temperature">Temperature</SelectItem><SelectItem value="rainfall">Rainfall</SelectItem><SelectItem value="biomes">Natural biomes</SelectItem></SelectContent>
+        <SelectContent><SelectItem value="elevation">Elevation</SelectItem><SelectItem value="temperature">Temperature</SelectItem><SelectItem value="biomes">Natural biomes</SelectItem></SelectContent>
       </Select>
       {view !== "elevation" ? <div className="space-y-2 text-xs">
-        {worldPlan && <p className="text-muted-foreground">Natural zones from the accepted world plan · temperatures and rainfall are estimates.</p>}
+        {worldPlan && <p className="text-muted-foreground">Natural zones from the accepted world plan · temperatures are estimates.</p>}
         <p className="text-muted-foreground">Map spans <b className="text-foreground">{fmtLat(lat.north)}</b> to <b className="text-foreground">{fmtLat(lat.south)}</b>{eq !== null ? " · equator in gold" : " · no equator on this map"}.</p>
         {canEdit && <>
           <Select value={LAT_PRESETS.find((p) => p.north === lat.north && p.south === lat.south)?.id ?? "custom"} onValueChange={(id) => { const p = LAT_PRESETS.find((x) => x.id === id); if (p) void saveLat(cleanLatitudes(p)); }}>
@@ -198,31 +243,44 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
         {!model && <p className="text-muted-foreground">Read the terrain in Elevation view to add mountain cooling and rain shadows.</p>}
         {view === "temperature" && <><div className="h-1.5 rounded-sm" style={{ background: "linear-gradient(90deg,#465aaa,#78aadc,#96d2be,#e6dc78,#f0963c,#c83228)" }} /><div className="flex justify-between text-[10px] text-muted-foreground"><span>−25°C</span><span>5°C</span><span>30°C</span></div></>}
         {survey.panel}
-        {view === "rainfall" && <><label className="block">Prevailing wind<select disabled={!canEdit} className="block w-full rounded border bg-background p-1" value={lat.wind ?? "auto"} onChange={e => void saveLat({...lat, wind:e.target.value as Latitudes["wind"]})}><option value="auto">By latitude</option><option value="west">From west → east</option><option value="east">From east → west</option></select></label><div className="h-1.5 rounded-sm" style={{ background: "linear-gradient(90deg,#d7b46e,#dcd78c,#82be78,#3c96aa,#2850a0)" }} /><div className="flex justify-between text-[10px] text-muted-foreground"><span>Arid</span><span>900 mm</span><span>3,000+ mm</span></div></>}
+        <label className="block">Prevailing wind<select disabled={!canEdit} className="block w-full rounded border bg-background p-1" value={lat.wind ?? "auto"} onChange={e => void saveLat({...lat, wind:e.target.value as Latitudes["wind"]})}><option value="auto">By latitude</option><option value="west">From west → east</option><option value="east">From east → west</option></select></label>
         {view === "biomes" && <ul className="grid max-h-28 grid-cols-2 gap-x-2 gap-y-0.5 overflow-auto text-[10px]">{NATURAL_BIOMES.map((b) => <li key={b.id} className="flex min-w-0 items-center gap-1"><span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: b.color }} /><span className="truncate">{b.label}</span></li>)}</ul>}
-        <p className="rounded bg-muted px-2 py-1">{probe ? <><b>{fmtLat(probe.lat)}</b> · {probe.wind}{probe.t !== undefined && <><br />{Math.round(probe.t)}°C · {Math.round(probe.rain ?? 0).toLocaleString()} mm/yr<br /><b>{probe.biome}</b></>}</> : "Tap land to read its climate"}</p>
+        <p className="rounded bg-muted px-2 py-1">{probe ? <><b>{fmtLat(probe.lat)}</b> · {probe.wind}{probe.t !== undefined && <><br />{Math.round(probe.t)}°C<br /><b>{probe.biome}</b></>}</> : "Tap land to read its climate"}</p>
         {!mask && <p className="text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Preparing terrain…</p>}
+      </div> : preview ? <div className="space-y-2 text-xs">
+        <p>Review Spark’s terrain marks on the current artwork before replacing the saved elevation.</p>
+        <p className="text-muted-foreground">{preview.peaks.length} peaks · {preview.ridges.length} ranges · {preview.plateaus.length} plateaus</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void acceptDraft()}>Use this terrain</Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setDraft(null)}>Discard draft</Button>
+        </div>
       </div> : model ? <>
         <p className="hidden line-clamp-3 text-xs text-muted-foreground md:block">{model.notes || "Relief read from the map art."}</p>
         {highest && <p className="mt-1 text-xs">Highest: <b>{highest.name || "Unnamed peak"}</b> · {fmtAlt(highest.m)}</p>}
         <p className="mt-2 rounded bg-muted px-2 py-1 text-xs">{probe ? <>Altitude here: <b>{probe.m <= 0 ? "Sea level" : fmtAlt(probe.m)}</b></> : "Tap the map to read the altitude"}</p>
         <label className="mt-2 flex items-center justify-between text-xs">Heatmap relief <Switch aria-label="Heatmap relief" checked={showRelief} onCheckedChange={setShowRelief} /></label>
-        <label className="mt-1 flex items-center justify-between text-xs">Contour grid <Switch aria-label="Contour grid" checked={showContours} onCheckedChange={setShowContours} /></label>
+        <label className="mt-1 flex items-center justify-between text-xs">Contour lines <Switch aria-label="Contour lines" checked={showContours} onCheckedChange={setShowContours} /></label>
         {showRelief && <div className="mt-3 space-y-2">
           <div className="flex justify-between text-xs"><span>Intensity</span><span className="tabular-nums text-muted-foreground">{strength}%</span></div>
           <Slider aria-label="Relief intensity" min={10} max={100} step={5} value={[strength]} onValueChange={(v) => setStrength(v[0] ?? 70)} />
           <div className="terrain-ramp h-1.5 rounded-sm" />
           <div className="relative h-4 text-[10px] tabular-nums text-muted-foreground"><span className="absolute left-0">0 m</span><span className="absolute left-1/2 -translate-x-1/2">3,000 m</span><span className="absolute right-0">6,000+ m</span></div>
         </div>}
-        {showContours && <p className="mt-2 text-[10px] text-muted-foreground">Contours · {fmtAlt(step)} intervals</p>}
+        {showContours && contours && <p className="mt-2 text-[10px] text-muted-foreground">{contours.major || contours.minor
+          ? `Contours every ${fmtAlt(step)} · bold lines every ${fmtAlt(step * 5)}`
+          : "No contour crossings at this elevation interval."}</p>}
         {!mask && <p className="mt-1 text-xs text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Preparing terrain…</p>}
-      </> : <p className="text-xs text-muted-foreground">No elevation yet. Spark can read the mountains on this map and estimate their heights.</p>}
-      {canEdit && view === "elevation" && <div className="mt-3 flex gap-2">
-        <SparkButton actions={["text"]} size="sm" variant="spark" className="flex-1" disabled={busy || !url} onClick={() => void runSpark()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <SparkIcon className="h-4 w-4" />}{model ? "Re-read" : "Read terrain"}</SparkButton>
+      </> : <p className="text-xs text-muted-foreground">{modelPending ? "Loading elevation…" : worldPlan
+        ? "The accepted world plan has elevation data. Restore it or ask Spark to read the artwork again."
+        : "No elevation yet. Spark can read the mountains on this map and estimate their heights."}</p>}
+      {canEdit && view === "elevation" && !preview && <div className="mt-3 flex flex-wrap gap-2">
+        {!modelPending && !model && worldPlan && <Button size="sm" variant="outline" disabled={busy} onClick={() => void restorePlannedElevation()}>Restore planned elevation</Button>}
+        <SparkButton actions={["text"]} size="sm" variant="spark" className="flex-1" disabled={busy || !url || !mask} onClick={() => void runSpark()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <SparkIcon className="h-4 w-4" />}{model ? "Re-read" : "Read terrain"}</SparkButton>
         {model && <Button size="sm" variant="ghost" aria-label="Remove elevation" onClick={() => void clear()}><Trash2 className="h-4 w-4" /></Button>}
       </div>}
     </div>
   ) : null;
 
-  return { under, panel, tap, surveyTap: survey.tap, colorsActive: active && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, tap, surveyTap: survey.tap, model, lat, terrainLoading: modelPending || latPending || planPending, colorsActive: active && !(preview && view === "elevation") && !!img && (showRelief || view !== "elevation") };
+
 }

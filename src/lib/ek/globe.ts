@@ -1,0 +1,246 @@
+import { windAt } from "@/lib/ek/climate";
+import type { Pt } from "@/lib/ek/geometry";
+import { landMask, smoothMask } from "@/lib/ek/landmass";
+import { globeWeatherGrid, type GlobeTerrain } from "@/lib/ek/globe-weather";
+
+export type GlobeView = { longitude: number; latitude: number; zoom: number };
+
+export const initialGlobeView: GlobeView = { longitude: 0, latitude: 0, zoom: 1 };
+
+/** Fraction of the globe texture covered by the artwork when fitted without cropping. */
+export function globeMapFit(width: number, height: number): Pt {
+  const ratio = width / (height * 2);
+  return [Math.min(1, ratio), Math.min(1, 1 / ratio)];
+}
+export const globeRadius = (width: number, height: number, zoom: number) => Math.min(width, height) * 0.45 * zoom;
+
+export function turnGlobe(view: GlobeView, longitude: number, latitude: number): GlobeView {
+  return {
+    ...view,
+    longitude: Math.atan2(Math.sin(view.longitude + longitude), Math.cos(view.longitude + longitude)),
+    latitude: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, view.latitude + latitude)),
+  };
+}
+
+/** Project normalised equirectangular map coordinates into the same camera basis as the globe shader. */
+export function projectOnGlobe([u, v]: Pt, view: GlobeView, [fitWidth, fitHeight]: Pt = [1, 1]) {
+  const longitude = (u - 0.5) * fitWidth * 2 * Math.PI - view.longitude;
+  const latitude = (0.5 - v) * fitHeight * Math.PI;
+  const north = Math.sin(latitude);
+  const forward = Math.cos(latitude) * Math.cos(longitude);
+  return {
+    x: Math.cos(latitude) * Math.sin(longitude),
+    y: north * Math.cos(view.latitude) - forward * Math.sin(view.latitude),
+    depth: north * Math.sin(view.latitude) + forward * Math.cos(view.latitude),
+  };
+}
+
+const vertex = `#version 300 es
+void main() {
+  vec2 position = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  gl_Position = vec4(position, 0.0, 1.0);
+}`;
+
+const fragment = `#version 300 es
+precision highp float;
+uniform sampler2D artwork;
+uniform sampler2D land;
+uniform sampler2D climate;
+uniform bool weatherVisible;
+uniform vec2 canvasSize;
+uniform vec2 mapFit;
+uniform vec3 uncharted;
+uniform vec2 angles;
+uniform float radius;
+uniform float motionTime;
+uniform vec3 wind;
+out vec4 color;
+
+vec3 worldPoint(vec3 p) {
+  float ct = cos(angles.y), st = sin(angles.y);
+  vec3 tilted = vec3(p.x, p.y * ct + p.z * st, p.z * ct - p.y * st);
+  float cl = cos(angles.x), sl = sin(angles.x);
+  return vec3(tilted.x * cl + tilted.z * sl, tilted.y, tilted.z * cl - tilted.x * sl);
+}
+
+float hash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.13, 0.71, 0.37));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + 1.0), f.x), f.y),
+    f.z
+  );
+}
+
+void main() {
+  vec2 p = (gl_FragCoord.xy - canvasSize * 0.5) / radius;
+  float d = length(p);
+  if (d > 1.0) {
+    float halo = (1.0 - smoothstep(1.0, 1.08, d)) * 0.28;
+    color = vec4(0.23, 0.57, 0.85, halo);
+    return;
+  }
+
+  vec3 normal = vec3(p, sqrt(max(0.0, 1.0 - dot(p, p))));
+  vec3 point = worldPoint(normal);
+  float latitude = asin(clamp(point.y, -1.0, 1.0));
+  vec2 uv = vec2(0.5 + atan(point.x, point.z) / 6.28318531, 0.5 - latitude / 3.14159265);
+  vec2 mapUv = (uv - 0.5) / mapFit + 0.5;
+  bool hasArtwork = all(greaterThanEqual(mapUv, vec2(0.0))) && all(lessThanEqual(mapUv, vec2(1.0)));
+  float water = hasArtwork ? 1.0 - texture(land, mapUv).r : 0.0;
+  vec3 art = hasArtwork ? texture(artwork, mapUv).rgb : uncharted;
+  vec3 sun = normalize(vec3(-0.48, 0.55, 1.0));
+  float light = max(dot(normal, sun), 0.0);
+
+  float waves = sin(dot(point, vec3(116.0, 48.0, 88.0)) + motionTime * 2.4)
+              * sin(dot(point, vec3(-49.0, 95.0, 57.0)) - motionTime * 1.7);
+  float glint = pow(max(dot(normal, normalize(sun + vec3(0, 0, 1))), 0.0), 26.0);
+  vec3 surface = art * (0.49 + 0.51 * light)
+    + vec3(0.28, 0.56, 0.73) * water * (0.028 + glint * (0.19 + waves * 0.07) + waves * 0.023);
+
+  // Sample a slightly larger sphere for the cloud layer, above the painted map.
+  vec2 cloudScreen = p / 1.018;
+  vec3 air = worldPoint(vec3(cloudScreen, sqrt(1.0 - dot(cloudScreen, cloudScreen))));
+  float absLat = abs(asin(clamp(air.y, -1.0, 1.0)));
+  float direction = mix(mix(wind.x, wind.y, smoothstep(0.46, 0.59, absLat)), wind.z, smoothstep(0.98, 1.11, absLat));
+  float drift = -motionTime * 0.016 * direction;
+  vec3 cloudPoint = vec3(air.x * cos(drift) + air.z * sin(drift), air.y, air.z * cos(drift) - air.x * sin(drift));
+  vec3 q = cloudPoint * vec3(4.2, 7.9, 4.2);
+  float vapor = noise(q) * 0.6 + noise(q * 2.3 + 6.1) * 0.27 + noise(q * 5.0) * 0.13;
+  if (weatherVisible) {
+    vec3 local = hasArtwork ? texture(climate, mapUv).rgb : vec3(0.34, 0.0, 0.0);
+    float threshold = mix(0.65, 0.42, local.r);
+    float cloud = smoothstep(threshold, threshold + 0.21, vapor) * 0.75;
+    surface = mix(surface, vec3(0.82, 0.90, 0.96) * (0.57 + 0.43 * light), cloud);
+
+    // Small precipitation marks follow the world surface as the globe turns.
+    float shower = smoothstep(threshold, threshold + 0.19, vapor);
+    float snow = smoothstep(0.79, 0.96, noise(point * 128.0 + vec3(0.21, 1.5, 0.41) * motionTime));
+    surface += vec3(0.78, 0.89, 1.0) * snow * local.b * shower * 0.65;
+  }
+  float atmosphere = pow(1.0 - normal.z, 3.3) * 0.56;
+  color = vec4(mix(surface, vec3(0.23, 0.52, 0.77), atmosphere), 1.0);
+}`;
+
+function shader(gl: WebGL2RenderingContext, type: number, source: string) {
+  const result = gl.createShader(type);
+  if (!result) throw new Error("Could not initialise globe graphics.");
+  gl.shaderSource(result, source);
+  gl.compileShader(result);
+  if (gl.getShaderParameter(result, gl.COMPILE_STATUS)) return result;
+  gl.deleteShader(result);
+  throw new Error("Globe graphics are unavailable on this device.");
+}
+
+export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageElement) {
+  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: false, depth: false });
+  if (!gl) throw new Error("Globe view needs WebGL 2. You can still explore this world on the flat map.");
+
+  const program = gl.createProgram();
+  const shaders: WebGLShader[] = [];
+  const textures: WebGLTexture[] = [];
+  const dispose = () => {
+    textures.forEach((texture) => gl.deleteTexture(texture));
+    shaders.forEach((item) => gl.deleteShader(item));
+    gl.deleteProgram(program);
+  };
+  const bindTexture = (unit: number) => {
+    const item = gl.createTexture();
+    if (!item) throw new Error("The map texture could not be allocated.");
+    textures.push(item);
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, item);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  };
+
+  try {
+    shaders.push(shader(gl, gl.VERTEX_SHADER, vertex));
+    shaders.push(shader(gl, gl.FRAGMENT_SHADER, fragment));
+    shaders.forEach((item) => gl.attachShader(program, item));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("Globe graphics could not start.");
+    gl.useProgram(program);
+
+    const source = document.createElement("canvas");
+    const ctx = source.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("This browser could not prepare the map texture.");
+    source.width = Math.min(image.naturalWidth, gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096);
+    source.height = Math.max(1, Math.round(source.width * image.naturalHeight / image.naturalWidth));
+    ctx.drawImage(image, 0, 0, source.width, source.height);
+    bindTexture(0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.uniform1i(gl.getUniformLocation(program, "artwork"), 0);
+
+    const fit = globeMapFit(image.naturalWidth, image.naturalHeight);
+    gl.uniform2f(gl.getUniformLocation(program, "mapFit"), ...fit);
+    if (fit[0] < 1) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.uniform3f(gl.getUniformLocation(program, "uncharted"), 0.09, 0.17, 0.23);
+
+    // Build the effects mask once from the same water classifier used by Atlas terrain.
+    source.width = Math.min(1024, source.width);
+    source.height = Math.max(1, Math.round(source.width * image.naturalHeight / image.naturalWidth));
+    const { width, height } = source;
+    ctx.drawImage(image, 0, 0, width, height);
+    const mask = smoothMask(landMask(ctx.getImageData(0, 0, width, height).data, width, height), width, height);
+    for (let i = 0; i < mask.length; i++) mask[i] *= 255;
+    bindTexture(1);
+    if (fit[0] < 1) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, mask);
+    gl.uniform1i(gl.getUniformLocation(program, "land"), 1);
+
+    bindTexture(2);
+    if (fit[0] < 1) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([96, 0, 0, 255]));
+    gl.uniform1i(gl.getUniformLocation(program, "climate"), 2);
+    const weather = gl.getUniformLocation(program, "weatherVisible");
+    const climateScale = Math.min(1, 192 / Math.max(width, height));
+    const climateWidth = Math.max(1, Math.round(width * climateScale));
+    const climateHeight = Math.max(1, Math.round(height * climateScale));
+    if (gl.getError() !== gl.NO_ERROR) throw new Error("The map image could not be loaded into globe view.");
+
+    gl.uniform3f(gl.getUniformLocation(program, "wind"), windAt(0).dx, windAt(45).dx, windAt(75).dx);
+    const size = gl.getUniformLocation(program, "canvasSize");
+    const angles = gl.getUniformLocation(program, "angles");
+    const radius = gl.getUniformLocation(program, "radius");
+    const time = gl.getUniformLocation(program, "motionTime");
+    return {
+      fit,
+      setClimate(terrain: GlobeTerrain) {
+        const climateMask = new Uint8Array(climateWidth * climateHeight);
+        for (let y = 0; y < climateHeight; y++) {
+          const row = Math.floor((y + 0.5) / climateHeight * height) * width;
+          for (let x = 0; x < climateWidth; x++) {
+            climateMask[y * climateWidth + x] = mask[row + Math.floor((x + 0.5) / climateWidth * width)];
+          }
+        }
+        const pixels = globeWeatherGrid(climateMask, climateWidth, climateHeight, terrain, fit[0] === 1);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, climateWidth, climateHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      },
+      draw(view: GlobeView, seconds: number, showWeather: boolean) {
+        gl.uniform1i(weather, showWeather ? 1 : 0);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.uniform2f(size, canvas.width, canvas.height);
+        gl.uniform2f(angles, view.longitude, view.latitude);
+        gl.uniform1f(radius, globeRadius(canvas.width, canvas.height, view.zoom));
+        gl.uniform1f(time, seconds);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+      dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}

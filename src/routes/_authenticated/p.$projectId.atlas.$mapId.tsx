@@ -4,7 +4,7 @@ import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { featuresQuery, layersQuery, loreIndexQuery, mapsQuery, relationshipsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, ArrowUpLeft, Check, X, LogIn, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
+import { Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, ArrowUpLeft, Check, X, LogIn, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
 import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
 import { splitPolygon } from "@/lib/ek/landmass";
 import { GenericTokenSvg } from "@/components/ek/LoreToken";
@@ -35,6 +35,8 @@ import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from
 import { newLandOutlines } from "@/lib/ek/lore-drafts";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
+import { GlobePreview, type GlobePlace } from "@/components/ek/atlas/GlobePreview";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
 import { ViewOptions, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
 import { useMapView } from "@/lib/ek/prefs";
@@ -71,7 +73,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/$mapId"
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false },
-  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean } => ({ ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}) }),
+  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean; terrain?: boolean } => ({ ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}), ...(s.terrain === true || s.terrain === "true" ? { terrain: true } : {}) }),
   head: () => ({ meta: [{ title: "Map viewer — Forge & Ink Atlas" }, { name: "description", content: "Explore layered world maps, group banners, territories and connected lore." }, { property: "og:title", content: "Map viewer — Forge & Ink Atlas" }, { property: "og:description", content: "Explore your world's territories, heraldry and connected lore." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: MapPage,
 });
@@ -139,11 +141,12 @@ function loadView(id: string): View | null { try { const s = sessionStorage.getI
 
 function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; maps: MapRow[] }) {
   const navigate = useNavigate();
-  const { focus, seed } = Route.useSearch();
-  const { data: url } = useSignedUrl(map.image_path);
+  const { focus, seed, terrain } = Route.useSearch();
+  const { data: url, isError: imageError } = useSignedUrl(map.image_path);
+  const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
-  const { data: layers = [], isLoading: layersLoading } = useLayers(projectId);
+  const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
   const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
   const { data: relationships = [] } = useRelationships(projectId);
   const store = useFeatureStore(map.id);
@@ -153,8 +156,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [tool, setToolRaw] = useState<Tool>("select");
   const [regionParentId, setRegionParentId] = useState<string | null>(null);
   const [newLoreType, setNewLoreType] = useState<string | null>(null);
-  const [group, setGroup] = useState<Group>("select");
-  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [group, setGroup] = useState<Group>(terrain ? "terrain" : "select");
+  const [commandsOpen, setCommandsOpen] = useState(!!terrain);
   const [contentNavigation, setContentNavigation] = useState(initialContentNavigation);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const previousContext = useRef<{ group: Group; open: boolean; preset: string | null } | null>(null);
@@ -176,7 +179,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [picker, setPicker] = useState<{ items: Feature[]; at: Pt } | null>(null);
   const [layerId, setLayerId] = useState<string>("");
   const [routeKind, setRouteKind] = useState<string>("road");
-  const [lensId, setLensId] = useState<string>("all");
+  const [lensId, setLensId] = useState<string>(terrain ? "physical" : "all");
   const lens = lensOf(lensId);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const qc = useQueryClient();
@@ -242,7 +245,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   useEffect(() => {
     if (!seed || seeded.current || !url || featsLoading || loreLoading || layersLoading || loreError || !canReadSecrets) return;
     seeded.current = true;
-    navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus }, replace: true });
+    navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus, terrain }, replace: true });
     void sugg.seedAll(draftContext());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed, url, featsLoading, loreLoading, layersLoading, loreError, canReadSecrets]);
@@ -255,7 +258,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return (f.kind === "area" || f.kind === "marker") && (resourcesOf(ps).some((r) => ["grain", "vineyard", "timber"].includes(r))
       || /forest|rainforest|taiga|grassland|savanna|scrub/.test(kind) || /farm|field|forest|wood|orchard|meadow|pasture|vineyard/i.test(`${e?.name ?? ""} ${f.label ?? ""}`));
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
-  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", canEdit: mode === "edit", fertile });
+  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, canEdit: mode === "edit", fertile });
+  const globeTerrain = useMemo(() => ({
+    elevation: elev.model ?? null,
+    latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south },
+    spanKm: spanKm ?? spanForScale(map.scale),
+  }), [elev.model, elev.lat.north, elev.lat.south, spanKm, map.scale]);
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
@@ -443,9 +451,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     void saveMarker({ t: "update", id: d.feature.id, before: { geometry: d.feature.geometry }, after: { geometry: [movedMarker(d.feature.geometry[0], d.start, p)] } });
   }
   useEffect(() => {
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") cancelMarkerEdit(); };
+    const escape = (e: KeyboardEvent) => { if (!globeOpen && e.key === "Escape") cancelMarkerEdit(); };
     window.addEventListener("keydown", escape); return () => window.removeEventListener("keydown", escape);
-  }, []);
+  }, [globeOpen]);
 
   // focus on a feature from search / "Locate on map"
   const focused = useRef(false);
@@ -457,7 +465,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest("input,textarea,[contenteditable]")) return;
+      if (globeOpen || (e.target as HTMLElement)?.closest("input,textarea,[contenteditable]")) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       if (e.key === "Escape") { setLibraryId(null); setHoverPoint(null); setDraft([]); setEditGeom(null); setTool("select"); setCommandsOpen(false); setSelected(null); setPicker(null); }
       if (e.key === "Enter" && draft.length) finishDraft();
@@ -739,7 +747,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const sz = api.current?.size();
   const visibleRect: Rect | null = view && sz ? { x0: -view.x / view.k / W, y0: -view.y / view.k / H, x1: (sz.w - view.x) / view.k / W, y1: (sz.h - view.y) / view.k / H } : null;
   // The sky rests while drawing, measuring terrain or reviewing drafts, so it never hides what is being placed.
-  const skyOn = skyWanted && tool === "select" && draft.length === 0 && !editGeom && lensId !== "physical" && sugg.drafts.length === 0;
+  const skyOn = skyWanted && !globeOpen && tool === "select" && draft.length === 0 && !editGeom && lensId !== "physical" && sugg.drafts.length === 0;
   let invite: MapRow | null = null;
   if (view && sz && showChildren && tool === "select") {
     const vx0 = -view.x / view.k / W, vy0 = -view.y / view.k / H, vx1 = (sz.w - view.x) / view.k / W, vy1 = (sz.h - view.y) / view.k / H;
@@ -751,14 +759,43 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   const offerParent = parent && view && view.k < fitK * 0.72;
   const hint = childHint ?? invite;
+  const isWorldMap = map.scale === "world";
+  const globeBlock = layersLoading ? "Loading map layers…"
+    : layersError ? "Atlas could not load the map layers."
+    : fogOn ? "Globe view is unavailable while this lens shows fog of war."
+    : null;
+  const globePlaces: GlobePlace[] = [];
+  if (globeOpen && !globeBlock) {
+    for (const f of visible) {
+      if (f.kind !== "marker" || !f.geometry[0]) continue;
+      const entry = f.lore_entry_id ? permittedLore.find((e) => e.id === f.lore_entry_id) : null;
+      if (!entry) continue;
+      const entryId = entry.id;
+      globePlaces.push({
+        id: f.id, name: entry.name, point: f.geometry[0], artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
+        open: () => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId } }),
+      });
+    }
+    if (showChildren) {
+      for (const child of kids) {
+        const coverage = coverageOf(child);
+        if (!coverage || (child.lore_entry_id && !permittedLore.some((entry) => entry.id === child.lore_entry_id))) continue;
+        globePlaces.push({
+          id: child.id, name: child.name, point: centroid(coverage),
+          artwork: bannerPath(permittedLore.find((entry) => entry.id === child.lore_entry_id)?.properties),
+          open: () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: child.id }, search: { focus: undefined } }),
+        });
+      }
+    }
+  }
 
   return (
     <TooltipProvider delayDuration={300}>
       <div className={cn("command-centre relative flex h-full flex-col", inspectorVisible && "command-inspecting")}>
         {/* top bar */}
-        <div className="absolute inset-x-0 top-0 z-30 grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-start gap-1 p-2 md:gap-2 md:p-3">
+        <div className={cn("absolute inset-x-0 top-0 z-30 grid items-start gap-1 p-2 md:gap-2 md:p-3", isWorldMap ? "grid-cols-[minmax(0,1fr)_repeat(5,auto)]" : "grid-cols-[minmax(0,1fr)_repeat(4,auto)]")}>
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border bg-popover/95 px-2 py-1.5 text-sm shadow-panel backdrop-blur">
-            <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-8 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span>Atlas</span></Link>
+            <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-8 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span className={isWorldMap ? "hidden sm:inline" : undefined}>Atlas</span></Link>
             {chain.map((m, i) => (
               <span key={m.id} className="flex shrink-0 items-center gap-1">
                 {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
@@ -769,6 +806,23 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             {parent && <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">{map.calibration_status}</Badge>}
             {mapView.grid && parent && coverageRef && <Badge variant="outline" className="shrink-0 text-[10px]" aria-label={`Covers squares ${coverageRef} of ${parent.name}`}>{coverageRef} of {parent.name}</Badge>}
           </div>
+          {isWorldMap && (
+            <Dialog open={globeOpen} onOpenChange={setGlobeOpen}>
+              <DialogTrigger asChild><Button variant="secondary" size="icon" aria-label="Globe view" title="Globe view" className="h-11 w-11 shadow-panel"><Globe2 className="h-4 w-4" /></Button></DialogTrigger>
+              <DialogContent className="flex h-[min(46rem,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-5xl flex-col gap-3 overflow-y-auto rounded-xl p-3 motion-reduce:animate-none sm:p-5">
+                <div className="pr-12">
+                  <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
+                  <DialogDescription className="mt-1">Drag to turn the globe. Select a place to open its map or lore.</DialogDescription>
+                  <Button variant="outline" size="sm" onClick={() => setGlobeOpen(false)}>Open flat map</Button>
+                </div>
+                {globeBlock
+                  ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
+                  : <GlobePreview key={map.image_path} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
+                      terrain={globeTerrain} terrainLoading={elev.terrainLoading}
+                      onOpenTerrain={() => { setGlobeOpen(false); chooseGroup("terrain"); setCommandsOpen(true); }} />}
+              </DialogContent>
+            </Dialog>
+          )}
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="w-72">

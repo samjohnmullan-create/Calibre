@@ -51,6 +51,27 @@ export function heightAt(m: ElevationModel, x: number, y: number, aspect = 1): n
   return h;
 }
 
+/** Reject draft terrain that falls outside the land visible in this artwork. */
+export function validateElevationLand(model: ElevationModel, mask: Uint8Array, width: number, height: number): ElevationModel {
+  const onLand = ([x, y]: Pt) => mask[Math.min(height - 1, Math.floor(y * height)) * width + Math.min(width - 1, Math.floor(x * width))] === 1;
+  const followsLand = (points: Pt[]) => points.slice(1).every(([x, y], index) => {
+    const [startX, startY] = points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot((x - startX) * width, (y - startY) * height)));
+    let land = 0;
+    for (let i = 0; i <= steps; i++) {
+      if (onLand([startX + (x - startX) * i / steps, startY + (y - startY) * i / steps])) land++;
+    }
+    return land / (steps + 1) >= 0.8;
+  });
+
+  return {
+    ...model,
+    peaks: model.peaks.filter(({ x, y }) => onLand([x, y])),
+    ridges: model.ridges.filter(({ pts }) => followsLand(pts)),
+    plateaus: model.plateaus.filter(({ pts }) => followsLand([...pts, pts[0]])),
+  };
+}
+
 /** Heightfield on a gw×gh grid; water cells (mask 0) are sea level. */
 export function heightfield(m: ElevationModel, mask: Uint8Array | null, gw: number, gh: number, aspect = gw / gh): Float32Array {
   const out = new Float32Array(gw * gh);
@@ -100,28 +121,76 @@ export function contourCells(hf: Float32Array, gw: number, gh: number, step: num
 
 export const fmtAlt = (m: number) => `${Math.round(m).toLocaleString()} m`;
 
-/** Interpolated marching-squares contours: vector paths stay crisp at any map zoom. */
+type ContourPoint = { point: Pt; neighbours: number[] };
+
+function contourLinework(points: Map<number, ContourPoint>) {
+  const visited = new Set<number>();
+  const paths: string[] = [];
+  const trace = (start: number) => {
+    let index: number | undefined = start;
+    const line: Pt[] = [];
+    let closed = false;
+    while (index !== undefined) {
+      const current: ContourPoint = points.get(index)!;
+      const last = line.at(-1);
+      if (!last || last[0] !== current.point[0] || last[1] !== current.point[1]) line.push(current.point);
+      visited.add(index);
+      const previous: number = index;
+      index = current.neighbours.find((neighbour) => !visited.has(neighbour));
+      if (index === undefined) closed = current.neighbours.length === 2 && previous !== start && current.neighbours.includes(start) && line.length > 2;
+    }
+    if (line.length > 1) {
+      const coordinates = line.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`);
+      paths.push(`M${coordinates.join("L")}${closed ? "Z" : ""}`);
+    }
+  };
+
+  // Coastlines and map edges produce open contours. Start from those endpoints, then trace loops.
+  for (const [index, point] of points) {
+    if (point.neighbours.length === 1 && !visited.has(index)) trace(index);
+  }
+  for (const index of points.keys()) if (!visited.has(index)) trace(index);
+  return paths.join("");
+}
+
+/** Continuous contours of the same terrain samples used by the heatmap. */
 export function contourPaths(hf: Float32Array, mask: Uint8Array, gw: number, gh: number, step: number) {
   let major = "", minor = "";
+  if (!Number.isFinite(step) || step <= 0) return { major, minor };
   const max = hf.reduce((a, b) => Math.max(a, b), 0);
   for (let level = step; level <= max; level += step) {
-    let path = "";
+    const points = new Map<number, ContourPoint>();
     for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
       const k = y * gw + x;
-      const ids = [k, k + 1, k + gw + 1, k + gw];
-      if (ids.some((id) => !mask[id])) continue;
-      const points: Pt[] = [[x + 0.5, y + 0.5], [x + 1.5, y + 0.5], [x + 1.5, y + 1.5], [x + 0.5, y + 1.5]];
-      const hits: Pt[] = [];
-      for (let e = 0; e < 4; e++) {
-        const next = (e + 1) % 4, a = hf[ids[e]], b = hf[ids[next]];
-        if ((a >= level) === (b >= level)) continue;
-        const t = (level - a) / (b - a);
-        hits.push([points[e][0] + (points[next][0] - points[e][0]) * t, points[e][1] + (points[next][1] - points[e][1]) * t]);
+      const right = k + 1, below = k + gw, diagonal = below + 1;
+      if (!mask[k] || !mask[right] || !mask[below] || !mask[diagonal]) continue;
+      const a = hf[k], b = hf[right], c = hf[diagonal], d = hf[below];
+      if (Math.min(a, b, c, d) >= level || Math.max(a, b, c, d) < level) continue;
+      const values = [a - level, b - level, c - level, d - level];
+      const high = values.map((height) => height >= 0);
+
+      // Shared raster edges use the same ID in both adjacent squares.
+      const edgeIds = [k * 2, (k + 1) * 2 + 1, (k + gw) * 2, k * 2 + 1];
+      const corners: Pt[] = [[x + 0.5, y + 0.5], [x + 1.5, y + 0.5], [x + 1.5, y + 1.5], [x + 0.5, y + 1.5]];
+      const hits: number[] = [];
+      for (let edge = 0; edge < 4; edge++) {
+        const next = (edge + 1) % 4;
+        if (high[edge] === high[next]) continue;
+        const id = edgeIds[edge];
+        hits.push(id);
+        if (points.has(id)) continue;
+        const [ax, ay] = corners[edge], [bx, by] = corners[next];
+        const t = -values[edge] / (values[next] - values[edge]);
+        points.set(id, { point: [ax + (bx - ax) * t, ay + (by - ay) * t], neighbours: [] });
       }
-      for (let h = 0; h + 1 < hits.length; h += 2) {
-        path += `M${hits[h][0].toFixed(2)},${hits[h][1].toFixed(2)}L${hits[h + 1][0].toFixed(2)},${hits[h + 1][1].toFixed(2)}`;
+      // In a saddle, use the bilinear surface to decide which crossings join.
+      if (hits.length === 4 && values[0] * values[2] < values[1] * values[3]) hits.unshift(hits.pop()!);
+      for (let i = 0; i + 1 < hits.length; i += 2) {
+        points.get(hits[i])!.neighbours.push(hits[i + 1]);
+        points.get(hits[i + 1])!.neighbours.push(hits[i]);
       }
     }
+    const path = contourLinework(points);
     if (Math.round(level / step) % 5 === 0) major += path; else minor += path;
   }
   return { major, minor };
