@@ -68,7 +68,7 @@ function ProjectShell() {
 
 
   return (
-    <ReviewQueueProvider><FieldGuideProvider projectId={projectId}>
+    <ReviewQueueProvider projectId={projectId}><FieldGuideProvider projectId={projectId}>
     <div className="material-workspace flex h-[100dvh] bg-background">
       {/* Desktop sidebar */}
       <aside className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 md:flex">

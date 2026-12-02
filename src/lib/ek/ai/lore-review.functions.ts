@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { effortFor, modelFor } from "@/lib/ek/spark-modes";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { effortFor, modelFor, type SparkMode } from "@/lib/ek/spark-modes";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { BUILTIN_TYPES, REL_TYPES } from "@/lib/ek/lore-types";
@@ -8,14 +10,73 @@ import { blankReviewFields,cleanReviewFieldFacts } from "@/lib/ek/review-fields"
 import {selectedSpeciesId} from "@/lib/ek/visual-lore";
 import { footprint, spanOf } from "@/lib/ek/distance";
 
+const projectInput = z.object({ projectId: z.string().uuid() });
+const reviewInput = projectInput.extend({
+  entryId: z.string().uuid(),
+  name: z.string().max(300),
+  type: z.string().max(80),
+  summary: z.string().max(4000),
+  text: z.string().max(120000),
+  properties: z.array(z.object({ key: z.string().max(200), value: z.string().max(20000) })).max(600),
+  model: loreReviewModelSchema.default("auto"),
+  scope: loreReviewScopeSchema.default("facts"),
+  suggestMissing: z.boolean().default(true),
+  snapshot: z.string().regex(/^[0-9a-f]{64}$/),
+}).refine((data) => JSON.stringify(data).length <= 181000, "This entry exceeds the review context limit. Review it in sections.");
+
+async function checkEditor(supabase: SupabaseClient<Database>, projectId: string) {
+  const { data, error } = await supabase.rpc("can_edit_project", { _project: projectId });
+  return !error && data === true;
+}
+
 export const reviewLore = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ model:loreReviewModelSchema.default("auto"),scope:loreReviewScopeSchema.default("facts"),suggestMissing:z.boolean().default(true), projectId: z.string().uuid(), entryId: z.string().uuid(), name: z.string().max(300), type: z.string().max(80), summary: z.string().max(4000), text: z.string().max(120000), properties: z.array(z.object({ key: z.string().max(200), value: z.string().max(20000) })).max(600) }).parse(data))
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "write", async (mode) => {
-    const source = await context.supabase.from("lore_entries").select("id,type,properties").eq("project_id", data.projectId).eq("id", data.entryId).maybeSingle();
-    if (!source.data || source.error) return { ok: false as const, error: "This lore entry could not be read." };
-    const {data:allowed,error:editError}=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
-    if(editError||!allowed)return {ok:false as const,error:"Only world editors can review lore."};
+  .inputValidator(reviewInput)
+  .handler(async ({ data, context }) => {
+    if (!await checkEditor(context.supabase, data.projectId)) {
+      return { ok: false as const, error: "Only world editors can review lore." };
+    }
+    const { data: source, error } = await context.supabase.from("lore_entries")
+      .select("id,type,properties").eq("project_id", data.projectId).eq("id", data.entryId).maybeSingle();
+    if (!source || error) return { ok: false as const, error: "This lore entry could not be read." };
+    if (source.type !== data.type) return { ok: false as const, error: "Save the entry type before reviewing." };
+
+    const { startLoreReviewJob } = await import("./lore-review-runner.server");
+    const { projectId, entryId, name, snapshot } = data;
+    return startLoreReviewJob(context.userId, { projectId, entryId, name, snapshot },
+      (mode) => runLoreReview(data, context, source.properties, mode));
+  });
+
+export const listLoreReviews = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(projectInput)
+  .handler(async ({ data, context }) => {
+    if (!await checkEditor(context.supabase, data.projectId)) return [];
+    const { listLoreReviewJobs } = await import("./lore-review-runner.server");
+    const jobs = await listLoreReviewJobs(context.userId, data.projectId);
+    if (!jobs.length) return jobs;
+    const entries = await context.supabase.from("lore_entries").select("id")
+      .eq("project_id", data.projectId).in("id", jobs.map((job) => job.entryId));
+    if (entries.error) throw new Error("Spark reviews could not be loaded.");
+    const visible = new Set(entries.data.map((entry) => entry.id));
+    return jobs.filter((job) => visible.has(job.entryId));
+  });
+
+export const discardLoreReview = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(projectInput.extend({ id: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    if (!await checkEditor(context.supabase, data.projectId)) return false;
+    const { loreReviewJobs } = await import("./lore-review-jobs.server");
+    return loreReviewJobs().clear(context.userId, data.projectId, data.id);
+  });
+
+async function runLoreReview(
+  data: z.output<typeof reviewInput>,
+  context: { supabase: SupabaseClient<Database> },
+  properties: Database["public"]["Tables"]["lore_entries"]["Row"]["properties"],
+  mode: SparkMode,
+) {
     const existing = await context.supabase.from("lore_entries").select("id,name,type,summary").eq("project_id", data.projectId).eq("is_secret",false).limit(5000);
     if (existing.error) return { ok: false as const, error: "Your lore catalog could not be read." };
     // Map facts derived live from placements (never stored as lore): real size of drawn areas on each map.
@@ -26,10 +87,9 @@ export const reviewLore = createServerFn({ method: "POST" })
       const span = spanOf(m.id, maps.data ?? []); const fp = span && f.kind === "area" ? footprint(f.geometry as [number, number][], span, m.width && m.height ? m.height / m.width : 1) : null;
       return { map: m.name, kind: f.kind, ...(fp ? { widthKm: Math.round(fp.widthKm), heightKm: Math.round(fp.heightKm), areaKm2: Math.round(fp.areaKm2), daysOnFoot: Math.round(fp.footDays) } : {}) };
     }).filter(Boolean);
-    if(source.data.type!==data.type)return {ok:false as const,error:"Save the entry type before reviewing."};
-    const speciesId=selectedSpeciesId(source.data.properties);
+    const speciesId=selectedSpeciesId(properties);
     const {data:species}=speciesId&&["character","ruler"].includes(data.type)?await context.supabase.from("lore_entries").select("name,type,summary,properties").eq("id",speciesId).eq("project_id",data.projectId).eq("type","species").eq("is_secret",false).maybeSingle():{data:null};
-    const actualProperties=[...data.properties,...(Array.isArray(source.data.properties)?source.data.properties.filter((p:any)=>typeof p?.key==="string"&&p.key.startsWith("_")):[])];
+    const actualProperties=[...data.properties,...(Array.isArray(properties)?properties.filter((p:any)=>typeof p?.key==="string"&&p.key.startsWith("_")):[])];
     const typeFields=blankReviewFields({name:data.name,type:data.type,summary:data.summary,properties:actualProperties},species);
     const sourceData={name:data.name,type:data.type,summary:data.summary,text:data.text,properties:reviewProperties(data.properties),entryId:data.entryId};
     const sourceText=JSON.stringify(sourceData);
@@ -55,4 +115,4 @@ export const reviewLore = createServerFn({ method: "POST" })
       const refs = new Set([...ids, ...entries.map((e) => e.key)]);
       return { ok: true as const, review: { ...result, sections:data.scope==="facts"?[]:result.sections, entries, facts: cleanReviewFieldFacts(result.facts,typeFields), mentions: result.mentions.slice(0, 20).filter((m) => ids.has(m.entryId) && m.entryId !== data.entryId).map((m) => ({ ...m, name: existing.data?.find((e) => e.id === m.entryId)?.name ?? m.name })), relationships: result.relationships.slice(0, 16).filter((r) => r.source !== r.target && refs.has(r.source) && refs.has(r.target) && REL_TYPES.some((t) => t.key === r.type)) } };
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Spark could not review this lore." }; }
-  }));
+}
