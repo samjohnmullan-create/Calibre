@@ -8,6 +8,7 @@ import { parseSparkActivity } from "@/lib/ek/spark-activity";
 const { list } = vi.hoisted(() => ({
   list: vi.fn(async () => [
     { id: "image-a", entryId: "entry-a", name: "Ashkeep", model: "FLUX", status: "completed", createdAt: 3000, error: null },
+    { id: "00000000-0000-4000-8000-000000000001", entryId: "entry-sheet", name: "Sablekin", model: "Tencent", status: "completed", createdAt: 2500, error: null, referenceSheet: true },
     { id: "image-b", entryId: "entry-b", name: "Beckon", model: "SDXL", status: "unknown", createdAt: 2000, error: "Confirmation pending" },
     { id: "image-c", entryId: "entry-c", name: "Cinder", model: "SDXL", status: "failed", createdAt: 1000, error: "Worker timed out" },
   ]),
@@ -48,6 +49,9 @@ it("loads image jobs on demand and groups them with the current world's lore rev
   fireEvent.click(screen.getByRole("button", { name: "Ready" }));
   expect(screen.getByRole("link", { name: "Open image queue" })).toHaveAttribute("href", "/p/world/lore/entry-a?spark=artwork");
   expect(screen.getByText("Duskfall")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open reference sheet" })).toHaveAttribute(
+    "href", "/p/world/lore/entry-sheet?spark=reference-sheet&sparkJob=00000000-0000-4000-8000-000000000001",
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Failed" }));
   expect(screen.getByText("Worker timed out")).toBeVisible();

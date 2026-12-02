@@ -20,8 +20,8 @@ export const listSparkImageActivity = createServerFn({ method: "POST" })
       .eq("project_id", data.projectId).in("id", [...new Set(tencent.map((job) => job.entryId))]);
     if (visible.error) throw new Error("Tencent activity could not be loaded.");
     const names = new Map(visible.data.map((entry) => [entry.id, entry.name]));
-    return [...runpod, ...tencent.flatMap((job) => {
+    return [...runpod, ...tencent.flatMap(({ sheet, ...job }) => {
       const name = names.get(job.entryId);
-      return name === undefined ? [] : [{ ...job, name, createdAt: Date.parse(job.createdAt) }];
+      return name === undefined ? [] : [{ ...job, name, createdAt: Date.parse(job.createdAt), referenceSheet: !!sheet }];
     })];
   });

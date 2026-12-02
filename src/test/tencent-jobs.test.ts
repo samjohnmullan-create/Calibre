@@ -18,14 +18,15 @@ it("queues once, survives a caller disconnect and keeps previews scoped to accou
   const path = join(directory, "jobs.sqlite");
   vi.stubEnv("CALIBRE_TENCENT_DB_PATH", path);
   const job = { id: "request", userId: "sam", projectId: "world", entryId: "entry" };
+  const sheet = { subject: "species" as const, name: "Sablekin", facts: [{ label: "Covering", value: "Fur" }] };
   const bytes = new Uint8Array([255, 216, 255, 0]);
   let deliver!: (response: Response) => void;
   const generate = vi.fn(() => new Promise<Response>((resolve) => { deliver = resolve; }));
   try {
-    expect(startTencentJob(job, generate).status).toBe(202);
+    expect(startTencentJob({ ...job, sheet }, generate).status).toBe(202);
     expect(startTencentJob(job, generate).status).toBe(202);
     expect(startTencentJob({ ...job, id: "second-request" }, generate).status).toBe(409);
-    expect(await listTencentJobs("sam", "world", "entry")).toMatchObject([{ id: "request", status: "running" }]);
+    expect(await listTencentJobs("sam", "world", "entry")).toMatchObject([{ id: "request", status: "running", sheet }]);
     await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
     deliver(new Response(bytes, { headers: { "Content-Type": "image/jpeg" } }));
     await vi.waitFor(async () => expect(await listTencentJobs("sam", "world")).toMatchObject([{ status: "completed" }]));
@@ -34,6 +35,7 @@ it("queues once, survives a caller disconnect and keeps previews scoped to accou
 
     const reopened = openTencentJobs(path);
     try {
+      expect(reopened.list("sam", "world", "entry")).toMatchObject([{ sheet: JSON.stringify(sheet) }]);
       expect(reopened.result(job)).toEqual({ mime: "image/jpeg", result: bytes });
       expect(reopened.result({ ...job, userId: "another-user" })).toBeUndefined();
       expect(reopened.result({ ...job, projectId: "another-world" })).toBeUndefined();

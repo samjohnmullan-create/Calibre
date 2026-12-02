@@ -1,9 +1,15 @@
 export const sparkActivityImagesKey = (owner: string | null, projectId?: string) =>
   projectId ? ["spark-activity-images", owner, projectId] as const : ["spark-activity-images", owner] as const;
 
-export type SparkActivityTool = "review" | "artwork" | "token";
+export type SparkActivityTool = "review" | "artwork" | "token" | "reference-sheet";
+export type SparkActivitySearch = { spark?: SparkActivityTool; sparkJob?: string };
+export type ReferenceSheetLaunch = { jobId?: string; consume: () => void };
 
-export function parseSparkActivity(search: Record<string, unknown>): { spark?: SparkActivityTool } {
+export function parseSparkActivity(search: Record<string, unknown>): SparkActivitySearch {
+  if (search.spark === "reference-sheet") {
+    const id = search.sparkJob;
+    return { spark: search.spark, sparkJob: typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ? id : undefined };
+  }
   return search.spark === "review" || search.spark === "artwork" || search.spark === "token" ? { spark: search.spark } : {};
 }
 
@@ -15,6 +21,7 @@ export type ImageActivity = {
   status: string;
   createdAt: number;
   error: string | null;
+  referenceSheet?: boolean;
 };
 
 export function imageActivityStatus(status: string) {

@@ -7,7 +7,7 @@ import { outfitDirectionForPortrait } from "@/lib/ek/smart-wardrobe";
 import { supportsParentalReferences,parentalBalanceDirection } from "@/lib/ek/parental-references";
 import { boundedVisualLore, extractionStats, MAX_LORE_SCAN_CHARS } from "@/lib/ek/long-lore-extraction";
 import { lorasForFamily } from "@/lib/ek/ai/portrait-loras";
-import { referenceSheetDirection, sheetStyles } from "@/lib/ek/reference-sheet";
+import { referenceSheetDirection, referenceSheetFacts, sheetStyles } from "@/lib/ek/reference-sheet";
 import { identityDescription } from "@/lib/ek/character-identity";
 import { anatomyDetails, anatomyDiagramPrompt, anatomyDiagramScope, anatomyDiagramViews } from "@/lib/ek/species-scientific-plate";
 import { raceResolvedProperties, readRaces, setRace } from "@/lib/ek/species-races";
@@ -51,7 +51,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ reviewInputs: z.boolean().optional(), styleReferencePath: z.string().min(1).max(1024).optional(), poseReferencePath: z.string().min(1).max(1024).optional(), sceneStudio:z.boolean().optional(), visualGuide:visualGuideSchema.optional(), posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ reviewInputs: z.boolean().optional(), styleReferencePath: z.string().min(1).max(1024).optional(), poseReferencePath: z.string().min(1).max(1024).optional(), sceneStudio:z.boolean().optional(), visualGuide:visualGuideSchema.optional(), posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), includeSheetFacts: z.boolean().default(true), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -80,7 +80,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       portrait?.mode === "edit" || tencent?.referenceMode === "match"))
       return new Response("Choose a separate style reference and a compatible cloud portrait model.", { status: 400 });
     if(parental&&(!supportsParentalReferences(cloudModel)||background||referenceSheet||anatomyDiagram||cloudReferencePaths!==undefined||tencent?.referenceMode||tencent?.faceCrop||portrait?.mode==="generate"))return new Response("Family resemblance requires a compatible cloud model, foreground portrait generation and approved parent references only.",{status:400});
-    if (referenceSheet && (!cloud || portrait || background)) return new Response("Reference sheets require a selected cloud model and foreground mode.",{status:400});
+    if (referenceSheet && (!cloud || portrait || anatomyDiagram)) return new Response("Reference sheets require a selected cloud model.", { status: 400 });
     if (anatomyDiagram && (!cloud || portrait || referenceSheet || background || tencent || (cloudReferencePaths?.length ?? 0) > 1)) {
       return new Response("Anatomy diagrams require a cloud model and support one optional reference.", { status: 400 });
     }
@@ -131,7 +131,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       const existing = cloud?.id === TENCENT_IMAGE_MODEL
         ? (await import("./tencent-jobs.server")).tencentJobs().existing({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id })
         : await (await import("./image-jobs.server")).existingImageJob(request_id, caller.userId, project_id, entry_id);
-      if (existing) return Response.json(existing,{status:202});
+      if (existing) return Response.json({ id: existing.id, status: existing.status }, {status:202});
     }
     const capability = portrait && getPortraitModel(portrait.model);
     if (portrait && (!capability || (portrait.mode === "reference" && !capability.references) || (portrait.loras.length && (!capability.loras || portrait.loras.some(l => !lorasForFamily(capability.family).some(x => x.id === l.id)))))) return new Response("Select a compatible model, reference mode and enhancements.",{status:400});
@@ -260,7 +260,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const useRunpod = Boolean(!cloud && portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
-    const queueTencent = background && cloud?.id === TENCENT_IMAGE_MODEL && !spec.transparent;
+    const queueTencent = background && cloud?.id === TENCENT_IMAGE_MODEL && (!spec.transparent || !!referenceSheet);
     if (background && !useRunpod && !queueTencent) return new Response("Background generation requires a compatible Runpod portrait or Tencent cover.", { status: 409 });
     if (!useRunpod && !key) return new Response("No compatible artwork provider is configured on the server.", { status: 503 });
     const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
@@ -303,8 +303,12 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     }
     if (queueTencent && request_id) {
       const { startTencentJob } = await import("./tencent-jobs.server");
-      return startTencentJob({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id },
-        () => generateOpenRouterArtwork(key!, openRouterPrompt, spec.size, false, references, undefined, cloud.id,
+      const subject = speciesSheet ? "species" : "character";
+      const sheet = referenceSheet ? { subject, name: entry.name,
+        facts: parsed.data.includeSheetFacts ? referenceSheetFacts(entry.properties, subject) : [],
+      } as const : undefined;
+      return startTencentJob({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id, sheet },
+        () => generateOpenRouterArtwork(key!, openRouterPrompt, referenceSheet ? "1536x1024" : spec.size, false, references, undefined, cloud.id,
           { cloudResolution, tencent: tencentOptions, binary: true }));
     }
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");

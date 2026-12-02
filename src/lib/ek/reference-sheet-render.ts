@@ -1,4 +1,4 @@
-import { referenceSheetFacts, type SheetSubject } from "./reference-sheet";
+import { referenceSheetFacts, type SheetSubject, type QueuedReferenceSheet } from "./reference-sheet";
 import type { ScientificPlate } from "./species-scientific-plate";
 type Panel = { label:string; image:Blob };
 async function decode(blob:Blob):Promise<HTMLImageElement>{
@@ -24,14 +24,14 @@ function wrap(ctx:CanvasRenderingContext2D,text:string,max:number):string[]{
   }
   if(line)lines.push(line);return lines;
 }
-export async function renderReferenceSheet(name:string,properties:unknown,panels:Panel[],includeFacts:boolean,quick=false,subject:SheetSubject="character"):Promise<Blob>{
+export async function renderReferenceSheet(name:string,properties:unknown,panels:Panel[],includeFacts:boolean,quick=false,subject:SheetSubject="character", savedFacts?: QueuedReferenceSheet["facts"]):Promise<Blob>{
   if(!panels.length)throw new Error("No artwork to assemble.");
   const images=await Promise.all(panels.map(p=>decode(p.image)));
   const width=2400, margin=64, gap=28, header=140, panelHeight=quick?1480:1420;
   const canvas=document.createElement("canvas");canvas.width=width;
   const measure=canvas.getContext("2d");if(!measure)throw new Error("Canvas unavailable.");
   measure.font="27px system-ui,sans-serif";
-  const facts=includeFacts?referenceSheetFacts(properties,subject):[];
+  const facts = savedFacts ?? (includeFacts ? referenceSheetFacts(properties, subject) : []);
   const cols=2, factWidth=(width-2*margin-gap)/cols;
   const rows=facts.map(f=>wrap(measure,f.label+": "+f.value,factWidth-12));
   let factsHeight=0;

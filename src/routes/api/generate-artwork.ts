@@ -7,7 +7,7 @@ export const Route = createFileRoute("/api/generate-artwork")({
     const caller = await clientFromRequest(request);
     if (!caller) return new Response("Sign in again.", { status: 401 });
     const q = new URL(request.url).searchParams;
-    const parsed = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), result: z.string().uuid().optional() }).safeParse({project_id:q.get("project_id"),entry_id:q.get("entry_id"),result:q.get("result") ?? undefined});
+    const parsed = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), result: z.string().uuid().optional(), kind: z.literal("reference-sheet").optional() }).safeParse({project_id:q.get("project_id"),entry_id:q.get("entry_id"),result:q.get("result") ?? undefined,kind:q.get("kind") ?? undefined});
     if (!parsed.success) return new Response("Invalid entry.", {status:400});
     const {project_id,entry_id} = parsed.data;
     const {data:allowed,error} = await caller.supabase.rpc("can_edit_project",{_project:project_id});
@@ -22,6 +22,11 @@ export const Route = createFileRoute("/api/generate-artwork")({
       return new Response(new Uint8Array(image.result), {
         headers: { "Content-Type": image.mime, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
       });
+    }
+    if (parsed.data.kind === "reference-sheet") {
+      const { listTencentImageJobs } = await import("@/lib/ek/ai/image-jobs.server");
+      const jobs = (await listTencentImageJobs(caller.userId, project_id, entry_id)).filter((job) => job.sheet);
+      return Response.json({ jobs }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const {listImageJobs} = await import("@/lib/ek/ai/image-jobs.server");
     return listImageJobs(caller.userId,project_id,entry_id);

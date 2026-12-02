@@ -126,15 +126,19 @@ export async function listImageJobs(userId: string, projectId: string, entryId: 
     const signed = r.result_path ? await bucket().createSignedUrl(r.result_path,600) : null;
     return {id:r.id, model:r.model, status:r.status, createdAt:r.created_at, error:r.error_message, imageUrl:signed?.data?.signedUrl ?? null};
   }));
-  const { listTencentJobs } = await import("./tencent-jobs.server");
-  const tencentJobs = (await listTencentJobs(userId, projectId, entryId)).map((job) => ({
-    ...job, imageUrl: job.status === "completed" ? "/api/generate-artwork?" + new URLSearchParams({ project_id: projectId, entry_id: entryId, result: job.id }) : null,
-    authenticatedPreview: true,
-  }));
+  const tencentJobs = (await listTencentImageJobs(userId, projectId, entryId)).filter((job) => !job.sheet);
   const allJobs = [...jobs, ...tencentJobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const {activePortraitLibrary}=await import("./portrait-library.server");
   const library=await activePortraitLibrary().catch(()=>[]);
   return json({ jobs: allJobs, qwenReady: Boolean(qwenEditEndpoint()),library:library.filter(x=>x.enabled).map(x=>({id:x.id,strength:x.strength}))});
+}
+
+export async function listTencentImageJobs(userId: string, projectId: string, entryId: string) {
+  const { listTencentJobs } = await import("./tencent-jobs.server");
+  return (await listTencentJobs(userId, projectId, entryId)).map((job) => ({
+    ...job, imageUrl: job.status === "completed" ? "/api/generate-artwork?" + new URLSearchParams({ project_id: projectId, entry_id: entryId, result: job.id }) : null,
+    authenticatedPreview: true,
+  }));
 }
 
 export async function listProjectImageJobs(userId: string, projectId: string, supabase: SupabaseClient<Database>): Promise<ImageActivity[]> {
