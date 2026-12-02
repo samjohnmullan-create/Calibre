@@ -30,7 +30,7 @@ import { typeDef } from "@/lib/ek/lore-types";
 import { RESOURCES, resourcesOf, toggleResource } from "@/lib/ek/economy";
 import { BannerCreator } from "@/components/ek/BannerCreator";
 import { TokenCreator } from "@/components/ek/TokenCreator";
-import { isTokenProperty, tokenPath } from "@/lib/ek/token";
+import { isTokenProperty, tokenPath, tokenProperties, tokenStyle } from "@/lib/ek/token";
 import { BANNER_GROUPS, bannerPath, isBannerProperty } from "@/lib/ek/banner";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
 import { GenerationIntelligence } from "@/components/ek/GenerationIntelligence";
@@ -135,7 +135,7 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
     if (activity === "review") setReviewLaunch((sequence) => sequence + 1);
     else {
       setCharacterTab("art");
-      setSparkLaunch((launch) => ({ ...launch, artwork: launch.artwork + 1 }));
+      setSparkLaunch((launch) => ({ ...launch, [activity]: launch[activity] + 1 }));
     }
     if (entry.type === "species") {
       void navigate({ to: "/p/$projectId/species", params: { projectId }, search: { entry: entry.id }, replace: true });
@@ -204,6 +204,34 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
     setStatus(latest.current === next ? "saved" : "dirty"); invalidate();
     await qc.invalidateQueries({ queryKey: qk.entry(entry.id) });
     await qc.invalidateQueries({ queryKey: galleryKey(entry.id) });
+  }
+
+  async function commitToken(properties: Property[]) {
+    if (reading) throw new Error("Only world editors can assign map tokens.");
+    await flush();
+    const before = latest.current;
+    const { data: current, error: readError } = await supabase.from("lore_entries").select("properties,updated_at")
+      .eq("id", entry.id).eq("project_id", projectId).single();
+    if (readError || !current) throw new Error("The lore entry could not be read. Try again.");
+    const currentProperties = Array.isArray(current.properties) ? current.properties as unknown as Property[] : [];
+    const merged = tokenProperties(currentProperties, tokenPath(properties), tokenStyle(properties));
+    const { error } = await supabase.from("lore_entries").update({ properties: merged as never })
+      .eq("id", entry.id).eq("project_id", projectId).eq("updated_at", current.updated_at).select("id").single();
+    if (error) throw new Error("The token could not be assigned. Refresh the entry and try again.");
+    const updated = { ...before, properties: merged };
+    savedDraft.current = updated;
+    if (latest.current === before) {
+      latest.current = updated;
+      setDraft(updated);
+    } else {
+      const draft = latest.current;
+      const next = { ...draft, properties: tokenProperties(draft.properties, tokenPath(merged), tokenStyle(merged)) };
+      latest.current = next;
+      setDraft(next);
+    }
+    qc.setQueryData<LoreEntry>(qk.entry(entry.id), (old) => old ? { ...old, properties: merged as never } : old);
+    invalidate();
+    void qc.invalidateQueries({ queryKey: qk.entry(entry.id) });
   }
 
   async function galleryCover(path: string) {
@@ -369,7 +397,7 @@ export function EntryEditor({ projectId, entry, activity }: { projectId: string;
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
             {BANNER_GROUPS.includes(draft.type) && <EntrySection id="heraldry" hidden={hiddenTab("art")} title="Heraldry"><BannerCreator launchRequest={sparkLaunch.banner} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
-            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={entry.type} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>
+            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} coverPath={coverPath} properties={draft.properties} onCommit={commitToken} onBeforeGenerate={flush} /></EntrySection>
             <EntrySection id="active-period" hidden={hiddenTab("history")} title={T.category === "History" ? "When" : "Active period"}>
               <div className="mt-2 flex gap-2">
                 <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />

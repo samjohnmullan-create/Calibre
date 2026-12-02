@@ -1,10 +1,10 @@
 export const sparkActivityImagesKey = (owner: string | null, projectId?: string) =>
   projectId ? ["spark-activity-images", owner, projectId] as const : ["spark-activity-images", owner] as const;
 
-export type SparkActivityTool = "review" | "artwork";
+export type SparkActivityTool = "review" | "artwork" | "token";
 
 export function parseSparkActivity(search: Record<string, unknown>): { spark?: SparkActivityTool } {
-  return search.spark === "review" || search.spark === "artwork" ? { spark: search.spark } : {};
+  return search.spark === "review" || search.spark === "artwork" || search.spark === "token" ? { spark: search.spark } : {};
 }
 
 export type ImageActivity = {

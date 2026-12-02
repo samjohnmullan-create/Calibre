@@ -50,10 +50,8 @@ import { CommandDock } from "@/components/ek/atlas/CommandDock";
 import { ContentBrowser } from "@/components/ek/atlas/ContentBrowser";
 import { MAP_CONTENT, initialContentNavigation, permittedContent, type NavigationEntry } from "@/lib/ek/map-navigation";
 import { libraryLayer, libraryMarker, markerLayers, markerLink } from "@/lib/ek/marker-library";
-import { TokenCreator } from "@/components/ek/TokenCreator";
 import { MarkerToolbar } from "@/components/ek/atlas/MarkerToolbar";
 import { canEditMarker, duplicateMarker, markerScale, movedMarker } from "@/lib/ek/marker-editing";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FeaturePanel } from "@/components/ek/atlas/FeaturePanel";
 import { LayerPanel } from "@/components/ek/atlas/LayerPanel";
 import { AiSeedPanel } from "@/components/ek/atlas/AiSeedPanel";
@@ -166,14 +164,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { data: myRole } = useMyRole(projectId);
   const canReadSecrets = myRole === "owner" || myRole === "editor";
   const [libraryId, setLibraryId] = useState<string | null>(null);
-  const [tokenEditorId, setTokenEditorId] = useState<string | null>(null);
   const [hoverPoint, setHoverPoint] = useState<Pt | null>(null);
   const [placing, setPlacing] = useState(false);
   const placementBusy = useRef(false);
   const [placedCount, setPlacedCount] = useState(0);
   const permittedLore = useMemo(() => permittedContent(lore, projectId, canReadSecrets), [lore, projectId, canReadSecrets]);
   const libraryEntry = permittedLore.find((e) => e.id === libraryId);
-  const tokenEditor = permittedLore.find((e) => e.id === tokenEditorId);
   const libraryPlacing = !!libraryEntry && tool === "marker" && mode === "edit" && canReadSecrets;
   const contentSection = MAP_CONTENT.find((c) => c.id === contentNavigation.category)?.sections.find((s) => s.id === contentNavigation.section);
   useEffect(() => { if (myRole === "viewer") setMode("view"); }, [myRole]);
@@ -577,7 +573,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setLibraryId(entry.id); setStampId("none"); setPresetId(null); setLayerId(layer.id);
     setSelected(null); setNewId(null); setPicker(null); setDraft([]); setEditGeom(null);
     setTool("marker"); setCommandsOpen(false); setPlacedCount(0); setHoverPoint(null);
-    return true;
   }
   function endLibraryPlacement(openBrowser: boolean) {
     setLibraryId(null); setHoverPoint(null); setToolRaw("select"); setGroup("place"); setCommandsOpen(openBrowser);
@@ -592,16 +587,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       setPlacedCount((n) => n + 1); toast.success(`${libraryEntry.name} placed`);
     } catch (error) { toast.error(`Marker was not saved: ${(error as Error).message}`); }
     finally { placementBusy.current = false; setPlacing(false); }
-  }
-  async function commitLibraryToken(properties: Property[]) {
-    if (!tokenEditor || !canReadSecrets) throw new Error("Only editors can assign map tokens.");
-    const { data: current, error: readError } = await supabase.from("lore_entries").select("properties,updated_at").eq("id", tokenEditor.id).eq("project_id", projectId).single();
-    if (readError) throw readError;
-    const tokenKeys = ["Token image", "Token style"];
-    const merged = [...((current.properties as unknown as Property[]) ?? []).filter((p) => !tokenKeys.includes(p.key)), ...properties.filter((p) => tokenKeys.includes(p.key))];
-    const { error } = await supabase.from("lore_entries").update({ properties: merged as never }).eq("id", tokenEditor.id).eq("project_id", projectId).eq("updated_at", current.updated_at).select("id").single();
-    if (error) throw new Error("Token could not be assigned; reload the entry and try again.");
-    await Promise.all([qc.invalidateQueries({ queryKey: qk.lore(projectId) }), qc.invalidateQueries({ queryKey: qk.entry(tokenEditor.id) })]);
   }
   async function addFeature(kind: Feature["kind"], geometry: Pt[], loreType?: string) {
     const layer = layerById.get(layerId);
@@ -861,11 +846,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(true)}><X className="h-4 w-4" />Cancel</Button>
           <Button size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(false)}><Check className="h-4 w-4" />Done</Button>
         </div>}
-        <Dialog open={!!tokenEditor && canReadSecrets} onOpenChange={(open) => { if (!open) { setTokenEditorId(null); setCommandsOpen(true); } }}>
-          <DialogContent className="max-h-[85dvh] overflow-auto"><DialogHeader><DialogTitle>{tokenEditor?.name} · Map token</DialogTitle></DialogHeader>
-            {tokenEditor && <TokenCreator projectId={projectId} entryId={tokenEditor.id} name={tokenEditor.name} type={tokenEditor.type} properties={tokenEditor.properties as Property[]} onCommit={commitLibraryToken} onPlace={() => { if (chooseLibraryEntry(tokenEditor)) setTokenEditorId(null); }} />}
-          </DialogContent>
-        </Dialog>
         {/* drawing controls */}
         {((draft.length > 0 && tool !== "ai" && tool !== "slice") || (tool === "edit" && editGeom)) && (
           <div className="absolute inset-x-0 bottom-24 z-30 flex justify-center gap-2 md:bottom-24">
@@ -903,7 +883,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 {PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}
                 {(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}
-                <ContentBrowser projectId={projectId} entries={lore} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => { setTokenEditorId(entry.id); setCommandsOpen(false); } : undefined} />
+                <ContentBrowser projectId={projectId} entries={lore} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
+                  to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: { spark: "token" },
+                }) : undefined} />
               </>}
               {group === "territory" && <>
                 <SubTool on={tool === "area"} onClick={() => { setTool("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); }}>Draw area</SubTool>

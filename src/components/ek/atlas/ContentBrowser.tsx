@@ -65,10 +65,10 @@ function LibraryItem({ projectId, entry, linked, onPlace, onCreateToken }: { pro
       <span className="w-full break-words text-center text-xs font-medium">{entry.name}</span>
     </Button>
     <p className="break-words text-center text-[11px] text-muted-foreground">{entry.type}{linked ? " · On map" : ""}</p>
-    <p className="mt-1 text-center text-[11px] text-muted-foreground">{art.token ? (isError ? "Token unavailable · fallback" : "Spark token") : art.banner ? "Banner · no token" : "No token · fallback symbol"}</p>
+    <p className="mt-1 text-center text-[11px] text-muted-foreground">{art.token ? (isError ? "Token unavailable · fallback" : "Lore token") : art.banner ? "Banner · no token" : "No token · fallback symbol"}</p>
     <div className="mt-1 flex flex-wrap justify-center gap-1">
       <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: entry.id }} aria-label={`Open ${entry.name} lore`} className="grid h-11 w-11 place-items-center rounded-md text-muted-foreground hover:bg-accent" title="Open lore"><BookOpen className="h-4 w-4" /></Link>
-      {onCreateToken && <Button variant="ghost" size="sm" aria-label={`Create token for ${entry.name}`} className="h-11 px-2 text-[11px]" onClick={() => onCreateToken(entry)}>{art.token ? "New token" : "Create token"}</Button>}
+      {onCreateToken && <Button variant="ghost" size="sm" aria-label={`Open token controls in lore for ${entry.name}`} className="h-11 px-2 text-[11px]" onClick={() => onCreateToken(entry)}>{art.token ? "Edit token in lore" : "Create token in lore"}</Button>}
     </div>
   </article>;
 }
