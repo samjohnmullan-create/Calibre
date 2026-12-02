@@ -1,0 +1,110 @@
+import { z } from "zod";
+import type { JSONContent } from "@tiptap/react";
+import type { ReviewSubject } from "./lore-review";
+import { reviewDocument } from "./lore-review";
+import { identityFields } from "./character-identity";
+import { normaliseReviewValue, reviewFields, type ReviewField } from "./review-fields";
+import { loreFact, selectedSpeciesId, setLoreFact, type VisualLoreEntry } from "./visual-lore";
+
+export const CHARACTER_DRAFT_IMAGE_LIMIT = 3;
+export const CHARACTER_DRAFT_BRIEF_LIMIT = 4000;
+export const characterDraftModes = ["create", "fill", "revise"] as const;
+export type CharacterDraftMode = typeof characterDraftModes[number];
+export type CharacterSuggestion = { id: string; label: string; before: string; value: string };
+type Target = Omit<CharacterSuggestion, "value"> & { field?: ReviewField; index?: number; hint?: string };
+export type CharacterDraftSubject = ReviewSubject;
+
+export const characterDraftSchema = z.object({
+  suggestions: z.array(z.object({ id: z.string().max(240), value: z.string().max(4000) })).max(100),
+});
+export type CharacterDraftOutput = z.infer<typeof characterDraftSchema>;
+
+export function characterStoryText(node: JSONContent | null | undefined): string {
+  if (!node || node.type === "secret") return "";
+  if (node.type === "mention") return String(node.attrs?.label ?? "");
+  const childText = node.content?.map(characterStoryText).join("") ?? "";
+  return (node.text ?? "") + childText + (["paragraph", "heading"].includes(node.type ?? "") ? "\n" : "");
+}
+
+function plainParagraph(node: JSONContent): string {
+  if (node.type !== "paragraph" || !node.content?.every((child) => child.type === "text" && !child.marks?.length)) return "";
+  return node.content.map((child) => child.text ?? "").join("").trim();
+}
+
+const norm = (key: string) => key.trim().toLowerCase();
+const RESERVED_KEYS = new Set([
+  "race", "body form", "name", "summary", "story", "exports", "figure image",
+  "clothing image", "clothing base figure", "banner image", "banner design", "token image", "token style",
+]);
+
+export function characterDraftTargets(subject: CharacterDraftSubject, mode: CharacterDraftMode, species?: VisualLoreEntry | null, template: string[] = []): Target[] {
+  const targets: Target[] = [];
+  if ((mode === "create" && !subject.name.trim()) || mode === "revise") targets.push({ id: "name", label: "Name", before: subject.name });
+  if (mode !== "fill" || !subject.summary?.trim()) targets.push({ id: "summary", label: "Summary", before: subject.summary ?? "" });
+  const story = characterStoryText(subject.body).trim();
+  if (mode !== "fill" || !story) targets.push({ id: "story", label: story ? "Add to backstory" : "Backstory", before: "", hint: story ? "New prose to append to the existing story" : "Two or three paragraphs of backstory" });
+  if (mode === "revise") subject.body?.content?.forEach((node, index) => {
+    const before = plainParagraph(node);
+    if (before && before.length <= 2000 && targets.length < 25) targets.push({ id: "paragraph:" + index, label: "Story paragraph " + (index + 1), before, index });
+  });
+
+  const extra: ReviewField[] = identityFields.map(({ key, label }) => ({ key, hint: label }));
+  for (const key of [...template, ...subject.properties.map((property) => property.key)]) {
+    const id = norm(key);
+    if (!id || id.length > 200 || id.startsWith("_") || id.startsWith("trait:") || RESERVED_KEYS.has(id) ||
+      /(?:image|storage path|asset path)$/i.test(id)) continue;
+    extra.push({ key: key.trim(), hint: key.trim() });
+  }
+  extra.push({ key: "Species", hint: "Species name when no existing species entry is linked" });
+  const linkedSpeciesId = selectedSpeciesId(subject.properties);
+  for (const field of reviewFields(subject, species, mode !== "fill", extra)) {
+    const id = norm(field.key);
+    if (RESERVED_KEYS.has(id) || (id === "species" && linkedSpeciesId)) continue;
+    const before = loreFact(subject.properties, field.key);
+    targets.push({ id: "field:" + field.key, label: identityFields.find((f) => f.key === field.key)?.label ?? field.key, before, field, hint: field.hint });
+  }
+  return targets;
+}
+
+export function cleanCharacterSuggestions(output: CharacterDraftOutput, targets: Target[]): CharacterSuggestion[] {
+  const suggestions = new Map<string, string>();
+  for (const { id, value } of output.suggestions) if (!suggestions.has(id)) suggestions.set(id, value);
+  return targets.flatMap(({ id, label, before, field }) => {
+    const candidate = suggestions.get(id)?.trim() ?? "";
+    const value = field ? normaliseReviewValue(field, candidate)
+      : candidate.slice(0, id === "name" ? 150 : id === "summary" ? 600 : id === "story" ? 4000 : 2000);
+    return value && value !== before.trim() ? [{ id, label, before, value }] : [];
+  });
+}
+
+export function applyCharacterSuggestions(
+  subject: CharacterDraftSubject, mode: CharacterDraftMode, suggestions: readonly CharacterSuggestion[],
+  species?: VisualLoreEntry | null, template: string[] = [],
+): CharacterDraftSubject {
+  const targets = new Map(characterDraftTargets(subject, mode, species, template).map((target) => [target.id, target]));
+  const conflicts = suggestions.filter((suggestion) => targets.get(suggestion.id)?.before !== suggestion.before);
+  if (conflicts.length) throw new Error("These fields changed while Spark was working. Deselect them or regenerate: " + conflicts.map((s) => s.label).join(", "));
+  const next = { ...subject };
+  const paragraphs = [...(subject.body?.content ?? [])];
+  let storyChanged = false;
+  for (const suggestion of suggestions) {
+    const target = targets.get(suggestion.id)!;
+    const { value } = suggestion;
+    if (target.field) next.properties = setLoreFact(next.properties, target.field.key, value);
+    else if (target.id === "name") next.name = value;
+    else if (target.id === "summary") next.summary = value;
+    else {
+      storyChanged = true;
+      if (target.index !== undefined) {
+        paragraphs[target.index] = { ...paragraphs[target.index], content: [{ type: "text", text: value }] };
+      } else {
+        const drafted = reviewDocument([{ heading: "", text: value }]).content ?? [];
+        const hasContent = paragraphs.some((node) => node.type !== "paragraph" || node.content?.length);
+        if (!hasContent) paragraphs.length = 0;
+        paragraphs.push(...drafted);
+      }
+    }
+  }
+  if (storyChanged) next.body = { ...subject.body, type: "doc", content: paragraphs };
+  return next;
+}

@@ -12,6 +12,9 @@ export type ReviewField={key:string;hint:string;options?:readonly string[];multi
 const norm=(value:string)=>value.trim().toLowerCase();
 /** Use the same property names and available questions as the actual lore editors. */
 export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null):ReviewField[]{
+ return reviewFields(entry,species);
+}
+export function reviewFields(entry:EntryShape,species?:VisualLoreEntry|null,includeAuthored=false,extra:readonly ReviewField[]=[]):ReviewField[]{
  const props=loreProperties(entry.properties),inherited=inheritedSpeciesFacts(props,species),effective=withSpeciesDefaults(entry,species);
  const fields=new Map<string,ReviewField>();
  const add=(f:ReviewField)=>{if(!fields.has(norm(f.key)))fields.set(norm(f.key),f);};
@@ -20,8 +23,9 @@ export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null
  for(const s of CULTURE_SECTIONS.filter(s=>cultureSectionIds(effective).includes(s.id)))for(const f of s.fields)add({key:f.key,hint:f.label,options:f.options,multi:f.multi});
  for(const f of traitGroupsFor(effective))add({key:f.key,hint:f.hint,options:f.options,multi:true});
  for(const f of BLUEPRINTS[entry.type]?.fields??[])add({key:f.key,hint:f.hint});
+ for(const f of extra)add(f);
  return [...fields.values()].flatMap(f=>{
-  if(loreFact(props,f.key).trim()||loreFact(inherited,f.key).trim()||isVisualDNALocked(props,f.key)||isSpeciesTraitExcluded(props,f.key)||speciesTraitHidden(f.key,species?.properties,props)||anatomyTraitIrrelevant(f.key,key=>loreFact(effective.properties,key)))return [];
+  if((!includeAuthored&&loreFact(props,f.key).trim())||loreFact(inherited,f.key).trim()||isVisualDNALocked(props,f.key)||isSpeciesTraitExcluded(props,f.key)||speciesTraitHidden(f.key,species?.properties,props)||anatomyTraitIrrelevant(f.key,key=>loreFact(effective.properties,key)))return [];
   const options=allowedSpeciesOptions(f.key,species?.properties,props);
   return [{...f,...(options?{options,restricted:true}:{}),...(speciesChoiceIsSingle(f.key,species?.properties,props)?{multi:false}:{})}];
  });
