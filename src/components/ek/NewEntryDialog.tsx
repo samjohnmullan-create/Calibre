@@ -32,7 +32,7 @@ export function NewEntryDialog({ projectId, open, onOpenChange, defaultType = "c
     } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
   }
   if (open && spark) return <CharacterDraftDialog projectId={projectId} initialName={name} initialBrief={summary}
-    onClose={() => setSpark(false)} onCreated={() => {
+    onClose={() => setSpark(false)} onQueued={() => {
       setSpark(false);
       setName("");
       setSummary("");

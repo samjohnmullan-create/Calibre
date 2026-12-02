@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
@@ -7,9 +7,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
+import { getCharacterDraftJob, discardCharacterDraftJob } from "@/lib/ek/ai/character-draft-queue.functions";
+import { characterDraftJobsKey } from "@/lib/ek/character-draft-queue";
 import { draftCharacter } from "@/lib/ek/ai/character-draft.functions";
 import { downscale } from "@/lib/ek/ai/map-gen-client";
-import { createEntry, useInvalidateLore, useLoreIndex, useSignedUrl, type LoreEntry } from "@/lib/ek/api";
+import { useInvalidateLore, useLoreIndex, useSignedUrl, type LoreEntry } from "@/lib/ek/api";
 import { artworkSources, isWorldArtworkPath, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import {
   applyCharacterSuggestions, CHARACTER_DRAFT_BRIEF_LIMIT, CHARACTER_DRAFT_IMAGE_LIMIT,
@@ -18,6 +21,7 @@ import {
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
 import { setSpeciesLink } from "@/lib/ek/visual-lore";
 import { extractText } from "./LoreEditor";
+import { useReviewQueue } from "./ReviewQueue";
 import { SparkButton } from "./SparkButton";
 import { useTemplate } from "./TypeBlueprint";
 
@@ -55,9 +59,9 @@ async function prepareImage(blob: Blob) {
   }
 }
 
-export function CharacterDraftDialog({ projectId, existing, initialName = "", initialBrief = "", onClose, onCreated }: {
+export function CharacterDraftDialog({ projectId, existing, initialName = "", initialBrief = "", jobId, onClose, onQueued }: {
   projectId: string; existing?: ExistingCharacter; initialName?: string; initialBrief?: string;
-  onClose: () => void; onCreated?: () => void;
+  jobId?: string; onClose: () => void; onQueued?: () => void;
 }) {
   const [mode, setMode] = useState<CharacterDraftMode>(existing ? "fill" : "create");
   const [name, setName] = useState(initialName.slice(0, 150));
@@ -67,15 +71,45 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
   const [uploads, setUploads] = useState<LocalImage[]>([]);
   const [showGallery, setShowGallery] = useState(false);
   const [galleryLimit, setGalleryLimit] = useState(12);
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [suggestions, setSuggestions] = useState<CharacterSuggestion[]>([]);
+
   const [selected, setSelected] = useState<string[]>([]);
   const [working, setWorking] = useState<"images" | "draft" | "save">();
   const [error, setError] = useState("");
   const qc = useQueryClient();
+  const { owner } = useReviewQueue();
   const invalidate = useInvalidateLore(projectId);
   const navigate = useNavigate();
   const generate = useServerFn(draftCharacter);
+  const loadDraft = useServerFn(getCharacterDraftJob);
+  const discardDraft = useServerFn(discardCharacterDraftJob);
+  const job = useQuery({
+    queryKey: ["character-draft", owner, projectId, jobId], enabled: !!jobId && !!owner,
+    queryFn: () => loadDraft({ data: { projectId, id: jobId! } }),
+    refetchInterval: (query) => query.state.data?.status === "running" ? 5000 : false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const queued = job.data?.entryId === (existing?.id ?? null) ? job.data : null;
+  const response = queued?.result;
+  const suggestions = response?.suggestions ?? [];
+  const approvedMode = queued?.details.mode ?? mode;
+  const approvedName = queued?.details.name ?? name;
+  const approvedSpeciesId = queued?.details.speciesId ?? speciesId;
+  useEffect(() => {
+    if (response) setSelected(response.suggestions.filter(({ before, memory }) => !before.trim() && !memory).map(({ id }) => id));
+  }, [response]);
+  function refreshJobs() {
+    void qc.invalidateQueries({ queryKey: characterDraftJobsKey(projectId, owner) });
+    void qc.invalidateQueries({ queryKey: ["coins", "wallet"] });
+  }
+
+  async function clearJob() {
+    if (!jobId) return;
+    await discardDraft({ data: { projectId, id: jobId } }).catch(() => {
+      toast.error("The draft could not be removed from Spark Activity.");
+    });
+    refreshJobs();
+  }
   const lore = useLoreIndex(projectId, !existing);
   const template = useTemplate(projectId, "character");
   const gallery = useLoreGallery(projectId, existing?.id ?? "", !!existing);
@@ -84,10 +118,9 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
     .filter(({ path }) => isWorldArtworkPath(projectId, path)) : [];
   const imageCount = galleryPaths.length + uploads.length;
   const chosen = suggestions.filter(({ id }) => selected.includes(id));
-  const needsName = !existing && !name.trim() && !selected.includes("name");
+  const needsName = !existing && !approvedName.trim() && !selected.includes("name");
 
   function clearSuggestions() {
-    setSuggestions([]);
     setSelected([]);
     setError("");
   }
@@ -120,14 +153,12 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
       const result = await generate({ data: { projectId, entryId: existing?.id, mode, name, brief,
         speciesId: speciesId || undefined, images: [...galleryImages, ...uploads.map((upload) => upload.dataUrl)] } });
       if (!result.ok) throw new Error(result.error);
-      setSuggestions(result.suggestions);
-      setUpdatedAt(result.updatedAt);
-      // Review is required for all drafts. Replacements are deliberately unchecked.
-      setSelected(result.suggestions.filter(({ before }) => !before.trim()).map(({ id }) => id));
+      toast.success("Character draft queued", { description: "Open Spark Activity to review it when it’s ready." });
+      (onQueued ?? onClose)();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Spark couldn't draft this character.");
     } finally {
-      void qc.invalidateQueries({ queryKey: ["coins", "wallet"] });
+      refreshJobs();
       setWorking(undefined);
     }
   }
@@ -137,24 +168,35 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
     setWorking("save");
     setError("");
     try {
-      if (existing && mode !== "create") {
-        if (!updatedAt) throw new Error("This draft could not be matched to the saved character. Generate it again.");
-        await existing.apply(mode, chosen, updatedAt);
+      if (existing && approvedMode !== "create") {
+        if (!response?.updatedAt) throw new Error("This draft could not be matched to the saved character. Generate it again.");
+        await existing.apply(approvedMode, chosen, response.updatedAt);
+        await clearJob();
         onClose();
         return;
       }
-      const selectedSpecies = species.find(({ id }) => id === speciesId);
+      const selectedSpecies = species.find(({ id }) => id === approvedSpeciesId);
+      if (approvedSpeciesId && !selectedSpecies) throw new Error("The species selected for this draft could not be found.");
       const draft = applyCharacterSuggestions({
-        name: name.trim(), type: "character", summary: null, body: null,
+        name: approvedName.trim(), type: "character", summary: null, body: null,
         properties: setSpeciesLink([], selectedSpecies ?? null),
       }, "create", chosen, selectedSpecies, template.data ?? []);
-      const row = await createEntry({
-        project_id: projectId, type: "character", name: draft.name, summary: draft.summary,
+      if (!jobId) throw new Error("Open this draft from Spark Activity before saving.");
+      const created = await supabase.from("lore_entries").insert({
+        id: jobId, project_id: projectId, type: "character", name: draft.name, summary: draft.summary,
         properties: draft.properties, body: draft.body as LoreEntry["body"], body_text: extractText(draft.body),
-      });
+      }).select("id").single();
+      if (created.error?.code === "23505") {
+        const prior = await supabase.from("lore_entries").select("id")
+          .eq("project_id", projectId).eq("id", jobId).eq("type", "character").maybeSingle();
+        if (prior.error || !prior.data) throw new Error(created.error.message);
+      } else if (created.error || !created.data) {
+        throw new Error(created.error?.message ?? "Could not create the character.");
+      }
+      await clearJob();
       invalidate();
-      onCreated?.();
-      void navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: row.id } });
+      onClose();
+      void navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: jobId } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save this character.");
     } finally {
@@ -162,7 +204,7 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
     }
   }
 
-  const label = mode === "create" ? "Draft character" : "Generate suggestions";
+  const label = mode === "create" ? "Queue character draft" : "Queue suggestions";
   return <Dialog open onOpenChange={(open) => { if (!open && !working) onClose(); }}>
     <DialogContent className="max-h-[92dvh] max-w-2xl overflow-y-auto">
       <DialogHeader>
@@ -170,7 +212,7 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
         <DialogDescription>Guide Spark with a brief, images, or both. Review and choose what to save.</DialogDescription>
       </DialogHeader>
       <div className="space-y-4">
-        {existing ? <div className="flex flex-wrap gap-2" role="group" aria-label="Draft mode">
+        {!jobId && <>{existing ? <div className="flex flex-wrap gap-2" role="group" aria-label="Draft mode">
           {(["fill", "revise"] as const).map((choice) => <Button key={choice} type="button" size="sm"
             variant={choice === mode ? "secondary" : "outline"} aria-pressed={choice === mode} disabled={!!working}
             onClick={() => { if (choice !== mode) { setMode(choice); clearSuggestions(); } }}>
@@ -230,8 +272,14 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
           {imageCount > 0 && <p className="text-xs text-muted-foreground">Spark sends the selected images to Qwen as visual references for details like clothing and markings.</p>}
         </fieldset>
         <SparkButton type="button" actions={["write"]} onClick={() => void requestDraft()}
-          disabled={!!working || (mode === "revise" && !brief.trim())}>{working === "draft" ? "Drafting…" : label}</SparkButton>
+          disabled={!!working || (mode === "revise" && !brief.trim())}>{working === "draft" ? "Queuing…" : label}</SparkButton>
         {working === "images" && <p role="status" className="text-sm">Preparing images…</p>}
+        </>}
+        {jobId && job.isPending && <p role="status">Loading your draft…</p>}
+        {jobId && job.isError && <p role="alert">Could not load the draft. <Button variant="ghost" onClick={() => void job.refetch()}>Retry</Button></p>}
+        {jobId && job.isSuccess && !queued && <p role="status">This draft is no longer available.</p>}
+        {queued?.status === "running" && <p role="status">Spark is working. You can close this window and come back through Spark Activity.</p>}
+        {queued?.status === "failed" && <p role="alert">{queued.error || "Spark could not finish this draft."}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {suggestions.length > 0 && <section className="space-y-2 border-t pt-3" aria-label="Review character draft">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -241,13 +289,21 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
               {selected.length === suggestions.length ? "Clear selection" : "Select all"}
             </Button>
           </div>
-          {suggestions.map(({ id, label, before, value }) => <label key={id} className="flex gap-3 rounded-md border p-3 text-sm">
+          {!!response?.unfilled.length && <details className="rounded-md border p-3 text-sm text-muted-foreground">
+            <summary>{response.unfilled.length} attributes still blank</summary>
+            <p className="mt-1">{response.unfilled.join(", ")}</p>
+          </details>}
+          {suggestions.map(({ id, label, before, value, memory }) => <label key={id} className="flex gap-3 rounded-md border p-3 text-sm">
             <input type="checkbox" className="mt-1 size-4 shrink-0" checked={selected.includes(id)} disabled={!!working}
               onChange={() => setSelected(selected.includes(id) ? selected.filter((key) => key !== id) : [...selected, id])} />
             <span className="min-w-0 [overflow-wrap:anywhere]">
               <span className="block font-medium">{label}</span>
               {before && <span className="mt-1 block whitespace-pre-wrap text-muted-foreground">Current · {before}</span>}
               <span className="mt-1 block whitespace-pre-wrap">{before ? "Suggested · " : ""}{value}</span>
+              {memory && <span className="mt-1 block text-xs text-muted-foreground">
+                {[memory.year !== undefined ? `Year ${memory.year}` : undefined, memory.age !== undefined ? `Age ${memory.age}` : undefined,
+                  memory.eventId ? "Linked to a world event" : undefined, memory.private ? "Private memory" : undefined].filter(Boolean).join(" · ")}
+              </span>}
             </span>
           </label>)}
           <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-background py-2">

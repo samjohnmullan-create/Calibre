@@ -1,10 +1,13 @@
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { ImageIcon, ListChecks, RefreshCw, ScrollText } from "lucide-react";
 import { toast } from "sonner";
+import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
+import { listCharacterDraftJobs, discardCharacterDraftJob } from "@/lib/ek/ai/character-draft-queue.functions";
+import { characterDraftJobsKey, type CharacterDraftJob } from "@/lib/ek/character-draft-queue";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -15,9 +18,9 @@ const filters = ["All", "Active", "Ready", "Failed"] as const;
 type Filter = typeof filters[number];
 type Activity = {
   id: string;
-  entryId: string;
+  entryId: string | null;
   name: string;
-  kind: "review" | "artwork" | "reference-sheet";
+  kind: "review" | "artwork" | "reference-sheet" | "character-draft";
   time: number;
   group: Exclude<Filter, "All">;
   status: string;
@@ -28,7 +31,19 @@ type Activity = {
 export function SparkActivityCentre({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("All");
+  const [newCharacterDraft, setNewCharacterDraft] = useState<string>();
   const reviews = useReviewQueue();
+  const qc = useQueryClient();
+  const listDrafts = useServerFn(listCharacterDraftJobs);
+  const discardDraft = useServerFn(discardCharacterDraftJob);
+  const draftsKey = characterDraftJobsKey(projectId, reviews.owner);
+  const drafts = useQuery<CharacterDraftJob[]>({
+    queryKey: draftsKey,
+    enabled: Boolean(reviews.owner),
+    queryFn: () => listDrafts({ data: { projectId } }),
+    refetchInterval: (query) => query.state.data?.some((job) => job.status === "running") ? 8000 : false,
+    staleTime: 0,
+  });
   const listImages = useServerFn(listSparkImageActivity);
   const images = useQuery({
     queryKey: sparkActivityImagesKey(reviews.owner, projectId),
@@ -44,6 +59,12 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
       status: job.status === "running" ? "Reviewing" : job.status === "ready" ? "Ready for approval" : "Failed",
       error: job.error,
     })),
+    ...(drafts.data ?? []).map((job): Activity => ({
+      id: job.id, entryId: job.entryId, name: job.name, kind: "character-draft",
+      time: job.startedAt, group: job.status === "running" ? "Active" : job.status === "ready" ? "Ready" : "Failed",
+      status: job.status === "running" ? "Drafting" : job.status === "ready" ? "Ready for approval" : "Failed",
+      error: job.error,
+    })),
     ...(images.data ?? []).map((job): Activity => ({
       id: job.id, entryId: job.entryId, name: job.name, kind: job.referenceSheet ? "reference-sheet" : "artwork", time: job.createdAt,
       group: job.status === "completed" ? "Ready" : job.status === "failed" ? "Failed" : "Active",
@@ -54,15 +75,22 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
   const active = activity.filter((job) => job.group === "Active").length;
   const visible = activity.filter((job) => filter === "All" || job.group === filter)
     .sort((a, b) => Number(b.group === "Active") - Number(a.group === "Active") || b.time - a.time);
-  const loading = reviews.loading || images.isPending;
-  const fetching = reviews.fetching || images.isFetching;
-  const error = reviews.error || images.isError;
+  const loading = reviews.loading || images.isPending || (Boolean(reviews.owner) && drafts.isPending);
+  const fetching = reviews.fetching || images.isFetching || drafts.isFetching;
+  const error = reviews.error || images.isError || drafts.isError;
 
   function refresh() {
-    void Promise.all([reviews.reload(), images.refetch()]);
+    void Promise.all([reviews.reload(), images.refetch(), drafts.refetch()]);
   }
 
-  return <Dialog open={open} onOpenChange={setOpen}>
+  async function removeDraft(id: string) {
+    try {
+      if (!await discardDraft({ data: { projectId, id } })) throw new Error();
+      await qc.invalidateQueries({ queryKey: draftsKey });
+    } catch { toast.error("Could not discard the character draft. Refresh activity and try again."); }
+  }
+
+  return <><Dialog open={open} onOpenChange={setOpen}>
     <div className="flex shrink-0 justify-end border-b bg-background px-3 py-1">
       <DialogTrigger asChild>
         <Button variant="ghost" size="sm" className="h-9 gap-2 px-2">
@@ -77,7 +105,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
     <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl grid-rows-[auto_auto_minmax(0,1fr)] gap-3 rounded-xl p-4 sm:p-6">
       <DialogHeader className="pr-8 text-left">
         <DialogTitle className="font-display text-2xl">Spark Activity Centre</DialogTitle>
-        <DialogDescription>Lore reviews and background image jobs for this world.</DialogDescription>
+        <DialogDescription>Character drafts, lore reviews and background image jobs for this world.</DialogDescription>
       </DialogHeader>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label="Filter activity">
@@ -91,18 +119,18 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
       </div>
       <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
         {error && <p role="status" className="pb-1 text-sm text-destructive">
-          {reviews.error && images.isError ? "Spark activity" : reviews.error ? "Lore reviews" : "Image jobs"} could not be loaded. Use Refresh activity to try again.
+          Some Spark activity could not be loaded. Use Refresh activity to try again.
         </p>}
         {!visible.length && (loading ? <p role="status" className="text-sm text-muted-foreground">Loading activity…</p>
           : !error && <p className="text-sm text-muted-foreground">{filter === "All" ? "No background Spark jobs in this world yet." : "No jobs match this filter."}</p>)}
         {visible.map((job) => {
-          const Icon = job.kind === "review" ? ScrollText : ImageIcon;
-          const label = job.kind === "review" ? "Open review" : job.kind === "reference-sheet" ? "Open reference sheet" : "Open image queue";
+          const Icon = job.kind === "review" || job.kind === "character-draft" ? ScrollText : ImageIcon;
+          const label = job.kind === "review" ? "Open review" : job.kind === "character-draft" ? "Open character draft" : job.kind === "reference-sheet" ? "Open reference sheet" : "Open image queue";
           return <div key={`${job.kind}:${job.id}`} className="flex flex-wrap items-start gap-3 rounded-lg border bg-card p-3">
             <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div className="min-w-0 flex-1 basis-40">
               <div className="break-words font-medium">{job.name}</div>
-              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : job.kind === "reference-sheet" ? "Tencent reference sheet" : job.model === TENCENT_IMAGE_MODEL ? "Tencent image" : "Runpod image"} · {job.status}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : job.kind === "character-draft" ? "Character draft" : job.kind === "reference-sheet" ? "Tencent reference sheet" : job.model === TENCENT_IMAGE_MODEL ? "Tencent image" : "Runpod image"} · {job.status}</p>
               {job.model && <p className="mt-0.5 break-words text-xs text-muted-foreground">{job.model}</p>}
               {job.error && <p className="mt-1 break-words text-xs text-destructive">{job.error}</p>}
               <time className="mt-1 block text-xs text-muted-foreground" dateTime={new Date(job.time).toISOString()}>
@@ -110,10 +138,17 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
               </time>
             </div>
             <div className="flex flex-wrap gap-1">
-              <Button asChild variant="outline" size="sm">
+              {job.entryId ? <Button asChild variant="outline" size="sm">
                 <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: job.entryId }}
-                  search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" ? job.id : undefined }} onClick={() => setOpen(false)}>{label}</Link>
-              </Button>
+                  search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" || job.kind === "character-draft" ? job.id : undefined }}
+                  onClick={() => setOpen(false)}>{label}</Link>
+              </Button> : <Button variant="outline" size="sm" onClick={() => {
+                setOpen(false);
+                setNewCharacterDraft(job.id);
+              }}>{label}</Button>}
+              {job.kind === "character-draft" && job.group !== "Active" && <Button variant="ghost" size="sm" onClick={() => {
+                if (job.group === "Failed" || window.confirm("Discard this unapplied character draft?")) void removeDraft(job.id);
+              }}>Discard</Button>}
               {job.kind === "review" && job.group !== "Active" && <Button variant="ghost" size="sm" onClick={() => {
                 if (job.group === "Failed" || window.confirm("Discard this unapplied review?")) {
                   void reviews.clear(job.id).catch(() => toast.error("Could not discard the Spark review."));
@@ -125,5 +160,8 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
         {visible.some((job) => job.kind === "review") && <p className="text-xs text-muted-foreground">Review drafts are kept for seven days.</p>}
       </div>
     </DialogContent>
-  </Dialog>;
+  </Dialog>
+  {newCharacterDraft && <CharacterDraftDialog key={newCharacterDraft} projectId={projectId} jobId={newCharacterDraft}
+    onClose={() => setNewCharacterDraft(undefined)} />}
+  </>;
 }

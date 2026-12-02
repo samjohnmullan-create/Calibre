@@ -13,6 +13,14 @@ const { list } = vi.hoisted(() => ({
     { id: "image-c", entryId: "entry-c", name: "Cinder", model: "SDXL", status: "failed", createdAt: 1000, error: "Worker timed out" },
   ]),
 }));
+vi.mock("@/components/ek/CharacterDraftDialog", () => ({ CharacterDraftDialog: () => null }));
+vi.mock("@/lib/ek/ai/character-draft-queue.functions", () => ({
+  listCharacterDraftJobs: async () => [
+    { id: "00000000-0000-4000-8000-000000000002", entryId: "entry-character", name: "Fortescue", status: "ready", startedAt: 2200 },
+    { id: "00000000-0000-4000-8000-000000000003", entryId: null, name: "New character", status: "ready", startedAt: 2100 },
+  ],
+  discardCharacterDraftJob: vi.fn(),
+}));
 vi.mock("@/tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/lib/ek/ai/spark-activity.functions", () => ({ listSparkImageActivity: list }));
 vi.mock("@/components/ek/ReviewQueue", () => ({
@@ -52,6 +60,11 @@ it("loads image jobs on demand and groups them with the current world's lore rev
   expect(screen.getByRole("link", { name: "Open reference sheet" })).toHaveAttribute(
     "href", "/p/world/lore/entry-sheet?spark=reference-sheet&sparkJob=00000000-0000-4000-8000-000000000001",
   );
+
+  expect(await screen.findByRole("link", { name: "Open character draft" })).toHaveAttribute(
+    "href", "/p/world/lore/entry-character?spark=character-draft&sparkJob=00000000-0000-4000-8000-000000000002",
+  );
+  expect(screen.getByRole("button", { name: "Open character draft" })).toBeVisible();
 
   fireEvent.click(screen.getByRole("button", { name: "Failed" }));
   expect(screen.getByText("Worker timed out")).toBeVisible();

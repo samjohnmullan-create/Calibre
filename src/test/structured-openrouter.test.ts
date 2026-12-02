@@ -20,7 +20,7 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.messages[1].content[1].type).toBe("image_url");
  });
  it.each(["low", "medium"] as const)("uses Qwen for a two-image character draft at %s effort", async (effort) => {
-  const result = { suggestions: [{ id: "field:Eye colour", value: "Grey" }] };
+  const result = { suggestions: [{ id: "field:Eye colour", value: "Grey" }], memories: [] };
   const request = vi.fn((_url: string, _options: RequestInit) => Promise.resolve(reply(JSON.stringify(result))));
   vi.stubGlobal("fetch", request);
   const images = ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,AAAB"];

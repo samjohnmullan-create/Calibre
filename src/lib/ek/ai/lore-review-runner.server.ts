@@ -2,12 +2,11 @@ import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import type { ReviewResult } from "@/lib/ek/review-queue";
 import type { SparkMode } from "@/lib/ek/spark-modes";
 import { refundCoins, reserveCoins, sparkModeOf } from "./coins.server";
-import { loreReviewJobs } from "./lore-review-jobs.server";
+import { loreReviewJobs, openLoreReviewJobs } from "./lore-review-jobs.server";
 
 type JobInput = Parameters<ReturnType<typeof loreReviewJobs>["start"]>[1];
 
-async function refundFailedReviews(owner: string) {
-  const store = loreReviewJobs();
+export async function refundFailedReviews<T>(owner: string, store: ReturnType<typeof openLoreReviewJobs<T>>) {
   await Promise.all(store.refunds(owner).map(async ({ id, ledger }) => {
     if (await refundCoins(ledger)) store.settleRefund(id, ledger);
   }));
@@ -17,12 +16,18 @@ export async function listLoreReviewJobs(owner: string, projectId: string) {
   const store = loreReviewJobs();
   const jobs = store.list(owner, projectId);
   // A prior process may have stopped after recording the charge or failure.
-  await refundFailedReviews(owner).catch(() => {});
+  await refundFailedReviews(owner, store).catch(() => {});
   return jobs;
 }
 
 export function startLoreReviewJob(owner: string, input: JobInput, review: (mode: SparkMode) => Promise<ReviewResult>) {
-  const store = loreReviewJobs();
+  return startChargedReviewJob(loreReviewJobs(), owner, input, review);
+}
+
+export function startChargedReviewJob<T>(
+  store: ReturnType<typeof openLoreReviewJobs<T>>, owner: string, input: JobInput,
+  review: (mode: SparkMode) => Promise<{ ok: true; review: T } | { ok: false; error: string }>,
+) {
   const result = store.start(owner, input);
   if (!result.ok) return result;
 
@@ -50,10 +55,10 @@ export function startLoreReviewJob(owner: string, input: JobInput, review: (mode
       if (!chargeRecorded) return;
       store.finish(id, await review(mode));
     } catch {
-      store.finish(id, { ok: false, error: "Spark could not review this lore. You can start it again." });
+      store.finish(id, { ok: false, error: "Spark could not finish this job. You can start it again." });
     } finally {
       if (ledger && !chargeRecorded) await refundCoins(ledger);
-      if (chargeRecorded) await refundFailedReviews(owner);
+      if (chargeRecorded) await refundFailedReviews(owner, store);
     }
   }
 }

@@ -8,7 +8,7 @@ import {allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,anatomyTr
 import {CHARACTER_FIELDS,inheritedSpeciesFacts,isSpeciesTraitExcluded,loreFact,loreProperties,withSpeciesDefaults,type VisualLoreEntry} from "./visual-lore";
 import {isVisualDNALocked} from "./visual-dna";
 
-export type ReviewField={key:string;hint:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[]};
+export type ReviewField={key:string;hint:string;section?:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[]};
 const norm=(value:string)=>value.trim().toLowerCase();
 /** Use the same property names and available questions as the actual lore editors. */
 export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null):ReviewField[]{
@@ -20,7 +20,7 @@ export function reviewFields(entry:EntryShape,species?:VisualLoreEntry|null,incl
  const add=(f:ReviewField)=>{if(!fields.has(norm(f.key)))fields.set(norm(f.key),f);};
  if(entry.type==="species")for(const section of SPECIES_QUESTIONNAIRE)for(const q of section.questions)add({key:q.key,hint:q.hint,options:q.options,multi:q.multi,count:q.count,units:q.units});
  if(["character","ruler"].includes(entry.type))for(const f of CHARACTER_FIELDS)add({key:f.key,hint:f.key,options:f.options,multi:false});
- for(const s of CULTURE_SECTIONS.filter(s=>cultureSectionIds(effective).includes(s.id)))for(const f of s.fields)add({key:f.key,hint:f.label,options:f.options,multi:f.multi});
+ for(const s of CULTURE_SECTIONS.filter(s=>cultureSectionIds(effective).includes(s.id)))for(const f of s.fields)add({key:f.key,hint:f.label,section:s.label,options:f.options,multi:f.multi});
  for(const f of traitGroupsFor(effective))add({key:f.key,hint:f.hint,options:f.options,multi:true});
  for(const f of BLUEPRINTS[entry.type]?.fields??[])add({key:f.key,hint:f.hint});
  for(const f of extra)add(f);
