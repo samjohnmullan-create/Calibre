@@ -29,7 +29,7 @@ export function useSurvey(key:string, grid:SurveyGrid, latitude:(y:number)=>numb
   const ready = !!grid.mask && !!grid.climate;
   const samples = sampleSection(points,grid);
   const controls = {type:"button",className:"rounded border bg-background px-2 py-1.5"};
-  const pointText = (sample:Sample|null) => sample ? format(sample.rain)+" mm/yr · "+format(sample.height)+" m · "+format(sample.temp)+"°C" : "Water";
+  const pointText = (sample:Sample|null) => sample ? format(sample.height)+" m · "+format(sample.temp)+"°C" : "Water";
   function tap(point:Pt) {
     if (!selecting || !ready) return false;
     if (!point.every(v=>Number.isFinite(v)&&v>=0&&v<=1)) return true;
@@ -53,12 +53,12 @@ export function useSurvey(key:string, grid:SurveyGrid, latitude:(y:number)=>numb
   const panel=h("section",{"aria-label":"Climate survey",className:"space-y-2 rounded border p-2",children:[
     h("label",{className:"flex items-center gap-2",children:[h("input",{type:"checkbox",checked:showWind,onChange:(e:ChangeEvent<HTMLInputElement>)=>setShowWind(e.target.checked)}),"Show wind arrows"]}),
     h("label",{className:"block",children:["Climate overlay · "+opacity+"%",h("input",{type:"range",min:0,max:100,value:opacity,"aria-label":"Climate overlay opacity",className:"block w-full",onChange:(e:ChangeEvent<HTMLInputElement>)=>setOpacity(Number(e.target.value))})]}),
-    h("button",{...controls,disabled:!ready,onClick:()=>setSelection({key,points:[],collecting:true}),children:points.length===2?"Draw another section":"Compare along a line"}),
+    h("button",{...controls,disabled:!ready,onClick:()=>setSelection({key,points:[],collecting:true}),children:points.length===2?"Draw another section":"Measure terrain profile"}),
     selection?.key===key && h("button",{...controls,onClick:()=>setSelection(null),children:selecting?"Cancel":"Clear section"}),
     selecting && h("p",{role:"status",children:points.length?"Tap the other side of the ridge for B.":"Tap the first point on the map for A."}),
     samples.length>0 && h("div",{className:"space-y-1",children:[
-      h("p",{children:"A · "+pointText(samples[0])}),h("p",{children:"B · "+pointText(samples.at(-1))}),
-      graph("rain","Annual rainfall","mm","#39a9ce"),graph("height","Elevation","m","#ca9945"),
+      h("p",{children:"A · "+pointText(samples[0])}),h("p",{children:"B · "+pointText(samples.at(-1) ?? null)}),
+      graph("height","Elevation","m","#ca9945"),
       samples.some(s=>!s)&&h("p",{children:"Gaps mark water."})]})
   ]});
   const marks=[];

@@ -7,7 +7,7 @@ import { biomeRequestPrompt, loreBiomePrompt, requestedBiomesSchema, makeGeograp
 
 export const planWorld = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ projectId: z.string().uuid(), brief: z.string().max(4000), north: z.number(), south: z.number(), spanKm: z.number().nullable(), imageDataUrl: z.string().max(2_500_000).nullable(), requestedBiomes: requestedBiomesSchema, continentCount: z.number().int().min(1).max(99).default(3), focusEntryId: z.string().uuid().nullable().default(null) }).parse(d))
+  .inputValidator((d: unknown) => z.object({ projectId: z.string().uuid(), brief: z.string().max(4000), north: z.number(), south: z.number(), spanKm: z.number().nullable(), imageDataUrl: z.string().max(2_500_000).nullable(), requestedBiomes: requestedBiomesSchema, globeTexture: z.boolean().optional(), continentCount: z.number().int().min(1).max(99).default(3), focusEntryId: z.string().uuid().nullable().default(null) }).parse(d))
   .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "write", async (mode) => {
     const { data: project } = await context.supabase.from("projects").select("id, name, description").eq("id", data.projectId).maybeSingle();
     if (!project) return { ok: false as const, error: "Project not found." };
@@ -29,6 +29,7 @@ export const planWorld = createServerFn({ method: "POST" })
       const draft = await runStructured(worldPlanSchema,
         "Plan coherent fantasy geography BEFORE its map is drawn. All coordinates are normalised 0..1, origin top-left; north is up. " +
         "Earth-like climate, gravity, rotation and seasons unless authored lore says otherwise; these are mean annual estimates, not weather forecasts. " +
+        (data.globeTexture ? "Plan a 2:1 equirectangular world from pole to pole. The left and right edges are one meridian; reserve an open-ocean seam where possible for new maps. For original geography put a substantial mainland through interior longitudes and midlatitudes. Distribute terrain anchors across continental interiors. Avoid clusters at the four corners. Leave supplied sketch geography intact. " : "") +
         "Keep it compact: up to 12 peaks, 6 ridges, 4 plateaus, 6 rivers, 4 lakes, 12 biome polygons. Heights in metres (0..9000), peak r and ridge w as image-height fractions. " +
         "Rivers have source-to-mouth points, flow downhill through valleys, drain lakes toward the sea, and never cross mountain crests. Lakes are polygons. " +
         "Biome polygons must be on land, avoid overlaps, follow latitude, height and rain shadows. Farmland remains fertile; cultivated use is not a desert biome. " +

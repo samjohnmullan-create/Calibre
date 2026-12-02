@@ -53,6 +53,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 it.each([
+  { kind: "world", size: "2048x1024", aspect: "2:1", resolution: "2K", billed: "map" },
+  { kind: "sketch", size: "4096x2048", aspect: "2:1", resolution: "4K", billed: "map_hd" },
   { kind: "world", size: "1536x1024", aspect: "3:2", resolution: "1.5K", billed: "map" },
   { kind: "sketch", size: "3072x2048", aspect: "3:2", resolution: "4K", billed: "map_hd" },
   { kind: "region", size: "1024x1536", aspect: "2:3", resolution: "1.5K", billed: "map" },
@@ -70,6 +72,18 @@ it.each([
   expect(payload).toMatchObject({ model: "tencent/hy-image-v3.5-preview", aspect_ratio: aspect, resolution });
   expect(payload.prompt).toContain("Tidefall");
   expect(payload.prompt).not.toContain("VISUAL CONTINUITY");
+  if (aspect === "2:1") {
+    expect(payload.prompt).toContain("a single seamless 2:1 equirectangular color texture");
+    expect(payload.prompt).toContain("the left and right edges meet at the same longitude");
+    expect(payload.prompt).toContain("North Pole at the top edge, South Pole at the bottom edge");
+    expect(payload.prompt).toContain("without baked clouds");
+    expect(payload.prompt).toContain("Extend surface colour continuously to the image edges");
+    expect(payload.prompt).toContain("Exclude double hemispheres, ovals, a figure-eight silhouette");
+    expect(payload.prompt).toContain("paper tone #e8d8b4 belongs inside the surface texture only");
+    expect(payload.prompt).not.toContain("soft vignette at the far edges only");
+  } else {
+    expect(payload.prompt).not.toContain("equirectangular");
+  }
   if (kind === "world") expect(payload.input_references).toBeUndefined();
   else expect(payload.input_references).toEqual([{ type: "image_url", image_url: { url: "data:image/png;base64," + png } }]);
   expect(reserve).toHaveBeenCalledWith("owner", billed, "lite");
@@ -81,6 +95,7 @@ it("rejects a viewer and an unreadable sketch before billing or contacting OpenR
   vi.stubGlobal("fetch", provider);
   access.mockResolvedValueOnce({ data: false });
   expect((await handleMapArtworkRequest(request("world", "1536x1024"))).status).toBe(403);
+  expect((await handleMapArtworkRequest(request("region", "4096x2048", reference()))).status).toBe(400);
   const invalid = new File(["invalid"], "sketch.png", { type: "image/png" });
   expect((await handleMapArtworkRequest(request("sketch", "1536x1024", invalid))).status).toBe(400);
   expect(reserve).not.toHaveBeenCalled();

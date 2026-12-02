@@ -116,8 +116,7 @@ export function SkyLayer({ api, W, H, spanKm, seed, regions, latitudes, clouds, 
               let px = cx + u * R, py: number;
               const fall = (speed: number) => cy + (((v0 + t * speed * (0.7 + p[i * 3 + 2] * 0.6)) % 1) * 2 - 1) * R;
               switch (region.kind) {
-                case "rain": py = fall(1.5); ctx.strokeStyle = "rgba(200,218,240,.6)"; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 2, py + 8); ctx.stroke(); break;
-                case "storm": py = fall(2.1); ctx.strokeStyle = "rgba(196,210,236,.7)"; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 5, py + 11); ctx.stroke(); break;
+                case "rain": case "storm": break;
                 case "snow": py = fall(0.22); px += Math.sin(t * 1.1 + phase) * 5; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.beginPath(); ctx.arc(px, py, 1.5, 0, 6.283); ctx.fill(); break;
                 case "ash": py = fall(0.16); px += Math.sin(t * 0.7 + phase) * 7; ctx.fillStyle = i % 6 === 0 ? "rgba(255,146,66,.85)" : "rgba(44,38,36,.75)"; ctx.beginPath(); ctx.arc(px, py, 1.4, 0, 6.283); ctx.fill(); break;
                 case "sand": px = cx + (((p[i * 3] + t * 0.5 * (0.7 + p[i * 3 + 2] * 0.6)) % 1) * 2 - 1) * R; py = cy + (v0 * 2 - 1) * R; ctx.strokeStyle = "rgba(236,206,152,.55)"; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + 11, py + 1); ctx.stroke(); break;

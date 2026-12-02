@@ -85,18 +85,17 @@ function ImportWizard() {
     setLoreId(identity.loreId); setCreateLore(identity.createLore); setName(identity.name); setDesc(identity.description); setRealmId(identity.realmId); setScale(identity.scale);
   }
   function useGenerated(f: File, meta: NonNullable<typeof gen> & { loreEntryId?: string }) {
-    setGen(meta);
-    if (meta.loreEntryId) useExistingLore(meta.loreEntryId);
-    pick(f, meta.loreEntryId ? lore.find((e) => e.id === meta.loreEntryId)?.name : undefined);
+    void pick(f, meta);
   }
 
-  async function pick(f?: File, existingName?: string) {
+  async function pick(f?: File, meta?: NonNullable<typeof gen> & { loreEntryId?: string }) {
     if (!f) return;
     if (!ALLOWED_IMAGE_TYPES.includes(f.type)) return toast.error("Please choose a PNG, JPG, WebP or SVG image.");
     if (f.size > MAX_UPLOAD_BYTES) return toast.error("Maps can be up to 25 MB.");
     try {
-      const d = await readImageSize(f); setDims(d); setFile(f); setPreview(URL.createObjectURL(f));
-      if (existingName) setName(existingName);
+      const d = await readImageSize(f);
+      setDims(d); setFile(f); setPreview(URL.createObjectURL(f)); setGen(meta ?? null);
+      if (meta?.loreEntryId) useExistingLore(meta.loreEntryId);
       else if (!name) setName(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "));
       if (!editId || !editing?.image_path) setStep(1);
     } catch (e) { toast.error((e as Error).message); }
@@ -133,27 +132,25 @@ function ImportWizard() {
         const { data, error } = await supabase.from("maps").insert(row).select("id").single(); if (error) throw error; id = data.id;
       }
       if (!id) throw new Error("The map could not be saved.");
+      let missingTerrain: string[] = [];
       if (file) {
         let imagePath: string;
         try { imagePath = (await uploadMapImage(projectId, id, file)).path; }
         catch (e) { if (!editId) await supabase.from("maps").delete().eq("id", id); throw e; }
-        if (gen?.latitudes && !editId) {
-          const lat = cleanLatitudes(gen.latitudes);
-          const saved = await supabase.storage.from("project-files").upload(climatePath(projectId, id), new Blob([JSON.stringify(lat)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
-          if (saved.error) throw new Error("Map artwork saved, but its latitudes could not be saved.");
-          qc.setQueryData(["climate-lat", climatePath(projectId, id)], lat);
-        }
-        if (gen?.worldPlan && !editId) {
-          const elevation = { ...gen.worldPlan.elevation, sourceImagePath: imagePath };
-          const worldPlan = { ...gen.worldPlan, sourceImagePath: imagePath, elevation };
+        if (gen && !editId) {
+          const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
+          const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
           const writes = [
-            { path: worldPlanPath(projectId, id), value: worldPlan },
-            { path: elevationPath(projectId, id), value: elevation },
-          ];
-          const results = await Promise.all(writes.map(({ path, value }) => supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(value)], { type: "application/json" }), { upsert: true, contentType: "application/json" })));
-          if (results.some((r) => r.error)) throw new Error("Map artwork saved, but some world data could not be saved.");
-          qc.setQueryData(["elevation", elevationPath(projectId, id)], elevation);
-          qc.setQueryData(["world-plan", worldPlanPath(projectId, id)], worldPlan);
+            { label: "latitude", path: climatePath(projectId, id), key: "climate-lat", value: lat },
+            { label: "world plan", path: worldPlanPath(projectId, id), key: "world-plan", value: gen.worldPlan && { ...gen.worldPlan, sourceImagePath: imagePath, elevation } },
+            { label: "elevation", path: elevationPath(projectId, id), key: "elevation", value: elevation },
+          ].filter(({ value }) => value != null);
+          const results = await Promise.allSettled(writes.map(async ({ path, key, value }) => {
+            const saved = await supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(value)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+            if (saved.error) throw saved.error;
+            qc.setQueryData([key, path], value);
+          }));
+          missingTerrain = writes.filter((_, index) => results[index].status === "rejected").map(({ label }) => label);
         }
         if (gen?.landmasses?.length && !editId) {
           let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
@@ -170,8 +167,9 @@ function ImportWizard() {
         if (anchors.length) await supabase.from("map_anchors").insert(anchors.map((a) => ({ project_id: projectId, map_id: id!, child_x: a.child[0], child_y: a.child[1], parent_x: a.parent[0], parent_y: a.parent[1] })));
       }
       qc.invalidateQueries({ queryKey: qk.maps(projectId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) }); qc.invalidateQueries({ queryKey: qk.rels(projectId) });
-      toast.success(editId ? "Map updated" : "Map imported");
-      navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: id! }, search: { focus: undefined, ...(gen && !editId ? { seed: true } : {}) } });
+      if (missingTerrain.length) toast.warning(`Map saved. Could not save ${missingTerrain.join(", ")}. Open Terrain to recover what’s missing.`);
+      else toast.success(gen?.worldPlan ? "Map and terrain saved" : editId ? "Map updated" : "Map imported");
+      navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: id! }, search: { focus: undefined, ...(gen && !editId ? missingTerrain.length ? { terrain: true } : { seed: true } : {}) } });
     } catch (e) { toast.error((e as Error).message); setBusy(false); }
   }
 
@@ -193,12 +191,12 @@ function ImportWizard() {
           <div className="mb-6"><GenerateWorldPanel projectId={projectId} onUse={useGenerated} /></div>
         )}
         {step === 0 && (
-          <label onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); setGen(null); pick(e.dataTransfer.files[0]); }}
+          <label onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}
             className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed p-12 text-center hover:border-primary/60">
             <Upload className="h-7 w-7 text-primary" />
             <span className="mt-3 font-display text-2xl">Drop a map image</span>
             <span className="mt-1 text-sm text-muted-foreground">PNG, JPG, WebP or SVG · up to 25 MB · your artwork stays untouched</span>
-            <input type="file" accept={ALLOWED_IMAGE_TYPES.join(",")} hidden onChange={(e) => { setGen(null); pick(e.target.files?.[0]); }} />
+            <input type="file" accept={ALLOWED_IMAGE_TYPES.join(",")} hidden onChange={(e) => { pick(e.target.files?.[0]); }} />
           </label>
         )}
         {step === 0 && !editId && !create && (
@@ -257,6 +255,7 @@ function ImportWizard() {
           <div className="max-w-lg space-y-2 text-sm">
             <p><b>{name}</b> · {MAP_SCALES.find((s) => s.key === scale)?.label}</p>
             <div>{parent ? <>Inside <b>{parent.name}</b> · <Badge variant="outline">{fit.status}</Badge></> : "Top-level map"}</div>
+            {gen?.worldPlan && <p>Includes Spark’s planned elevation and climate settings.</p>}
             <p>{loreId ? `Linked to ${lore.find((e) => e.id === loreId)?.name}` : createLore ? "A new lore entry will be created" : "No lore link"}</p>
           </div>
         )}

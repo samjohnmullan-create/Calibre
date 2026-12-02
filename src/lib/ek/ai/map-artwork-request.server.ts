@@ -1,6 +1,7 @@
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
 import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
+import { isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { SKETCH_LEGEND } from "@/lib/ek/sketch-legend";
 import { planSettlement, settlementPrompt } from "@/lib/ek/settlement";
 import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema } from "@/lib/ek/world-plan";
@@ -10,6 +11,26 @@ import { imageSize } from "image-size";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
+
+const GLOBE_LAYOUT = [
+  "Create a single seamless 2:1 equirectangular color texture for the outside surface of a sphere. Draw one flat, uninterrupted rectangular map: longitude increases evenly from left to right, latitude evenly from top to bottom. North Pole at the top edge, South Pole at the bottom edge, equator exactly halfway down.",
+  "Every pixel is part of the world. Extend surface colour continuously to the image edges. Wherever there is no land or ice, use the same continuous ocean, including along the edges and between continents. Coastlines trace land against water, never the outline of the map itself.",
+  "Exclude double hemispheres, ovals, a figure-eight silhouette, interrupted or lobed projections, circular map edges, blank paper margins, frames, globe curvature, perspective, a horizon and space.",
+].join("\n");
+
+function globeSurfaceStyle(rules: StyleRules, styleRef: string) {
+  const { land, water, ink, accent, paper } = rules.palette;
+  const texture = styleRef === "builtin:parchment"
+    ? "Even, fine antique paper grain embedded in both land and ocean colors."
+    : rules.texture;
+  return [
+    "SURFACE ART — apply the selected style only to the geography. Keep the rectangular projection and uniform edge-to-edge coverage.",
+    `Use land ${land}, ocean ${water}, linework ${ink}, and accents ${accent}. If used, the paper tone ${paper} belongs inside the surface texture only.`,
+    `Linework: ${rules.linework} Terrain treatment: ${rules.terrain} Surface texture: ${texture}`,
+    rules.notes && `Additional surface styling: ${rules.notes}`,
+    rules.forbidden.length ? `Style exclusions: ${rules.forbidden.join("; ")}.` : "",
+  ].filter(Boolean).join("\n");
+}
 
 async function mapReference(value: FormDataEntryValue | null): Promise<Blob | null> {
   if (!(value instanceof File) || !value.size || value.size > MAX_IMAGE) return null;
@@ -34,7 +55,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const str = (k: string) => { const v = form.get(k); return typeof v === "string" ? v.slice(0, 2000) : ""; };
   const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
   const stream = str("stream") !== "false";
-  if (!["world", "sketch", "region", "settlement"].includes(kind) || !SIZES.has(size)) return new Response("Invalid request.", { status: 400 });
+  const worldMap = kind === "world" || kind === "sketch";
+  const globeMap = worldMap && isGlobeMapSize(size);
+  if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
+    return new Response("Invalid request.", { status: 400 });
+  }
 
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
@@ -54,11 +79,14 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const brief = str("brief"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
   const parts = [
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
-    rulesToPrompt(rules),
+    ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
+  if (kind === "world") parts.push("For original geography place a substantial mainland through the middle latitudes and interior longitudes. Spread secondary landforms across the remaining midlatitudes. Avoid corner clusters around an empty centre. Respect explicit plans and authored geography.");
   const latN = Number(str("lat_north")), latS = Number(str("lat_south")), span = Number(str("span_km"));
-  const planet = str("lat_north") && Number.isFinite(latN) && Number.isFinite(latS)
-    ? planetPrompt(cleanLatitudes({ north: latN, south: latS }), Number.isFinite(span) && span > 0 ? span : null, styleRef === "builtin:satellite" || /satellite|orbital/i.test(rules.terrain + rules.view)) : "";
+  const mapLatitudes = globeMap ? cleanLatitudes({ north: 90, south: -90 })
+    : str("lat_north") && Number.isFinite(latN) && Number.isFinite(latS) ? cleanLatitudes({ north: latN, south: latS }) : null;
+  const planet = mapLatitudes
+    ? planetPrompt(mapLatitudes, Number.isFinite(span) && span > 0 ? span : null, styleRef === "builtin:satellite" || /satellite|orbital/i.test(rules.terrain + rules.view), globeMap) : "";
   if (planet && (kind === "world" || kind === "sketch")) parts.push(planet);
   if ((kind === "world" || kind === "sketch") && form.get("world_plan")) {
     const raw = form.get("world_plan");
@@ -99,6 +127,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         "For a settlement, the existing geography in the input stays; the settlement is built into it at the centre.");
     }
   }
+  if (globeMap) parts.push(
+    "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
+    "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
+  );
   const prompt = parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
@@ -111,10 +143,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { ArtworkProviderError, generateOpenRouterArtwork } = await import("./openrouter-artwork.server");
   try {
     const [width, height] = size.split("x").map(Number);
-    const aspectRatio: TencentAspectRatio = width > height ? "3:2" : width < height ? "2:3" : "1:1";
+    const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
     const references = image ? [{ path: "map-reference", label: kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, TENCENT_IMAGE_MODEL, {
-      map: true, binary: !stream, cloudResolution: isHdSize(size) ? "4K" : "1.5K", tencent: { aspectRatio },
+      map: true, binary: !stream, cloudResolution: isHdSize(size) ? "4K" : globeMap ? "2K" : "1.5K", tencent: { aspectRatio },
     });
     if (stream) return result;
     return Response.json({ data: [{ b64_json: Buffer.from(await result.arrayBuffer()).toString("base64") }] },
