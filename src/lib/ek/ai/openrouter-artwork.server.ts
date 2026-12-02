@@ -47,6 +47,38 @@ export function openRouterArtworkModel() {
   return process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL;
 }
 
+async function imageDeclineReason(response: Response, model: string) {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    while (reader && bytes < 16384) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value.subarray(0, 16384 - bytes), { stream: true });
+      bytes += value.length;
+    }
+  } catch {
+    // The HTTP status still identifies a decline if the error body is unavailable.
+  } finally {
+    await reader?.cancel().catch(() => {});
+  }
+  let detail = "";
+  try {
+    const error = JSON.parse(text)?.error;
+    detail = [error?.message, error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
+  } catch {}
+  const reason =
+    /moderation|safety policy|content.policy|content.filter/i.test(detail) ? "The provider flagged the request under its content policy." :
+    /prompt.{0,40}(too long|length|maximum)|context length/i.test(detail) ? "The assembled prompt exceeds the provider’s length limit." :
+    /aspect.ratio|resolution|quality parameter/i.test(detail) ? "The provider rejected the requested image settings." :
+    /input.reference|reference image|image.format|mime.type|invalid.image/i.test(detail) ? "The provider rejected a reference image or its format." :
+    /privacy|data policy|data collection/i.test(detail) ? "OpenRouter reports a provider data-policy restriction." :
+    "OpenRouter declined the request. Check the corresponding entry in OpenRouter Activity.";
+  return (getCloudArtworkModel(model)?.label ?? model) + " (HTTP " + response.status + "). " + reason;
+}
+
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
   refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: ArtworkOptions,
@@ -84,12 +116,12 @@ export async function generateOpenRouterArtwork(
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(highRes?180000:120000)]) : AbortSignal.timeout(highRes?180000:120000),
   });
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
     const status = response.status;
+    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model), status);
+    await response.body?.cancel().catch(() => {});
     throw new ArtworkProviderError(status === 401 ? "OpenRouter authentication failed. Check the server API key." :
       status === 402 ? "OpenRouter credits or API key spending allowance are exhausted." :
       status === 429 ? "OpenRouter is rate limited. Try again later." :
-      status === 400 || status === 403 || status === 422 ? "The image request was declined by the provider. Check the prompt and model requirements." :
       "The image provider could not complete the request.", [400, 401, 402, 403, 422, 429].includes(status) ? status : 502);
   }
   // Bound buffered responses to protect memory on shared hosting.

@@ -1,3 +1,4 @@
+import { useSurvey } from "./ClimateSurvey";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -70,6 +71,8 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
   const lat = savedLat ?? worldPlan?.latitudes ?? inheritedLat ?? cleanLatitudes({ north: 90, south: -90 });
   const [view, setView] = useState<View>("elevation");
   async function saveLat(next: Latitudes) {
+    next = {...next, wind:next.wind ?? lat.wind};
+    setProbe(null);
     qc.setQueryData(["climate-lat", latPath], next);
     const up = await supabase.storage.from("project-files").upload(latPath, new Blob([JSON.stringify(next)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
     if (up.error) toast.error("Couldn't save the latitudes.");
@@ -79,7 +82,7 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
   const hf = useMemo(() => (mask ? (model ? heightfield(model, mask, gw, gh) : new Float32Array(gw * gh)) : null), [model, mask, gw, gh]);
   const cellKm = (spanKm ?? 3000) / gw;
   const fertileField = useMemo(() => markFertile(mask?.green, fertile, gw, gh), [mask, gw, gh, JSON.stringify(fertile)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const climate = useMemo(() => (active && view !== "elevation" && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, cellKm, fertileField]); // eslint-disable-line react-hooks/exhaustive-deps
+  const climate = useMemo(() => (active && view !== "elevation" && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField]); // eslint-disable-line react-hooks/exhaustive-deps
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
   const [img, setImg] = useState<string | null>(null);
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
@@ -141,12 +144,13 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
     qc.setQueryData(["elevation", path], null); setProbe(null);
   }
 
+  const survey = useSurvey(JSON.stringify([latPath,map.image_path]), { mask, climate, width: gw, height: gh, heights: hf }, y => latAt(lat,y), angle => windAt(angle, lat.wind), active && view !== "elevation");
   function tap(p: Pt) {
     if (!active || !mask) return;
     const i = Math.min(gw - 1, Math.floor(p[0] * gw)), j = Math.min(gh - 1, Math.floor(p[1] * gh)), k = j * gw + i;
     const la = latAt(lat, p[1]);
     const m = mask[k] && model ? heightAt(model, p[0], p[1], gw / gh) : 0;
-    setProbe({ p, m, lat: la, wind: windAt(la).belt, ...(climate && mask[k] ? { t: climate.temp[k], rain: climate.rain[k], biome: biomeAt(k).label } : {}) });
+    setProbe({ p, m, lat: la, wind: windAt(la,lat.wind).belt, ...(climate && mask[k] ? { t: climate.temp[k], rain: climate.rain[k], biome: biomeAt(k).label } : {}) });
   }
 
   const eq = equatorY(lat);
@@ -155,7 +159,8 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
       {[-60, -30, 30, 60].filter((v) => v < lat.north && v > lat.south).map((v) => { const y = ((lat.north - v) / (lat.north - lat.south)) * 100; return <line key={v} x1="0" x2="100" y1={y} y2={y} stroke="white" strokeOpacity="0.45" strokeDasharray="1 1.5" strokeWidth="1" vectorEffect="non-scaling-stroke" />; })}
       {eq !== null && <line x1="0" x2="100" y1={eq * 100} y2={eq * 100} stroke="#f5b54a" strokeWidth="2" vectorEffect="non-scaling-stroke" data-equator />}
     </svg>}
-    {img && (showRelief || view !== "elevation") && <img src={img} alt="" width={W} height={H} style={{ opacity: strength / 100 }} className="absolute inset-0 h-full w-full max-w-none" />}
+    {view !== "elevation" && survey.overlay}
+    {img && (showRelief || view !== "elevation") && <img src={img} alt="" width={W} height={H} style={{ opacity: (view === "elevation" ? strength : survey.opacity) / 100 }} className="absolute inset-0 h-full w-full max-w-none" />}
     {contours && <svg aria-label="Elevation contour grid" viewBox={`0 0 ${gw} ${gh}`} preserveAspectRatio="none" className={`absolute inset-0 h-full w-full terrain-contours ${showRelief ? "terrain-contours-over-relief" : ""}`}>
       <defs><pattern id={gridId} width="24" height="24" patternUnits="userSpaceOnUse">
         <path d="M24 0H0V24" className="terrain-survey-grid" strokeWidth="0.35" opacity={showRelief ? 0.1 : 0.22} />
@@ -192,7 +197,8 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
         </>}
         {!model && <p className="text-muted-foreground">Read the terrain in Elevation view to add mountain cooling and rain shadows.</p>}
         {view === "temperature" && <><div className="h-1.5 rounded-sm" style={{ background: "linear-gradient(90deg,#465aaa,#78aadc,#96d2be,#e6dc78,#f0963c,#c83228)" }} /><div className="flex justify-between text-[10px] text-muted-foreground"><span>−25°C</span><span>5°C</span><span>30°C</span></div></>}
-        {view === "rainfall" && <><div className="h-1.5 rounded-sm" style={{ background: "linear-gradient(90deg,#d7b46e,#dcd78c,#82be78,#3c96aa,#2850a0)" }} /><div className="flex justify-between text-[10px] text-muted-foreground"><span>Arid</span><span>900 mm</span><span>3,000+ mm</span></div></>}
+        {survey.panel}
+        {view === "rainfall" && <><label className="block">Prevailing wind<select disabled={!canEdit} className="block w-full rounded border bg-background p-1" value={lat.wind ?? "auto"} onChange={e => void saveLat({...lat, wind:e.target.value as Latitudes["wind"]})}><option value="auto">By latitude</option><option value="west">From west → east</option><option value="east">From east → west</option></select></label><div className="h-1.5 rounded-sm" style={{ background: "linear-gradient(90deg,#d7b46e,#dcd78c,#82be78,#3c96aa,#2850a0)" }} /><div className="flex justify-between text-[10px] text-muted-foreground"><span>Arid</span><span>900 mm</span><span>3,000+ mm</span></div></>}
         {view === "biomes" && <ul className="grid max-h-28 grid-cols-2 gap-x-2 gap-y-0.5 overflow-auto text-[10px]">{NATURAL_BIOMES.map((b) => <li key={b.id} className="flex min-w-0 items-center gap-1"><span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: b.color }} /><span className="truncate">{b.label}</span></li>)}</ul>}
         <p className="rounded bg-muted px-2 py-1">{probe ? <><b>{fmtLat(probe.lat)}</b> · {probe.wind}{probe.t !== undefined && <><br />{Math.round(probe.t)}°C · {Math.round(probe.rain ?? 0).toLocaleString()} mm/yr<br /><b>{probe.biome}</b></>}</> : "Tap land to read its climate"}</p>
         {!mask && <p className="text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Preparing terrain…</p>}
@@ -218,5 +224,5 @@ export function useElevation({ map, url, spanKm, active, canEdit, fertile = [] }
     </div>
   ) : null;
 
-  return { under, panel, tap, colorsActive: active && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, tap, surveyTap: survey.tap, colorsActive: active && !!img && (showRelief || view !== "elevation") };
 }

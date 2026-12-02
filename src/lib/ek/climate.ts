@@ -5,7 +5,7 @@ import { pointInPolygon } from "@/lib/ek/geometry";
 import type { Affine } from "@/lib/ek/geometry";
 
 /** Latitude at the top and bottom edge of the map image, in degrees (+N, −S). */
-export type Latitudes = { version: 1; north: number; south: number };
+export type Latitudes = { version: 1; north: number; south: number; wind?: "auto" | "west" | "east" };
 export const climatePath = (projectId: string, mapId: string) => `${projectId}/climate/${mapId}.json`;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Number.isFinite(v) ? v : a));
 
@@ -20,14 +20,14 @@ export const LAT_PRESETS: { id: string; label: string; north: number; south: num
 export function cleanLatitudes(raw: Partial<Latitudes> | null | undefined): Latitudes {
   let north = clamp(raw?.north ?? 90, -90, 90), south = clamp(raw?.south ?? -90, -90, 90);
   if (north <= south) [north, south] = [Math.min(90, south + 1), north];
-  return { version: 1, north, south };
+  return { version: 1, north, south, ...(raw?.wind === "west" || raw?.wind === "east" ? { wind: raw.wind } : {}) };
 }
 /** Latitude at normalised image y (0 = top). */
 export const latAt = (l: Latitudes, y: number) => l.north + (l.south - l.north) * clamp(y, 0, 1);
 /** A north-up child covers only its parent's corresponding latitude band. */
 export function childLatitudes(parent: Latitudes, transform: Affine | null): Latitudes | null {
   if (!transform || Math.abs(transform[3]) > 0.000001 || transform[4] <= 0) return null;
-  return cleanLatitudes({ north: latAt(parent, transform[5]), south: latAt(parent, transform[5] + transform[4]) });
+  return cleanLatitudes({ wind: parent.wind, north: latAt(parent, transform[5]), south: latAt(parent, transform[5] + transform[4]) });
 }
 /** Image y of the equator, or null when the map doesn't cross it. */
 export const equatorY = (l: Latitudes) => (l.north >= 0 && l.south <= 0 ? l.north / (l.north - l.south) : null);
@@ -50,7 +50,9 @@ export function temperatureC(lat: number, heightM: number) {
 }
 
 /** Prevailing wind (direction the air moves, +x east): trades, westerlies, polar easterlies. */
-export function windAt(lat: number): { dx: number; dy: number; belt: string } {
+export function windAt(lat: number, wind?: Latitudes["wind"]): { dx: number; dy: number; belt: string } {
+  if (wind === "west") return { dx: 1, dy: 0, belt: "From west → east" };
+  if (wind === "east") return { dx: -1, dy: 0, belt: "From east → west" };
   const a = Math.abs(lat), towardEq = lat >= 0 ? 1 : -1; // +y is south on the image
   if (a < 30) return { dx: -1, dy: 0.35 * towardEq, belt: "Trade winds" };
   if (a < 60) return { dx: 1, dy: -0.25 * towardEq, belt: "Westerlies" };
@@ -111,7 +113,7 @@ export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: num
   const steps = Math.max(4, Math.min(120, Math.round(1500 / Math.max(cellKm, 1)))); // ~1500 km fetch
   const stride = Math.max(1, Math.round(steps / 60));
   for (let j = 0; j < gh; j++) {
-    const la = latAt(lat, (j + 0.5) / gh); const w = windAt(la); const band = bandMoisture(la);
+    const la = latAt(lat, (j + 0.5) / gh); const w = windAt(la, lat.wind); const band = bandMoisture(la);
     for (let i = 0; i < gw; i++) {
       const k = j * gw + i; if (!mask[k]) continue;
       temp[k] = temperatureC(la, hf[k]);
@@ -121,11 +123,12 @@ export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: num
       for (let s = 0; s < steps; s += stride) {
         x -= w.dx * stride; y -= w.dy * stride;
         const xi = Math.round(x), yi = Math.round(y);
-        if (xi < 0 || yi < 0 || xi >= gw || yi >= gh) { seaFound = true; break; }
+        if (xi < 0 || yi < 0 || xi >= gw || yi >= gh) break;
         const kk = yi * gw + xi; if (!mask[kk]) { seaFound = true; break; }
         path.push(kk);
       }
       m = seaFound ? 1 : 0.35;
+      prevH = seaFound ? 0 : path.length ? hf[path[path.length - 1]] : hf[k];
       for (let p = path.length - 1; p >= 0; p--) { // replay downwind from the source
         const h = hf[path[p]]; const climb = Math.max(0, h - prevH);
         m *= Math.exp(-(stride * cellKm) / 4500 - climb / 1800); prevH = h;
@@ -134,9 +137,9 @@ export function simulate(hf: Float32Array, mask: Uint8Array, gw: number, gh: num
       const shadow = Math.max(0, prevH - hf[k]);
       const warm = clamp((temp[k] + 15) / 40, 0.2, 1.1);
       const convective = 1800 * Math.exp(-((la / 10) ** 2)) * warm; // ITCZ storms rain inland too
-      rain[k] = clamp(2600 * band * m * warm * (1 + lift / 600) * Math.exp(-shadow / 3000) + convective * Math.exp(-shadow / 3000), 0, 6000);
+      rain[k] = clamp(2600 * band * m * warm * (1 + lift / 600) * Math.exp(-shadow / 3000) + convective * m * Math.exp(-shadow / 3000), 0, 6000);
       // Respect the art: land painted green (farmland, forest) is never classed as desert.
-      if (green && green[k] > 0.12) rain[k] = Math.max(rain[k], 550 + 1500 * Math.min(1, green[k] * 1.5));
+      if (green && green[k] > 0.12) rain[k] = rain[k] + 0.2 * Math.max(0, 550 + 1500 * Math.min(1, green[k] * 1.5) - rain[k]);
     }
   }
   return { temp, rain };
