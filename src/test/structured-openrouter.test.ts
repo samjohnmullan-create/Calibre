@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {z} from "zod";
+import {characterDraftSchema} from "@/lib/ek/character-draft";
 import {runStructured,structuredModel,structuredReasoning,STRUCTURED_TEXT_MODELS,STRUCTURED_VISION_MODEL} from "@/lib/ek/ai/seed.server";
 const schema=z.object({summary:z.string()});
 const reply=(content:string,finish="stop")=>Response.json({choices:[{message:{content},finish_reason:finish}]});
@@ -18,13 +19,15 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   const request=vi.fn().mockResolvedValue(reply('{"summary":"Map"}'));vi.stubGlobal("fetch",request);await runStructured(schema,"read map","source","data:image/png;base64,AAAA","openai/gpt-6-astra","medium");
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.messages[1].content[1].type).toBe("image_url");
  });
- it("sends all selected character references in order with the draft context", async () => {
-  const request = vi.fn().mockResolvedValue(reply('{"summary":"A scarred harbour pilot"}'));
+ it.each(["low", "medium"] as const)("uses the supported vision model for a two-image character draft at %s effort", async (effort) => {
+  const result = { suggestions: [{ id: "field:Eye colour", value: "Grey" }] };
+  const request = vi.fn().mockResolvedValue(reply(JSON.stringify(result)));
   vi.stubGlobal("fetch", request);
   const images = ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,AAAB"];
-  await runStructured(schema, "Read character details", "Author brief", images);
+  await expect(runStructured(characterDraftSchema, "Read character details", "Author brief", images, undefined, effort)).resolves.toEqual(result);
   const body = JSON.parse(request.mock.calls[0][1].body);
-  expect(body.model).toBe(STRUCTURED_VISION_MODEL);
+  expect(body.model).toBe("google/gemini-3.8-flash");
+  expect(body.response_format.json_schema.schema.properties.suggestions.type).toBe("array");
   expect(body.messages[1].content).toEqual([
    { type: "text", text: "Author brief" },
    ...images.map((url) => ({ type: "image_url", image_url: { url } })),
