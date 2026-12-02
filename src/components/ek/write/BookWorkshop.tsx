@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ek/write/WritingFields";
+import { Textarea } from "@/components/ek/write/WritingFields";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { supabase } from "@/integrations/supabase/client";
 import { useLoreIndex } from "@/lib/ek/api";

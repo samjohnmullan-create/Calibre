@@ -47,12 +47,13 @@ export function extractText(doc: JSONContent | null | undefined, limit = 20000):
   return parts.join("").slice(0, limit);
 }
 
-export function LoreEditor({ projectId, content, onChange, entries, onOpenMention, placeholder, readOnly = false, onEditorReady }: {
+export function LoreEditor({ projectId, content, onChange, entries, onOpenMention, placeholder, readOnly = false, onEditorReady, onIllustrate }: {
   projectId: string;
   content: JSONContent | null; onChange: (doc: JSONContent) => void;
   entries: Pick<LoreEntry, "id" | "name" | "type">[]; onOpenMention: (id: string) => void; placeholder?: string;
   /** Reader mode: the same document rendered without the toolbar or editing. */
   readOnly?: boolean;
+  onIllustrate?: () => void;
   onEditorReady?: (editor: NonNullable<ReturnType<typeof useEditor>> | null) => void;
 }) {
   const entriesRef = useRef(entries); entriesRef.current = entries;
@@ -131,7 +132,7 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
     },
   });
 
-  const selected = useEditorState({ editor, selector: ({ editor: e }) => ({ bold: e?.isActive("bold"), italic: e?.isActive("italic"), heading: e?.isActive("heading", { level: 2 }), list: e?.isActive("bulletList"), quote: e?.isActive("blockquote"), secret: e?.isActive("secret") }) });
+  const selected = useEditorState({ editor, selector: ({ editor: e }) => ({ hasSelection: !!e && !e.state.selection.empty, bold: e?.isActive("bold"), italic: e?.isActive("italic"), heading: e?.isActive("heading", { level: 2 }), list: e?.isActive("bulletList"), quote: e?.isActive("blockquote"), secret: e?.isActive("secret") }) });
   useEffect(() => {
     // Local typing already updated the document; only compare external restores.
     if (content === emittedContent.current) return;
@@ -154,6 +155,7 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
   return (
     <div className="min-w-0">
       {!readOnly && <TooltipProvider><div className="sticky top-0 z-10 mb-5 flex gap-1 overflow-x-auto border-y bg-background py-2" role="toolbar" aria-label="Text formatting">
+        {onIllustrate && selected?.hasSelection && <Button type="button" variant="spark" onMouseDown={e=>e.preventDefault()} onClick={onIllustrate}>Illustrate selection</Button>}
         {tools.map(t => <Tooltip key={t.label}><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={t.label} aria-pressed={t.active ?? false} className={cn("h-10 w-10 shrink-0", t.active ? "bg-accent text-accent-foreground" : "text-muted-foreground")} onClick={t.run}><t.icon /></Button></TooltipTrigger><TooltipContent>{t.label}</TooltipContent></Tooltip>)}
       </div></TooltipProvider>}
       <div onMouseOver={(e) => { const m = (e.target as HTMLElement).closest?.(".mention") as HTMLElement | null; if (m?.dataset.id) { clearTimeout(hideTimer.current); setHover({ id: m.dataset.id, rect: m.getBoundingClientRect() }); } }}

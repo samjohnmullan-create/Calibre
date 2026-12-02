@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ek/write/WritingFields";
+import { LinkedWriting, Textarea } from "@/components/ek/write/WritingFields";
 import { supabase } from "@/integrations/supabase/client";
 import { ideasQuery } from "@/lib/ek/studio-data";
 
@@ -62,7 +62,7 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
       <Button disabled={busy || !note.trim() || !ideas.isSuccess} onClick={saveNote}>Save idea</Button>
       {ideas.isError && <Button variant="outline" onClick={() => ideas.refetch()}>Retry loading ideas</Button>}
       {bookIdeas.map(idea => <article key={idea.id} className="space-y-3 rounded-lg border bg-card p-4">
-        <p className="whitespace-pre-wrap break-words">{idea.text}</p>
+        <p className="whitespace-pre-wrap break-words"><LinkedWriting text={idea.text}/></p>
         <Button variant="outline" size="sm" disabled={compose || busy} onClick={() => {
           setSummary(idea.text); setTitle(""); setCompose(true);
         }}>Plan a chapter from this</Button>
@@ -75,7 +75,7 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
           <Button variant="ghost" size="sm" aria-label={`Move ${chapter.title} up`} disabled={busy || i === 0} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,-1);} finally {setBusy(false);} }}>↑</Button>
           <Button variant="ghost" size="sm" aria-label={`Move ${chapter.title} down`} disabled={busy || i === chapters.length-1} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,1);} finally {setBusy(false);} }}>↓</Button>
         </div>
-        {chapter.summary && <p className="mt-2 whitespace-pre-wrap text-sm">{chapter.summary}</p>}
+        {chapter.summary && <p className="mt-2 whitespace-pre-wrap text-sm"><LinkedWriting text={chapter.summary}/></p>}
       </li>)}</ol>
       {!compose && <Button onClick={() => setCompose(true)}>Outline a chapter</Button>}
     </>}
