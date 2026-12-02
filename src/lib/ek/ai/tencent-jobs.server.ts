@@ -25,7 +25,7 @@ export function openTencentJobs(path: string, now = Date.now) {
   const summary = "id, entryId, strftime('%Y-%m-%dT%H:%M:%fZ', created / 1000.0, 'unixepoch') AS createdAt, status, error";
   function expire(userId: string) {
     db.prepare("UPDATE tencent_jobs SET status = 'failed', error = ? WHERE userId = ? AND status = 'running' AND created < ?")
-      .run("Tencent generation was interrupted. You can queue a new portrait.", userId, now() - deadline);
+      .run("Tencent generation was interrupted. You can queue a new draft.", userId, now() - deadline);
     db.prepare("DELETE FROM tencent_jobs WHERE ledger IS NULL AND created < ?").run(now() - retention);
   }
   function existing({ id, userId, projectId, entryId }: JobInput) {
@@ -44,8 +44,8 @@ export function openTencentJobs(path: string, now = Date.now) {
         const active = db.prepare("SELECT id, projectId, entryId FROM tencent_jobs WHERE userId = ? AND status = 'running'")
           .all(input.userId);
         if (active.some((row) => row.projectId === input.projectId && row.entryId === input.entryId))
-          return { error: "A Tencent portrait is already running for this entry." };
-        if (active.length >= 3) return { error: "Three Tencent portraits are already running." };
+          return { error: "A Tencent job is already running for this entry." };
+        if (active.length >= 3) return { error: "Three Tencent jobs are already running." };
         const total = db.prepare("SELECT count(*) AS count FROM tencent_jobs WHERE userId = ? AND created >= ? AND status <> 'expired'")
           .get(input.userId, now() - retention);
         if (Number(total?.count) >= maxResultsPerAccount) {
@@ -141,7 +141,7 @@ export function startTencentJob(input: JobInput, generate: () => Promise<Respons
       if (!response.ok || !mimeTypes.has(mime)) throw new Error("Unsupported Tencent image");
       store.complete(input.id, mime, new Uint8Array(await response.arrayBuffer()));
     } catch (error) {
-      store.fail(input.id, error instanceof ArtworkProviderError ? error.message : "Tencent did not finish this portrait. Try again.");
+      store.fail(input.id, error instanceof ArtworkProviderError ? error.message : "Tencent did not finish this artwork. Try again.");
     } finally {
       if (ledger && !recorded) await refundCoins(ledger);
       if (recorded) await refundFailures(input.userId);

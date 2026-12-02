@@ -3,10 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { handleArtworkRequest } from "@/lib/ek/ai/artwork-request.server";
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 
-const { rpc, loadReferences, reserveCoins } = vi.hoisted(() => ({
+const { rpc, loadReferences, reserveCoins, startTencentJob } = vi.hoisted(() => ({
   rpc: vi.fn(async () => ({ data: true, error: null })),
   loadReferences: vi.fn(),
   reserveCoins: vi.fn(),
+  startTencentJob: vi.fn((_input: unknown, _generate: () => Promise<Response>) => Response.json({ status: "running" }, { status: 202 })),
 }));
 const project = "00000000-0000-4000-8000-000000000001";
 const entry = "00000000-0000-4000-8000-000000000002";
@@ -18,6 +19,8 @@ const lore = {
   name: "Iria", type: "character", summary: "An archivist", body_text: "Iria has a white streak over her left temple.",
   properties: [{ key: "Eye colour", value: "Copper" }, { key: "Sex", value: "Female" }], cover_path: facePath,
 };
+let loreType = lore.type;
+vi.mock("@/lib/ek/ai/tencent-jobs.server", () => ({ tencentJobs: () => ({ existing: () => undefined }), startTencentJob }));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
   clientFromRequest: async () => ({ userId: "owner", supabase: {
     rpc,
@@ -25,7 +28,7 @@ vi.mock("@/lib/ek/ai/user-client.server", () => ({
       const query = {
         select: () => query, eq: () => query, in: () => query, order: () => query,
         limit: async () => ({ data: [], error: null }),
-        maybeSingle: async () => ({ data: table === "lore_entries" ? lore : null, error: null }),
+        maybeSingle: async () => ({ data: table === "lore_entries" ? { ...lore, type: loreType } : null, error: null }),
       };
       return query;
     },
@@ -35,9 +38,9 @@ vi.mock("@/lib/ek/ai/artwork-reference.server", () => ({
   loadArtworkReferences: loadReferences, appendSpeciesReferences: vi.fn(), applyArtworkFaceCrop: vi.fn(),
 }));
 vi.mock("@/lib/ek/ai/visual-lore.server", () => ({
-  loadVisualSpecies: async () => ({
+  loadVisualSpecies: async (_supabase: unknown, _project: string, subject: typeof lore) => subject.type === "character" ? ({
     name: "Sablekin", type: "species", properties: [{ key: "Covering", value: "Fine black fur" }],
-  }),
+  }) : null,
 }));
 vi.mock("@/lib/ek/ai/coins.server", () => ({ reserveCoins }));
 vi.mock("@/lib/ek/ai/visual-guide.server", () => ({
@@ -59,6 +62,7 @@ function request(options: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loreType = lore.type;
   vi.stubEnv("OPENROUTER_API_KEY", "mock");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "mock");
   loadReferences.mockImplementation(async (_client, _project, _entry, _lore, _exclude, selection) =>
@@ -111,5 +115,38 @@ it("uses a saved pose image without also selecting it as identity or style", asy
   expect(loadReferences.mock.calls[0][4]).toEqual([stylePath, posePath]);
   const duplicate = await handleArtworkRequest(request({ poseReferencePath: stylePath }));
   expect(duplicate.status).toBe(400);
+  expect(reserveCoins).not.toHaveBeenCalled();
+});
+
+
+it("queues a standard Tencent cover with its landscape default and saved reference", async () => {
+  loreType = "settlement";
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]).toString("base64");
+  const fetchImage = vi.fn().mockResolvedValue(Response.json({ data: [{ b64_json: png }] }));
+  vi.stubGlobal("fetch", fetchImage);
+  const response = await handleArtworkRequest(request({
+    reviewInputs: undefined, portrait: undefined, styleReferencePath: undefined, tencent: undefined,
+    background: true, request_id: requestId,
+  }));
+  expect(response.status).toBe(202);
+  expect(startTencentJob).toHaveBeenCalledTimes(1);
+  expect(startTencentJob.mock.calls[0][0]).toEqual({ id: requestId, userId: "owner", projectId: project, entryId: entry });
+  expect(fetchImage).not.toHaveBeenCalled();
+  const draft = await startTencentJob.mock.calls[0][1]();
+  expect(draft.headers.get("Content-Type")).toBe("image/png");
+  expect(JSON.parse(fetchImage.mock.calls[0][1].body)).toMatchObject({
+    model: TENCENT_IMAGE_MODEL, resolution: "2K", aspect_ratio: "3:2", input_references: [{ type: "image_url" }],
+  });
+  expect(reserveCoins).not.toHaveBeenCalled();
+});
+
+it("keeps transparent artwork and reference sheets out of the standard Tencent cover queue", async () => {
+  loreType = "artefact";
+  const options = { reviewInputs: undefined, portrait: undefined, styleReferencePath: undefined, tencent: undefined,
+    background: true, request_id: requestId };
+  expect((await handleArtworkRequest(request(options))).status).toBe(400);
+  loreType = "character";
+  expect((await handleArtworkRequest(request({ ...options, referenceSheet: "photorealistic" }))).status).toBe(400);
+  expect(startTencentJob).not.toHaveBeenCalled();
   expect(reserveCoins).not.toHaveBeenCalled();
 });
