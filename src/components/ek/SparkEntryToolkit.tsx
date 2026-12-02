@@ -25,7 +25,7 @@ const TOOL_GROUPS = [
  {label:"Visual creation",ids:["identity","figure","wardrobe","outfit","species-reference","species-science"]},
  {label:"Heraldry",ids:["banner"]},
 ] as const;
-export function SparkEntryToolkit({capabilities,review,onOpen}:{capabilities:SparkEntryCapabilities;review:ReactNode;onOpen:(tool:SparkEntryTool)=>void}){
+export function SparkEntryToolkit({capabilities,review,character,onOpen}:{capabilities:SparkEntryCapabilities;review:ReactNode;character?:ReactNode;onOpen:(tool:SparkEntryTool)=>void}){
  const [expanded,setExpanded]=useState(false);const tools=sparkEntryTools(capabilities);
  const scene=tools.find(t=>t.id==="scene");
  const token=tools.find(t=>t.id==="token");
@@ -35,7 +35,7 @@ export function SparkEntryToolkit({capabilities,review,onOpen}:{capabilities:Spa
  <h2 className="flex items-center gap-2 text-sm font-medium"><SparkIcon className="h-4 w-4 text-primary"/>Spark toolkit</h2>
  <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-expanded={expanded} aria-controls="entry-spark-tools" onClick={()=>setExpanded(v=>!v)}>{expanded?"Hide tools":"More tools ("+extra.length+")"}</Button>
  </div>
- <div className="flex flex-wrap items-center gap-2">{review}<Button type="button" variant="outline" size="sm" className="min-h-11 whitespace-normal" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{token&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(token)}>{token.label}</Button>}{scene&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(scene)}>Scene Studio</Button>}</div>
+ <div className="flex flex-wrap items-center gap-2">{character}{review}<Button type="button" variant="outline" size="sm" className="min-h-11 whitespace-normal" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{token&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(token)}>{token.label}</Button>}{scene&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(scene)}>Scene Studio</Button>}</div>
  {expanded&&<div id="entry-spark-tools" className="space-y-3 border-t pt-3">
  {TOOL_GROUPS.map(group=>{const items=extra.filter(t=>(group.ids as readonly string[]).includes(t.id));return items.length?<div key={group.label}><h3 className="mb-1.5 text-xs font-medium text-muted-foreground">{group.label}</h3><div className="grid gap-1.5 sm:grid-cols-2">{items.map(t=><button key={t.id} type="button" className="min-h-12 rounded-md border bg-background/60 p-2.5 text-left hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>onOpen(t)}><span className="block text-sm font-medium">{t.label}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t.description}</span></button>)}</div></div>:null;})}
  <p className="text-xs text-muted-foreground">Opening a tool is free. Existing generation prices and review steps apply.</p></div>}

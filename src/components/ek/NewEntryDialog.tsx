@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { CharacterDraftDialog } from "./CharacterDraftDialog";
 import { TypeSelect } from "./TypeSelect";
 import { createEntry, useInvalidateLore } from "@/lib/ek/api";
 import { toast } from "sonner";
@@ -12,6 +13,7 @@ import { SPECIES_BODY_PLAN } from "@/lib/ek/species-questionnaire";
 export function NewEntryDialog({ projectId, open, onOpenChange, defaultType = "character", speciesOnly = false }: { projectId: string; open: boolean; onOpenChange: (o: boolean) => void; defaultType?: string; speciesOnly?: boolean }) {
   const [name, setName] = useState(""); const [type, setType] = useState(defaultType); const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
+  const [spark, setSpark] = useState(false);
   const [bodyPlan, setBodyPlan] = useState("");
   const invalidate = useInvalidateLore(projectId);
   const navigate = useNavigate();
@@ -29,6 +31,14 @@ export function NewEntryDialog({ projectId, open, onOpenChange, defaultType = "c
       else navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: row.id } });
     } catch (err) { toast.error((err as Error).message); } finally { setBusy(false); }
   }
+  if (open && spark) return <CharacterDraftDialog projectId={projectId} initialName={name} initialBrief={summary}
+    onClose={() => setSpark(false)} onCreated={() => {
+      setSpark(false);
+      setName("");
+      setSummary("");
+      onOpenChange(false);
+    }} />;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -45,6 +55,8 @@ export function NewEntryDialog({ projectId, open, onOpenChange, defaultType = "c
           ) : <TypeSelect value={type} onChange={setType} className="h-11" />}
           <Textarea placeholder="A first thought (optional)" value={summary} onChange={(e) => setSummary(e.target.value)} />
           <Button type="submit" className="h-11 w-full" disabled={busy || !name.trim()}>Create</Button>
+          {!speciesOnly && type === "character" && <Button type="button" variant="outline" className="h-11 w-full"
+            disabled={busy} onClick={() => setSpark(true)}>Create character with Spark</Button>}
         </form>
       </DialogContent>
     </Dialog>

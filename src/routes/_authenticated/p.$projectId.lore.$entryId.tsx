@@ -36,9 +36,11 @@ import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEd
 import { GenerationIntelligence } from "@/components/ek/GenerationIntelligence";
 import { SpeciesIdentityPanel } from "@/components/ek/SpeciesIdentityPanel";
 import { SPECIES_QUESTION_KEYS } from "@/lib/ek/species-questionnaire";
-import { CHARACTER_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
+import {loreProperties, CHARACTER_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
 import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
 import { BiomePicker } from "@/components/ek/BiomePicker";
+import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
+import { applyCharacterSuggestions, type CharacterSuggestion } from "@/lib/ek/character-draft";
 import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
 import { CULTURE_TYPES, FIGURE_KEY, isCultureProperty } from "@/lib/ek/culture";
 import { isClothingProperty, outfitPath } from "@/lib/ek/clothing";
@@ -129,6 +131,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [reviewLaunch, setReviewLaunch] = useState(0);
+  const [characterSparkOpen, setCharacterSparkOpen] = useState(false);
   const [sheetLaunch, setSheetLaunch] = useState<ReferenceSheetLaunch>();
   const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
   useEffect(() => {
@@ -161,8 +164,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
 
   function update(patch: Partial<Draft>) { setDraft((d) => ({ ...d, ...patch })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 800); }
 
-  async function save(throwOnError = false) {
-    const d = latest.current;
+  async function save(throwOnError = false, approvedDraft?: { value: Draft; updatedAt: string; unchangedBody?: Pick<LoreEntry, "body_text" | "mentions"> }) {
+    const d = approvedDraft?.value ?? latest.current;
     if (d === savedDraft.current) return;
     if (!d.name.trim()) { setStatus("error"); if (throwOnError) throw new Error("Give this entry a name first."); return; }
     setStatus("saving");
@@ -171,14 +174,24 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         snapshotDone.current = true;
         await supabase.from("revisions").insert({ project_id: projectId, lore_entry_id: entry.id, snapshot: { name: entry.name, type: entry.type, summary: entry.summary, body: entry.body, properties: entry.properties, tags: entry.tags } as never });
       }
-      const { error } = await supabase.from("lore_entries").update({
+      const bodyIndex = approvedDraft?.unchangedBody ?? { body_text: extractText(d.body), mentions: extractMentions(d.body) };
+      const write = supabase.from("lore_entries").update({
         name: d.name.trim(), type: d.type, summary: d.summary, tags: d.tags, is_favorite: d.is_favorite,
         start_year: d.start_year, end_year: d.end_year, properties: d.properties as never, body: d.body as never,
-        body_text: extractText(d.body), mentions: extractMentions(d.body),
+        ...bodyIndex,
       }).eq("id", entry.id);
-      if (error) throw error;
+      if (approvedDraft) {
+        const { data, error } = await write.eq("updated_at", approvedDraft.updatedAt).select("id").maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("This character changed while the draft was open. Reopen the entry and generate fresh suggestions.");
+        latest.current = d;
+        setDraft(d);
+      } else {
+        const { error } = await write;
+        if (error) throw error;
+      }
       savedDraft.current = d;
-      qc.setQueryData<LoreEntry>(qk.entry(entry.id), (old) => old ? { ...old, ...d, properties: d.properties as never, body: d.body as never, body_text: extractText(d.body), mentions: extractMentions(d.body) } : old);
+      qc.setQueryData<LoreEntry>(qk.entry(entry.id), (old) => old ? { ...old, ...d, properties: d.properties as never, body: d.body as never, ...bodyIndex } : old);
       setStatus(latest.current === d ? "saved" : "dirty");
       invalidate(); qc.invalidateQueries({ queryKey: qk.revisions(entry.id) });
       if (latest.current === d && openedType.current !== d.type) {
@@ -297,6 +310,21 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const traitGroups = traitGroupsFor(shape);
   const dossier = dossierFor(shape, T.label);
   const { data: savedTemplate = [] } = useTemplate(projectId, draft.type);
+  async function applyCharacterDraft(mode: "fill" | "revise", suggestions: CharacterSuggestion[], updatedAt: string) {
+    if (!canEdit || reading) throw new Error("Editing is unavailable.");
+    const { data: row, error } = await supabase.from("lore_entries")
+      .select("name,type,summary,tags,is_favorite,start_year,end_year,properties,body,body_text,mentions")
+      .eq("project_id", projectId).eq("id", entry.id).eq("updated_at", updatedAt).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) throw new Error("This character changed while the draft was open. Generate fresh suggestions.");
+    const current = { ...row, body: row.body as JSONContent | null, properties: loreProperties(row.properties) };
+    const currentSpecies = lore.find((item) => item.id === selectedSpeciesId(current.properties) && item.type === "species" && item.project_id === projectId);
+    const next = { ...current, ...applyCharacterSuggestions(current, mode, suggestions, currentSpecies, savedTemplate) };
+    const unchangedBody = next.body === current.body ? { body_text: row.body_text, mentions: row.mentions } : undefined;
+    clearTimeout(timer.current);
+    await save(true, { value: next, updatedAt, unchangedBody });
+    toast.success("Character draft applied");
+  }
   const templateKeys = templateFields(draft.type, savedTemplate);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
   const isOwnField = (k: string) => (reading || !identityKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
@@ -353,10 +381,13 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
       <DossierVitals entry={shape} label={T.label} years={years} />
-      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setCharacterSparkOpen(true)}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
+      {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog projectId={projectId}
+        existing={{ id: entry.id, coverPath, beforeDraft: flush, apply: applyCharacterDraft }}
+        onClose={() => setCharacterSparkOpen(false)} />}
       <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
         <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
