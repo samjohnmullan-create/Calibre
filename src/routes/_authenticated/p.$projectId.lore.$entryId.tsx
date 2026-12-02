@@ -1,3 +1,4 @@
+import { parseSparkActivity, type SparkActivityTool } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
@@ -69,11 +70,13 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/lore/$entryId")({
   staticData: { sitemap: false },
-  loader: async ({ context, params }) => {
+  validateSearch: parseSparkActivity,
+  loaderDeps: ({ search }) => ({ spark: search.spark }),
+  loader: async ({ context, params, deps }) => {
     void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId));
     const entry = await context.queryClient.ensureQueryData(entryQuery(params.entryId));
     if (entry.type === "species" && entry.project_id === params.projectId) {
-      throw redirect({ to: "/p/$projectId/species", params: { projectId: params.projectId }, search: { entry: entry.id }, replace: true });
+      throw redirect({ to: "/p/$projectId/species", params: { projectId: params.projectId }, search: { entry: entry.id, spark: deps.spark }, replace: true });
     }
   },
   errorComponent: PageLoadError,
@@ -87,7 +90,8 @@ type Draft = Pick<LoreEntry, "name" | "type" | "summary" | "tags" | "is_favorite
 function EntryPage() {
   const { projectId, entryId } = Route.useParams();
   const { data: entry } = useSuspenseQuery(entryQuery(entryId));
-  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} />;
+  const { spark } = Route.useSearch();
+  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} activity={spark} />;
 }
 
 function yearsLabel(from: number | null, to: number | null): string | null {
@@ -96,7 +100,7 @@ function yearsLabel(from: number | null, to: number | null): string | null {
   return to !== null && to !== from ? `${from}–${to}` : String(from);
 }
 
-export function EntryEditor({ projectId, entry }: { projectId: string; entry: LoreEntry }) {
+export function EntryEditor({ projectId, entry, activity }: { projectId: string; entry: LoreEntry; activity?: SparkActivityTool }) {
   const navigate = useNavigate();
   const openedType = useRef(entry.type);
   const qc = useQueryClient();
@@ -124,6 +128,21 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
+  const [reviewLaunch, setReviewLaunch] = useState(0);
+  useEffect(() => {
+    if (!canEdit || !activity) return;
+    setMode("edit");
+    if (activity === "review") setReviewLaunch((sequence) => sequence + 1);
+    else {
+      setCharacterTab("art");
+      setSparkLaunch((launch) => ({ ...launch, artwork: launch.artwork + 1 }));
+    }
+    if (entry.type === "species") {
+      void navigate({ to: "/p/$projectId/species", params: { projectId }, search: { entry: entry.id }, replace: true });
+    } else {
+      void navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: {}, replace: true });
+    }
+  }, [activity, canEdit, entry.id, entry.type, navigate, projectId]);
   const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
   const [speciesExceptions,setSpeciesExceptions]=useState(false);
   const snapshotDone = useRef(false);
@@ -297,7 +316,7 @@ export function EntryEditor({ projectId, entry }: { projectId: string; entry: Lo
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
       <DossierVitals entry={shape} label={T.label} years={years} />
-      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} review={<LoreReviewPanel projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 

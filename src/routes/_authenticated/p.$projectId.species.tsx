@@ -1,3 +1,4 @@
+import { parseSparkActivity, type SparkActivityTool } from "@/lib/ek/spark-activity";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,9 +14,10 @@ import { EntryEditor } from "./p.$projectId.lore.$entryId";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/species")({
   staticData: { sitemap: false },
-  validateSearch: (search: Record<string, unknown>): { entry?: string } => (
-    typeof search.entry === "string" && search.entry ? { entry: search.entry } : {}
-  ),
+  validateSearch: (search: Record<string, unknown>): { entry?: string; spark?: SparkActivityTool } => ({
+    entry: typeof search.entry === "string" && search.entry ? search.entry : undefined,
+    ...parseSparkActivity(search),
+  }),
   loaderDeps: ({ search }) => ({ entry: search.entry }),
   loader: async ({ context, params, deps }) => {
     if (!deps.entry) {
@@ -39,7 +41,8 @@ function SpeciesPage() {
 
 function SpeciesDossier({ projectId, entryId }: { projectId: string; entryId: string }) {
   const { data: entry } = useSuspenseQuery(entryQuery(entryId));
-  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} />;
+  const { spark } = Route.useSearch();
+  return <EntryEditor key={entry.id} projectId={projectId} entry={entry} activity={spark} />;
 }
 
 function SpeciesLibrary({ projectId }: { projectId: string }) {

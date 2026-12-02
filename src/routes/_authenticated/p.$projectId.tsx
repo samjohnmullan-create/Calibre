@@ -1,4 +1,5 @@
-import { ReviewQueueProvider, ReviewQueueBar } from "@/components/ek/ReviewQueue";
+import { ReviewQueueProvider } from "@/components/ek/ReviewQueue";
+import { SparkActivityCentre } from "@/components/ek/SparkActivityCentre";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
@@ -6,7 +7,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useProject, useProjects } from "@/lib/ek/api";
+import { useMyRole, useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
 import { FeedbackDialog } from "@/components/ek/FeedbackDialog";
 import { SparkModeSwitch } from "@/components/ek/SparkModeSwitch";
@@ -51,6 +52,7 @@ function WorkspaceLink({ item, projectId, selected, mobile = false, onClick }: {
 function ProjectShell() {
   const { projectId } = Route.useParams();
   const { data: project } = useProject(projectId);
+  const { data: role } = useMyRole(projectId);
   const { data: projects } = useProjects();
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -120,7 +122,7 @@ function ProjectShell() {
             <div className="flex shrink-0 items-center"><FieldGuideButton variant="icon" /><Button variant="ghost" size="icon" aria-label="Search" onClick={() => setSearchOpen(true)}><Search className="h-5 w-5" /></Button></div>
           </header>
         )}
-        <ReviewQueueBar projectId={projectId}/>
+        {(role === "owner" || role === "editor") && <SparkActivityCentre key={projectId} projectId={projectId} />}
         <main className={cn("min-h-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0")}>
           <Outlet />
         </main>

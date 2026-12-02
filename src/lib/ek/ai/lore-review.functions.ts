@@ -55,11 +55,14 @@ export const listLoreReviews = createServerFn({ method: "POST" })
     const { listLoreReviewJobs } = await import("./lore-review-runner.server");
     const jobs = await listLoreReviewJobs(context.userId, data.projectId);
     if (!jobs.length) return jobs;
-    const entries = await context.supabase.from("lore_entries").select("id")
+    const entries = await context.supabase.from("lore_entries").select("id,name")
       .eq("project_id", data.projectId).in("id", jobs.map((job) => job.entryId));
     if (entries.error) throw new Error("Spark reviews could not be loaded.");
-    const visible = new Set(entries.data.map((entry) => entry.id));
-    return jobs.filter((job) => visible.has(job.entryId));
+    const names = new Map(entries.data.map((entry) => [entry.id, entry.name]));
+    return jobs.flatMap((job) => {
+      const name = names.get(job.entryId);
+      return name === undefined ? [] : [{ ...job, name }];
+    });
   });
 
 export const discardLoreReview = createServerFn({ method: "POST" })
