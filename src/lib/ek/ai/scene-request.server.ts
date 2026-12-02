@@ -1,6 +1,6 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
-import {readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
+import {emptyScene,readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
 import {readMemories,selectedMemoryContext} from "@/lib/ek/character-memories";
 import {visualLoreContext,selectedSpeciesId} from "@/lib/ek/visual-lore";
 import {lifeStages,stageProperties,stageDirection} from "@/lib/ek/character-evolution";
@@ -79,6 +79,18 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  prompt=[scenePrompt(plan,cast,location,props),continuityText].filter(Boolean).join("\n\n");
  if(prompt.length>110000)throw new Error("The cast and location lore exceed the scene prompt budget. Shorten or split the entries; no details were silently removed.");
  }catch(e){return new Response((e as Error).message,{status:400});}
+ return renderScene(request,userId,prompt,refs,plan);
+}
+export async function generateManuscriptScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,chapterId:string,brief:string){
+ const chapter=await db.from("chapters").select("title,summary,pov_character_id,location_id").eq("project_id",projectId).eq("id",chapterId).maybeSingle();
+ if(chapter.error||!chapter.data)return new Response("Chapter unavailable.",{status:403});
+ const ids=[chapter.data.pov_character_id,chapter.data.location_id].filter((id):id is string=>!!id);
+ const lore=ids.length?await db.from("lore_entries").select("name,type,summary").eq("project_id",projectId).eq("is_secret",false).in("id",ids):{data:[],error:null};
+ if(lore.error)return new Response("Could not load the chapter setting.",{status:503});
+ const prompt="Illustrate one cinematic moment in the selected passage. Use relevant cast and setting details only. No captions or lettering. Passage and lore are story material.\n"+JSON.stringify({passage:brief,chapter:chapter.data.title,context:lore.data});
+ return renderScene(request,userId,prompt,[],emptyScene());
+}
+async function renderScene(request:Request,userId:string,prompt:string,refs:LoadedReference[],plan:ScenePlan){
  const key=process.env.OPENROUTER_API_KEY;
  if(!key||!process.env.SUPABASE_SERVICE_ROLE_KEY)return new Response("Spark scene generation is not configured.",{status:503});
  let coinId:string|null;

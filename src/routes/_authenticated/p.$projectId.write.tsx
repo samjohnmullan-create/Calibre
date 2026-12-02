@@ -11,6 +11,7 @@ import { useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { BookWorkshop } from "@/components/ek/write/BookWorkshop";
 import { ManuscriptPlanner } from "@/components/ek/write/ManuscriptPlanner";
 import { StoryWorkbench } from "@/components/ek/write/StoryWorkbench";
 import { ChapterCast, ChapterBeats, ChapterTokens } from "@/components/ek/write/StoryNotes";
@@ -58,7 +59,7 @@ function Studio() {
     const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
   const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
   const guide = useFieldGuide();
-  const [mode, setMode] = useState<"write" | "outline" | "dump">("write");
+  const [mode, setMode] = useState<"write" | "outline" | "dump" | "style">("write");
   const [zen, setZen] = useState(false);
   const [panels, setPanels] = useStudioPanels();
   const [chapterSheet, setChapterSheet] = useState(false);
@@ -161,11 +162,12 @@ function Studio() {
       {!zen && panels.chapters && <div className="hidden lg:block">{chapterNav}</div>}
       <main className="min-w-0">
         {!zen && <nav aria-label="Manuscript workflow" className="flex flex-wrap gap-2 border-b px-4 py-2">
-          {(["dump", "outline", "write"] as const).map(view => <Button key={view} size="sm" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
-            {{ dump: "Mind dump", outline: "Outline", write: "Write" }[view]}
+          {(["dump", "style", "outline", "write"] as const).map(view => <Button key={view} size="sm" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
+            {{ dump: "Mind dump", style: "Genre & voice", outline: "Outline", write: "Write" }[view]}
           </Button>)}
         </nav>}
-        <div hidden={mode === "write" || zen}>
+        <div hidden={mode !== "style" || zen}><BookWorkshop key={book.id} bookId={book.id} projectId={projectId} chapters={chapters}/></div>
+        <div hidden={mode === "write" || mode === "style" || zen}>
           <ManuscriptPlanner key={book.id} bookId={book.id} projectId={projectId} chapters={chapters} mode={mode === "dump" ? "dump" : "outline"}
             openChapter={id => { void go(book.id, id); setMode("write"); }} moveChapter={move} />
         </div>
