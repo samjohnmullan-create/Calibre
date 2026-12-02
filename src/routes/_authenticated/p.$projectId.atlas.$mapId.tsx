@@ -649,7 +649,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
 
   function onTap(p: Pt) {
-    if (markerPreview || markerSaving.current) return;
+    if (markerPreview || markerSaving.current || elev.surveyTap(p)) return;
     if (mapView.grid) readCell(p);
     if (!previousContext.current && tool !== "select") previousContext.current = { group, open: commandsOpen, preset: presetId };
     setCommandsOpen(false);
