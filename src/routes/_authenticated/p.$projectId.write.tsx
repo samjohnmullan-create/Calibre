@@ -11,6 +11,7 @@ import { useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
+import { ManuscriptPlanner } from "@/components/ek/write/ManuscriptPlanner";
 import { StoryWorkbench } from "@/components/ek/write/StoryWorkbench";
 import { ChapterCast, ChapterBeats, ChapterTokens } from "@/components/ek/write/StoryNotes";
 import { useStudioPanels, type StudioPanels } from "@/components/ek/write/useStudioPanels";
@@ -57,6 +58,7 @@ function Studio() {
     const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
   const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
   const guide = useFieldGuide();
+  const [mode, setMode] = useState<"write" | "outline" | "dump">("write");
   const [zen, setZen] = useState(false);
   const [panels, setPanels] = useStudioPanels();
   const [chapterSheet, setChapterSheet] = useState(false);
@@ -72,7 +74,7 @@ function Studio() {
     if (!book) return;
     const { data, error } = await supabase.from("chapters").insert({ project_id: projectId, manuscript_id: book.id, title: `Chapter ${chapters.length + 1}`, sort_order: chapters.length, pov_character_id: chapter?.pov_character_id ?? null, location_id: chapter?.location_id ?? null, year: chapter?.year ?? null }).select("id").single();
     if (error) return toast.error(error.message);
-    await qc.invalidateQueries({ queryKey: chKey(book.id) }); go(book.id, data.id);
+    await qc.invalidateQueries({ queryKey: chKey(book.id) }); setMode("write"); go(book.id, data.id);
   }
   async function move(id: string, dir: -1 | 1) {
     if (!book) return;
@@ -128,7 +130,7 @@ function Studio() {
         <ol className="mt-5 space-y-1">
           {chapters.map((c, i) => (
             <li key={c.id} className={cn("group flex items-center gap-1 rounded-md pr-1", c.id === chapter?.id ? "bg-accent" : "hover:bg-accent/60")}>
-              <Button variant="ghost" onClick={() => { void go(book.id, c.id); setChapterSheet(false); }} className="block h-auto min-w-0 flex-1 px-2 py-2 text-left">
+              <Button variant="ghost" onClick={() => { setMode("write"); void go(book.id, c.id); setChapterSheet(false); }} className="block h-auto min-w-0 flex-1 px-2 py-2 text-left">
                 <span className="block truncate text-sm">{c.title || "Untitled"}</span>
                 <span className="text-xs text-muted-foreground">{statusLabel(c.status)} · {c.word_count.toLocaleString()} words</span>
                 <ChapterTokens projectId={projectId} chapterId={c.id} povId={c.pov_character_id} lore={lore} />
@@ -158,9 +160,20 @@ function Studio() {
     <div className={cn("grid min-h-[calc(100dvh-7rem)]", !zen && panels.chapters ? "lg:grid-cols-[230px_minmax(0,1fr)]" : "grid-cols-1")}>
       {!zen && panels.chapters && <div className="hidden lg:block">{chapterNav}</div>}
       <main className="min-w-0">
+        {!zen && <nav aria-label="Manuscript workflow" className="flex flex-wrap gap-2 border-b px-4 py-2">
+          {(["dump", "outline", "write"] as const).map(view => <Button key={view} size="sm" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
+            {{ dump: "Mind dump", outline: "Outline", write: "Write" }[view]}
+          </Button>)}
+        </nav>}
+        <div hidden={mode === "write" || zen}>
+          <ManuscriptPlanner key={book.id} bookId={book.id} projectId={projectId} chapters={chapters} mode={mode === "dump" ? "dump" : "outline"}
+            openChapter={id => { void go(book.id, id); setMode("write"); }} moveChapter={move} />
+        </div>
+        {(mode === "write" || zen) && <>
         {chapter ? <ChapterEditor key={chapter.id} projectId={projectId} meta={chapter} lore={lore} chapters={chapters} panels={panels} setPanels={setPanels} zen={zen} docket={docket}
           onZen={() => setZen(!zen)} onDocket={() => setPanels({ dock: !docket })} onDeleted={() => go(book.id)} />
           : <div className="py-20 text-center"><p className="text-muted-foreground">This book has no chapters yet.</p><Button className="mt-4" onClick={newChapter}><Plus />Write the first chapter</Button></div>}
+        </>}
       </main>
     </div>
     <Sheet open={chapterSheet} onOpenChange={setChapterSheet}><SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto"><SheetTitle>Books and chapters</SheetTitle><SheetDescription className="sr-only">Choose a chapter or start another</SheetDescription>{chapterNav}</SheetContent></Sheet>
