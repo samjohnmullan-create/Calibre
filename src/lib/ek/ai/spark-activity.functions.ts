@@ -10,5 +10,18 @@ export const listSparkImageActivity = createServerFn({ method: "POST" })
     if (error) throw new Error("Image activity could not be loaded.");
     if (!allowed) return [];
     const { listProjectImageJobs } = await import("./image-jobs.server");
-    return listProjectImageJobs(context.userId, data.projectId, context.supabase);
+    const { listTencentJobs } = await import("./tencent-jobs.server");
+    const [runpod, tencent] = await Promise.all([
+      listProjectImageJobs(context.userId, data.projectId, context.supabase),
+      listTencentJobs(context.userId, data.projectId),
+    ]);
+    if (!tencent.length) return runpod;
+    const visible = await context.supabase.from("lore_entries").select("id,name")
+      .eq("project_id", data.projectId).in("id", [...new Set(tencent.map((job) => job.entryId))]);
+    if (visible.error) throw new Error("Tencent activity could not be loaded.");
+    const names = new Map(visible.data.map((entry) => [entry.id, entry.name]));
+    return [...runpod, ...tencent.flatMap((job) => {
+      const name = names.get(job.entryId);
+      return name === undefined ? [] : [{ ...job, name, createdAt: Date.parse(job.createdAt) }];
+    })];
   });
