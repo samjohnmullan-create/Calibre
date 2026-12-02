@@ -21,16 +21,40 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
+type ArtworkOptions = { binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+
+export function openRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): string {
+  const tencent = options?.tencent;
+  const parental = refs.some(r=>r.kind==="parent");
+  const garments=refs.some(r=>r.kind==="garment");
+  const visualGuide=refs.some(r=>r.kind==="pose"||r.kind==="expression"||r.kind==="style");
+  const direction = options?.scene ? sceneReferenceDirection(refs) : visualGuide ? visualGuideDirection(refs) : garments ? clothingReferenceDirection(refs) : parental ? parentalReferenceDirection(refs) : tencent?.referenceMode
+    ? tencentReferenceDirection(refs, tencent.referenceMode)
+    : referenceDirection(refs);
+  const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
+  const photograph = tencent?.photographic ? [
+    "OUTPUT MEDIUM: LIVE-ACTION CAMERA PHOTOGRAPH.",
+    "Apply the selected photographic lighting, framing and pose. Render a physically present subject in a real scene with natural surface microtexture, plausible reflections, and shadows grounded in the scene lighting.",
+    "Keep documented facial geometry, proportions and nonhuman features. Render them as living anatomy with natural variation, without amplifying features into doll or animation proportions. Preserve canonical age.",
+    "If reference artwork is supplied, apply its requested identity or composition cues. Use the photographic medium for all surface shading, materials and lighting. Do not reproduce the reference's illustration, animation, airbrushing or CGI finish, even in a close variation.",
+  ].join(" ") : "";
+  return [options?.scene ? prompt : compileModelPrompt(prompt, model, parental, garments, visualGuide), direction, pose, photograph]
+    .filter(Boolean).join("\n\n");
+}
+
+export function openRouterArtworkModel() {
+  return process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL;
+}
+
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } },
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: ArtworkOptions,
 ): Promise<Response> {
   checkArtworkReferences(refs);
-  const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
+  const model = selectedModel ?? options?.legacyModel ?? openRouterArtworkModel();
   const cloud = getCloudArtworkModel(model);
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
-  const tencent = options?.tencent;
   const highRes=model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
   const maxBase64=(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
@@ -45,24 +69,12 @@ export async function generateOpenRouterArtwork(
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
-  const parental = refs.some(r=>r.kind==="parent");
-  const garments=refs.some(r=>r.kind==="garment");
-  const visualGuide=refs.some(r=>r.kind==="pose"||r.kind==="expression");
-  const direction = options?.scene ? sceneReferenceDirection(refs) : visualGuide ? visualGuideDirection(refs) : garments ? clothingReferenceDirection(refs) : parental ? parentalReferenceDirection(refs) : tencent?.referenceMode
-    ? tencentReferenceDirection(refs, tencent.referenceMode)
-    : referenceDirection(refs);
-  const pose = tencent?.bodyPose ? "Current body pose: " + tencent.bodyPose : "";
-  const photograph = tencent?.photographic ? [
-    "OUTPUT MEDIUM: LIVE-ACTION CAMERA PHOTOGRAPH.",
-    "Apply the selected photographic lighting, framing and pose. Render a physically present subject in a real scene with natural surface microtexture, plausible reflections, and shadows grounded in the scene lighting.",
-    "Keep documented facial geometry, proportions and nonhuman features. Render them as living anatomy with natural variation, without amplifying features into doll or animation proportions. Preserve canonical age.",
-    "If reference artwork is supplied, apply its requested identity or composition cues. Use the photographic medium for all surface shading, materials and lighting. Do not reproduce the reference's illustration, animation, airbrushing or CGI finish, even in a close variation.",
-  ].join(" ") : "";
+  const tencent = options?.tencent;
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: [options?.scene?prompt:compileModelPrompt(prompt,model,parental,garments,visualGuide), direction, pose, photograph].filter(Boolean).join("\n\n"),
+      model, prompt: openRouterArtworkPrompt(prompt, model, refs, options),
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),

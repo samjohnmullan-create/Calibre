@@ -9,7 +9,7 @@ import { readAllPages } from "@/lib/ek/pagination";
 
 export type LoadedReference = ArtworkSource & { image: Blob };
 /** Resolve exclusively from caller-readable canonical data and storage, never caller URLs or an admin client. */
-export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry, excludePath?: string, selection?: { paths?: string[]; limit: number; preferIdentity?: boolean }): Promise<LoadedReference[]> {
+export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry, excludePath?: string | string[], selection?: { paths?: string[]; limit: number; preferIdentity?: boolean }): Promise<LoadedReference[]> {
   const { data: allowed, error: roleError } = await db.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) throw new Error("Only world owners and editors can create artwork.");
   const gallery = await readAllPages(async (offset, size) => {
@@ -17,9 +17,10 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
     if (error) throw new Error("The entry's reference artwork could not be checked. Please try again.");
     return data ?? [];
   });
-  const available = artworkSources(entry, gallery).filter((s) => s.path !== excludePath);
+  const excluded = new Set(Array.isArray(excludePath) ? excludePath : excludePath ? [excludePath] : []);
+  const available = artworkSources(entry, gallery).filter((source) => !excluded.has(source.path));
   const automatic = selection?.preferIdentity && selection.paths === undefined ? prioritizeIdentity(available, entry.properties) : available;
-  if (selection?.preferIdentity && selection.paths === undefined && identityPaths(entry.properties).some(path => !available.some(source => source.path === path))) throw new Error("Your pinned identity references are missing. Reassign them or select artwork manually.");
+  if (selection?.preferIdentity && selection.paths === undefined && identityPaths(entry.properties).some(path => !excluded.has(path) && !available.some(source => source.path === path))) throw new Error("Your pinned identity references are missing. Reassign them or select artwork manually.");
   const sources = selectArtworkSources(automatic, selection?.paths, selection?.limit);
   const loaded: LoadedReference[] = [];
   let bytes = 0;

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { useEntry, useSignedUrl } from "@/lib/ek/api";
-import { artworkSources, normalizeReferenceSelection, moveReferenceFirst, type ArtworkSource } from "@/lib/ek/artwork-reference";
+import { artworkSources, isWorldArtworkPath, normalizeReferenceSelection, moveReferenceFirst, type ArtworkSource } from "@/lib/ek/artwork-reference";
 import { prioritizeIdentity } from "@/lib/ek/character-identity";
 import { useLoreGallery } from "@/lib/ek/lore-gallery";
 import type { TencentFaceCrop } from "@/lib/ek/ai/cloud-artwork-models";
@@ -19,15 +19,15 @@ function Reference({ source, rank, onToggle, disabled }: { source: ArtworkSource
   </button>;
 }
 
-export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false, crop, onCrop }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean; crop?: TencentFaceCrop; onCrop?: (crop?: TencentFaceCrop, paths?: string[]) => void }) {
+export function ArtworkReferences({ projectId, entryId, selection, onSelection, limit = 4, disabled = false, excludePaths, crop, onCrop }: { projectId: string; entryId: string; selection?: string[]; onSelection?: (paths: string[] | undefined) => void; limit?: number; disabled?: boolean; excludePaths?: string[]; crop?: TencentFaceCrop; onCrop?: (crop?: TencentFaceCrop, paths?: string[]) => void }) {
   const [visible,setVisible]=useState(8);
   const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
   const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
   const orderedGallery = onSelection ? [...gallery].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : gallery;
-  const sources = artworkSources(entry ?? {}, orderedGallery);
+  const sources = artworkSources(entry ?? {}, orderedGallery).filter((source) => !excludePaths?.includes(source.path));
   if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
-  if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">No saved artwork yet. Add artwork to this character's gallery first.</p> : null;
+  if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">{excludePaths?.length ? "No other saved artwork is available for identity." : "No saved artwork yet. Add artwork to this character’s gallery first."}</p> : null;
   const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
   const primary = sources.find(source => source.path === picked[0]);
   const validPicked=normalizeReferenceSelection(sources,picked,limit);
@@ -49,5 +49,27 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
     {onCrop && primary && <TencentFaceCropEditor key={primary.path} path={primary.path} disabled={disabled} applied={crop?.path === primary.path}
       onChange={jpeg => onCrop(jpeg ? { path: primary.path, jpeg } : undefined, picked)} />}
     {onSelection && picked.length === 0 && <p role="alert" className="text-xs text-destructive">Select at least one image, or switch to lore-only generation.</p>}
+  </div>;
+}
+
+
+export function PortraitRoleArtworkPicker({ projectId, entryId, role, value, excludePath, disabled, onChange }: {
+  projectId: string; entryId: string; role: "style" | "pose"; value: string; excludePath?: string; disabled: boolean; onChange: (path: string) => void;
+}) {
+  const { data: entry, isError: entryError } = useEntry(entryId);
+  const { data: gallery, isError: galleryError, isPending } = useLoreGallery(projectId, entryId);
+  const sources = artworkSources(entry ?? {}, gallery).filter(({ path }) => path !== excludePath && isWorldArtworkPath(projectId, path));
+  const id = `portrait-${role}-reference`;
+  return <div className="space-y-1">
+    <label className="block text-sm font-medium" htmlFor={id}>{role === "style" ? "Style reference" : "Pose reference"}</label>
+    <select id={id} value={value} disabled={disabled || isPending}
+      className="min-h-10 w-full rounded border bg-background p-2 text-sm" onChange={(event) => onChange(event.target.value)}>
+      <option value="">None</option>
+      {value && !sources.some(({ path }) => path === value) && <option value={value}>Reference unavailable</option>}
+      {sources.map((source, index) => <option key={source.path} value={source.path}>{index + 1}. {source.label}</option>)}
+    </select>
+    <p className="text-xs text-muted-foreground">
+      {entryError || galleryError ? "Saved artwork could not be loaded." : role === "style" ? "Guides lighting and palette within your chosen art medium." : "Guides body position and gesture."}
+    </p>
   </div>;
 }
