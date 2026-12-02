@@ -21,9 +21,10 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
-type ArtworkOptions = { binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+type ArtworkOptions = { map?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
 export function openRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): string {
+  if (options?.map) return prompt;
   const tencent = options?.tencent;
   const parental = refs.some(r=>r.kind==="parent");
   const garments=refs.some(r=>r.kind==="garment");
