@@ -77,7 +77,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if (!result.ok) throw new Error(result.error);
       setPlan(result.plan);
       generatedMeta.current = { styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
-      form.set("world_plan", JSON.stringify(result.plan)); setStage("Spark is drawing…");
+      form.set("world_plan", JSON.stringify(result.plan)); setStage("Tencent is drawing the map…");
       await generateMap(form, (src, f) => { setImg(src); setFinal(f); });
     } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
   }

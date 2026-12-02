@@ -119,18 +119,19 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
   return { file: new File([blob], "region.png", { type: "image/png" }), preview };
 }
 
-/** Re-encode a generated PNG as WebP so large maps load quickly. */
+/** Re-encode generated map artwork as WebP so large maps load quickly. */
 export async function dataUrlToFile(dataUrl: string, name: string): Promise<File> {
   const img = await loadImage(dataUrl);
   const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
   c.getContext("2d")!.drawImage(img, 0, 0);
   const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/webp", 0.9));
   if (blob && blob.type === "image/webp") return new File([blob], name.replace(/\.\w+$/, "") + ".webp", { type: "image/webp" });
-  const png = await (await fetch(dataUrl)).blob();
-  return new File([png], name, { type: "image/png" });
+  const original = await (await fetch(dataUrl)).blob();
+  const extension = original.type === "image/jpeg" ? "jpg" : original.type === "image/webp" ? "webp" : "png";
+  return new File([original], name.replace(/\.\w+$/, "") + "." + extension, { type: original.type });
 }
 
-/** Stream a generated map from the server; onFrame gets blurred partials then the final image. */
+/** Read a completed map preview from the shared Spark image stream. */
 export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void) {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
