@@ -30,7 +30,7 @@ export const getCharacterDraftJob = createServerFn({ method: "POST" })
         .eq("project_id", data.projectId).eq("id", job.entryId).in("type", ["character", "ruler"]).maybeSingle();
       if (entry.error || !entry.data) return null;
     }
-    return { id: job.id, status: job.status, entryId: job.entryId || null, result: job.review,
+    return { id: job.id, startedAt: job.startedAt, status: job.status, entryId: job.entryId || null, result: job.review,
       details: JSON.parse(job.snapshot) as CharacterDraftDetails, error: job.error };
   });
 

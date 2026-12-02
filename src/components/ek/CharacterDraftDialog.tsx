@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { getCharacterDraftJob, discardCharacterDraftJob } from "@/lib/ek/ai/character-draft-queue.functions";
+import { CULTURE_SECTIONS } from "@/lib/ek/culture";
 import { characterDraftJobsKey } from "@/lib/ek/character-draft-queue";
 import { draftCharacter } from "@/lib/ek/ai/character-draft.functions";
 import { downscale } from "@/lib/ek/ai/map-gen-client";
@@ -73,7 +74,12 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
   const [galleryLimit, setGalleryLimit] = useState(12);
 
   const [selected, setSelected] = useState<string[]>([]);
-  const [working, setWorking] = useState<"images" | "draft" | "save">();
+  const seen = useRef(new Set<string>());
+  const [editing, setEditing] = useState<string>();
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [retryFields, setRetryFields] = useState<string[]>([]);
+  const [retryBrief, setRetryBrief] = useState("");
+  const [working, setWorking] = useState<"images" | "draft" | "save" | "retry">();
   const [error, setError] = useState("");
   const qc = useQueryClient();
   const { owner } = useReviewQueue();
@@ -96,7 +102,10 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
   const approvedName = queued?.details.name ?? name;
   const approvedSpeciesId = queued?.details.speciesId ?? speciesId;
   useEffect(() => {
-    if (response) setSelected(response.suggestions.filter(({ before, memory }) => !before.trim() && !memory).map(({ id }) => id));
+    if (!response) return;
+    const additions = response.suggestions.filter(({ id, before, memory }) => !seen.current.has(id) && !before.trim() && !memory).map(({ id }) => id);
+    seen.current = new Set(response.suggestions.map(({ id }) => id));
+    if (additions.length) setSelected((current) => [...current, ...additions]);
   }, [response]);
   function refreshJobs() {
     void qc.invalidateQueries({ queryKey: characterDraftJobsKey(projectId, owner) });
@@ -117,7 +126,24 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
   const references = existing ? artworkSources({ cover_path: existing.coverPath }, gallery.data)
     .filter(({ path }) => isWorldArtworkPath(projectId, path)) : [];
   const imageCount = galleryPaths.length + uploads.length;
-  const chosen = suggestions.filter(({ id }) => selected.includes(id));
+  const chosen = suggestions.filter(({ id }) => selected.includes(id))
+    .map((item) => {
+      const value = edits[item.id];
+      if (value === undefined) return item;
+      return item.memory ? { ...item, value, memory: { ...item.memory, account: value } } : { ...item, value };
+    });
+  const remaining = response?.remaining ?? response?.unfilled.map((label) => ({ id: "legacy:" + label, label,
+    section: CULTURE_SECTIONS.find(({ fields }) => fields.some(({ key }) => key === label))?.label })) ?? [];
+  const fieldGroups = new Map<string, typeof remaining>();
+  for (const field of remaining) {
+    const section = field.section ?? "Other attributes";
+    const group = fieldGroups.get(section);
+    if (group) group.push(field);
+    else fieldGroups.set(section, [field]);
+  }
+  const retryIds = remaining.filter(({ id }) => retryFields.includes(id)).map(({ id }) => id);
+  const retryRunning = queued?.status === "running";
+  const reviewLocked = !!working || retryRunning;
   const needsName = !existing && !approvedName.trim() && !selected.includes("name");
 
   function clearSuggestions() {
@@ -163,8 +189,28 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
     }
   }
 
+  async function retrySelectedFields() {
+    if (reviewLocked || !jobId || !queued || !retryIds.length) return;
+    setWorking("retry");
+    setError("");
+    try {
+      const result = await generate({ data: { projectId, mode: approvedMode, brief: retryBrief,
+        retry: { id: jobId, expectedAt: queued.startedAt, fieldIds: retryIds } } });
+      if (!result.ok) throw new Error(result.error);
+      toast.success("Selected attributes queued");
+      setRetryFields([]);
+      setRetryBrief("");
+      await job.refetch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not queue the selected attributes.");
+    } finally {
+      refreshJobs();
+      setWorking(undefined);
+    }
+  }
+
   async function approve() {
-    if (working || !chosen.length || needsName) return;
+    if (reviewLocked || !chosen.length || needsName) return;
     setWorking("save");
     setError("");
     try {
@@ -280,35 +326,72 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
         {jobId && job.isSuccess && !queued && <p role="status">This draft is no longer available.</p>}
         {queued?.status === "running" && <p role="status">Spark is working. You can close this window and come back through Spark Activity.</p>}
         {queued?.status === "failed" && <p role="alert">{queued.error || "Spark could not finish this draft."}</p>}
+        {queued?.status === "ready" && queued.error && <p role="alert" className="text-sm text-destructive">{queued.error}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {suggestions.length > 0 && <section className="space-y-2 border-t pt-3" aria-label="Review character draft">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">Review draft · {selected.length} selected</h3>
-            <Button type="button" variant="ghost" size="sm" disabled={!!working}
+            <Button type="button" variant="ghost" size="sm" disabled={reviewLocked}
               onClick={() => setSelected(selected.length === suggestions.length ? [] : suggestions.map(({ id }) => id))}>
               {selected.length === suggestions.length ? "Clear selection" : "Select all"}
             </Button>
           </div>
-          {!!response?.unfilled.length && <details className="rounded-md border p-3 text-sm text-muted-foreground">
-            <summary>{response.unfilled.length} attributes still blank</summary>
-            <p className="mt-1">{response.unfilled.join(", ")}</p>
+          {remaining.length > 0 && <details className="rounded-md border p-3 text-sm">
+            <summary className="cursor-pointer">{remaining.length} attributes still blank</summary>
+            <fieldset className="mt-3 min-w-0 space-y-3" disabled={reviewLocked}>
+              {[...fieldGroups].map(([section, fields]) => {
+                const ids = fields.map(({ id }) => id);
+                const all = ids.every((id) => retryFields.includes(id));
+                return <div key={section} className="rounded border p-2">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input type="checkbox" checked={all} onChange={() => setRetryFields((current) =>
+                      all ? current.filter((id) => !ids.includes(id)) : [...new Set([...current, ...ids])])} />
+                    {section} ({fields.length})
+                  </label>
+                  <div className="mt-1 grid gap-1 pl-5 sm:grid-cols-2">
+                    {fields.map(({ id, label }) => <label key={id} className="flex items-center gap-2">
+                      <input type="checkbox" checked={retryFields.includes(id)} onChange={(event) =>
+                        setRetryFields((current) => event.target.checked ? [...current, id] : current.filter((key) => key !== id))} />
+                      {label}
+                    </label>)}
+                  </div>
+                </div>;
+              })}
+              <label className="block">Retry direction (optional)
+                <Textarea rows={2} maxLength={CHARACTER_DRAFT_BRIEF_LIMIT} value={retryBrief}
+                  onChange={(event) => setRetryBrief(event.target.value)} className="mt-1"
+                  placeholder="She grew up on the coast and avoids meat." />
+              </label>
+              <SparkButton type="button" actions={["write"]} disabled={reviewLocked || !retryIds.length} onClick={() => void retrySelectedFields()}>
+                {working === "retry" ? "Queuing…" : `Retry selected attributes (${retryIds.length})`}
+              </SparkButton>
+            </fieldset>
           </details>}
-          {suggestions.map(({ id, label, before, value, memory }) => <label key={id} className="flex gap-3 rounded-md border p-3 text-sm">
-            <input type="checkbox" className="mt-1 size-4 shrink-0" checked={selected.includes(id)} disabled={!!working}
-              onChange={() => setSelected(selected.includes(id) ? selected.filter((key) => key !== id) : [...selected, id])} />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              <span className="block font-medium">{label}</span>
+          {suggestions.map(({ id, label, before, value, memory }) => <div key={id} className="rounded-md border p-3 text-sm">
+            <div className="flex items-start justify-between gap-2">
+              <label className="flex min-w-0 items-start gap-3 font-medium">
+                <input type="checkbox" className="mt-1 size-4 shrink-0" checked={selected.includes(id)} disabled={reviewLocked}
+                  onChange={() => setSelected(selected.includes(id) ? selected.filter((key) => key !== id) : [...selected, id])} />
+                {label}
+              </label>
+              <Button type="button" size="sm" variant="ghost" disabled={reviewLocked} aria-label={editing === id ? "Done editing " + label : "Edit " + label}
+                onClick={() => setEditing(editing === id ? undefined : id)}>{editing === id ? "Done" : "Edit"}</Button>
+            </div>
+            <div className="ml-7 min-w-0 [overflow-wrap:anywhere]">
               {before && <span className="mt-1 block whitespace-pre-wrap text-muted-foreground">Current · {before}</span>}
-              <span className="mt-1 block whitespace-pre-wrap">{before ? "Suggested · " : ""}{value}</span>
+              {editing === id ? <Textarea aria-label={"Suggested " + label} maxLength={memory ? 1600 : id === "name" ? 150 : id === "story" ? 4000 : id === "summary" ? 600 : 2000}
+                rows={3} disabled={reviewLocked} value={edits[id] ?? memory?.account ?? value}
+                onChange={(event) => setEdits((current) => ({ ...current, [id]: event.target.value }))} />
+                : <span className="mt-1 block whitespace-pre-wrap">{id in edits ? "Edited · " : before ? "Suggested · " : ""}{memory && id in edits ? [edits[id], memory.emotion && "Emotion · " + memory.emotion, memory.effect && "Lasting effect · " + memory.effect].filter(Boolean).join("\n") : edits[id] ?? value}</span>}
               {memory && <span className="mt-1 block text-xs text-muted-foreground">
                 {[memory.year !== undefined ? `Year ${memory.year}` : undefined, memory.age !== undefined ? `Age ${memory.age}` : undefined,
                   memory.eventId ? "Linked to a world event" : undefined, memory.private ? "Private memory" : undefined].filter(Boolean).join(" · ")}
               </span>}
-            </span>
-          </label>)}
+            </div>
+          </div>)}
           <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-background py-2">
             <Button type="button" variant="outline" disabled={!!working} onClick={onClose}>Cancel</Button>
-            <Button type="button" disabled={!!working || !chosen.length || needsName} onClick={() => void approve()}>
+            <Button type="button" disabled={reviewLocked || !chosen.length || needsName || chosen.some(({ value }) => !value.trim())} onClick={() => void approve()}>
               {working === "save" ? "Saving…" : existing ? "Apply selected" : "Create character"}
             </Button>
           </div>

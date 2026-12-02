@@ -77,15 +77,37 @@ export function characterDraftTargets(subject: CharacterDraftSubject, mode: Char
   return targets;
 }
 
+function characterTargetValue(target: Target, input: string): string {
+  const value = input.trim();
+  if (target.field) return normaliseReviewValue(target.field, value);
+  const maxLength = target.id === "name" ? 150 : target.id === "summary" ? 600 : target.id === "story" ? 4000 : 2000;
+  return value.slice(0, maxLength);
+}
+
 export function cleanCharacterSuggestions(output: Pick<CharacterDraftOutput, "suggestions">, targets: Target[]): CharacterSuggestion[] {
   const suggestions = new Map<string, string>();
   for (const { id, value } of output.suggestions) if (!suggestions.has(norm(id))) suggestions.set(norm(id), value);
-  return targets.flatMap(({ id, label, before, field }) => {
-    const candidate = suggestions.get(norm(id))?.trim() ?? "";
-    const value = field ? normaliseReviewValue(field, candidate)
-      : candidate.slice(0, id === "name" ? 150 : id === "summary" ? 600 : id === "story" ? 4000 : 2000);
+  return targets.flatMap((target) => {
+    const { id, label, before } = target;
+    const value = characterTargetValue(target, suggestions.get(norm(id)) ?? "");
     return value && value !== before.trim() ? [{ id, label, before, value }] : [];
   });
+}
+
+export function characterRemainingFields(targets: Target[], suggestions: readonly CharacterSuggestion[]) {
+  const offered = new Set(suggestions.map(({ id }) => id));
+  return targets.filter(({ id, field }) => field && !offered.has(id))
+    .map(({ id, label, field }) => ({ id, label, section: field?.section }));
+}
+
+export function characterRetryTargets(targets: Target[], suggestions: readonly CharacterSuggestion[], ids: readonly string[]) {
+  const available = characterRemainingFields(targets, suggestions);
+  const selected = new Set(ids);
+  const matches = available.filter(({ id, label }) => selected.has(id) ||
+    (selected.has("legacy:" + label) && available.filter((field) => field.label === label).length === 1));
+  if (matches.length !== selected.size) return [];
+  const keys = new Set(matches.map(({ id }) => id));
+  return targets.filter(({ id }) => keys.has(id));
 }
 
 export function characterMemorySuggestions(
@@ -135,7 +157,8 @@ export function applyCharacterSuggestions(
       continue;
     }
     const target = targets.get(suggestion.id)!;
-    const { value } = suggestion;
+    const value = characterTargetValue(target, suggestion.value);
+    if (!value) throw new Error("Check the value or deselect this suggestion: " + target.label);
     if (target.field) next.properties = setLoreFact(next.properties, target.field.key, value);
     else if (target.id === "name") next.name = value;
     else if (target.id === "summary") next.summary = value;

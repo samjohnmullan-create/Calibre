@@ -94,6 +94,26 @@ describe("persistent review queue", () => {
     } finally { reopened.close(); }
   });
 
+  it("keeps earlier results through retry failures and fences out stale completions", () => {
+    const started = store.start("sam", input);
+    if (!started.ok) throw new Error(started.error);
+    const { id, startedAt } = started.job;
+    store.finish(id, { ok: true, review }, startedAt);
+    expect(store.beginRetry("other", "world", id, startedAt).ok).toBe(false);
+    const retry = store.beginRetry("sam", "world", id, startedAt);
+    if (!retry.ok) throw new Error(retry.error);
+    expect(store.beginRetry("sam", "world", id, startedAt).ok).toBe(false);
+    expect(store.rememberCharge(id, "stale", startedAt)).toBe(false);
+    expect(store.rememberCharge(id, "retry-charge", retry.job.startedAt)).toBe(true);
+    store.finish(id, { ok: true, review: { ...review, summary: "Stale" } }, startedAt);
+    expect(store.list("sam", "world")).toMatchObject([{ status: "running", review }]);
+    store.finish(id, { ok: false, error: "Provider failed" }, retry.job.startedAt);
+    expect(store.list("sam", "world")).toMatchObject([{ status: "ready", review, error: "Provider failed" }]);
+    expect(store.refunds("sam")).toEqual([{ id, ledger: "retry-charge" }]);
+    store.settleRefund(id, "retry-charge");
+    expect(store.beginRetry("sam", "world", id, retry.job.startedAt).ok).toBe(true);
+  });
+
   it("detects edits with a digest that is stable across object key ordering", async () => {
     const entry = { name: "World", type: "world", summary: "Summary", properties: [], body: { type: "doc", content: [] } };
     const snapshot = await reviewSnapshot(entry);

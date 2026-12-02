@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { JSONContent } from "@tiptap/react";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
-  characterDraftModes, characterDraftSchema, characterMemorySuggestions, characterDraftTargets, characterStoryText, cleanCharacterSuggestions,
+  characterDraftModes, characterDraftSchema, characterRemainingFields, characterRetryTargets, characterMemorySuggestions, characterDraftTargets, characterStoryText, cleanCharacterSuggestions,
   CHARACTER_DRAFT_BRIEF_LIMIT, CHARACTER_DRAFT_IMAGE_LIMIT, type CharacterDraftSubject,
 } from "@/lib/ek/character-draft";
 import { readMemories } from "@/lib/ek/character-memories";
@@ -18,16 +18,29 @@ const inputSchema = z.object({
   speciesId: z.string().uuid().optional(),
   name: z.string().trim().max(150).default(""),
   brief: z.string().trim().max(CHARACTER_DRAFT_BRIEF_LIMIT).default(""),
+  retry: z.object({ id: z.string().uuid(), expectedAt: z.number().int().nonnegative(),
+    fieldIds: z.array(z.string().min(1).max(260)).min(1).max(160)
+      .refine((ids) => new Set(ids).size === ids.length) }).optional(),
   images: z.array(z.string().max(1_500_000).regex(/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i)).max(CHARACTER_DRAFT_IMAGE_LIMIT).default([]),
-}).refine(({ entryId, mode, brief }) => mode === "create" ? !entryId : !!entryId && (mode !== "revise" || !!brief));
+}).refine(({ entryId, mode, brief, retry }) => !!retry || (mode === "create" ? !entryId : !!entryId && (mode !== "revise" || !!brief)));
 
 export const draftCharacter = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => inputSchema.parse(input))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data: input, context }) => {
     const { supabase, userId } = context;
-    const allowed = await supabase.rpc("can_edit_project", { _project: data.projectId });
+    const allowed = await supabase.rpc("can_edit_project", { _project: input.projectId });
     if (allowed.error || !allowed.data) return { ok: false as const, error: "Only world owners and editors can draft characters." };
+
+    const { characterDraftJobs, readCharacterDraftJobs } = await import("./character-draft-jobs.server");
+    const retry = input.retry;
+    const previous = retry ? (await readCharacterDraftJobs(userId, input.projectId)).find((job) => job.id === retry.id) : undefined;
+    if (retry && (!previous?.review || previous.status !== "ready" || previous.startedAt !== retry.expectedAt)) {
+      return { ok: false as const, error: "This draft changed. Refresh and try again." };
+    }
+    const previousResult = previous?.review;
+    const details = previous ? JSON.parse(previous.snapshot) as CharacterDraftDetails : undefined;
+    const data = details ? { ...input, ...details, entryId: previous?.entryId || undefined, speciesId: details.speciesId, images: [] } : input;
 
     const [world, saved] = await Promise.all([
       supabase.from("projects").select("name,description,template").eq("id", data.projectId).maybeSingle(),
@@ -41,6 +54,9 @@ export const draftCharacter = createServerFn({ method: "POST" })
     }
 
     const row = saved.data;
+    if (previousResult && previousResult.updatedAt !== (row?.updated_at ?? null)) {
+      return { ok: false as const, error: "The character has changed since this draft. Start a fresh draft from the character page." };
+    }
     const subject: CharacterDraftSubject = {
       name: row?.name ?? data.name,
       type: row?.type ?? "character",
@@ -70,6 +86,11 @@ export const draftCharacter = createServerFn({ method: "POST" })
       .filter((target) => subject.body || !contextStory.trim() || target.id !== "story");
 
 
+    const retryTargets = retry && previousResult ? characterRetryTargets(targets, previousResult.suggestions, retry.fieldIds) : [];
+    if (retry && (!retryTargets.length || data.mode === "revise")) {
+      return { ok: false as const, error: "Choose attributes that are still blank in this draft." };
+    }
+
     if (data.images.length) {
       const { imageSize } = await import("image-size");
       for (const uri of data.images) {
@@ -87,7 +108,6 @@ export const draftCharacter = createServerFn({ method: "POST" })
       Number(corpus.includes(b.name.toLowerCase())) - Number(corpus.includes(a.name.toLowerCase()))
     ).slice(0, 32).map(({ name, type, summary }) => ({ name, type, summary: summary?.slice(0, 240) }));
     const { runStructured, GatewayError } = await import("./seed.server");
-    const { characterDraftJobs } = await import("./character-draft-jobs.server");
     const { startChargedReviewJob } = await import("./lore-review-runner.server");
     const memories = readMemories(subject.properties);
     const worldEvents = (events.data ?? []).slice(0, 30).map((event) => ({ ...event, summary: event.summary?.slice(0, 240) }));
@@ -122,6 +142,18 @@ export const draftCharacter = createServerFn({ method: "POST" })
         const options = { label: "character draft", visionModel: "qwen/qwen3.5-35b-a3b" };
         const textModel = modelFor("write", mode);
         const effort = effortFor(mode);
+        if (retry && previousResult) {
+          const result = await runStructured(characterDraftSchema.pick({ suggestions: true }),
+            instructions + " This is a targeted retry. Follow the additional brief for the selected fields and keep existing lore and earlier suggestions consistent. Return suggestions for the supplied targets only.",
+            JSON.stringify({ ...promptContext, targets: describeTargets(retryTargets),
+              alreadySuggested: previousResult.suggestions.filter(({ memory }) => !memory).map(({ id, value }) => ({ id, value })) }),
+            null, textModel, effort, options);
+          const additions = cleanCharacterSuggestions(result, retryTargets);
+          if (!additions.length) return { ok: false as const, error: "Spark found no usable values for the selected attributes. Your earlier suggestions are ready to review." };
+          const suggestions = [...previousResult.suggestions, ...additions];
+          const remaining = characterRemainingFields(targets, suggestions);
+          return { ok: true as const, review: { ...previousResult, suggestions, remaining, unfilled: remaining.map(({ label }) => label) } };
+        }
         const result = await runStructured(characterDraftSchema, instructions,
           JSON.stringify({ ...promptContext, targets: describeTargets(targets) }), data.images, textModel, effort, options);
         const suggestions = cleanCharacterSuggestions(result, targets);
@@ -139,16 +171,15 @@ export const draftCharacter = createServerFn({ method: "POST" })
           }
         }
         suggestions.push(...characterMemorySuggestions(result.memories, subject, new Set(worldEvents.map(({ id }) => id))));
-        const completed = new Set(suggestions.map(({ id }) => id));
-        const unfilled = data.mode === "revise" ? [] : targets
-          .filter(({ id, field }) => field && !completed.has(id)).map(({ label }) => label);
+        const remaining = data.mode === "revise" ? [] : characterRemainingFields(targets, suggestions);
+        const unfilled = remaining.map(({ label }) => label);
         if ((data.mode === "create" && !subject.name && !suggestions.some((suggestion) => suggestion.id === "name")) || !suggestions.length) {
           return { ok: false as const, error: "Spark returned no usable draft. Try giving it a little more direction." };
         }
-        return { ok: true as const, review: { suggestions, updatedAt: row?.updated_at ?? null, unfilled } };
+        return { ok: true as const, review: { suggestions, updatedAt: row?.updated_at ?? null, unfilled, remaining } };
       } catch (error) {
         return { ok: false as const, error: error instanceof GatewayError ? error.message : "Spark couldn't draft this character." };
       }
-    });
+    }, retry);
     return job.ok ? { ok: true as const, id: job.job.id } : job;
   });

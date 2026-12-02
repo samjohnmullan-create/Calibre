@@ -4,6 +4,7 @@ export type CharacterDraftResult = {
   suggestions: CharacterSuggestion[];
   updatedAt: string | null;
   unfilled: string[];
+  remaining?: { id: string; label: string; section?: string }[];
 };
 export type CharacterDraftDetails = {
   mode: CharacterDraftMode;
