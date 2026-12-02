@@ -46,7 +46,7 @@ async function toArtworkBlob(src: string, transparent: boolean): Promise<Blob> {
 /** Stable reference — usePreparedArtwork re-runs when this changes. */
 const asBlob = async (src: string) => (await fetch(src)).blob();
 
-type ImageJob = { id: string; model: string; status: string; createdAt: string; error: string | null; imageUrl: string | null };
+type ImageJob = { id: string; model: string; status: string; createdAt: string; error: string | null; imageUrl: string | null; authenticatedPreview?: boolean };
 const IDEAS: Record<string, string> = {
   portrait: "Battle-worn, a scar across one brow, the house sigil on a cloak clasp…",
   creature: "Coiled on a hoard, wings half-folded, embers glowing between its scales…",
@@ -141,6 +141,8 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   const poseActive=isIndividual&&spec.kind==="portrait"&&hasPosePlan(posePlan);
   const poseError=poseActive&&!cloud&&photo&&family==="qwen"?"Pose Studio is for new portraits. Choose another engine or reset the pose to use Qwen edit.":poseActive&&tencent&&cloudUseReferences&&!parental&&effectiveReferenceMode==="match"?"Select Tencent identity references rather than close variation for a new pose.":"";
   useEffect(()=>setPosePlan(emptyPose()),[entryId]);
+  const canQueueTencent = tencent && spec.kind === "portrait" && !parental && !evolution && !visualGuide;
+  const queuePortrait = background && ((!cloud && spec.kind === "portrait" && photo) || canQueueTencent);
   const [identityStrength, setIdentityStrength] = useState(50);
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<string>();
@@ -164,7 +166,13 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
     if (!job.imageUrl) return;
     setBusy(true); setError(""); setDraftStage(undefined);
     try {
-      const response = await fetch(job.imageUrl);
+      const options = { cache: "no-store" as const, headers: new Headers() };
+      if (job.authenticatedPreview) {
+        const { data } = await supabase.auth.getSession();
+        if (!data.session || !job.imageUrl.startsWith("/api/generate-artwork?")) throw new Error("Sign in again to open this preview.");
+        options.headers.set("Authorization", "Bearer " + data.session.access_token);
+      }
+      const response = await fetch(job.imageUrl, options);
       if (!response.ok) throw new Error("Preview expired. Refresh the queue and try again.");
       const source = URL.createObjectURL(await response.blob());
       try { setDraft(URL.createObjectURL(await toArtworkBlob(source, spec.transparent))); }
@@ -200,7 +208,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
         },
       } : {};
       const payload = { project_id: projectId, entry_id: entryId, brief, ...(visualGuide?{visualGuide}:{}), ...(poseActive?{posePlan}:{}), ...(evolution?{evolutionStageId:evolution.id}:{}), ...(isIndividual&&spec.kind==="portrait"&&outfitId?{outfitId}:{}), ...(cloud ? { cloudModel: cloud.id, ...tencentSettings, cloudReferencePaths: parental ? undefined : cloudUseReferences ? cloudReferencePaths : [], ...(parental&&selectedA&&selectedB?{parental:{parentIds:[selectedA.id,selectedB.id],balance:parentBalance}}:{}) } : {}), ...(spec.kind === "portrait" && photo ? { portrait: { preset, framing, pose, expression, stage, identityStrength, model: cloud ? "auto" : portraitModel, wardrobe, loras: cloud ? [] : loras, mode: cloud ? (cloudUseReferences ? "reference" : "generate") : mode, quality, ...(!cloud && mode !== "generate" && referencePaths !== undefined ? { referencePaths } : {}) } } : {}) };
-      if (!cloud && spec.kind === "portrait" && photo && background) {
+      if (queuePortrait) {
         const requestId = crypto.randomUUID();
         try {
           const response = await fetch("/api/generate-artwork", {method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer " + data.session.access_token},body:JSON.stringify({...payload,background:true,request_id:requestId})});
@@ -268,6 +276,9 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
               <SparkCloudModelPicker value={cloudModel} onChange={setCloudModel} disabled={gen || busy} />
               {cloud && <>
                 {tencent && <>
+                  {canQueueTencent && <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} /> Generate in background
+                  </label>}
                   <div className="grid gap-3 sm:grid-cols-2"><TencentResolutionPicker value={tencentResolution} onChange={setTencentResolution} disabled={gen || busy} /><SparkAspectRatioPicker value={tencentAspectRatio} onChange={setTencentAspectRatio} disabled={gen || busy} /></div>
                   <details className="space-y-2 rounded border p-3">
                     <summary className="cursor-pointer text-sm font-medium">Advanced output settings</summary>
@@ -357,7 +368,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{!cloud && photo && background ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+            <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{queuePortrait ? "Queue portrait" : draft ? "Generate another" : "Generate with Spark"}</SparkButton>
             {(error || prepared?.error) && <p role="alert" className="break-words text-sm text-destructive">{error || prepared?.error}</p>}
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>

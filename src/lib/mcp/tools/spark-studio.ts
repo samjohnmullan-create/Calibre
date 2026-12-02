@@ -102,7 +102,7 @@ const gallery=defineAppTool({
   }
 });
 const status=defineAppTool({
-  name:"get_generation_status",title:"Check queued Spark jobs",description:"Inspect and reconcile your own entry's Runpod jobs; no new generation and no private image URLs returned.",
+  name:"get_generation_status",title:"Check queued Spark jobs",description:"Inspect your own entry's Runpod and Tencent background jobs; no new generation and no private image URLs returned.",
   enabled,annotations:{...READ,idempotentHint:false},inputSchema:entryArgs,
   handler:async({project_id,entry_id},ctx)=>{
     const db=await openOwnedWorld(ctx,project_id);await requireReference(db,project_id,"lore_entries",entry_id);

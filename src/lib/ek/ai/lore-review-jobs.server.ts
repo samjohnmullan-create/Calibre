@@ -1,8 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { openSparkJobDatabase, sparkJobDatabasePath } from "./spark-job-database.server";
 import type { LoreReview } from "@/lib/ek/lore-review";
 import type { ReviewJob, ReviewResult } from "@/lib/ek/review-queue";
 
@@ -13,11 +10,8 @@ type JobRow = Omit<ReviewJob, "review"> & { result: string | null };
 type JobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot">;
 
 export function openLoreReviewJobs(path: string, now = Date.now) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(path);
+  const db = openSparkJobDatabase(path);
   db.exec(`
-    PRAGMA busy_timeout = 3000;
-    PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS lore_review_jobs (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, projectId TEXT NOT NULL, entryId TEXT NOT NULL,
       name TEXT NOT NULL, snapshot TEXT NOT NULL, startedAt INTEGER NOT NULL,
@@ -99,6 +93,5 @@ let store: ReturnType<typeof openLoreReviewJobs> | undefined;
 
 export function loreReviewJobs() {
   // Keep private drafts outside the served and deployed application directories.
-  const instance = createHash("sha256").update(process.cwd()).digest("hex").slice(0, 16);
-  return store ??= openLoreReviewJobs(process.env.CALIBRE_REVIEW_DB_PATH ?? join(homedir(), ".calibre-spark", instance, "reviews.sqlite"));
+  return store ??= openLoreReviewJobs(process.env.CALIBRE_REVIEW_DB_PATH ?? sparkJobDatabasePath("reviews.sqlite"));
 }

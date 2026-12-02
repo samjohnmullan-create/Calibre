@@ -23,7 +23,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
-  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } },
+  refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: { binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } },
 ): Promise<Response> {
   checkArtworkReferences(refs);
   const model = selectedModel ?? options?.legacyModel ?? (process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL);
@@ -105,6 +105,12 @@ export async function generateOpenRouterArtwork(
   const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";
   if ((!png && !jpeg && !((cloud || riverflow) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
   if (riverflow && (!webp || (transparent && !webpHasAlpha(bytes)))) throw new ArtworkProviderError("Riverflow did not return a WebP with an alpha channel. Try another generation.");
+  if (options?.requirePngAlpha && (!png || !pngHasAlpha(bytes))) throw new ArtworkProviderError("The map token came back without transparency. Try another generation.");
+  if (options?.binary) {
+    return new Response(new Uint8Array(bytes), {
+      headers: { "Content-Type": jpeg ? "image/jpeg" : webp ? "image/webp" : "image/png", "Cache-Control": "private, no-store" },
+    });
+  }
   return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : webp ? "webp" : "png", "X-Image-Replay": "disabled" },
   });
@@ -115,4 +121,19 @@ export function webpHasAlpha(bytes: Buffer): boolean {
   if (bytes.length < 21 || bytes.toString("ascii",0,4)!=="RIFF" || bytes.toString("ascii",8,12)!=="WEBP") return false;
   const chunk=bytes.toString("ascii",12,16);
   return (chunk==="VP8X" && bytes.length>=30 && Boolean(bytes[20]&0x10)) || (chunk==="VP8L" && bytes.length>=25 && bytes[20]===0x2f && Boolean(bytes.readUInt32LE(21)&0x10000000));
+}
+
+
+// An indexed or RGB PNG may carry transparency in a tRNS chunk before IDAT.
+function pngHasAlpha(bytes: Buffer): boolean {
+  if (bytes.length < 33 || bytes.toString("ascii", 12, 16) !== "IHDR") return false;
+  if (bytes[25] === 4 || bytes[25] === 6) return true;
+  for (let offset = 33; offset + 12 <= bytes.length;) {
+    const size = bytes.readUInt32BE(offset);
+    const kind = bytes.toString("ascii", offset + 4, offset + 8);
+    if (offset + size + 12 > bytes.length || kind === "IDAT") return false;
+    if (kind === "tRNS") return size > 0;
+    offset += size + 12;
+  }
+  return false;
 }

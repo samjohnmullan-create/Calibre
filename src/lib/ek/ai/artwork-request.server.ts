@@ -84,7 +84,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       return new Response("Identity only uses one face reference and one optional body reference.", {status:400});
     }
     if (cloudModel && !cloud) return new Response("Unknown cloud artwork model.", {status:400});
-    if (cloud && (background || (portrait && (portrait.model !== "auto" || portrait.loras.length || portrait.mode === "edit")))) return new Response("Cloud artwork uses foreground generation without Runpod enhancements.", {status:400});
+    if (cloud && ((background && cloud.id !== TENCENT_IMAGE_MODEL) || (portrait && (portrait.model !== "auto" || portrait.loras.length || portrait.mode === "edit")))) return new Response("This cloud request does not support background generation or Runpod enhancements.", {status:400});
     if (!cloud && cloudReferencePaths !== undefined) return new Response("Choose a cloud model first.", {status:400});
     if (background && !request_id) return new Response("Missing queue request ID.",{status:400});
     const { data: isAdmin, error: roleError } = await caller.supabase.rpc("has_role", { _user_id: caller.userId, _role: "admin" });
@@ -118,8 +118,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       }
     }
     if (background && request_id) {
-      const { existingImageJob } = await import("@/lib/ek/ai/image-jobs.server");
-      const existing = await existingImageJob(request_id,caller.userId,project_id,entry_id);
+      const existing = cloud?.id === TENCENT_IMAGE_MODEL
+        ? (await import("./tencent-jobs.server")).tencentJobs().existing({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id })
+        : await (await import("./image-jobs.server")).existingImageJob(request_id, caller.userId, project_id, entry_id);
       if (existing) return Response.json(existing,{status:202});
     }
     const capability = portrait && getPortraitModel(portrait.model);
@@ -241,8 +242,20 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const useRunpod = Boolean(!cloud && portrait && spec.kind === "portrait" && !spec.transparent && (editing || portraitRunpodAvailable(references)));
     if (!useRunpod && portrait && portrait.model !== "auto") return new Response("The selected Runpod model is unavailable or the references exceed its limits. Choose Automatic to allow fallback.", { status: 503 });
     if (portrait?.loras.length && !useRunpod) return new Response("Model enhancements require Runpod.", {status:409});
-    if (background && !useRunpod) return new Response("Background generation currently requires a compatible Runpod portrait. Disable background mode to use the foreground fallback.",{status:409});
+    const queueTencent = background && cloud?.id === TENCENT_IMAGE_MODEL && spec.kind === "portrait" && !spec.transparent;
+    if (background && !useRunpod && !queueTencent) return new Response("Background generation requires a compatible Runpod or Tencent portrait.", { status: 409 });
     if (!useRunpod && !key) return new Response("No compatible portrait provider is configured on the server.", { status: 503 });
+    const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
+      aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
+      photographic: Boolean(portrait && spec.kind === "portrait"),
+    } : undefined;
+    const openRouterPrompt = prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : "");
+    if (queueTencent && request_id) {
+      const { startTencentJob } = await import("./tencent-jobs.server");
+      return startTencentJob({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id },
+        () => generateOpenRouterArtwork(key!, openRouterPrompt, spec.size, false, references, undefined, cloud.id,
+          { cloudResolution, tencent: tencentOptions, binary: true }));
+    }
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     let coinId: string | null;
     try {
@@ -258,11 +271,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         return await startImageJob({userId:caller.userId,projectId:project_id,entryId:entry_id,coinId,prompt:editing ? (await import("@/lib/ek/ai/qwen-edit.server")).qwenEditInstruction(requestedWardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements." : prompt,refs:references,strength:referenceStrength,model:portrait.model === "auto" ? "realvisxl" : portrait.model,wardrobe:wardrobeOverride,loras:portrait.loras,quality:portrait.quality,requestId:request_id});
       }
       if (useRunpod && portrait && portrait.model !== "qwen-edit-2509") return await generateRunpodPortrait(prompt, references, referenceStrength, request.signal, portrait.model === "auto" ? "realvisxl" : portrait.model, wardrobeOverride, portrait.loras, portrait.quality);
-      const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
-        aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
-        photographic: Boolean(portrait && spec.kind === "portrait"),
-      } : undefined;
-      const response = await generateOpenRouterArtwork(key!, prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : ""), referenceSheet || anatomyDiagram?.view === "external" ? "1536x1024" : anatomyDiagram ? "1024x1024" : spec.size, referenceSheet || anatomyDiagram ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
+      const response = await generateOpenRouterArtwork(key!, openRouterPrompt, referenceSheet || anatomyDiagram?.view === "external" ? "1536x1024" : anatomyDiagram ? "1024x1024" : spec.size, referenceSheet || anatomyDiagram ? false : spec.transparent, references, request.signal, cloud?.id, {cloudResolution,tencent:tencentOptions});
       response.headers.set("X-Spark-Provider", "openrouter");
       if (cloud) response.headers.set("X-Spark-Model", cloud.id);
       return response;

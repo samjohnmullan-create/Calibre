@@ -1,3 +1,4 @@
+import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -76,7 +77,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
     <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl grid-rows-[auto_auto_minmax(0,1fr)] gap-3 rounded-xl p-4 sm:p-6">
       <DialogHeader className="pr-8 text-left">
         <DialogTitle className="font-display text-2xl">Spark Activity Centre</DialogTitle>
-        <DialogDescription>Lore reviews and Runpod image jobs for this world.</DialogDescription>
+        <DialogDescription>Lore reviews and background image jobs for this world.</DialogDescription>
       </DialogHeader>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label="Filter activity">
@@ -101,7 +102,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
             <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div className="min-w-0 flex-1 basis-40">
               <div className="break-words font-medium">{job.name}</div>
-              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : "Runpod image"} · {job.status}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{job.kind === "review" ? "Lore review" : job.model === TENCENT_IMAGE_MODEL ? "Tencent image" : "Runpod image"} · {job.status}</p>
               {job.model && <p className="mt-0.5 break-words text-xs text-muted-foreground">{job.model}</p>}
               {job.error && <p className="mt-1 break-words text-xs text-destructive">{job.error}</p>}
               <time className="mt-1 block text-xs text-muted-foreground" dateTime={new Date(job.time).toISOString()}>

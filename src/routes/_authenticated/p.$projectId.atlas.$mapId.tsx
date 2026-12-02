@@ -577,6 +577,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setLibraryId(entry.id); setStampId("none"); setPresetId(null); setLayerId(layer.id);
     setSelected(null); setNewId(null); setPicker(null); setDraft([]); setEditGeom(null);
     setTool("marker"); setCommandsOpen(false); setPlacedCount(0); setHoverPoint(null);
+    return true;
   }
   function endLibraryPlacement(openBrowser: boolean) {
     setLibraryId(null); setHoverPoint(null); setToolRaw("select"); setGroup("place"); setCommandsOpen(openBrowser);
@@ -862,7 +863,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>}
         <Dialog open={!!tokenEditor && canReadSecrets} onOpenChange={(open) => { if (!open) { setTokenEditorId(null); setCommandsOpen(true); } }}>
           <DialogContent className="max-h-[85dvh] overflow-auto"><DialogHeader><DialogTitle>{tokenEditor?.name} · Map token</DialogTitle></DialogHeader>
-            {tokenEditor && <TokenCreator projectId={projectId} entryId={tokenEditor.id} name={tokenEditor.name} properties={tokenEditor.properties as Property[]} onCommit={commitLibraryToken} />}
+            {tokenEditor && <TokenCreator projectId={projectId} entryId={tokenEditor.id} name={tokenEditor.name} type={tokenEditor.type} properties={tokenEditor.properties as Property[]} onCommit={commitLibraryToken} onPlace={() => { if (chooseLibraryEntry(tokenEditor)) setTokenEditorId(null); }} />}
           </DialogContent>
         </Dialog>
         {/* drawing controls */}
