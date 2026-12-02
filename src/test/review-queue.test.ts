@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openLoreReviewJobs } from "@/lib/ek/ai/lore-review-jobs.server";
 import { reviewSnapshot } from "@/lib/ek/review-queue";
+import type { CharacterDraftResult } from "@/lib/ek/character-draft-queue";
 import type { LoreReview } from "@/lib/ek/lore-review";
 
 const review: LoreReview = {
@@ -17,7 +18,7 @@ describe("persistent review queue", () => {
   let dir: string;
   let dbPath: string;
   let time: number;
-  let store: ReturnType<typeof openLoreReviewJobs>;
+  let store: ReturnType<typeof openLoreReviewJobs<LoreReview>>;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "calibre-review-"));
@@ -72,6 +73,25 @@ describe("persistent review queue", () => {
     } finally {
       second.close();
     }
+  });
+
+  it("restores a new character draft and its remaining fields without a lore entry", () => {
+    const charPath = join(dir, "characters.sqlite");
+    const draftStore = openLoreReviewJobs<CharacterDraftResult>(charPath, () => time, "character draft");
+    const created = draftStore.start("sam", { ...input, entryId: "", snapshot: '{"mode":"create","name":""}' });
+    if (!created.ok) throw new Error(created.error);
+    expect(draftStore.start("sam", { ...input, entryId: "" }).ok).toBe(false);
+    expect(draftStore.rememberCharge(created.job.id, "draft-charge")).toBe(true);
+    const review: CharacterDraftResult = { suggestions: [{ id: "name", label: "Name", before: "", value: "Maren" }],
+      updatedAt: null, unfilled: ["Food customs"] };
+    draftStore.finish(created.job.id, { ok: true, review });
+    draftStore.close();
+
+    const reopened = openLoreReviewJobs<CharacterDraftResult>(charPath, () => time, "character draft");
+    try {
+      expect(reopened.list("sam", "world")).toMatchObject([{ id: created.job.id, entryId: "", status: "ready", review }]);
+      expect(reopened.list("other", "world")).toEqual([]);
+    } finally { reopened.close(); }
   });
 
   it("detects edits with a digest that is stable across object key ordering", async () => {

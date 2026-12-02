@@ -132,13 +132,17 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [reviewLaunch, setReviewLaunch] = useState(0);
   const [characterSparkOpen, setCharacterSparkOpen] = useState(false);
+  const [characterDraftId, setCharacterDraftId] = useState<string>();
   const [sheetLaunch, setSheetLaunch] = useState<ReferenceSheetLaunch>();
   const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
   useEffect(() => {
     if (!canEdit || !activity) return;
     setMode("edit");
     if (activity === "review") setReviewLaunch((sequence) => sequence + 1);
-    else if (activity === "reference-sheet") {
+    else if (activity === "character-draft") {
+      setCharacterDraftId(activityJob);
+      setCharacterSparkOpen(true);
+    } else if (activity === "reference-sheet") {
       setCharacterTab("art");
       const launch: ReferenceSheetLaunch = {
         jobId: activityJob,
@@ -381,11 +385,11 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
       <DossierVitals entry={shape} label={T.label} years={years} />
-      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setCharacterSparkOpen(true)}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
-      {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog projectId={projectId}
+      {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog key={characterDraftId ?? "new"} projectId={projectId} jobId={characterDraftId}
         existing={{ id: entry.id, coverPath, beforeDraft: flush, apply: applyCharacterDraft }}
         onClose={() => setCharacterSparkOpen(false)} />}
       <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>

@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { openSparkJobDatabase, sparkJobDatabasePath } from "./spark-job-database.server";
 import type { LoreReview } from "@/lib/ek/lore-review";
-import type { ReviewJob, ReviewResult } from "@/lib/ek/review-queue";
+import type { ReviewJob } from "@/lib/ek/review-queue";
 
 const REVIEW_TIMEOUT = 5 * 60 * 1000;
 const REVIEW_RETENTION = 7 * 24 * 60 * 60 * 1000;
 
+export type SparkReviewJob<T> = Omit<ReviewJob, "review"> & { review?: T };
 type JobRow = Omit<ReviewJob, "review"> & { result: string | null };
 type JobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot">;
 
-export function openLoreReviewJobs(path: string, now = Date.now) {
+export function openLoreReviewJobs<T = LoreReview>(path: string, now = Date.now, noun = "review") {
   const db = openSparkJobDatabase(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS lore_review_jobs (
@@ -23,9 +24,9 @@ export function openLoreReviewJobs(path: string, now = Date.now) {
   function expire(owner: string) {
     const time = now();
     db.prepare(`
-      UPDATE lore_review_jobs SET status = 'failed', error = 'The review was interrupted. You can start it again.'
+      UPDATE lore_review_jobs SET status = 'failed', error = ?
       WHERE owner = ? AND status = 'running' AND startedAt < ?
-    `).run(owner, time - REVIEW_TIMEOUT);
+    `).run(`The ${noun} was interrupted. You can start it again.`, owner, time - REVIEW_TIMEOUT);
     db.prepare("DELETE FROM lore_review_jobs WHERE ledger IS NULL AND startedAt < ?").run(time - REVIEW_RETENTION);
   }
 
@@ -39,12 +40,12 @@ export function openLoreReviewJobs(path: string, now = Date.now) {
           .get(owner, input.projectId, input.entryId);
         const counts = db.prepare("SELECT count(*) AS total, sum(status = 'running') AS running FROM lore_review_jobs WHERE owner = ?")
           .get(owner);
-        if (existing?.status === "running") return { ok: false as const, error: "A review is already running for this entry." };
-        if (existing?.status === "ready") return { ok: false as const, error: "Open or discard the completed review first." };
-        if (existing?.ledger) return { ok: false as const, error: "The previous review is still being refunded. Try again shortly." };
-        if (Number(counts?.running) >= 3) return { ok: false as const, error: "Three reviews are already running." };
-        if (!existing && Number(counts?.total) >= 20) return { ok: false as const, error: "The review queue is full. Apply or discard a finished review first." };
-        const job: ReviewJob = { ...input, id: randomUUID(), startedAt: now(), status: "running" };
+        if (existing?.status === "running") return { ok: false as const, error: `A ${noun} is already running. Open Spark Activity to check it.` };
+        if (existing?.status === "ready") return { ok: false as const, error: `Open or discard the completed ${noun} in Spark Activity first.` };
+        if (existing?.ledger) return { ok: false as const, error: `The previous ${noun} is still being refunded. Try again shortly.` };
+        if (Number(counts?.running) >= 3) return { ok: false as const, error: `Three ${noun}s are already running.` };
+        if (!existing && Number(counts?.total) >= 20) return { ok: false as const, error: `The ${noun} queue is full. Apply or discard a finished draft first.` };
+        const job: SparkReviewJob<T> = { ...input, id: randomUUID(), startedAt: now(), status: "running" };
         db.prepare("DELETE FROM lore_review_jobs WHERE owner = ? AND projectId = ? AND entryId = ?")
           .run(owner, input.projectId, input.entryId);
         db.prepare("INSERT INTO lore_review_jobs (id, owner, projectId, entryId, name, snapshot, startedAt, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -57,11 +58,11 @@ export function openLoreReviewJobs(path: string, now = Date.now) {
         if (db.isTransaction) db.exec("COMMIT");
       }
     },
-    list(owner: string, projectId: string): ReviewJob[] {
+    list(owner: string, projectId: string): SparkReviewJob<T>[] {
       expire(owner);
       const rows = db.prepare("SELECT id, projectId, entryId, name, snapshot, startedAt, status, result, error FROM lore_review_jobs WHERE owner = ? AND projectId = ? ORDER BY startedAt DESC")
         .all(owner, projectId) as unknown as JobRow[];
-      return rows.map(({ result, ...row }) => ({ ...row, review: result ? JSON.parse(result) as LoreReview : undefined }));
+      return rows.map(({ result, ...row }) => ({ ...row, review: result ? JSON.parse(result) as T : undefined }));
     },
     clear(owner: string, projectId: string, id: string) {
       const result = db.prepare("DELETE FROM lore_review_jobs WHERE owner = ? AND projectId = ? AND id = ? AND status <> 'running' AND ledger IS NULL")
@@ -72,7 +73,7 @@ export function openLoreReviewJobs(path: string, now = Date.now) {
       const result = db.prepare("UPDATE lore_review_jobs SET ledger = ? WHERE id = ? AND status = 'running'").run(ledger, id);
       return result.changes > 0;
     },
-    finish(id: string, result: ReviewResult) {
+    finish(id: string, result: { ok: true; review: T } | { ok: false; error: string }) {
       db.prepare(`
         UPDATE lore_review_jobs SET status = ?, result = ?, error = ?, ledger = CASE WHEN ? THEN NULL ELSE ledger END
         WHERE id = ? AND status = 'running'
@@ -89,9 +90,9 @@ export function openLoreReviewJobs(path: string, now = Date.now) {
   };
 }
 
-let store: ReturnType<typeof openLoreReviewJobs> | undefined;
+let store: ReturnType<typeof openLoreReviewJobs<LoreReview>> | undefined;
 
 export function loreReviewJobs() {
   // Keep private drafts outside the served and deployed application directories.
-  return store ??= openLoreReviewJobs(process.env.CALIBRE_REVIEW_DB_PATH ?? sparkJobDatabasePath("reviews.sqlite"));
+  return store ??= openLoreReviewJobs<LoreReview>(process.env.CALIBRE_REVIEW_DB_PATH ?? sparkJobDatabasePath("reviews.sqlite"));
 }

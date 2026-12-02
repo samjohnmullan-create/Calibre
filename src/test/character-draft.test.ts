@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { JSONContent } from "@tiptap/react";
 import {
-  applyCharacterSuggestions, characterDraftTargets, characterStoryText, cleanCharacterSuggestions,
+  applyCharacterSuggestions, characterDraftTargets, characterMemorySuggestions, characterStoryText, cleanCharacterSuggestions,
   type CharacterDraftMode, type CharacterDraftSubject,
 } from "@/lib/ek/character-draft";
+import { readMemories, selectedMemoryContext } from "@/lib/ek/character-memories";
 import { setVisualDNALock } from "@/lib/ek/visual-dna";
 import { loreFact } from "@/lib/ek/visual-lore";
 
@@ -39,6 +40,34 @@ describe("guided character drafts", () => {
     expect(loreFact(result.properties, "Occupation")).toBe("Pilot");
     expect(loreFact(result.properties, "Home")).toBe("South Quay");
     expect(result.body?.content).toHaveLength(2);
+  });
+
+  it("offers the Diet & sustenance fields with the checkbox groups and preserves filled attributes", () => {
+    const current = { ...subject, properties: [...subject.properties, { key: "Diet", value: "Omnivore" }] };
+    const targets = characterDraftTargets(current, "fill");
+    expect(targets.find(({ id }) => id === "field:Diet")).toBeUndefined();
+    expect(targets.find(({ id }) => id === "field:Staples")?.field).toMatchObject({ section: "Diet & sustenance", multi: true });
+    expect(targets.find(({ id }) => id === "field:Food customs")?.field).toMatchObject({ section: "Diet & sustenance", multi: true });
+    const offered = cleanCharacterSuggestions({ suggestions: [
+      { id: "field:staples", value: "grains, Dairy" },
+      { id: "field:Food customs", value: "Ritual fasting" },
+    ] }, targets);
+    const result = applyCharacterSuggestions(current, "fill", offered);
+    expect(loreFact(result.properties, "Staples")).toBe("Grains, Dairy");
+    expect(loreFact(result.properties, "Food customs")).toBe("Ritual fasting");
+    expect(loreFact(result.properties, "Diet")).toBe("Omnivore");
+  });
+
+  it("makes approved public draft memories available to Scene Studio and leaves other candidates unsaved", () => {
+    const memory = { title: "The broken lighthouse", kind: "Past event" as const, year: 125, age: null,
+      eventId: null, account: "She guided rescuers in the dark.", emotion: "Fear", effect: "She keeps a spare lantern." };
+    const suggestions = characterMemorySuggestions([memory, { ...memory, title: "Her real name", kind: "Secret knowledge" }], subject, new Set());
+    expect(suggestions).toHaveLength(2);
+    const result = applyCharacterSuggestions(subject, "fill", suggestions.slice(0, 1));
+    const saved = readMemories(result.properties);
+    expect(saved).toHaveLength(1);
+    expect(selectedMemoryContext(result.properties, [saved[0].id], { year: 126 }, [], "world")).toContain("spare lantern");
+    expect(suggestions[1].memory?.private).toBe(true);
   });
 
   it("supplies a new name, summary and appearance from scratch and rejects unrelated internal fields", () => {
