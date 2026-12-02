@@ -57,5 +57,6 @@ it("loads image jobs on demand and groups them with the current world's lore rev
 it("accepts only supported Spark activity links", () => {
   expect(parseSparkActivity({ spark: "review" })).toEqual({ spark: "review" });
   expect(parseSparkActivity({ spark: "artwork" })).toEqual({ spark: "artwork" });
+  expect(parseSparkActivity({ spark: "token" })).toEqual({ spark: "token" });
   expect(parseSparkActivity({ spark: "approve" })).toEqual({});
 });

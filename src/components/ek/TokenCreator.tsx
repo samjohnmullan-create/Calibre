@@ -1,7 +1,7 @@
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
-import { Loader2, MapPin, Save, Stamp, Trash2 } from "lucide-react";
+import { Loader2, Save, Stamp, Trash2 } from "lucide-react";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { useStyles } from "@/lib/ek/ai/map-gen-client";
 import { BUILTIN_STYLES, DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
@@ -13,6 +13,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { artworkSources, isWorldArtworkPath, type ArtworkSource } from "@/lib/ek/artwork-reference";
+import { useLoreGallery } from "@/lib/ek/lore-gallery";
 import { toast } from "sonner";
 import { ArtworkReferences } from "./ArtworkReferences";
 import { LoreTokenBadge } from "./LoreToken";
@@ -54,13 +57,16 @@ async function toToken(source: string, requireTransparency = false): Promise<Blo
   }, "image/webp", 0.9));
 }
 
-export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type = "", properties, onCommit, onBeforeGenerate, onPlace }: { launchRequest?: number; projectId: string; type?: string; entryId: string; name: string; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void>; onPlace?: () => void }) {
+export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type = "", coverPath, properties, onCommit, onBeforeGenerate }: { launchRequest?: number; projectId: string; type?: string; entryId: string; name: string; coverPath?: string | null; properties: Property[]; onCommit: (p: Property[]) => Promise<void>; onBeforeGenerate?: () => Promise<void> }) {
   const { data: styles = BUILTIN_STYLES } = useStyles(projectId);
   const { data: role } = useMyRole(projectId);
   const canEdit = role === "owner" || role === "editor";
   const path = tokenPath(properties); const { data: url } = useSignedUrl(path);
   const [open, setOpen] = useState(false);
-  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
+  const [source, setSource] = useState("spark");
+  useEffect(() => {
+    if (launchRequest > 0) { setError(""); setOpen(true); }
+  }, [launchRequest]);
   const [styleRef, setStyleRef] = useState(tokenStyle(properties) ?? DEFAULT_STYLE_REF);
   const resolvedStyleRef = styles.some((style) => style.ref === styleRef) ? styleRef : DEFAULT_STYLE_REF;
   const [useReferences, setUseReferences] = useState(true);
@@ -86,17 +92,32 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
     } catch (e) { setError((e as Error).message); setFrame(undefined); }
     finally { setGenerating(false); }
   }
+  async function prepareArtwork(file: Blob) {
+    if (!["image/png", "image/webp", "image/jpeg"].includes(file.type) || file.size > 12 * 1024 * 1024) {
+      throw new Error("Choose a PNG, WebP or JPEG image up to 12 MB.");
+    }
+    const objectUrl = URL.createObjectURL(file);
+    try { setDraft({ url: URL.createObjectURL(await toToken(objectUrl)) }); }
+    finally { URL.revokeObjectURL(objectUrl); }
+  }
+
   async function importToken(file?: File) {
     if (!file || !canEdit) return;
-    if (!["image/png", "image/webp", "image/jpeg"].includes(file.type) || file.size > 12 * 1024 * 1024) {
-      setError("Choose a PNG, WebP or JPEG image up to 12 MB.");
-      return;
-    }
     setBusy(true); setError("");
-    const source = URL.createObjectURL(file);
-    try { setDraft({ url: URL.createObjectURL(await toToken(source)) }); }
+    try { await prepareArtwork(file); }
     catch (error) { setError((error as Error).message); }
-    finally { URL.revokeObjectURL(source); setBusy(false); }
+    finally { setBusy(false); }
+  }
+
+  async function useSavedArtwork(art: ArtworkSource) {
+    if (!canEdit || !isWorldArtworkPath(projectId, art.path)) return;
+    setBusy(true); setError("");
+    try {
+      const { data, error } = await supabase.storage.from("project-files").download(art.path);
+      if (error || !data) throw new Error("This entry’s artwork could not be loaded.");
+      await prepareArtwork(data);
+    } catch (error) { setError((error as Error).message); }
+    finally { setBusy(false); }
   }
   async function save() {
     if (!draft || !canEdit) return;
@@ -122,44 +143,58 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
   return <section className="space-y-3">
     <p className="eyebrow">Map token</p>
     {url ? <img src={url} alt={`${name} map token`} className="mx-auto h-20 w-20 object-contain" /> : <LoreTokenBadge type={type} name={name} className="mx-auto h-16 w-16" />}
-    {!path && <p className="text-center text-xs text-muted-foreground">Generic token in use — create one with Spark for custom art.</p>}
-    <p className="text-xs text-muted-foreground">A small stamp you can place on any map. Places it appears are listed under “On maps”.</p>
+    {!path && <p className="text-center text-xs text-muted-foreground">This entry uses a default marker until you assign artwork.</p>}
+    <p className="text-xs text-muted-foreground">Linked markers use this entry’s token.</p>
     <div className="flex flex-wrap gap-2">
-      <SparkButton actions={["token"]} variant="spark" size="sm" onClick={() => { setError(""); setOpen(true); }}><Flame className="h-4 w-4" />{path ? "New token" : "Create token"}</SparkButton>
-      {path && onPlace && <Button variant="outline" size="sm" onClick={onPlace}><MapPin className="h-4 w-4" />Place on map</Button>}
+      <Button variant="outline" size="sm" onClick={() => { setError(""); setOpen(true); }}><Stamp className="h-4 w-4" />{path ? "Edit token" : "Create token"}</Button>
       {path && <Button variant="ghost" size="icon" aria-label="Remove map token" disabled={busy} onClick={remove}><Trash2 className="h-4 w-4" /></Button>}
     </div>
     <Dialog open={open} onOpenChange={(v) => { if (!busy && !generating) setOpen(v); }}>
       <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-auto">
-        <DialogHeader><DialogTitle className="font-display text-2xl">Map token with Spark</DialogTitle><DialogDescription>{name} · {TOKEN_SIZE} × {TOKEN_SIZE} WebP · Transparent</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle className="font-display text-2xl">Map token</DialogTitle><DialogDescription>{name} · {TOKEN_SIZE} × {TOKEN_SIZE} WebP</DialogDescription></DialogHeader>
         <div className="grid gap-6 md:grid-cols-[1fr_240px]">
           <div className="heraldry-preview relative grid min-h-56 place-items-center rounded-md border">
             {preview ? <img src={preview} alt="Token preview" className={`h-48 w-48 object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}
             {generating && <span role="status" className="absolute bottom-3 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is inking…</span>}
           </div>
-          <div className="space-y-4">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={useReferences} disabled={generating || busy} onChange={(event) => setUseReferences(event.target.checked)} />
-              Use saved reference artwork
-            </label>
-            {open && useReferences && <ArtworkReferences projectId={projectId} entryId={entryId} />}
-            <div className="space-y-1.5"><Label htmlFor="token-art-style">Token art style</Label>
-              <Select value={resolvedStyleRef} onValueChange={setStyleRef} disabled={generating}>
-                <SelectTrigger id="token-art-style" aria-label="Token art style"><SelectValue /></SelectTrigger>
-                <SelectContent>{styles.map((s) => <SelectItem key={s.ref} value={s.ref}>{TOKEN_ART_NAMES[s.ref] ?? s.name}</SelectItem>)}</SelectContent>
-              </Select></div>
-            <div className="space-y-1.5"><Label htmlFor="token-brief">Details (optional)</Label>
-              <Textarea id="token-brief" value={brief} maxLength={2000} disabled={generating} onChange={(e) => setBrief(e.target.value)} placeholder="A heavy bunch of dusky purple grapes with two leaves…" className="min-h-28" /></div>
-            <SparkButton actions={["token"]} variant="spark" onClick={generate} disabled={generating || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
-            <label className="block space-y-1 text-xs font-medium">
-              <span>Or use an existing image</span>
-              <input className="block w-full text-sm" type="file" accept="image/png,image/webp,image/jpeg" disabled={generating || busy}
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  void importToken(file);
-                }} />
-            </label>
+          <div className="min-w-0 space-y-3">
+            <Tabs value={source} onValueChange={setSource}>
+              <TabsList className="grid h-auto w-full grid-cols-3">
+                <TabsTrigger value="spark" className="min-h-9 px-1 text-xs" disabled={generating || busy}>Spark</TabsTrigger>
+                <TabsTrigger value="saved" className="min-h-9 px-1 text-xs" disabled={generating || busy}>Saved art</TabsTrigger>
+                <TabsTrigger value="upload" className="min-h-9 px-1 text-xs" disabled={generating || busy}>Upload</TabsTrigger>
+              </TabsList>
+              <TabsContent value="spark" className="space-y-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={useReferences} disabled={generating || busy} onChange={(event) => setUseReferences(event.target.checked)} />
+                  Use saved reference artwork
+                </label>
+                {open && useReferences && <ArtworkReferences projectId={projectId} entryId={entryId} />}
+                <div className="space-y-1.5"><Label htmlFor="token-art-style">Token art style</Label>
+                  <Select value={resolvedStyleRef} onValueChange={setStyleRef} disabled={generating}>
+                    <SelectTrigger id="token-art-style" aria-label="Token art style"><SelectValue /></SelectTrigger>
+                    <SelectContent>{styles.map((s) => <SelectItem key={s.ref} value={s.ref}>{TOKEN_ART_NAMES[s.ref] ?? s.name}</SelectItem>)}</SelectContent>
+                  </Select></div>
+                <div className="space-y-1.5"><Label htmlFor="token-brief">Details (optional)</Label>
+                  <Textarea id="token-brief" value={brief} maxLength={2000} disabled={generating} onChange={(e) => setBrief(e.target.value)} placeholder="A heavy bunch of dusky purple grapes with two leaves…" className="min-h-28" /></div>
+                <SparkButton actions={["token"]} variant="spark" onClick={generate} disabled={generating || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
+              </TabsContent>
+              <TabsContent value="saved">
+                {open && source === "saved" && <SavedTokenArtwork projectId={projectId} entryId={entryId}
+                  coverPath={coverPath} properties={properties} disabled={busy} onPick={useSavedArtwork} />}
+              </TabsContent>
+              <TabsContent value="upload">
+                <label className="block space-y-1 text-xs font-medium">
+                  <span>PNG, WebP or JPEG up to 12 MB</span>
+                  <input className="block w-full text-sm" type="file" accept="image/png,image/webp,image/jpeg" disabled={generating || busy}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      void importToken(file);
+                    }} />
+                </label>
+              </TabsContent>
+            </Tabs>
             {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
           </div>
         </div>
@@ -167,4 +202,35 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
       </DialogContent>
     </Dialog>
   </section>;
+}
+
+function SavedTokenArtwork({ projectId, entryId, coverPath, properties, disabled, onPick }: {
+  projectId: string; entryId: string; coverPath?: string | null; properties: Property[];
+  disabled: boolean; onPick: (art: ArtworkSource) => Promise<void>;
+}) {
+  const [visible, setVisible] = useState(12);
+  const { data: gallery, isPending, isError } = useLoreGallery(projectId, entryId);
+  const sources = artworkSources({ cover_path: coverPath, properties }, gallery)
+    .filter(({ path }) => path !== tokenPath(properties) && isWorldArtworkPath(projectId, path));
+  return <div className="space-y-2">
+    {isPending && <p role="status" className="text-xs text-muted-foreground">Loading this entry’s artwork…</p>}
+    {isError && <p role="alert" className="text-xs text-destructive">The gallery could not be loaded.</p>}
+    {!isPending && !isError && !sources.length && <p className="text-xs text-muted-foreground">This entry has no saved artwork yet.</p>}
+    {sources.length > 0 && <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto md:grid-cols-2">
+      {sources.slice(0, visible).map((art) => <SavedTokenTile key={art.path} art={art} disabled={disabled} onPick={onPick} />)}
+    </div>}
+    {sources.length > visible && <Button type="button" size="sm" variant="ghost" onClick={() => setVisible((count) => count + 12)}>Show more artwork</Button>}
+  </div>;
+}
+
+function SavedTokenTile({ art, disabled, onPick }: {
+  art: ArtworkSource; disabled: boolean; onPick: (art: ArtworkSource) => Promise<void>;
+}) {
+  const { data: url } = useSignedUrl(art.path);
+  return <button type="button" className="grid min-w-0 gap-1 rounded border p-1 text-xs hover:bg-accent disabled:opacity-50"
+    aria-label={`Use ${art.label} as map token`} disabled={disabled} onClick={() => void onPick(art)}>
+    {url ? <img src={url} alt="" className="h-16 w-full object-contain" loading="lazy" />
+      : <Stamp aria-hidden className="my-5 size-6 justify-self-center text-muted-foreground" />}
+    <span className="truncate">{art.label}</span>
+  </button>;
 }

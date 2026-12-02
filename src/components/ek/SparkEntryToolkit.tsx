@@ -8,7 +8,7 @@ export function sparkEntryTools(c:SparkEntryCapabilities):SparkEntryTool[]{
  {id:"artwork",label:c.artworkLabel,description:c.portrait?"Portraits, poses, expressions, life stages and reference images.":"Generate artwork from the entry’s lore.",section:"cover-artwork",launch:"artwork"},
  {id:"tags",label:"Suggest tags",description:"Review suggested tags for this entry.",section:"entry-tags"},
  {id:"context",label:"Generation intelligence",description:"Preview lore and inherited traits Spark reads.",section:"generation-intelligence",nested:"generation-profile"},
- {id:"token",label:"Map token",description:"Generate a linked map token.",section:"map-token",launch:"token"}
+ {id:"token",label:"Map token",description:"Generate or assign artwork for this entry’s map token.",section:"map-token",launch:"token"}
  ];
  if(c.culture)tools.push({id:"culture",label:"Fill culture & appearance",description:"Fill empty guided culture and appearance traits.",section:"attributes"});
  if(c.heraldry)tools.push({id:"banner",label:"Banner & heraldry",description:"Create a lore-based banner.",section:"heraldry",launch:"banner"});
@@ -23,18 +23,19 @@ export function sparkEntryTools(c:SparkEntryCapabilities):SparkEntryTool[]{
 const TOOL_GROUPS = [
  {label:"Lore & intelligence",ids:["tags","context","culture","offspring","biome"]},
  {label:"Visual creation",ids:["identity","figure","wardrobe","outfit","species-reference","species-science"]},
- {label:"Atlas & heraldry",ids:["token","banner"]},
+ {label:"Heraldry",ids:["banner"]},
 ] as const;
 export function SparkEntryToolkit({capabilities,review,onOpen}:{capabilities:SparkEntryCapabilities;review:ReactNode;onOpen:(tool:SparkEntryTool)=>void}){
  const [expanded,setExpanded]=useState(false);const tools=sparkEntryTools(capabilities);
  const scene=tools.find(t=>t.id==="scene");
- const extra=tools.filter(t=>t.id!=="artwork"&&t.id!=="scene");
+ const token=tools.find(t=>t.id==="token");
+ const extra=tools.filter(t=>t.id!=="artwork"&&t.id!=="scene"&&t.id!=="token");
  return <section aria-label="Spark tools for this lore entry" className="mt-3 space-y-2 rounded-lg border border-primary/25 bg-card p-3">
  <div className="flex flex-wrap items-center justify-between gap-2">
  <h2 className="flex items-center gap-2 text-sm font-medium"><SparkIcon className="h-4 w-4 text-primary"/>Spark toolkit</h2>
  <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-expanded={expanded} aria-controls="entry-spark-tools" onClick={()=>setExpanded(v=>!v)}>{expanded?"Hide tools":"More tools ("+extra.length+")"}</Button>
  </div>
- <div className="flex flex-wrap items-center gap-2">{review}<Button type="button" variant="outline" size="sm" className="min-h-11 whitespace-normal" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{scene&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(scene)}>Scene Studio</Button>}</div>
+ <div className="flex flex-wrap items-center gap-2">{review}<Button type="button" variant="outline" size="sm" className="min-h-11 whitespace-normal" onClick={()=>onOpen(tools[0])}>{capabilities.artworkLabel}</Button>{token&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(token)}>{token.label}</Button>}{scene&&<Button type="button" variant="outline" size="sm" className="min-h-11" onClick={()=>onOpen(scene)}>Scene Studio</Button>}</div>
  {expanded&&<div id="entry-spark-tools" className="space-y-3 border-t pt-3">
  {TOOL_GROUPS.map(group=>{const items=extra.filter(t=>(group.ids as readonly string[]).includes(t.id));return items.length?<div key={group.label}><h3 className="mb-1.5 text-xs font-medium text-muted-foreground">{group.label}</h3><div className="grid gap-1.5 sm:grid-cols-2">{items.map(t=><button key={t.id} type="button" className="min-h-12 rounded-md border bg-background/60 p-2.5 text-left hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>onOpen(t)}><span className="block text-sm font-medium">{t.label}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t.description}</span></button>)}</div></div>:null;})}
  <p className="text-xs text-muted-foreground">Opening a tool is free. Existing generation prices and review steps apply.</p></div>}
