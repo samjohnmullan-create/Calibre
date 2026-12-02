@@ -227,7 +227,7 @@ export function CharacterDraftDialog({ projectId, existing, initialName = "", in
                 onClick={() => { setUploads(uploads.filter((_, i) => i !== index)); clearSuggestions(); }}>Remove</button>
             </li>)}
           </ul>}
-          {imageCount > 0 && <p className="text-xs text-muted-foreground">Spark sends selected images to the AI model for this draft.</p>}
+          {imageCount > 0 && <p className="text-xs text-muted-foreground">Spark sends the selected images to the AI model to read visible details like clothing and markings.</p>}
         </fieldset>
         <SparkButton type="button" actions={["write"]} onClick={() => void requestDraft()}
           disabled={!!working || (mode === "revise" && !brief.trim())}>{working === "draft" ? "Drafting…" : label}</SparkButton>

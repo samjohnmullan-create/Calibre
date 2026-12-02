@@ -11,7 +11,7 @@ export type SeedSuggestion = z.infer<typeof seedSchema>;
 export class GatewayError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 export const STRUCTURED_TEXT_MODELS={low:"deepseek/deepseek-v4.1-flash",medium:"minimax/minimax-m3.1-flash"} as const;
-export const STRUCTURED_VISION_MODEL="google/gemini-2.5-flash";
+export const STRUCTURED_VISION_MODEL="google/gemini-3.8-flash";
 // Translate inherited Lovable task-model labels only at this server boundary. Keep
 // existing Spark pricing and task routing, and do not change the story streaming API.
 export function structuredModel(model:string,effort:"low"|"medium",hasImage:boolean):string{
