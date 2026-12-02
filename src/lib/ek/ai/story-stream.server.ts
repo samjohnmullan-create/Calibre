@@ -1,4 +1,6 @@
 import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { structuredModel } from "./seed.server";
 import { streamText, APICallError } from "ai";
 import { createLovableAiGatewayProvider } from "./story-gateway.server";
 import { createLovableAiGatewayRunIdFetch } from "./run-id.server";
@@ -51,11 +53,13 @@ export async function handleStoryStream(request: Request) {
  const mode=await sparkModeOf(caller.userId), long=isLongStory(input.action);
  if(input.expectedMode && input.expectedMode!==mode) return new Response("Your Spark mode changed. Review the updated price, then try again.",{status:409});
  const task=input.action==="outline" ? "outline" : input.action==="beats" ? "beats" : long ? "draft" : "write";
- const model=modelFor(task,mode);
+ const routerKey=process.env.OPENROUTER_API_KEY?.trim();
+ const key=routerKey || process.env.LOVABLE_API_KEY;
+ if(!key) return new Response("Spark writing is not configured.",{status:503});
+ const taskModel=modelFor(task,mode);
+ const model=routerKey ? structuredModel(taskModel,effortFor(mode),false) : taskModel;
  const {data:blocked}=await admin.from("story_ai_access").select("reason,status").eq("project_id",ctx.chapter.project_id).eq("model",model).maybeSingle();
  if(blocked) return new Response(blocked.reason,{status:blocked.status});
- const key=process.env["LOVABLE_API_KEY"];
- if(!key) return new Response("Spark is not configured.",{status:401});
  const quote=writingQuote(input.words,mode);
  let hold:string|null=null, ledger:string|null=null;
  if(long) {
@@ -104,9 +108,9 @@ export async function handleStoryStream(request: Request) {
      const budget=long?sceneTokenBudget(target,mode):2000;
      pendingBudget=budget;
      const correlated=createLovableAiGatewayRunIdFetch(runId);
-     const modelClient=model.startsWith("google/")?createLovableAiGatewayProvider(key,runId,{baseURL:"https://ai.gateway.lovable.dev/v1"}).chatModel(model):createOpenAI({baseURL:"https://ai.gateway.lovable.dev/v1",apiKey:key,headers:{"Lovable-API-Key":key,"X-Lovable-AIG-SDK":"vercel-ai-sdk"},fetch:correlated.fetch}).responses(model);
+     const modelClient=routerKey ? createOpenAICompatible({name:"openrouter",baseURL:"https://openrouter.ai/api/v1",apiKey:routerKey,includeUsage:true}).chatModel(model) : model.startsWith("google/")?createLovableAiGatewayProvider(key,runId,{baseURL:"https://ai.gateway.lovable.dev/v1"}).chatModel(model):createOpenAI({baseURL:"https://ai.gateway.lovable.dev/v1",apiKey:key,headers:{"Lovable-API-Key":key,"X-Lovable-AIG-SDK":"vercel-ai-sdk"},fetch:correlated.fetch}).responses(model);
      const result=streamText({model:modelClient,instructions,messages:[{role:"user",content:prompt}],maxOutputTokens:budget,maxRetries:0,abortSignal:abort.signal,
-      providerOptions:model.startsWith("openai/")?{openai:{forceReasoning:true,reasoningEffort:effortFor(mode),reasoningSummary:"auto",store:false,include:["reasoning.encrypted_content"]}}:{} });
+      providerOptions:!routerKey && model.startsWith("openai/")?{openai:{forceReasoning:true,reasoningEffort:effortFor(mode),reasoningSummary:"auto",store:false,include:["reasoning.encrypted_content"]}}:{} });
      if(i>0) {text+="\n\n";send({type:"delta",text:"\n\n"});}
      let sceneText="";
      for await(const part of result.fullStream) {
