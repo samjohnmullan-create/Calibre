@@ -19,19 +19,24 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   const request=vi.fn().mockResolvedValue(reply('{"summary":"Map"}'));vi.stubGlobal("fetch",request);await runStructured(schema,"read map","source","data:image/png;base64,AAAA","openai/gpt-6-astra","medium");
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.messages[1].content[1].type).toBe("image_url");
  });
- it.each(["low", "medium"] as const)("uses the supported vision model for a two-image character draft at %s effort", async (effort) => {
+ it.each(["low", "medium"] as const)("uses Qwen for a two-image character draft at %s effort", async (effort) => {
   const result = { suggestions: [{ id: "field:Eye colour", value: "Grey" }] };
   const request = vi.fn().mockResolvedValue(reply(JSON.stringify(result)));
   vi.stubGlobal("fetch", request);
   const images = ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,AAAB"];
-  await expect(runStructured(characterDraftSchema, "Read character details", "Author brief", images, undefined, effort)).resolves.toEqual(result);
+  const options = { label: "character draft", visionModel: "qwen/qwen3.5-35b-a3b" };
+  await expect(runStructured(characterDraftSchema, "Read character details", "Author brief", images, undefined, effort, options)).resolves.toEqual(result);
   const body = JSON.parse(request.mock.calls[0][1].body);
-  expect(body.model).toBe("google/gemini-3.8-flash");
+  expect(body.model).toBe("qwen/qwen3.5-35b-a3b");
   expect(body.response_format.json_schema.schema.properties.suggestions.type).toBe("array");
   expect(body.messages[1].content).toEqual([
    { type: "text", text: "Author brief" },
    ...images.map((url) => ({ type: "image_url", image_url: { url } })),
   ]);
+  await runStructured(characterDraftSchema, "Read character details", "Author brief", [], undefined, effort, options);
+  const textOnly = JSON.parse(request.mock.calls[1][1].body);
+  expect(textOnly.model).toBe(STRUCTURED_TEXT_MODELS[effort]);
+  expect(textOnly.messages[1].content).toEqual([{ type: "text", text: "Author brief" }]);
  });
  it("uses economical automatic reasoning and keeps the explicit deep model",async()=>{
   expect(structuredModel("openai/gpt-6-astra","medium",false)).toBe("minimax/minimax-m3.1-flash");
