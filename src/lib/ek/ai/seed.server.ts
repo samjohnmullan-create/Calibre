@@ -41,11 +41,11 @@ function statusError(status:number):GatewayError{
 }
 /** Shared structured Spark actions use the same server-only OpenRouter key as Species Creator.
  * No automatic retry on refusal, timeout, partial output or billing failures. */
-export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|readonly string[]|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low",options?:{maxTokens?:number;label?:string}):Promise<z.infer<T>>{
+export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|readonly string[]|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low",options?:{maxTokens?:number;label?:string;visionModel?:string}):Promise<z.infer<T>>{
  const apiKey=process.env.OPENROUTER_API_KEY?.trim();
  if(!apiKey)throw new GatewayError(503,"Calibre's server has no OpenRouter API key configured.");
  const images=typeof imageDataUrl==="string"?(imageDataUrl?[imageDataUrl]:[]):imageDataUrl??[];
- const selected=structuredModel(model,effort,images.length>0);
+ const selected=(images.length ? options?.visionModel : undefined)??structuredModel(model,effort,images.length>0);
  const {$schema,...outputSchema}=z.toJSONSchema(schema);
  const content:Array<{type:"text";text:string}|{type:"image_url";image_url:{url:string}}>=[{type:"text",text}];
  for(const image of images)content.push({type:"image_url",image_url:{url:image}});

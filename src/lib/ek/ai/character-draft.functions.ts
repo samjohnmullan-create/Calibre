@@ -106,7 +106,7 @@ export const draftCharacter = createServerFn({ method: "POST" })
           related,
           targets: targets.map(({ id, label, before, hint, field }) => ({ id, label, before: before.slice(0, 2000), hint,
             options: field?.options, restricted: field?.restricted, multi: field?.multi })),
-        }), data.images, modelFor("write", mode), effortFor(mode), { label: "character draft" });
+        }), data.images, modelFor("write", mode), effortFor(mode), { label: "character draft", visionModel: "qwen/qwen3.5-35b-a3b" });
         const suggestions = cleanCharacterSuggestions(result, targets);
         if ((data.mode === "create" && !subject.name && !suggestions.some((suggestion) => suggestion.id === "name")) || !suggestions.length) {
           return { ok: false as const, error: "Spark returned no usable draft. Try giving it a little more direction." };
