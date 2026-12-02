@@ -21,20 +21,21 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
  });
  it.each(["low", "medium"] as const)("uses Qwen for a two-image character draft at %s effort", async (effort) => {
   const result = { suggestions: [{ id: "field:Eye colour", value: "Grey" }] };
-  const request = vi.fn().mockResolvedValue(reply(JSON.stringify(result)));
+  const request = vi.fn((_url: string, _options: RequestInit) => Promise.resolve(reply(JSON.stringify(result))));
   vi.stubGlobal("fetch", request);
   const images = ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,AAAB"];
   const options = { label: "character draft", visionModel: "qwen/qwen3.5-35b-a3b" };
-  await expect(runStructured(characterDraftSchema, "Read character details", "Author brief", images, undefined, effort, options)).resolves.toEqual(result);
-  const body = JSON.parse(request.mock.calls[0][1].body);
+  const draftTextModel = effort === "low" ? "google/gemini-3.8-flash" : "openai/gpt-6-astra";
+  await expect(runStructured(characterDraftSchema, "Read character details", "Author brief", images, draftTextModel, effort, options)).resolves.toEqual(result);
+  const body = JSON.parse(String(request.mock.calls[0][1].body));
   expect(body.model).toBe("qwen/qwen3.5-35b-a3b");
   expect(body.response_format.json_schema.schema.properties.suggestions.type).toBe("array");
   expect(body.messages[1].content).toEqual([
    { type: "text", text: "Author brief" },
    ...images.map((url) => ({ type: "image_url", image_url: { url } })),
   ]);
-  await runStructured(characterDraftSchema, "Read character details", "Author brief", [], undefined, effort, options);
-  const textOnly = JSON.parse(request.mock.calls[1][1].body);
+  await runStructured(characterDraftSchema, "Read character details", "Author brief", [], draftTextModel, effort, options);
+  const textOnly = JSON.parse(String(request.mock.calls[1][1].body));
   expect(textOnly.model).toBe(STRUCTURED_TEXT_MODELS[effort]);
   expect(textOnly.messages[1].content).toEqual([{ type: "text", text: "Author brief" }]);
  });
