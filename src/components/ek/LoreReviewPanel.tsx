@@ -2,9 +2,7 @@ import { useReviewQueue } from "./ReviewQueue";
 import { reviewSnapshot } from "@/lib/ek/review-queue";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { useEffect, useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
-import { reviewLore } from "@/lib/ek/ai/lore-review.functions";
 import { createEntry, createRelationship, qk, type LoreEntry } from "@/lib/ek/api";
 import { linkReviewNames, mergeReviewFacts, reviewDocument, reviewChoiceIds, LORE_REVIEW_MODELS, reviewProperties, type LoreReviewModel, type ReviewSubject } from "@/lib/ek/lore-review";
 import { extractMentions, extractText } from "./LoreEditor";
@@ -20,8 +18,9 @@ function Choice({ id, label, detail, picked, toggle }: { id: string; label: stri
 }
 
 export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, onApply }: { projectId: string; entryId: string; realmId: string | null; subject: ReviewSubject; lore: LoreEntry[]; onApply: (patch: Partial<ReviewSubject>) => Promise<void> }) {
-  const fn = useServerFn(reviewLore); const qc = useQueryClient();
-  const {queue,jobs}=useReviewQueue();
+  const qc = useQueryClient();
+  const { start, clear, jobs } = useReviewQueue();
+  const [submitting, setSubmitting] = useState(false);
   const job=jobs.find(j=>j.projectId===projectId&&j.entryId===entryId);
   const busy=job?.status==="running"; const review=job?.review??null;
   const [open, setOpen] = useState(false); const [applying, setApplying] = useState(false);
@@ -35,19 +34,38 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
   const created = useRef(new Map<string, { id: string; name: string }>());
   useEffect(()=>{setSelected([]);created.current.clear();setError(null);},[job?.id]);
   function showReview(){setError(null);setOpen(true);}
-  function analyse(){
-    setError(null);setSelected([]);setElapsed(0);
-    const data={projectId,entryId,name:subject.name,type:subject.type,summary:subject.summary??"",text:extractText(subject.body),properties:reviewProperties(subject.properties),model,scope,suggestMissing};
-    const failure=queue.start({projectId,entryId,name:subject.name,snapshot:reviewSnapshot(subject)},()=>fn({data}));
-    if(failure)setError(failure);
+  async function analyse() {
+    setError(null);
+    setSelected([]);
+    setElapsed(0);
+    setSubmitting(true);
+    try {
+      const snapshot = await reviewSnapshot(subject);
+      const result = await start({ data: {
+        projectId, entryId, name: subject.name, type: subject.type, summary: subject.summary ?? "",
+        text: extractText(subject.body), properties: reviewProperties(subject.properties), model, scope, suggestMissing, snapshot,
+      } });
+      if (!result.ok) setError(result.error);
+    } catch {
+      setError("Spark could not confirm the review. Check the tray before retrying.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  async function discard(id: string) {
+    try { await clear(id); }
+    catch { setError("Could not discard the Spark review."); }
   }
   const picked = (key: string) => selected.includes(key);
   const toggle = (key: string, on: boolean) => setSelected((keys) => on ? [...keys.filter((k) => k !== key), key] : keys.filter((k) => k !== key));
   async function apply() {
     if (!review||!job) return;
-    if (job.snapshot !== reviewSnapshot(subject)) { setError("This entry changed after review. Start a new review before applying."); return; }
     setApplying(true); setError(null);
     try {
+      if (job.snapshot !== await reviewSnapshot(subject)) {
+        setError("This entry changed after review. Start a new review before applying.");
+        return;
+      }
       const targets = new Map<string, { id: string; name: string }>(lore.map((e) => [e.id, { id: e.id, name: e.name }]));
       for (const e of review.entries.filter((e) => picked(e.key))) {
         let target = created.current.get(e.key);
@@ -82,7 +100,9 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
       }
       await onApply(patch);
       await Promise.all([qc.invalidateQueries({ queryKey: qk.lore(projectId) }), qc.invalidateQueries({ queryKey: qk.rels(projectId) })]);
-      toast.success("Selected lore suggestions saved"); queue.clear(job.id); setOpen(false);
+      toast.success("Selected lore suggestions saved");
+      setOpen(false);
+      await clear(job.id).catch(() => toast.error("The saved review could not be removed from the tray."));
     } catch (e) { setError(`Some changes may already be saved. ${(e as Error).message}`); }
     finally { setApplying(false); }
   }
@@ -93,7 +113,7 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
     <Dialog open={open} onOpenChange={(value) => { if (!applying) setOpen(value); }}><DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto">
       <DialogHeader><DialogTitle>Spark lore review</DialogTitle><DialogDescription>Select the changes to keep. Existing facts stay intact; new entries and links are saved only when approved.</DialogDescription></DialogHeader>
       {!review&&!busy&&<div className="space-y-3 rounded border p-3"><label className="block text-sm">AI model<select aria-label="Lore review model" className="mt-1 w-full rounded border bg-background p-2" value={model} disabled={busy} onChange={e=>setModel(e.target.value as LoreReviewModel)}><option value="auto">Automatic (Lite: DeepSeek / Thinking: MiniMax)</option>{LORE_REVIEW_MODELS.map(m=><option key={m.id} value={m.id}>{m.label}{m.id==="moonshotai/kimi-k3.1-pro"?" · deep review, slower":""}</option>)}</select></label><label className="block text-sm">Review scope<select aria-label="Review scope" className="mt-1 w-full rounded border bg-background p-2" value={scope} disabled={busy} onChange={e=>setScope(e.target.value as "facts"|"full")}><option value="facts">Facts & connections (keep original writing)</option><option value="full">Full review including organised writing</option></select></label><label className="flex items-start gap-2 text-sm"><Checkbox checked={suggestMissing} disabled={busy} onCheckedChange={v=>setSuggestMissing(v===true)}/><span>Suggest values for applicable blank fields<small className="block text-muted-foreground">Inferred values are labeled as suggestions for approval.</small></span></label><p className="text-xs text-muted-foreground">Facts & connections reads the supplied lore without repeating the whole entry. Choose a different model or scope to retry a failed review. Existing facts and writing remain untouched unless approved.</p></div>}
-      {busy && <div role="status" className="rounded border p-3 space-y-2 text-sm"><div className="flex justify-between gap-2"><span className="font-medium">Reviewing lore…</span><span className="tabular-nums">{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,"0")}</span></div><div aria-hidden="true" className="h-1.5 overflow-hidden rounded bg-muted"><div className="h-full w-1/3 animate-pulse rounded bg-primary"/></div><p className="text-xs text-muted-foreground">{elapsed>=45?"The provider is still processing this request. Large questionnaires and deep reviews can take longer.":"Waiting for the model to finish its structured response."} You can continue in the background and return from the Spark review tray. Keep this browser tab open.</p></div>}
+      {busy && <div role="status" className="rounded border p-3 space-y-2 text-sm"><div className="flex justify-between gap-2"><span className="font-medium">Reviewing lore…</span><span className="tabular-nums">{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,"0")}</span></div><div aria-hidden="true" className="h-1.5 overflow-hidden rounded bg-muted"><div className="h-full w-1/3 animate-pulse rounded bg-primary"/></div><p className="text-xs text-muted-foreground">{elapsed>=45?"The provider is still processing this request. Large questionnaires and deep reviews can take longer.":"Waiting for the model to finish its structured response."} You can leave this page or close the tab. Find the result in the Spark review tray when you return.</p></div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {review && <fieldset disabled={applying} className="min-w-0 space-y-5">
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded border bg-background p-2"><Button type="button" size="sm" variant="outline" disabled={selected.length===reviewChoiceIds(review).length} onClick={()=>setSelected(reviewChoiceIds(review))}>Select all</Button><Button type="button" size="sm" variant="outline" disabled={!selected.length} onClick={()=>setSelected([])}>Deselect all</Button><span aria-live="polite" className="text-xs text-muted-foreground">{selected.length} / {reviewChoiceIds(review).length} selected</span></div>
@@ -105,7 +125,7 @@ export function LoreReviewPanel({ projectId, entryId, realmId, subject, lore, on
         {!!review.warnings.length && <section><h3 className="font-display text-xl">Needs attention</h3><ul className="mt-2 space-y-2 text-sm text-muted-foreground">{review.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></section>}
       </fieldset>}
       {missingDependency && <p className="text-sm text-destructive">Select the new entries needed by your chosen connections.</p>}
-      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-background pt-3"><Button variant="outline" disabled={applying} onClick={() => setOpen(false)}>{busy?"Continue in background":"Close"}</Button>{!review&&!busy&&<SparkButton actions={["write"]} variant="spark" disabled={busy||applying} onClick={()=>void analyse()}>{busy?"Reviewing…":error?"Retry review":"Start review"}</SparkButton>}{review&&job&&<Button variant="ghost" disabled={applying} onClick={()=>{if(window.confirm("Discard this review and start a new one?"))queue.clear(job.id);}}>New review</Button>}{review && <Button disabled={applying || !selected.length || !!missingDependency} onClick={apply}>{applying ? "Saving…" : "Apply selected"}</Button>}</div>
+      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-background pt-3"><Button variant="outline" disabled={applying} onClick={() => setOpen(false)}>{busy?"Continue in background":"Close"}</Button>{!review&&!busy&&<SparkButton actions={["write"]} variant="spark" disabled={busy||applying||submitting} onClick={()=>void analyse()}>{submitting?"Starting…":error?"Retry review":"Start review"}</SparkButton>}{review&&job&&<Button variant="ghost" disabled={applying} onClick={()=>{if(window.confirm("Discard this review and start a new one?"))void discard(job.id);}}>New review</Button>}{review && <Button disabled={applying || !selected.length || !!missingDependency} onClick={apply}>{applying ? "Saving…" : "Apply selected"}</Button>}</div>
     </DialogContent></Dialog>
   </>;
 }

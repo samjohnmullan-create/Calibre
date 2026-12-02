@@ -1,0 +1,59 @@
+import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
+import type { ReviewResult } from "@/lib/ek/review-queue";
+import type { SparkMode } from "@/lib/ek/spark-modes";
+import { refundCoins, reserveCoins, sparkModeOf } from "./coins.server";
+import { loreReviewJobs } from "./lore-review-jobs.server";
+
+type JobInput = Parameters<ReturnType<typeof loreReviewJobs>["start"]>[1];
+
+async function refundFailedReviews(owner: string) {
+  const store = loreReviewJobs();
+  await Promise.all(store.refunds(owner).map(async ({ id, ledger }) => {
+    if (await refundCoins(ledger)) store.settleRefund(id, ledger);
+  }));
+}
+
+export async function listLoreReviewJobs(owner: string, projectId: string) {
+  const store = loreReviewJobs();
+  const jobs = store.list(owner, projectId);
+  // A prior process may have stopped after recording the charge or failure.
+  await refundFailedReviews(owner).catch(() => {});
+  return jobs;
+}
+
+export function startLoreReviewJob(owner: string, input: JobInput, review: (mode: SparkMode) => Promise<ReviewResult>) {
+  const store = loreReviewJobs();
+  const result = store.start(owner, input);
+  if (!result.ok) return result;
+
+  const { id } = result.job;
+  // The provider request has its own timeout and does not use the browser's signal.
+  setImmediate(() => {
+    void run().catch((error: unknown) => {
+      console.error("Spark review worker failed", id, error instanceof Error ? error.name : "Unknown error");
+    });
+  });
+  return result;
+
+  async function run() {
+    let ledger: string | undefined;
+    let chargeRecorded = false;
+    try {
+      const mode = await sparkModeOf(owner);
+      const reserved = await reserveCoins(owner, "write", mode, id);
+      if (!reserved || reserved === "limited") {
+        store.finish(id, { ok: false, error: reserved === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS });
+        return;
+      }
+      ledger = reserved;
+      chargeRecorded = store.rememberCharge(id, ledger);
+      if (!chargeRecorded) return;
+      store.finish(id, await review(mode));
+    } catch {
+      store.finish(id, { ok: false, error: "Spark could not review this lore. You can start it again." });
+    } finally {
+      if (ledger && !chargeRecorded) await refundCoins(ledger);
+      if (chargeRecorded) await refundFailedReviews(owner);
+    }
+  }
+}

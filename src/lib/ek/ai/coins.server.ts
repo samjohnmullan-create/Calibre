@@ -30,6 +30,7 @@ export async function reserveCoins(userId: string, base: SparkBase, mode: SparkM
 export async function refundCoins(ledgerId: string) {
   const { error } = await (await admin()).rpc("refund_coins", { _ledger: ledgerId });
   if (error) console.error("refund_coins", error.message);
+  return !error;
 }
 
 /** Run a Spark server function body in the member's mode, charging coins and refunding when it fails or returns ok:false. */
