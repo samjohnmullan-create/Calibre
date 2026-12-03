@@ -204,10 +204,9 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
             <RefreshCw aria-hidden className={fetching ? "h-4 w-4 animate-spin motion-reduce:animate-none" : "h-4 w-4"} />
           </Button>
         </div>
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter activity">
-          {filters.map(choice => <Button key={choice} size="sm" className="min-h-9"
-            variant={filter === choice ? "secondary" : "ghost"} aria-pressed={filter === choice}
-            onClick={() => setFilter(choice)}>{choice} ({counts[choice]})</Button>)}
+        <div className="flex items-center justify-between gap-2">
+          <Button size="sm" className="min-h-9" variant={filter === "All" ? "secondary" : "ghost"} aria-pressed={filter === "All"} onClick={() => setFilter("All")}>All jobs ({counts.All})</Button>
+          <span className="text-xs tabular-nums text-muted-foreground">{visible.length} shown{unavailable ? " · partial data" : ""}</span>
         </div>
       </div>
       <div className="min-h-0 space-y-2 overscroll-contain overflow-y-auto pr-1">
