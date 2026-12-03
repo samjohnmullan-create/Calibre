@@ -38,7 +38,7 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed }: {
   return <section className="min-w-0 space-y-3 p-3">
     <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image.</p></div>
     <div className="flex flex-wrap gap-2">
-      {(["terrain","water","biomes"] as const).map(layer=><Button key={layer} type="button" size="sm" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":"Biomes"}</Button>)}
+      {(["terrain","water","biomes"] as const).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":"Biomes"}</Button>)}
     </div>
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
@@ -59,7 +59,7 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed }: {
         <div className="rounded border p-2"><p className="text-muted-foreground">Central land coverage</p><strong>{Math.round(result.centralLandFraction*100)}%</strong></div>
       </div>
       <p className="text-xs text-muted-foreground">Colour-based estimates of the rectangular image, not measured planetary area. Unusual art styles can confuse the detector.</p>
-      <details className="rounded border p-2" open={undefined}><summary className="cursor-pointer text-sm font-medium">Review notes ({result.issues.length+result.warnings.length})</summary>
+      <details className="rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Review notes ({result.issues.length+result.warnings.length})</summary>
         {result.issues.length+result.warnings.length?<ul className="mt-2 space-y-1 text-xs">{[...result.warnings,...result.issues.map(i=>i.message)].map((message,i)=><li key={i}>{message}</li>)}</ul>:<p className="mt-2 text-xs text-muted-foreground">No obvious land-mask or plan consistency warnings. This does not verify the actual mountain heights.</p>}
       </details>
     </div>}
