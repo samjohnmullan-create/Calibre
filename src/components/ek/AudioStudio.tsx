@@ -1,7 +1,7 @@
 import {useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Link} from "@tanstack/react-router";
-import {AudioLines,BookOpen,Guitar,Mic,Music,Library,Plus} from "lucide-react";
+import {AudioLines,BookOpen,Guitar,Mic,Music,Library,Plus,Users,Landmark} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
@@ -11,13 +11,16 @@ import {loreFact,loreProperties,setLoreFact} from "@/lib/ek/visual-lore";
 import {INSTRUMENT_FIELDS,INSTRUMENT_FAMILIES,INSTRUMENT_GROUPS,instrumentLyriaPrompt} from "@/lib/ek/instrument-forge";
 import {supportsMusicForge} from "@/lib/ek/music-forge";
 import {InstrumentConcept,InstrumentVisualBrief} from "./InstrumentConcept";
+import {InstrumentSoundDesigner} from "./InstrumentSoundDesigner";
+import {InstrumentArtwork} from "./InstrumentArtwork";
+import {CulturalMusicStudio} from "./CulturalMusicStudio";
 import {InstrumentTuning} from "./InstrumentTuning";
 import {MusicForge} from "./MusicForge";
 import {CharacterVoice} from "./CharacterVoice";
 import {WorldAudioLibrary} from "./WorldAudioLibrary";
 import {NarrationStudio} from "./write/NarrationStudio";
 import {cn} from "@/lib/utils";
-const TOOLS=[{id:"instruments",label:"Instrument Designer",icon:Guitar},{id:"music",label:"Music & songs",icon:Music},{id:"voices",label:"Voice Forge",icon:Mic},{id:"narration",label:"Narration",icon:BookOpen},{id:"library",label:"Audio library",icon:Library}] as const;
+const TOOLS=[{id:"instruments",label:"Instrument Designer",icon:Guitar},{id:"ensembles",label:"Ensembles",icon:Users},{id:"traditions",label:"Traditions",icon:Landmark},{id:"music",label:"Music & songs",icon:Music},{id:"voices",label:"Voice Forge",icon:Mic},{id:"narration",label:"Narration",icon:BookOpen},{id:"library",label:"Audio library",icon:Library}] as const;
 type Tool=typeof TOOLS[number]["id"];
 export function AudioStudio({projectId,entries,canEdit}:{projectId:string;entries:LoreEntry[];canEdit:boolean}){
  const [tool,setTool]=useState<Tool>("instruments"),[selected,setSelected]=useState(""),[creating,setCreating]=useState(false),[query,setQuery]=useState("");
@@ -26,8 +29,8 @@ export function AudioStudio({projectId,entries,canEdit}:{projectId:string;entrie
  function switchTool(next:Tool){setTool(next);setSelected("");setCreating(false);setQuery("");}
  return <div className="workspace-page space-y-5 min-w-0">
  <header><p className="eyebrow">Sound of worlds</p><div className="flex items-center gap-3"><AudioLines className="size-8 text-primary shrink-0"/><h1 className="font-display text-3xl sm:text-4xl">Audio Studio</h1></div><p className="mt-2 text-sm text-muted-foreground">Design fictional instruments, compose music, cast voices and narrate your stories. Everything stays connected to your existing lore.</p></header>
- <nav aria-label="Audio tools" className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">{TOOLS.map(t=><Button key={t.id} variant="outline" aria-pressed={tool===t.id} className={cn("h-auto min-h-12 justify-start whitespace-normal text-left gap-2 px-3",tool===t.id&&"border-primary bg-accent text-primary")} onClick={()=>switchTool(t.id)}><t.icon className="size-4 shrink-0"/>{t.label}</Button>)}</nav>
- {tool==="library"?<section className="rounded-xl border bg-card p-4"><h2 className="font-display text-xl">Private world audio library</h2><p className="text-sm text-muted-foreground">Saved recordings from this world. Collect temporary jobs in Spark Activity, then save your favourites here.</p><WorldAudioLibrary projectId={projectId}/></section>:tool==="narration"?<AudioNarration projectId={projectId} entries={entries} canEdit={canEdit}/>:<>
+ <nav aria-label="Audio tools" className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 gap-2">{TOOLS.map(t=><Button key={t.id} variant="outline" aria-pressed={tool===t.id} className={cn("h-auto min-h-12 justify-start whitespace-normal text-left gap-2 px-3",tool===t.id&&"border-primary bg-accent text-primary")} onClick={()=>switchTool(t.id)}><t.icon className="size-4 shrink-0"/>{t.label}</Button>)}</nav>
+ {(tool==="ensembles"||tool==="traditions")?<CulturalMusicStudio key={tool} projectId={projectId} entries={entries} kind={tool==="ensembles"?"ensemble":"tradition"} canEdit={canEdit} onMusic={id=>{setTool("music");setSelected(id);setCreating(false);}}/>:tool==="library"?<section className="rounded-xl border bg-card p-4"><h2 className="font-display text-xl">Private world audio library</h2><p className="text-sm text-muted-foreground">Saved recordings from this world. Collect temporary jobs in Spark Activity, then save your favourites here.</p><WorldAudioLibrary projectId={projectId}/></section>:tool==="narration"?<AudioNarration projectId={projectId} entries={entries} canEdit={canEdit}/>:<>
  <div className="grid gap-4 xl:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]">
  <aside className="space-y-3 rounded-xl border bg-card p-3 min-w-0"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg">{tool==="instruments"?"Instruments":tool==="voices"?"Cast":"Music subjects"}</h2>{tool==="instruments"&&canEdit&&<Button size="sm" onClick={()=>{setSelected("");setCreating(true);}}><Plus/>New instrument</Button>}</div>
  <Input aria-label="Search audio subjects" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search your lore…"/>
@@ -59,7 +62,8 @@ function InstrumentDesigner({projectId,entry,entries,canEdit,onCreated,onMusic}:
  {canEdit&&<InstrumentConcept projectId={projectId} entryId={entry?.id} name={name} summary={summary} properties={properties} entries={entries} disabled={locked} onApply={next=>{setName(next.name);setSummary(next.summary);setProperties(next.properties);}}/>}
  {INSTRUMENT_GROUPS.map((group,i)=><details key={group.name} open={i===0} className="rounded-lg border p-3"><summary className="font-medium cursor-pointer">{group.name}</summary><div className="mt-3 space-y-3">{group.keys.map(key=>{const field=INSTRUMENT_FIELDS.find(f=>f.key===key)!;const value=loreFact(properties,key);return <label key={key} className="block text-sm">{key}<span className="block text-xs text-muted-foreground">{field.hint}</span>{key==="Instrument family"?<><select className="w-full min-h-11 rounded-md border bg-background p-2 mt-1" disabled={locked} value={INSTRUMENT_FAMILIES.some(f=>f===value)?value:""} onChange={e=>setProperties(p=>setLoreFact(p,key,e.target.value))}><option value="">Choose a family or enter your own</option>{INSTRUMENT_FAMILIES.map(f=><option key={f}>{f}</option>)}</select><Input aria-label="Custom instrument family" className="mt-1" value={value} readOnly={locked} onChange={e=>setProperties(p=>setLoreFact(p,key,e.target.value))}/></>:<Textarea rows={3} maxLength={2500} className="mt-1" value={value} readOnly={locked} onChange={e=>setProperties(p=>setLoreFact(p,key,e.target.value))}/>}</label>;})}</div></details>)}
  <InstrumentTuning family={loreFact(properties,"Instrument family")} disabled={locked} onUse={value=>{if(loreFact(properties,"Tuning & range")&&!window.confirm("Replace existing tuning notes?"))return;setProperties(p=>setLoreFact(p,"Tuning & range",value));}}/>
- <InstrumentVisualBrief name={name} summary={summary} properties={properties}/>
+ <InstrumentSoundDesigner projectId={projectId} name={name} properties={properties} disabled={locked} onChange={setProperties}/>
+ {entry?<InstrumentArtwork projectId={projectId} entry={entry} name={name} summary={summary} properties={properties} disabled={locked} dirty={dirty} onChange={setProperties}/>:<InstrumentVisualBrief name={name} summary={summary} properties={properties}/>}
  <details className="rounded border p-3"><summary className="text-sm font-medium">Lyria sound audition prompt</summary><p className="mt-2 text-xs text-muted-foreground whitespace-pre-wrap break-words">{instrumentLyriaPrompt(properties,name||"Unnamed instrument")}</p><p className="mt-2 text-xs text-muted-foreground">Lyria interprets your instrument as music; it does not produce an exact sampled synthesizer or isolated effects model.</p></details>
  {canEdit&&<div className="flex flex-wrap gap-2"><Button disabled={busy||!name.trim()||(!!entry&&!dirty)} onClick={save}>{busy?"Saving…":entry?"Save instrument":"Create instrument"}</Button>{entry&&<Button variant="outline" disabled={busy||dirty} onClick={()=>onMusic(entry.id)}>Compose & audition</Button>}</div>}
  {dirty&&<p className="text-xs text-muted-foreground">Unsaved design changes. Save before switching tools.</p>}{notice&&<p role="status" className="text-sm">{notice}</p>}

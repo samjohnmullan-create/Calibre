@@ -64,7 +64,7 @@ const IDEAS: Record<string, string> = {
 };
 
 /** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
-export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number; launchJobId?: string; queueOwner?: string | null;
+export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, projectId, entryId, entry, onBeforeGenerate, onSaved, initialBrief="", galleryCaption }: { initialBrief?:string; galleryCaption?:string; launchRequest?: number; launchJobId?: string; queueOwner?: string | null;
   projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
 }) {
   const qc = useQueryClient();
@@ -75,7 +75,7 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, pro
   useEffect(()=>{
     if(launchRequest>0){setRequestedJobId(launchJobId);autoPreview.current=undefined;setOpen(true);}
   },[launchRequest,launchJobId]);
-  const [brief, setBrief] = useState("");
+  const [brief, setBrief] = useState(initialBrief.slice(0,2000));
   const preferences=useSparkPreferences(sparkPreferenceKey(projectId,spec.kind));
   const {photo,model:cloudModel,resolution:tencentResolution,ratio:tencentAspectRatio}=preferences.value;
   const setPhoto=(photo:boolean)=>preferences.update({photo});
@@ -338,16 +338,16 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, pro
     try {
       const blob = await (await fetch(draft)).blob();
       const extension = spec.transparent ? "webp" : "jpg";
-      up = draftStage ? `${projectId}/gallery/${entryId}/evolution-${draftStage.id}-${crypto.randomUUID()}.jpg` : `${projectId}/covers/${entryId}-${crypto.randomUUID()}.${extension}`;
+      up = galleryCaption ? `${projectId}/gallery/${entryId}/instrument-${crypto.randomUUID()}.${extension}` : draftStage ? `${projectId}/gallery/${entryId}/evolution-${draftStage.id}-${crypto.randomUUID()}.jpg` : `${projectId}/covers/${entryId}-${crypto.randomUUID()}.${extension}`;
       const { error: upErr } = await supabase.storage.from("project-files").upload(up, blob, { contentType: spec.transparent ? "image/webp" : "image/jpeg" });
       if (upErr) throw upErr;
-      if(draftStage){const {error:dbErr}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:up,caption:evolutionCaption(draftStage)});if(dbErr)throw dbErr;}else{
+      if(galleryCaption){const {error:dbErr}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:up,caption:galleryCaption.slice(0,160)});if(dbErr)throw dbErr;}else if(draftStage){const {error:dbErr}=await supabase.from("lore_gallery_images").insert({project_id:projectId,lore_entry_id:entryId,storage_path:up,caption:evolutionCaption(draftStage)});if(dbErr)throw dbErr;}else{
       const { error: dbErr } = await supabase.from("lore_entries").update({ cover_path: up }).eq("id", entryId).eq("project_id", projectId).select("id").single();
       if (dbErr) throw dbErr;
       onSaved(up); }
       qc.invalidateQueries({ queryKey: galleryKey(entryId) });
       qc.invalidateQueries({ queryKey: qk.entry(entryId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) });
-      toast.success(draftStage?"Life-stage portrait saved to gallery":`${spec.label} saved as the cover`); setOpen(false); setDraft(undefined);
+      toast.success(galleryCaption?"Artwork saved to gallery":draftStage?"Life-stage portrait saved to gallery":`${spec.label} saved as the cover`); setOpen(false); setDraft(undefined);
     } catch (e) { if (up) await supabase.storage.from("project-files").remove([up]); setError((e as Error).message); } finally { setBusy(false); }
   }
   async function download() {
@@ -496,7 +496,7 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, pro
             <Button variant="outline" size="sm" disabled={!prepared?.value || gen} onClick={download}><Download className="h-4 w-4" />{spec.transparent ? "WebP" : "JPEG"}</Button>
           </div>
         </div>
-        <div className="flex justify-end border-t pt-4"><Button disabled={busy || gen || !draft} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{draftStage?"Save life-stage portrait":"Use as cover"}</Button></div>
+        <div className="flex justify-end border-t pt-4"><Button disabled={busy || gen || !draft} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{galleryCaption?"Save artwork to gallery":draftStage?"Save life-stage portrait":"Use as cover"}</Button></div>
       </DialogContent>
     </Dialog>
   </>;
