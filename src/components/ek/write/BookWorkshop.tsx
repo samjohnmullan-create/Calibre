@@ -12,6 +12,7 @@ import { planManuscript } from "@/lib/ek/ai/manuscript.functions";
 import { toast } from "sonner";
 
 type Props = {
+  mindDumpSeed?: string;
   projectId: string;
   bookId: string;
   chapters: { title: string; summary: string | null; sort_order: number }[];
@@ -40,13 +41,24 @@ export function BookWorkshop(props: Props) {
     <p>Loading book profile…</p>
   );
 }
-function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: Profile }) {
+function Workshop({
+  projectId,
+  bookId,
+  chapters,
+  initial,
+  mindDumpSeed,
+}: Props & { initial: Profile }) {
   const [profile, setProfile] = useState(initial),
     [sample, setSample] = useState(""),
     [preview, setPreview] = useState("");
   const [count, setCount] = useState(""),
     [cards, setCards] = useState<Card[]>([]),
     [busy, setBusy] = useState(false);
+  const inMindDump = mindDumpSeed !== undefined;
+  const [directions, setDirections] = useState<{ title: string; summary: string }[]>([]);
+  const [chosen, setChosen] = useState("");
+  const [reply, setReply] = useState("");
+  const [includeSaved, setIncludeSaved] = useState(true);
   const [search, setSearch] = useState("");
   const ideas = useQuery(ideasQuery(bookId)),
     lore = useLoreIndex(projectId),
@@ -65,23 +77,26 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
   async function save() {
     if (JSON.stringify(profile).length > 8000)
       throw new Error("Shorten the book profile to 8,000 characters including linked entries.");
-    const r = await supabase
-      .from("story_ideas")
-      .upsert({
-        id: bookId,
-        project_id: projectId,
-        manuscript_id: bookId,
-        chapter_id: null,
-        used: true,
-        sort_order: -2147483648,
-        text: JSON.stringify(profile),
-      });
+    const r = await supabase.from("story_ideas").upsert({
+      id: bookId,
+      project_id: projectId,
+      manuscript_id: bookId,
+      chapter_id: null,
+      used: true,
+      sort_order: -2147483648,
+      text: JSON.stringify(profile),
+    });
     if (r.error) throw new Error(r.error.message);
     qc.setQueryData(["bookVoice", bookId], profile);
     toast.success("Book profile saved");
   }
-  async function suggest(task: "outline" | "preview" | "analyse" | "chapter", index = 0) {
-    const notes = (ideas.data ?? []).filter((i) => !i.chapter_id && !i.used).map((i) => i.text);
+  async function suggest(
+    task: "brainstorm" | "outline" | "preview" | "analyse" | "chapter",
+    index = 0,
+  ) {
+    const notes = (inMindDump && !includeSaved ? [] : (ideas.data ?? []))
+      .filter((i) => !i.chapter_id && !i.used)
+      .map((i) => i.text);
     const material =
       task === "analyse"
         ? sample
@@ -89,6 +104,12 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           ? sample || notes[0] || ""
           : JSON.stringify({
               ideas: notes,
+              ...(task === "brainstorm" && directions.length
+                ? { previousDirections: directions }
+                : {}),
+              ...(inMindDump
+                ? { seed: mindDumpSeed, chosenDirection: chosen, authorReply: reply }
+                : {}),
               existing: chapters.map((c) => [c.title, c.summary]),
               ...(task === "chapter"
                 ? { target: index + 1, proposed: cards.map((c) => [c.title, c.summary]) }
@@ -102,6 +123,7 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
       data: { bookId, profile, task, material, count: Number(count) },
     });
     if (!out.ok) throw new Error(out.error);
+    if (task === "brainstorm") setDirections(out.chapters);
     if (task === "preview") setPreview(out.text);
     if (task === "analyse") setProfile({ ...profile, voice: out.text });
     if (task === "outline")
@@ -131,6 +153,13 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
     await qc.invalidateQueries({ queryKey: ["chapters", bookId] });
     toast.success("Selected chapters added");
   }
+  const canStart = !!(
+    mindDumpSeed?.trim() ||
+    chosen ||
+    reply.trim() ||
+    (includeSaved && ideas.data?.some((i) => !i.chapter_id && !i.used && i.text.trim()))
+  );
+  const directionText = (d: { title: string; summary: string }) => d.title + "\n" + d.summary;
   const spark = (label: string, action: () => Promise<void>, disabled = false) => (
     <SparkButton actions={["write"]} disabled={disabled || busy} onClick={() => run(action)}>
       {label}
@@ -138,77 +167,137 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
   );
   return (
     <fieldset disabled={busy} className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-      <h2 className="font-display text-2xl">Genre &amp; voice</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {Object.entries(styleFields).map(([key, label]) => (
-          <label key={key}>
-            {label}
-            <Textarea
-              rows={2}
-              maxLength={6000}
-              value={profile[key as keyof typeof styleFields]}
-              onValueChange={value => setProfile({ ...profile, [key]: value })}
+      {!inMindDump && (
+        <>
+          <h2 className="font-display text-2xl">Genre &amp; voice</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.entries(styleFields).map(([key, label]) => (
+              <label key={key}>
+                {label}
+                <Textarea
+                  rows={2}
+                  maxLength={6000}
+                  value={profile[key as keyof typeof styleFields]}
+                  onValueChange={(value) => setProfile({ ...profile, [key]: value })}
+                />
+              </label>
+            ))}
+          </div>
+          <details>
+            <summary>Story bible · {profile.lore.length} linked entries</summary>
+            <Input
+              aria-label="Search world lore"
+              placeholder="Find a character, place or event"
+              value={search}
+              onValueChange={(value) => setSearch(value)}
             />
-          </label>
-        ))}
-      </div>
-      <details>
-        <summary>Story bible · {profile.lore.length} linked entries</summary>
-        <Input
-          aria-label="Search world lore"
-          placeholder="Find a character, place or event"
-          value={search}
-          onValueChange={value => setSearch(value)}
-        />
-        {(lore.data ?? [])
-          .filter(
-            (l) =>
-              !l.is_secret &&
-              (profile.lore.includes(l.id) || l.name.toLowerCase().includes(search.toLowerCase())),
-          )
-          .sort((a, b) => Number(profile.lore.includes(b.id)) - Number(profile.lore.includes(a.id)))
-          .slice(0, 60)
-          .map((l) => (
-            <label className="block" key={l.id}>
+            {(lore.data ?? [])
+              .filter(
+                (l) =>
+                  !l.is_secret &&
+                  (profile.lore.includes(l.id) ||
+                    l.name.toLowerCase().includes(search.toLowerCase())),
+              )
+              .sort(
+                (a, b) => Number(profile.lore.includes(b.id)) - Number(profile.lore.includes(a.id)),
+              )
+              .slice(0, 60)
+              .map((l) => (
+                <label className="block" key={l.id}>
+                  <input
+                    type="checkbox"
+                    checked={profile.lore.includes(l.id)}
+                    disabled={!profile.lore.includes(l.id) && profile.lore.length >= 30}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        lore: e.target.checked
+                          ? [...profile.lore, l.id]
+                          : profile.lore.filter((id) => id !== l.id),
+                      })
+                    }
+                  />{" "}
+                  {l.name}
+                </label>
+              ))}
+          </details>
+          <Button onClick={() => run(save)}>Save book profile</Button>
+          <details>
+            <summary>Try a voice or analyse your writing</summary>
+            <Textarea
+              aria-label="Writing sample or scene"
+              rows={5}
+              maxLength={10000}
+              placeholder="Paste your own prose or describe a moment to preview."
+              value={sample}
+              onValueChange={(value) => setSample(value)}
+            />
+            <div className="flex flex-wrap gap-2">
+              {spark("Suggest voice from sample", () => suggest("analyse"), !sample.trim())}
+              {spark(
+                "Preview two voices",
+                () => suggest("preview"),
+                !sample.trim() && !ideas.data?.some((i) => !i.chapter_id && !i.used),
+              )}
+            </div>
+            {preview && <p className="whitespace-pre-wrap">{preview}</p>}
+          </details>
+        </>
+      )}
+      {inMindDump ? (
+        <>
+          <h3 className="font-display text-xl">Talk it through with Spark</h3>
+          {!!ideas.data?.some((i) => !i.chapter_id && !i.used) && (
+            <label className="flex gap-2">
               <input
                 type="checkbox"
-                checked={profile.lore.includes(l.id)}
-                disabled={!profile.lore.includes(l.id) && profile.lore.length >= 30}
-                onChange={(e) =>
-                  setProfile({
-                    ...profile,
-                    lore: e.target.checked
-                      ? [...profile.lore, l.id]
-                      : profile.lore.filter((id) => id !== l.id),
-                  })
-                }
-              />{" "}
-              {l.name}
+                checked={includeSaved}
+                onChange={(e) => setIncludeSaved(e.target.checked)}
+              />
+              Include saved mind dump ideas
             </label>
-          ))}
-      </details>
-      <Button onClick={() => run(save)}>Save book profile</Button>
-      <details>
-        <summary>Try a voice or analyse your writing</summary>
-        <Textarea
-          aria-label="Writing sample or scene"
-          rows={5}
-          maxLength={10000}
-          placeholder="Paste your own prose or describe a moment to preview."
-          value={sample}
-          onValueChange={value => setSample(value)}
-        />
-        <div className="flex flex-wrap gap-2">
-          {spark("Suggest voice from sample", () => suggest("analyse"), !sample.trim())}
-          {spark(
-            "Preview two voices",
-            () => suggest("preview"),
-            !sample.trim() && !ideas.data?.some((i) => !i.chapter_id && !i.used),
           )}
-        </div>
-        {preview && <p className="whitespace-pre-wrap">{preview}</p>}
-      </details>
-      <h3 className="font-display text-xl">Outline from your mind dump</h3>
+          {spark(
+            directions.length ? "Suggest other directions" : "Suggest story directions",
+            () => suggest("brainstorm"),
+            !canStart || !!cards.length || (includeSaved && !ideas.isSuccess),
+          )}
+          {directions.map((d, i) => (
+            <article key={i} className="space-y-2 rounded border p-3">
+              <strong>{d.title}</strong>
+              <p>{d.summary}</p>
+              <Button
+                variant="outline"
+                disabled={!!cards.length}
+                aria-pressed={chosen === directionText(d)}
+                onClick={() => setChosen(chosen === directionText(d) ? "" : directionText(d))}
+              >
+                {chosen === directionText(d) ? "Direction selected" : "Explore this direction"}
+              </Button>
+            </article>
+          ))}
+          {chosen && (
+            <p className="text-sm">
+              Following: {chosen.split("\n")[0]}{" "}
+              <Button variant="ghost" disabled={!!cards.length} onClick={() => setChosen("")}>
+                Clear
+              </Button>
+            </p>
+          )}
+          <label className="block">
+            Your reply or twist
+            <Textarea
+              rows={2}
+              maxLength={3000}
+              value={reply}
+              onValueChange={setReply}
+              placeholder="What if Claire already knows who took it?"
+            />
+          </label>
+        </>
+      ) : (
+        <h3 className="font-display text-xl">Outline from your mind dump</h3>
+      )}
       <label>
         Chapter count
         <Input
@@ -217,13 +306,14 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           max={24}
           placeholder="Let Spark choose"
           value={count}
-          onValueChange={value => setCount(value)}
+          onValueChange={(value) => setCount(value)}
         />
       </label>
       {spark(
-        "Suggest book outline",
+        inMindDump ? "Draft a book outline" : "Suggest book outline",
         () => suggest("outline"),
-        !!cards.length ||
+        (inMindDump && !canStart) ||
+          !!cards.length ||
           !ideas.isSuccess ||
           (!!count &&
             (!Number.isInteger(Number(count)) || Number(count) < 1 || Number(count) > 24)),
@@ -245,14 +335,14 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           <Input
             aria-label="Proposed chapter title"
             value={card.title}
-            onValueChange={value =>
+            onValueChange={(value) =>
               setCards(cards.map((c) => (c.id === card.id ? { ...c, title: value } : c)))
             }
           />
           <Textarea
             aria-label="Proposed chapter summary"
             value={card.summary}
-            onValueChange={value =>
+            onValueChange={(value) =>
               setCards(cards.map((c) => (c.id === card.id ? { ...c, summary: value } : c)))
             }
           />

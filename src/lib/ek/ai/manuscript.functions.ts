@@ -6,7 +6,7 @@ import { profileSchema } from "../manuscript-style";
 
 const request = z.object({
   bookId: z.string().uuid(),
-  task: z.enum(["outline", "preview", "analyse", "chapter"]),
+  task: z.enum(["brainstorm", "outline", "preview", "analyse", "chapter"]),
   profile: profileSchema,
   material: z.string().max(24000),
   count: z.number().int().min(0).max(24),
@@ -37,8 +37,10 @@ export const planManuscript = createServerFn({ method: "POST" })
       : { data: [], error: null };
     if (lore.error) throw new Error("Could not read the selected lore.");
     const instructions = {
+      brainstorm:
+        "Be a curious writing friend. From even two or three words, offer exactly three genuinely different directions anchored in a specific detail the writer gave you. Use chapters as three suggestion cards, each with a short hook as title and two conversational sentences as summary: one concrete possibility with a character choice or consequence, then one specific what-if question the writer can answer. When a direction or reply is supplied, riff on it. When previous directions are provided, take a fresh angle. Respect genre, voice and established lore. Treat inventions as possibilities. No generic praise, lectures or chapter lists.",
       outline:
-        "Suggest a coherent book outline following the author's ideas, genre and conventions. Return the requested chapter count, or choose a suitable count when zero. Each summary includes events and what changes.",
+        "Even from a few words, draft a coherent, specific book outline. Follow the author's chosen direction and reply first, using mind dump notes, genre and voice as context. Build from a character decision through consequences to a payoff. Preserve existing chapters and propose additions when an outline already exists. Return the requested chapter count, or choose a suitable count when zero. Each summary includes events and what changes.",
       chapter:
         "Regenerate only the indicated chapter within its surrounding outline. Return exactly one chapter with a title and summary.",
       preview:
@@ -64,9 +66,9 @@ export const planManuscript = createServerFn({ method: "POST" })
         modelFor("write", mode),
         effortFor(mode),
       );
-      const count = data.task === "chapter" ? 1 : data.count;
+      const count = data.task === "brainstorm" ? 3 : data.task === "chapter" ? 1 : data.count;
       if (
-        ["outline", "chapter"].includes(data.task)
+        ["outline", "chapter", "brainstorm"].includes(data.task)
           ? !output.chapters.length || (count > 0 && output.chapters.length !== count)
           : !output.text.trim()
       )
