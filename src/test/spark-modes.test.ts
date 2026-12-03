@@ -3,6 +3,8 @@ import { ALL_COIN_ACTIONS, effortFor, imageQuality, modelFor, resolveAction, SPA
 
 // Live prices (coin_prices) after Lite/Thinking launch.
 const PRICES: Record<string, number> = {
+  // Proposed full-song price; production rollout remains gated until actual costs are verified.
+  music_pro: 12,
   quick: 2, quick_thinking: 4, assist: 5, assist_thinking: 10, text: 10, text_thinking: 18, write: 5,
   token: 4, token_thinking: 8, image_lite: 6, image: 8, map_lite: 8, map: 12, map_hd_lite: 12, map_hd: 20,
 };
@@ -13,6 +15,9 @@ const CREDITS_PER_COIN = DOLLARS_PER_COIN / DOLLARS_PER_CREDIT;
 const HOSTING_CREDITS_PER_JOB = 0.05; // ~9 credits/month hosting spread over generations, rounded up.
 // Highest measured AI Gateway cost per call (credits, last 7 days) for each priced job; unmeasured Lite image jobs use their high-quality maximum.
 const WORST_CREDITS: Record<string, number> = {
+  // Conservative unmeasured music budget: 0.60 credits ($0.18 in the existing cost model).
+  // This is a planning allowance, not a measured provider cost.
+  music_pro: 0.60,
   quick: 0.01, quick_thinking: 0.01, assist: 0.12, assist_thinking: 0.6, text: 0.12, text_thinking: 1.14, write: 0.12,
   token: 0.17, token_thinking: 0.47, image_lite: 0.3, image: 0.47, map_lite: 0.47, map: 0.6, map_hd_lite: 0.6, map_hd: 1.0,
 };
@@ -30,6 +35,11 @@ describe("Spark modes", () => {
       const needed = ((WORST_CREDITS[a]! * 1.3) + HOSTING_CREDITS_PER_JOB) / CREDITS_PER_COIN;
       expect(PRICES[a]!, a).toBeGreaterThanOrEqual(needed);
     }
+  });
+  it("keeps full songs on a fixed price", () => {
+    expect(resolveAction("music_pro", "lite")).toBe("music_pro");
+    expect(resolveAction("music_pro", "thinking")).toBe("music_pro");
+    expect(PRICES.music_pro).toBe(12);
   });
   it("changes only model and depth between modes, never the task", () => {
     for (const t of Object.keys(TASK_MODELS) as (keyof typeof TASK_MODELS)[]) expect(modelFor(t, "lite")).not.toBe("");
