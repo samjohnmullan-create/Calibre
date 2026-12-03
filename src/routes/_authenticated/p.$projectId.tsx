@@ -73,7 +73,7 @@ function ProjectShell() {
     <ReviewQueueProvider projectId={projectId}><FieldGuideProvider projectId={projectId}>
     <div className="material-workspace flex h-[100dvh] bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/30 backdrop-blur-[4px] backdrop-saturate-150 lg:flex">
         <div className="px-6 pt-6"><Link to="/projects"><Brand /></Link></div>
         <DropdownMenu>
           <DropdownMenuTrigger className="mx-4 mt-6 flex items-center justify-between rounded-md border bg-background px-3 py-3 text-left text-sm hover:bg-sidebar-accent">
@@ -117,24 +117,24 @@ function ProjectShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile top bar */}
         {!isAtlasMap && (
-          <header className="flex items-center justify-between border-b px-4 py-2.5 md:hidden">
+          <header className="flex shrink-0 items-center justify-between border-b px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:hidden">
             <Link to="/projects" className="flex min-w-0 items-center gap-2"><Brand small /><span className="truncate font-display text-base">{project?.name}</span></Link>
             <div className="flex shrink-0 items-center"><FieldGuideButton variant="icon" /><Button variant="ghost" size="icon" aria-label="Search" onClick={() => setSearchOpen(true)}><Search className="h-5 w-5" /></Button></div>
           </header>
         )}
         {(role === "owner" || role === "editor") && <SparkActivityCentre key={projectId} projectId={projectId} />}
-        <main className={cn("min-h-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0")}>
+        <main className={cn("min-h-0 min-w-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden")}>
           <Outlet />
         </main>
         {/* Mobile tab bar */}
-        <nav aria-label="Mobile project navigation" className={cn("fixed inset-x-0 bottom-0 z-40 flex border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-[4px] md:hidden", isAtlasMap && "hidden")}>
+        <nav aria-label="Mobile project navigation" className={cn("relative z-40 flex shrink-0 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-[4px] lg:hidden", isAtlasMap && "hidden")}>
           {tabs.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} mobile />)}
           <Button variant="ghost" onClick={() => setMoreOpen(true)} aria-label="More workspaces" aria-expanded={moreOpen} className={cn("h-auto min-h-12 min-w-0 flex-1 flex-col gap-0.5 rounded-none px-1 py-2 text-[11px]", (more.some(n => selected === n.id) || loc.pathname === `/p/${projectId}/settings`) ? "text-primary bg-accent" : "text-muted-foreground")}><MoreHorizontal aria-hidden className="h-5 w-5" />More</Button>
         </nav>
       </div>
 
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-2xl">
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
           <div className="grid gap-1 p-2 pb-6">
             <FounderAccountBadge />
@@ -152,7 +152,7 @@ function ProjectShell() {
             <button type="button" onClick={() => { setMoreOpen(false); setFeedbackOpen(true); }} className="flex items-center gap-3 rounded-md px-3 py-3 text-left hover:bg-accent"><MessageSquareHeart className="h-5 w-5" />Send feedback</button>
             <ThemePickerButton className="h-12 justify-start" />
             <div className="px-3 py-2"><p className="mb-1 text-xs font-medium text-muted-foreground">Spark mode</p><SparkModeSwitch compact /></div>
-            <Link to="/projects" className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><ChevronsUpDown className="h-5 w-5" />Switch project</Link>
+            <Link to="/projects" onClick={() => setMoreOpen(false)} className="flex items-center gap-3 rounded-md px-3 py-3 hover:bg-accent"><ChevronsUpDown className="h-5 w-5" />Switch project</Link>
             <Button variant="ghost" onClick={signOut} className="h-12 justify-start"><LogOut />Sign out</Button>
           </div>
         </SheetContent>
