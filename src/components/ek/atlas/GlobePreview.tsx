@@ -19,13 +19,14 @@ function PlaceIcon({ artwork }: { artwork?: string }) {
 
 const clampZoom = (zoom: number) => Math.min(2.5, Math.max(0.75, zoom));
 
-export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terrain, terrainLoading, onOpenTerrain }: {
+export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terrain, terrainLoading, terrainReadError, onOpenTerrain }: {
   imageUrl?: string | null;
   imageError: boolean;
   reducedMotion: boolean;
   places: GlobePlace[];
   terrain?: GlobeTerrain;
   terrainLoading?: boolean;
+  terrainReadError?: boolean;
   onOpenTerrain?: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -42,6 +43,7 @@ export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terr
   const [showWeather, setShowWeather] = useState(true);
   const [showPlaces, setShowPlaces] = useState(true);
   const moving = !paused && !reducedMotion;
+  const weatherVisible = showWeather && !terrainLoading && !terrainReadError;
 
   useEffect(() => () => { renderer.current?.dispose(); renderer.current = null; }, []);
 
@@ -94,13 +96,13 @@ export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terr
   }, []);
 
   useEffect(() => {
-    if (ready && terrain) renderer.current?.setClimate(terrain);
-  }, [ready, terrain]);
+    if (ready && terrain && !terrainLoading && !terrainReadError) renderer.current?.setClimate(terrain);
+  }, [ready, terrain, terrainLoading, terrainReadError]);
 
   useEffect(() => {
     const engine = renderer.current;
     if (!ready || !engine) return;
-    engine.draw(view, elapsed.current, showWeather);
+    engine.draw(view, elapsed.current, weatherVisible);
     if (!moving) return;
     let frame = 0;
     let last: number | null = null;
@@ -110,13 +112,13 @@ export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terr
       if (step >= 32) {
         last = now;
         elapsed.current += Math.min(step, 65) / 1000;
-        engine.draw(view, elapsed.current, showWeather);
+        engine.draw(view, elapsed.current, weatherVisible);
       }
       frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [moving, ready, showWeather, size, terrain, view]);
+  }, [moving, ready, weatherVisible, size, terrain, view]);
 
   function move(event: PointerEvent<HTMLCanvasElement>) {
     const start = drag.current;
@@ -177,8 +179,8 @@ export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terr
         )}
       </div>
       {fit && (fit[0] < 1 || fit[1] < 1) && <p className="text-xs text-muted-foreground">Artwork fitted to the globe. Added space is unmapped.</p>}
-      {showWeather && terrain && <p className="text-xs text-muted-foreground">
-        {terrainLoading ? "Loading terrain…" : terrain.elevation ? "Clouds and snow estimated from terrain and climate." : "Climate preview uses latitude and sea-level temperatures. Add elevation to see mountain weather."}
+      {(showWeather || terrainReadError) && terrain && <p className="text-xs text-muted-foreground">
+        {terrainReadError ? "Saved terrain could not be read. Climate effects are paused." : terrainLoading ? "Loading terrain…" : terrain.elevation ? "Clouds and snow estimated from terrain and climate." : "Climate preview uses latitude and sea-level temperatures. Add elevation to see mountain weather."}
         {onOpenTerrain && <> <button type="button" className="font-medium text-primary underline" onClick={onOpenTerrain}>Open Terrain</button></>}
       </p>}
       <div className="flex flex-wrap items-center justify-between gap-2" aria-label="Globe controls">
@@ -187,7 +189,7 @@ export function GlobePreview({ imageUrl, imageError, reducedMotion, places, terr
             className="h-11" onClick={() => setPaused((value) => !value)}>
             {moving ? <Pause /> : <Play />}{reducedMotion ? "Reduced motion" : moving ? "Pause motion" : "Resume motion"}
           </Button>
-          <Button type="button" variant="outline" disabled={!ready} aria-pressed={showWeather} className="h-11" onClick={() => setShowWeather((value) => !value)}><Cloud /> Weather</Button>
+          <Button type="button" variant="outline" disabled={!ready || terrainReadError || terrainLoading} aria-pressed={weatherVisible} className="h-11" onClick={() => setShowWeather((value) => !value)}><Cloud /> Weather</Button>
           {places.length > 0 && <Button type="button" variant="outline" disabled={!ready} aria-pressed={showPlaces} className="h-11" onClick={() => setShowPlaces((value) => !value)}><MapPin /> Places</Button>}
         </div>
         <div className="flex gap-1">

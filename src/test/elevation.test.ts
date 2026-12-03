@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanModel, matchesMapArtwork, validateElevationLand, contourCells, contourPaths, heightAt, heightfield, reliefImage } from "@/lib/ek/elevation";
-import { childLatitudes, equatorY } from "@/lib/ek/climate";
+import { cleanModel, matchesMapArtwork, validateElevationLand, terrainGridSize, automaticContourInterval, contourCells, contourPaths, heightAt, heightfield, reliefImage } from "@/lib/ek/elevation";
+import { childLatitudes, equatorY, cleanLatitudes } from "@/lib/ek/climate";
 
 const model = cleanModel({ lowlandM: 100, peaks: [{ x: 0.5, y: 0.5, m: 4000, r: 0.05, name: "Spire" }], ridges: [{ pts: [[0.1, 0.1], [0.3, 0.1]], m: 2000, w: 0.02 }], plateaus: [{ pts: [[0.7, 0.7], [0.9, 0.7], [0.9, 0.9], [0.7, 0.9]], m: 900 }] });
 
@@ -74,4 +74,21 @@ describe("elevation", () => {
     expect(reliefImage(hf, mask, 2, 2, 1000)[3]).toBe(0);
     expect(contourCells(hf, 2, 2, 500).length).toBe(4);
   });
+});
+
+
+it("bounds terrain raster dimensions while retaining the artwork aspect",()=>{
+ expect(terrainGridSize(2048,1024)).toEqual({gw:384,gh:192});
+ expect(terrainGridSize(1000,2000)).toEqual({gw:192,gh:384});
+ expect(terrainGridSize(100,50000)).toEqual({gw:8,gh:384});
+ expect(terrainGridSize(0,0)).toEqual({gw:384,gh:384});
+});
+it("keeps automatic contour intervals appropriate to the elevation range",()=>{
+ expect(automaticContourInterval(30)).toBe(10);
+ expect(automaticContourInterval(4000)).toBe(500);
+ expect(contourPaths(new Float32Array([0,9000,0,9000]),new Uint8Array(4).fill(1),2,2,1)).toEqual({major:"",minor:""});
+});
+it("does not create zero-width latitude bands at the poles",()=>{
+ expect(cleanLatitudes({north:90,south:90})).toEqual({version:1,north:90,south:89});
+ expect(cleanLatitudes({north:-90,south:-90})).toEqual({version:1,north:-89,south:-90});
 });

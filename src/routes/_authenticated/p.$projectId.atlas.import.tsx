@@ -168,8 +168,8 @@ function ImportWizard() {
       }
       qc.invalidateQueries({ queryKey: qk.maps(projectId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) }); qc.invalidateQueries({ queryKey: qk.rels(projectId) });
       if (missingTerrain.length) toast.warning(`Map saved. Could not save ${missingTerrain.join(", ")}. Open Terrain to recover what’s missing.`);
-      else toast.success(gen?.worldPlan ? "Map and terrain saved" : editId ? "Map updated" : "Map imported");
-      navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: id! }, search: { focus: undefined, ...(gen && !editId ? missingTerrain.length ? { terrain: true } : { seed: true } : {}) } });
+      else toast.success(gen?.worldPlan ? "Map and terrain saved" : gen ? "Artwork saved without proposed terrain" : editId ? "Map updated" : "Map imported");
+      navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: id! }, search: { focus: undefined, ...(gen && !editId ? missingTerrain.length ? { terrain: true } : gen.worldPlan ? { seed: true } : {} : {}) } });
     } catch (e) { toast.error((e as Error).message); setBusy(false); }
   }
 
