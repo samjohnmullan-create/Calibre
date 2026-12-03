@@ -1,3 +1,4 @@
+import { writingLinks } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { readProfile } from "../manuscript-style";
@@ -15,7 +16,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
     input.context.cast ? read(db.from("chapter_cast").select("lore_entry_id").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
     input.context.beats ? read(db.from("chapter_beats").select("text,note,done").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
     input.context.ideas ? read(db.from("story_ideas").select("chapter_id,text").eq("manuscript_id", chapter.manuscript_id).eq("used", false).or(`chapter_id.eq.${chapter.id},chapter_id.is.null`).order("sort_order").limit(100)) : [],
-    read(db.from("manuscripts").select("title,synopsis").eq("id", chapter.manuscript_id).single()),
+    read<{title:string;synopsis:string|null}>(db.from("manuscripts").select("title,synopsis").eq("id", chapter.manuscript_id).single()),
     input.context.previous ? read(db.from("chapters").select("id,title,summary,recap,content_text,sort_order").eq("manuscript_id", chapter.manuscript_id).lt("sort_order", chapter.sort_order).order("sort_order", { ascending: false }).limit(12)) : [],
     readAllPages(async (offset, size) => (await read(db.from("lore_entries").select("id,name,type,summary,body_text,properties,start_year,end_year").eq("project_id", chapter.project_id).order("id").range(offset, offset + size - 1))) ?? []),
     input.context.lore || input.context.cast ? read(db.from("entity_relationships").select("source_id,target_id,rel_type,valid_from,valid_to,notes").eq("project_id", chapter.project_id).order("id").limit(500)) : [],
@@ -25,6 +26,10 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const profile=readProfile(profiles?.find(p=>p.id===chapter.manuscript_id)?.text);
   const chapterVoice=profiles?.find(p=>p.id===chapter.id)?.text;
   const ids = new Set([...(input.context.lore?profile.lore:[]),...(input.context.cast ? [chapter.pov_character_id, ...(cast ?? []).map(c => c.lore_entry_id)] : []), ...(input.context.setting ? [chapter.location_id] : []), ...(input.context.lore ? chapter.mentions : [])].filter(Boolean));
+  if(input.context.lore){
+    const fields=[chapter.summary,input.direction,input.selection,chapterVoice,book?.synopsis,...(ideas??[]).map(i=>i.text),...(beats??[]).flatMap(b=>[b.text,b.note])];
+    for(const text of fields)for(const link of writingLinks(text??""))ids.add(link.id);
+  }
   const terms = `${chapter.summary ?? ""} ${input.direction} ${input.selection}`.toLowerCase();
   const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
   const matching = lore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && terms.includes(l.name.toLowerCase())));

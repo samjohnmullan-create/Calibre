@@ -10,6 +10,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
+import { selectedPassage, type ScenePassage } from "@/components/ek/write/selected-passage";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
 import { BookWorkshop } from "@/components/ek/write/BookWorkshop";
 import { ManuscriptPlanner } from "@/components/ek/write/ManuscriptPlanner";
@@ -19,8 +20,8 @@ import { useStudioPanels, type StudioPanels } from "@/components/ek/write/useStu
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { useFieldGuide } from "@/components/ek/FieldGuide";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ek/write/WritingFields";
+import { WritingLore, Textarea } from "@/components/ek/write/WritingFields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
@@ -150,7 +151,7 @@ function Studio() {
         </AlertDialog>
     </nav>
   );
-  return <div>
+  return <WritingLore.Provider value={{projectId,entries:lore}}><div>
     <div className="flex items-center gap-2 border-b px-4 py-2">
       <Button variant="ghost" size="icon" className="hidden lg:inline-flex" title={panels.chapters ? "Collapse chapters" : "Open chapters"} aria-label={panels.chapters ? "Collapse chapters" : "Open chapters"} onClick={() => setPanels({ chapters: !panels.chapters })}>{panels.chapters ? <PanelLeftClose /> : <PanelLeftOpen />}</Button>
       <Button variant="outline" size="sm" className="lg:hidden" onClick={() => setChapterSheet(true)}><BookOpen />Chapters</Button>
@@ -179,7 +180,7 @@ function Studio() {
       </main>
     </div>
     <Sheet open={chapterSheet} onOpenChange={setChapterSheet}><SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto"><SheetTitle>Books and chapters</SheetTitle><SheetDescription className="sr-only">Choose a chapter or start another</SheetDescription>{chapterNav}</SheetContent></Sheet>
-  </div>;
+  </div></WritingLore.Provider>;
 }
 
 type Draft = Pick<Chapter, "title" | "summary" | "status" | "pov_character_id" | "location_id" | "year"> & { content: JSONContent | null };
@@ -189,6 +190,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [passage,setPassage] = useState<ScenePassage | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const { data: full, error: loadError, refetch } = useQuery({ queryKey: ["chapterBody", meta.id], staleTime: 0, queryFn: async () => {
     const { data, error } = await supabase.from("chapters").select("content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
@@ -225,7 +227,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
   const [SIcon, sLabel] = Status as [typeof Check, string];
   return (
-    <StoryWorkbench projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={async () => { clearTimeout(timer.current); return await save(); }} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
+    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={async () => { clearTimeout(timer.current); return await save(); }} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{status === "error" && <button className="underline" onClick={save}>Retry</button>}</span>
         <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
@@ -234,7 +236,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
           <Button size="icon" variant="ghost" aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={onZen}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
         </div>
       </div>
-      <input aria-label="Chapter title" value={draft.title} onChange={(e) => update({ title: e.target.value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <Input aria-label="Chapter title" value={draft.title} onChange={(e) => update({ title: e.target.value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       {!zen && <section>
         <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -250,7 +252,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
         {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
       </section>}
       <div className="manuscript mt-6 font-serif text-lg leading-relaxed">
-        <LoreEditor projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"
+        <LoreEditor onIllustrate={()=>{const p=selectedPassage(editorRef.current); if(p)setPassage(p);}} projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"
           onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
       </div>
       {!zen && <AlertDialog>

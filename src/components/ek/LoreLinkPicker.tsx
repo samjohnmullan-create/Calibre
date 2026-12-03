@@ -22,7 +22,7 @@ export const LoreLinkPicker = forwardRef<LoreLinkPickerHandle, { items: LinkChoi
     {items.map((choice, index) => {
       const T = choice.kind === "entry" ? typeDef(choice.entry.type) : null;
       const Icon = T?.icon ?? Plus;
-      return <Button key={choice.kind === "entry" ? choice.entry.id : "create"} role="menuitem" variant="ghost" className={cn("h-auto min-h-11 w-full justify-start gap-2 whitespace-normal px-3 py-2 text-left", index === active && "bg-accent text-accent-foreground")}
+      return <Button key={choice.kind === "entry" ? choice.entry.id : "create"} role="menuitem" type="button" variant="ghost" className={cn("h-auto min-h-11 w-full justify-start gap-2 whitespace-normal px-3 py-2 text-left", index === active && "bg-accent text-accent-foreground")}
         onMouseEnter={() => setSelected(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => onChoose(choice)}>
         <Icon className="h-4 w-4 shrink-0" />
         <span className="min-w-0 flex-1 break-words">{choice.kind === "entry" ? choice.entry.name : `Create “${choice.name}” and link`}</span>

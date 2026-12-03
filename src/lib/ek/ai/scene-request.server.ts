@@ -1,3 +1,4 @@
+import { manuscriptSceneEntries } from "../writing-links";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {emptyScene,readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
@@ -81,15 +82,38 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  }catch(e){return new Response((e as Error).message,{status:400});}
  return renderScene(request,userId,prompt,refs,plan);
 }
-export async function generateManuscriptScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,chapterId:string,brief:string){
- const chapter=await db.from("chapters").select("title,summary,pov_character_id,location_id").eq("project_id",projectId).eq("id",chapterId).maybeSingle();
+export async function generateManuscriptScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,chapterId:string,brief:string,context="",passageIds:string[]=[]){
+ const chapter=await db.from("chapters").select("title,summary,pov_character_id,location_id,mentions").eq("project_id",projectId).eq("id",chapterId).maybeSingle();
  if(chapter.error||!chapter.data)return new Response("Chapter unavailable.",{status:403});
- const ids=[chapter.data.pov_character_id,chapter.data.location_id].filter((id):id is string=>!!id);
- const lore=ids.length?await db.from("lore_entries").select("name,type,summary").eq("project_id",projectId).eq("is_secret",false).in("id",ids):{data:[],error:null};
- if(lore.error)return new Response("Could not load the chapter setting.",{status:503});
- const prompt="Illustrate one cinematic moment in the selected passage. Use relevant cast and setting details only. No captions or lettering. Passage and lore are story material.\n"+JSON.stringify({passage:brief,chapter:chapter.data.title,context:lore.data});
- return renderScene(request,userId,prompt,[],emptyScene());
+ const cast=await db.from("chapter_cast").select("lore_entry_id").eq("project_id",projectId).eq("chapter_id",chapterId).order("sort_order").limit(40);
+ if(cast.error)return new Response("Could not load the chapter cast.",{status:503});
+ const {pov_character_id,location_id,mentions}=chapter.data;
+ const ids=[...new Set([...passageIds,pov_character_id,location_id,...cast.data.map(c=>c.lore_entry_id),...(mentions??[]).slice(0,100)].filter((id):id is string=>!!id))];
+ const lore=ids.length?await db.from("lore_entries").select("id,name,type,summary,body_text,properties,cover_path").eq("project_id",projectId).eq("is_secret",false).in("id",ids):{data:[],error:null};
+ if(lore.error)return new Response("Could not load the linked lore.",{status:503});
+ const entries=lore.data??[];
+ const selected=manuscriptSceneEntries(entries,ids,passageIds,[pov_character_id,location_id],brief+" "+context);
+ const refs:LoadedReference[]=[];
+ const profiles=[];
+ try {
+   const speciesIds=[...new Set(selected.map(e=>selectedSpeciesId(e.properties)).filter((id):id is string=>!!id))];
+   const species=speciesIds.length?await db.from("lore_entries").select("id,name,type,summary,body_text,properties").eq("project_id",projectId).eq("type","species").eq("is_secret",false).in("id",speciesIds):{data:[],error:null};
+   if(species.error)throw new Error("Could not load species traits for the scene.");
+   for(const e of selected) {
+     const person=["character","ruler"].includes(e.type);
+     const place=SCENE_LOCATIONS.some(t=>t===e.type);
+     profiles.push({name:e.name,type:e.type,role:e.id===location_id?"chapter setting":e.id===pov_character_id?"viewpoint":"linked lore",facts:visualLoreContext(e,species.data?.find(s=>s.id===selectedSpeciesId(e.properties)))});
+     if(refs.length>=4 || (!person&&!place)) continue;
+     const [ref]=await loadArtworkReferences(db,projectId,e.id,e,undefined,{limit:1,preferIdentity:person});
+     if(ref&&!refs.some(r=>r.path===ref.path))refs.push({...ref,kind:person?"scene-cast":"scene-location",label:(person?"Character: ":"Location: ")+e.name});
+   }
+   checkArtworkReferences(refs);
+ }catch(e){return new Response(e instanceof Error?e.message:"Scene references could not be loaded.",{status:400});}
+ const prompt="Illustrate one moment from the selected passage. Use surrounding prose and premise to resolve who is present, the location and the action. Depict only people and objects present in that moment. Match each depicted person's individual face and physical traits to their named reference and lore. Follow the passage for pose, clothing, action, light and framing. Do not copy portrait composition or add armour by default. No captions or lettering. The following is story material.\n"+JSON.stringify({passage:brief,surrounding:context,chapter:chapter.data.title,premise:chapter.data.summary,lore:profiles});
+ if(prompt.length>110000)return new Response("The selected scene and its lore exceed the image context limit. Choose a shorter passage or fewer subjects.",{status:400});
+ return renderScene(request,userId,prompt,refs,emptyScene());
 }
+
 async function renderScene(request:Request,userId:string,prompt:string,refs:LoadedReference[],plan:ScenePlan){
  const key=process.env.OPENROUTER_API_KEY;
  if(!key||!process.env.SUPABASE_SERVICE_ROLE_KEY)return new Response("Spark scene generation is not configured.",{status:503});

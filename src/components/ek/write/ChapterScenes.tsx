@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
+import { Textarea, LinkedWriting } from "@/components/ek/write/WritingFields";
+import { Input } from "@/components/ek/write/WritingFields";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { supabase } from "@/integrations/supabase/client";
 import { beatsQuery } from "@/lib/ek/studio-data";
@@ -10,6 +10,9 @@ import { streamImage } from "@/lib/ek/ai/stream-image";
 import { deliverArtwork, usePreparedArtwork } from "@/lib/ek/artwork-download";
 import { toast } from "sonner";
 
+import type { ScenePassage } from "./selected-passage";
+import { namedInPassage, writingLinks, readableWriting } from "@/lib/ek/writing-links";
+import type { LinkEntry } from "@/lib/ek/lore-linking";
 const prepare = async (url: string) => (await fetch(url)).blob();
 const empty = { Viewpoint: "", Location: "", Goal: "", Obstacle: "", Outcome: "" };
 export function ChapterScenes({
@@ -17,13 +20,14 @@ export function ChapterScenes({
   bookId,
   chapterId,
   stage,
-  selection,
+  selection, passage, lore, beforeGenerate,
 }: {
   projectId: string;
   bookId: string;
   chapterId: string;
   stage: (s: string) => void;
-  selection: () => string;
+  selection: () => ScenePassage | null;
+  passage: ScenePassage | null; lore: LinkEntry[]; beforeGenerate: () => Promise<boolean>;
 }) {
   const beats = useQuery(beatsQuery(chapterId)),
     qc = useQueryClient();
@@ -47,6 +51,20 @@ export function ChapterScenes({
   const [brief, setBrief] = useState(""),
     [image, setImage] = useState(""),
     [busy, setBusy] = useState(false);
+  const panel = useRef<HTMLDetailsElement>(null);
+  const sceneField = useRef<HTMLLabelElement>(null);
+  const [captured, setCaptured] = useState<ReturnType<typeof writingLinks>>([]);
+  const [surrounding, setSurrounding] = useState("");
+  function stagePassage(s: ScenePassage) {
+    if (s.text.length > 16000) { toast.info("Select a shorter passage (up to 16,000 characters)."); return; }
+    setCaptured(writingLinks(s.text)); setBrief(readableWriting(s.text)); setSurrounding(s.context); setImage("");
+    if (panel.current) panel.current.open = true;
+    sceneField.current?.scrollIntoView({block:"center"});
+  }
+  useEffect(() => { if (passage) stagePassage(passage); }, [passage]);
+  const selectedIds = [...writingLinks(brief),...captured.filter(l=>namedInPassage(l.label,brief))].map(l=>l.id);
+  const named = lore.filter(e=>namedInPassage(e.name, readableWriting(brief)));
+  const sources = [...new Set([...selectedIds,...named.filter(e=>!named.some(other=>other.id!==e.id && other.name.toLowerCase()===e.name.toLowerCase())).map(e=>e.id)])];
   const download = usePreparedArtwork(image || undefined, prepare);
   async function run(task: () => Promise<void>) {
     if (busy) return;
@@ -96,12 +114,14 @@ export function ChapterScenes({
     await qc.invalidateQueries({ queryKey: ["storyBeats", chapterId] });
   }
   async function illustrate() {
+    if (sources.length > 32) throw new Error("Choose a passage with fewer lore entries.");
+    if (!await beforeGenerate()) throw new Error("Save the chapter before illustrating.");
     const auth = await supabase.auth.getSession();
     if (!auth.data.session) throw new Error("Sign in to generate scene artwork.");
     let final = "";
     await streamImage(
       "/api/generate-artwork",
-      { project_id: projectId, entry_id: chapterId, manuscriptScene: true, brief },
+      { project_id: projectId, entry_id: chapterId, manuscriptScene: true, brief: "", scenePassage: readableWriting(brief), sceneContext: surrounding, sceneLoreIds: sources },
       (img, done) => {
         if (done) final = img;
       },
@@ -112,7 +132,7 @@ export function ChapterScenes({
     setImage(final);
   }
   return (
-    <details className="my-4 rounded border p-3">
+    <details ref={panel} className="my-4 rounded border p-3">
       <summary>Scene cards, artwork &amp; chapter voice</summary>
       <fieldset disabled={busy} className="mt-3 space-y-3">
         <label className="block">
@@ -153,24 +173,24 @@ export function ChapterScenes({
         </details>
         {beats.data?.map((b) => (
           <article key={b.id} className="rounded border p-2">
-            <strong>{b.text}</strong>
-            <p className="whitespace-pre-wrap">{b.note}</p>
+            <strong><LinkedWriting text={b.text}/></strong>
+            <p className="whitespace-pre-wrap"><LinkedWriting text={b.note??""}/></p>
             <Button variant="ghost" onClick={() => stage([b.text, b.note].join("\n"))}>
               Draft this scene
             </Button>
             <Button
               variant="ghost"
-              onClick={() => setBrief([b.text, b.note].join("\n").slice(0, 2000))}
+              onClick={() => stagePassage({text:[b.text, b.note].join("\n"),context:""})}
             >
               Illustrate this scene
             </Button>
           </article>
         ))}
-        <label className="block">
+        <label ref={sceneField} className="block">
           Scene to illustrate
           <Textarea
             rows={4}
-            maxLength={2000}
+            maxLength={16000}
             value={brief}
             onChange={(e) => setBrief(e.target.value)}
           />
@@ -179,12 +199,13 @@ export function ChapterScenes({
           variant="outline"
           onClick={() => {
             const s = selection();
-            if (s) setBrief(s.slice(0, 2000));
+            if (s) stagePassage(s);
             else toast.info("Select a passage in the chapter first.");
           }}
         >
           Use selected passage
         </Button>
+        {sources.length>0 && <p className="text-sm">Passage lore · {sources.map(id=>lore.find(e=>e.id===id)?.name).filter(Boolean).join(", ")}</p>}
         <SparkButton actions={["cover"]} disabled={!brief.trim()} onClick={() => run(illustrate)}>
           Generate scene image
         </SparkButton>
