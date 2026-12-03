@@ -141,7 +141,7 @@ export function ChapterScenes({
             maxLength={2000}
             placeholder="Leave blank to use the book voice"
             value={voice ?? override.data ?? ""}
-            onChange={(e) => setVoice(e.target.value)}
+            onValueChange={setVoice}
           />
         </label>
         <Button
@@ -155,7 +155,7 @@ export function ChapterScenes({
           <summary>New scene card</summary>
           <label>
             Scene title
-            <Input maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+            <Input maxLength={200} value={name} onValueChange={setName} />
           </label>
           {Object.entries(fields).map(([k, v]) => (
             <label className="block" key={k}>
@@ -163,7 +163,7 @@ export function ChapterScenes({
               <Input
                 maxLength={500}
                 value={v}
-                onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
+                onValueChange={value => setFields({ ...fields, [k]: value })}
               />
             </label>
           ))}
@@ -192,7 +192,7 @@ export function ChapterScenes({
             rows={4}
             maxLength={16000}
             value={brief}
-            onChange={(e) => setBrief(e.target.value)}
+            onValueChange={setBrief}
           />
         </label>
         <Button
