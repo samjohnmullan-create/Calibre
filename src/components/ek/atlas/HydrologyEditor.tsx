@@ -123,5 +123,5 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
   {selected?.pts.map(([x,y],i)=><circle key={i} cx={x*1000} cy={y*1000} r={4} stroke="#172b41" fill="#fff" vectorEffect="non-scaling-stroke"/>)}
   {action?.type==="draw"&&<g><polyline points={coords(points)} fill="none" stroke="#67e8f9" strokeWidth={3} vectorEffect="non-scaling-stroke" strokeDasharray="5 3"/>{points.map(([x,y],i)=><circle key={i} cx={x*1000} cy={y*1000} r={4} fill="#67e8f9"/>)}</g>}
  </svg>:null;
- return {panel,overlay,tap,editActive,hint:editActive?(action?.type==="move"?"Move water point":action?.type==="draw"?"Trace "+action.kind+" · "+points.length+" points":"Water draft · unsaved"):null};
+ return {panel,overlay,tap,editActive,hasDraft:!!preview,hint:editActive?(action?.type==="move"?"Move water point":action?.type==="draw"?"Trace "+action.kind+" · "+points.length+" points":"Water draft · unsaved"):null};
 }
