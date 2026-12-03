@@ -50,6 +50,7 @@ export async function handleStoryStream(request: Request) {
  const input=parsed.data;
  let ctx;
  try {ctx=await storyContext(caller.supabase,input);} catch(e) {return new Response((e as Error).message,{status:403});}
+ if(body?.preview === true) return Response.json({sources:ctx.sources,year:ctx.chapter.year,loreBytes:new TextEncoder().encode(JSON.stringify(ctx.payload.lore)).length},{headers:{"Cache-Control":"no-store"}});
  const mode=await sparkModeOf(caller.userId), long=isLongStory(input.action);
  if(input.expectedMode && input.expectedMode!==mode) return new Response("Your Spark mode changed. Review the updated price, then try again.",{status:409});
  const task=input.action==="outline" ? "outline" : input.action==="beats" ? "beats" : long ? "draft" : "write";
