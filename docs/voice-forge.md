@@ -25,3 +25,6 @@ Audio Director: per-line supported Voxtral emotional variants. Server resolves d
 
 
 Combined scene export: browser-local decoding of completed clips and ordered mono PCM WAV assembly, optional inter-clip silence, limits of 10 minutes/120 clips. No provider or cloud requests, individual MP3s retained. Device/browser compatibility needs manual testing. No music or effects mixing yet.
+
+
+Local Audio Mixing Studio: assemble the scene first, then import one clip per ambience, effects and music layer, adjust gain and start offset, optionally loop, render locally with peak protection and download a mixed WAV. No upload, generation or cloud storage. Ten-minute scene and 15 MB per imported track limits; no timeline editing or AI sound generation yet.
