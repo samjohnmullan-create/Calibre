@@ -41,7 +41,7 @@ describe("live speech discovery",()=>{
   expect(parseSpeechCatalog({data:[entry,{...entry,id:"unlisted/model"},{...entry,id:"hexgrad/kokoro-82m",architecture:{output_modalities:["text"]}}]})).toEqual([{id:entry.id,label:entry.name,voices:["george"]}]);
  });
  it("omits the voice for documented Fish default adapters",()=>{
-  const id="fish-audio/drama-3";expect(parseSpeechCatalog({data:[{id,name:"Drama 3",architecture:{output_modalities:["speech"]},supported_voices:null}]}))[0]?.voices).toEqual([SPEECH_DEFAULT]);
+  const id="fish-audio/drama-3";expect(parseSpeechCatalog({data:[{id,name:"Drama 3",architecture:{output_modalities:["speech"]},supported_voices:null}]})[0]?.voices).toEqual([SPEECH_DEFAULT]);
   expect(speechRequest({...DEFAULT_VOICE,model:id,voice:SPEECH_DEFAULT},"Hi")).not.toHaveProperty("voice");
  });
 });
