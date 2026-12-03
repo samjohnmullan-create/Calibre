@@ -36,6 +36,15 @@ export function reviewFields(entry:EntryShape,species?:VisualLoreEntry|null,incl
 }
 export function normaliseReviewValue(field:ReviewField,value:string):string{
  const raw=value.trim();if(!raw||raw.length>2000)return "";
+ if(field.range){
+  const {min,max,unit}=field.range;
+  const suffix=unit.trim();
+  const number=suffix&&raw.toLowerCase().endsWith(suffix.toLowerCase())?raw.slice(0,-suffix.length).trim():raw;
+  if(!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(number))return "";
+  const n=Number(number);
+  if(!Number.isFinite(n)||n<min||n>max||(field.count&&!Number.isInteger(n)))return "";
+  return (String(n)+" "+suffix).trim();
+ }
  if(field.count)return /^\d+$/.test(raw)?raw:"";
  if(field.units?.length&&!field.units.some(unit=>new RegExp("(?:^|\\s)"+unit+"$","i").test(raw)))return "";
  if(!field.options?.length)return raw;
