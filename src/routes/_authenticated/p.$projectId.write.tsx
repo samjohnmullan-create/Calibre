@@ -109,7 +109,7 @@ function Studio() {
       <Button variant="outline" onClick={() => void reloadBooks()}>Retry</Button>
     </div>
   );
-  if (book && (chaptersLoading || chaptersError)) return (
+  if (book && (chaptersLoading || (chaptersError && !chapters.length))) return (
     <div className="mx-auto max-w-lg space-y-3 p-6" role={chaptersError ? "alert" : "status"}>
       <h1 className="font-display text-2xl">{chaptersError ? "Could not load chapters" : "Loading chapters…"}</h1>
       {chaptersError && <><p className="text-sm text-muted-foreground">Your chapters may still be saved. Try again before creating or editing chapters.</p><Button variant="outline" onClick={() => void reloadChapters()}>Retry</Button></>}
@@ -249,9 +249,9 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     if (mounted.current) setStatus("saving");
 
     const result = serializeChapterWrite(meta.id, async () => {
-      const text = extractText(snapshot.content, Number.MAX_SAFE_INTEGER);
-      const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
       try {
+        const text = extractText(snapshot.content, Number.MAX_SAFE_INTEGER);
+        const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
         const { error } = await supabase.from("chapters").update(row).eq("id", meta.id);
         if (error) throw new Error(error.message);
         lastSaved.current = snapshot;
@@ -293,11 +293,12 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   async function remove() {
     clearTimeout(timer.current); timer.current = undefined;
     await waitForChapterWrites(meta.id);
-    const { error } = await supabase.from("chapters").delete().eq("id", meta.id); if (error) return toast.error(error.message);
+    const { error } = await supabase.from("chapters").delete().eq("id", meta.id);
+    if (error) { toast.error(error.message); void save(); return; }
     await qc.invalidateQueries({ queryKey: chKey(meta.manuscript_id) }); onDeleted();
   }
 
-  if (loadError) return <div role="alert" className="p-6">This chapter could not be loaded.<Button variant="outline" onClick={() => refetch()}>Retry</Button></div>;
+  if (loadError && !draft) return <div role="alert" className="p-6">This chapter could not be loaded.<Button variant="outline" onClick={() => refetch()}>Retry</Button></div>;
   if (!draft) return <div className="text-sm text-muted-foreground">Loading chapter…</div>;
   const people = lore.filter((e) => typeDef(e.type).category === "People" || e.type === "species");
   const places = lore.filter((e) => typeDef(e.type).geographic);
