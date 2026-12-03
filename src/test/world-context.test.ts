@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveWorldContext } from "../lib/ek/world-context";
+import { resolveWorldContext, budgetContext } from "../lib/ek/world-context";
 const entry = (id:string, extra = {}) => ({id,name:id,project_id:"world",is_secret:false,...extra});
 const edge = (source_id:string,target_id:string,extra = {}) => ({source_id,target_id,project_id:"world",...extra});
 const ids = (result: ReturnType<typeof resolveWorldContext>) => result.map(r=>r.entry.id);
@@ -17,5 +17,20 @@ describe("world context",()=>{
     const entries=[entry("a"),entry("b"),entry("c")],edges=[edge("a","b"),edge("b","c")];
     expect(ids(resolveWorldContext(entries,edges,{projectId:"world",seedIds:["a"],maxDepth:1}))).toEqual(["a","b"]);
     expect(ids(resolveWorldContext(entries,edges,{projectId:"world",seedIds:["a"],limit:1}))).toEqual(["a"]);
+  });
+});
+
+describe("expanded context",()=>{
+  it("discovers mentions and backlinks and ranks matching neighbors",()=>{
+    const entries=[entry("a",{mentions:["b"]}),entry("b"),entry("c",{mentions:["a"],summary:"ancient dragon"})];
+    expect(ids(resolveWorldContext(entries,[],{projectId:"world",seedIds:["a"],query:"dragon"}))).toEqual(["a","c","b"]);
+  });
+  it("does not follow hidden mentions",()=>{
+    expect(ids(resolveWorldContext([entry("a",{mentions:["b"]}),entry("b",{is_secret:true})],[],{projectId:"world",seedIds:["a"]}))).toEqual(["a"]);
+  });
+  it("keeps complete records within UTF-8 budget",()=>{
+    const result=budgetContext(["🐉".repeat(20),"a","é"],12);
+    expect(result).toEqual(["a","é"]);
+    expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(12);
   });
 });
