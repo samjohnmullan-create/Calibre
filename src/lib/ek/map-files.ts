@@ -22,8 +22,11 @@ export async function readMapJson(path: string): Promise<unknown | null> {
   }
   const { data, error } = await bucket.download(path);
   if (error || !data) throw new Error("Could not read saved map data. Retry the read.");
-  try { return JSON.parse(await data.text()); }
-  catch { throw new Error("Saved map data is not valid JSON. The original file has been retained."); }
+  try {
+    const parsed: unknown = JSON.parse(await data.text());
+    if (parsed === null) throw new Error("Empty document");
+    return parsed;
+  } catch { throw new Error("Saved map data is not valid JSON. The original file has been retained."); }
 }
 
 export async function loadElevation(path: string): Promise<ElevationModel | null> {
