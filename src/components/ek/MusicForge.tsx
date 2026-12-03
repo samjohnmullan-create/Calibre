@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {useQueryClient} from "@tanstack/react-query";
+import {SaveWorldAudio,WorldAudioLibrary} from "@/components/ek/WorldAudioLibrary";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
@@ -37,7 +38,8 @@ export function MusicForge({projectId,entryId,name,summary,properties,entries,re
  <label className="block text-xs">Reviewed music prompt<Textarea rows={5} maxLength={1600} value={brief.prompt} readOnly={locked} onChange={e=>patch({prompt:e.target.value})}/></label>
  {!readOnly&&<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>onChange(writeMusicBrief(properties,brief))}>Save music brief</Button><SparkButton type="button" actions={["write"]} disabled={busy||!brief.prompt.trim()} onClick={generate}>{busy?"Generating music…":"Generate Lyria preview"}</SparkButton></div>}
  <p className="text-xs text-muted-foreground">Experimental Lyria 3 Clip · approximately 30 seconds · one paid Spark request. MP3 output only; provider format compatibility is not yet confirmed.</p>
- {sample&&<><audio controls src={sample} className="w-full" aria-label="Generated music"/><a className="text-xs text-primary underline" href={sample} download="music-forge-preview.mp3">Download music MP3</a></>}
+ {sample&&<><audio controls src={sample} className="w-full" aria-label="Generated music"/><a className="text-xs text-primary underline" href={sample} download="music-forge-preview.mp3">Download music MP3</a><SaveWorldAudio key={sample} projectId={projectId} url={sample} label={name+" music"} role="music"/></>}
+ {!readOnly&&<WorldAudioLibrary projectId={projectId} role="music"/>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  </div>;
 }

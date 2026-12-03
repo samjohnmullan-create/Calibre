@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from "react";
 import {SceneAudioMixer} from "./SceneAudioMixer";
+import {SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import {Button} from "@/components/ui/button";
 import {encodeSceneWav,monoSamples,MAX_EXPORT_SECONDS,MAX_EXPORT_CLIPS,EXPORT_RATE} from "@/lib/ek/scene-audio-export";
 
-export function SceneAudioExport({clips}:{clips:readonly {id:string;url:string}[]}){
+export function SceneAudioExport({clips,projectId}:{projectId:string;clips:readonly {id:string;url:string}[]}){
  const [gap,setGap]=useState(200),[busy,setBusy]=useState(false),[result,setResult]=useState<string|null>(null),[error,setError]=useState(""),[progress,setProgress]=useState(0);
  const mounted=useRef(true),running=useRef(false),download=useRef<string|null>(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(download.current)URL.revokeObjectURL(download.current);};},[]);
@@ -39,8 +40,8 @@ export function SceneAudioExport({clips}:{clips:readonly {id:string;url:string}[
  <p className="text-xs text-muted-foreground">Combine all generated dialogue and narration in order into one WAV recording on this device. No extra Spark coins. Limit: ten minutes, 120 clips.</p>
  <label className="block text-xs">Pause between clips<select className="min-h-10 w-full rounded border bg-background p-2" disabled={busy} value={gap} onChange={e=>{reset();setGap(Number(e.target.value));}}>{[0,100,200,350,500,750,1000].map(v=><option key={v} value={v}>{v===0?"No added pause":v+" ms"}</option>)}</select></label>
  <Button type="button" variant="outline" disabled={busy} onClick={assemble}>{busy?"Assembling "+progress+" / "+clips.length:"Assemble scene WAV"}</Button>
- {result&&<div className="space-y-2"><audio controls src={result} className="w-full" aria-label="Combined scene WAV"/><a href={result} download="narrated-scene.wav" className="text-sm text-primary underline">Download complete scene WAV</a></div>}
- {result&&<SceneAudioMixer key={result} source={result}/>}
+ {result&&<div className="space-y-2"><audio controls src={result} className="w-full" aria-label="Combined scene WAV"/><a href={result} download="narrated-scene.wav" className="text-sm text-primary underline">Download complete scene WAV</a><SaveWorldAudio key={result} projectId={projectId} url={result} label="Narrated scene" role="scene"/></div>}
+ {result&&<SceneAudioMixer key={result} source={result} projectId={projectId}/>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  <p className="text-xs text-muted-foreground">Mono PCM, lossless after decoding the original clips. Mix music, effects and ambience after assembling the scene. Export may use substantial memory on mobile.</p>
  </div>;

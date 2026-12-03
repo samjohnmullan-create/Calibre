@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {useQueryClient} from "@tanstack/react-query";
+import {SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import {Button} from "@/components/ui/button";
 import {SparkButton} from "./SparkButton";
 import {generateVoiceSample} from "@/lib/ek/ai/character-voice.functions";
@@ -34,7 +35,7 @@ export function SpokenReply({projectId,entryId,text,profile,onBeforeSend}:{proje
  {invalid?<p role="alert" className="text-xs text-destructive">{invalid}</p>:<>
  {segments.length>1&&<label className="block text-xs">Reply segment<select className="w-full min-h-10 rounded border bg-background p-2" disabled={busy} value={index} onChange={e=>{setIndex(Number(e.target.value));setError("");}}>{segments.map((_,i)=><option key={i} value={i}>Part {i+1} of {segments.length}{audio[i]?" · Generated":""}</option>)}</select></label>}
  <p className="whitespace-pre-wrap break-words text-xs">{segments[index]}</p>
- {audio[index]?<><audio controls className="w-full" src={audio[index]} aria-label="Spoken character reply"/><a className="text-xs text-primary underline" href={audio[index]} download={"character-reply-"+(index+1)+".mp3"}>Save MP3</a></>:<SparkButton type="button" actions={["write"]} disabled={busy||!segments.length} onClick={generate}>{busy?"Generating speech…":"Generate speech"}</SparkButton>}
+ {audio[index]?<><audio controls className="w-full" src={audio[index]} aria-label="Spoken character reply"/><a className="text-xs text-primary underline" href={audio[index]} download={"character-reply-"+(index+1)+".mp3"}>Save MP3</a><SaveWorldAudio key={audio[index]} projectId={projectId} url={audio[index]!} label={"Character reply "+(index+1)} role="dialogue"/></>:<SparkButton type="button" actions={["write"]} disabled={busy||!segments.length} onClick={generate}>{busy?"Generating speech…":"Generate speech"}</SparkButton>}
  <p className="text-xs text-muted-foreground">Each new segment is charged separately. Replay is free while this reply remains on screen; download MP3 files to reuse later.</p>
  </>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}

@@ -37,3 +37,6 @@ Instrument Forge: registered a built-in musical instrument lore type (Objects), 
 
 
 Music Forge: fixed required instrument deep-dive packs. Added saved genre/mood/tempo and selected instrument references, reviewable prompt and experimental Lyria 3 Clip streaming MP3 adapter via OpenRouter. Output capped below server response limit. Provider MP3 and no-voice request compatibility unverified; no paid requests performed. Long tracks, audio references and cloud storage remain pending.
+
+
+Shared world audio library replaces the proposed character-only bucket design. Private user-owned copies grouped by project, MP3/WAV, 32 MB/file, authenticated download and explicit delete. Uploads require current editor access; previously saved copies are treated as personal exports and remain account-owned after project membership changes. Library filter/pagination and direct mixer selection. All controls remain hidden unless WORLD_AUDIO_ENABLED=true; review-only SQL in docs/world-audio-storage.sql has not been applied. Test actual upload/read/list/delete, role isolation, storage quotas and account-level cleanup before enabling. No existing storage policies modified.
