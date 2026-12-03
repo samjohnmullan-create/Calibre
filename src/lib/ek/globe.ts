@@ -1,6 +1,7 @@
 import { windAt } from "@/lib/ek/climate";
 import type { Pt } from "@/lib/ek/geometry";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
+import { makeGlobeSurvey,globeSurfacePixels,type GlobeSurface,type GlobeSurvey } from "./globe-survey";
 import { globeWeatherGrid, type GlobeTerrain } from "@/lib/ek/globe-weather";
 
 export type GlobeView = { longitude: number; latitude: number; zoom: number };
@@ -46,6 +47,8 @@ precision highp float;
 uniform sampler2D artwork;
 uniform sampler2D land;
 uniform sampler2D climate;
+uniform sampler2D survey;
+uniform bool surveyVisible;
 uniform bool weatherVisible;
 uniform vec2 canvasSize;
 uniform vec2 mapFit;
@@ -96,6 +99,7 @@ void main() {
   bool hasArtwork = all(greaterThanEqual(mapUv, vec2(0.0))) && all(lessThanEqual(mapUv, vec2(1.0)));
   float water = hasArtwork ? 1.0 - texture(land, mapUv).r : 0.0;
   vec3 art = hasArtwork ? texture(artwork, mapUv).rgb : uncharted;
+  if (surveyVisible && hasArtwork) { vec4 layer = texture(survey, mapUv); art = mix(art, layer.rgb, layer.a * 0.93); }
   vec3 sun = normalize(vec3(-0.48, 0.55, 1.0));
   float light = max(dot(normal, sun), 0.0);
 
@@ -114,7 +118,7 @@ void main() {
   vec3 cloudPoint = vec3(air.x * cos(drift) + air.z * sin(drift), air.y, air.z * cos(drift) - air.x * sin(drift));
   vec3 q = cloudPoint * vec3(4.2, 7.9, 4.2);
   float vapor = noise(q) * 0.6 + noise(q * 2.3 + 6.1) * 0.27 + noise(q * 5.0) * 0.13;
-  if (weatherVisible) {
+  if (weatherVisible && !surveyVisible) {
     vec3 local = hasArtwork ? texture(climate, mapUv).rgb : vec3(0.34, 0.0, 0.0);
     float threshold = mix(0.65, 0.42, local.r);
     float cloud = smoothstep(threshold, threshold + 0.21, vapor) * 0.75;
@@ -174,8 +178,10 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     const source = document.createElement("canvas");
     const ctx = source.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("This browser could not prepare the map texture.");
-    source.width = Math.min(image.naturalWidth, gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096);
-    source.height = Math.max(1, Math.round(source.width * image.naturalHeight / image.naturalWidth));
+    const limit = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096);
+    const scale = Math.min(1, limit / Math.max(image.naturalWidth, image.naturalHeight));
+    source.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    source.height = Math.max(1, Math.round(image.naturalHeight * scale));
     ctx.drawImage(image, 0, 0, source.width, source.height);
     bindTexture(0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
@@ -187,8 +193,9 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     gl.uniform3f(gl.getUniformLocation(program, "uncharted"), 0.09, 0.17, 0.23);
 
     // Build the effects mask once from the same water classifier used by Atlas terrain.
-    source.width = Math.min(1024, source.width);
-    source.height = Math.max(1, Math.round(source.width * image.naturalHeight / image.naturalWidth));
+    const maskScale = Math.min(1, 1024 / Math.max(source.width, source.height));
+    source.width = Math.max(1, Math.round(source.width * maskScale));
+    source.height = Math.max(1, Math.round(source.height * maskScale));
     const { width, height } = source;
     ctx.drawImage(image, 0, 0, width, height);
     const mask = smoothMask(landMask(ctx.getImageData(0, 0, width, height).data, width, height), width, height);
@@ -204,6 +211,12 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([96, 0, 0, 255]));
     gl.uniform1i(gl.getUniformLocation(program, "climate"), 2);
     const weather = gl.getUniformLocation(program, "weatherVisible");
+    bindTexture(3);
+    if (fit[0] < 1) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
+    gl.uniform1i(gl.getUniformLocation(program,"survey"),3);
+    const surfaceUniform=gl.getUniformLocation(program,"surveyVisible");
+    let survey:GlobeSurvey|null=null;
     const climateScale = Math.min(1, 192 / Math.max(width, height));
     const climateWidth = Math.max(1, Math.round(width * climateScale));
     const climateHeight = Math.max(1, Math.round(height * climateScale));
@@ -224,9 +237,16 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
             climateMask[y * climateWidth + x] = mask[row + Math.floor((x + 0.5) / climateWidth * width)];
           }
         }
-        const pixels = globeWeatherGrid(climateMask, climateWidth, climateHeight, terrain, fit[0] === 1);
+        const pixels = globeWeatherGrid(climateMask, climateWidth, climateHeight, terrain, fit[0] === 1 && fit[1] === 1);
+        survey=makeGlobeSurvey(climateMask,climateWidth,climateHeight,terrain,fit[0]===1&&fit[1]===1);
         gl.activeTexture(gl.TEXTURE2);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, climateWidth, climateHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      },
+      getSurvey(){return survey;},
+      setSurface(surface:GlobeSurface){
+        const show=surface!=="artwork"&&!!survey&&(surface!=="elevation"||survey.hasElevation);
+        gl.uniform1i(surfaceUniform,show?1:0);
+        if(show&&survey&&surface!=="artwork"){gl.activeTexture(gl.TEXTURE3);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,survey.width,survey.height,0,gl.RGBA,gl.UNSIGNED_BYTE,globeSurfacePixels(survey,surface));}
       },
       draw(view: GlobeView, seconds: number, showWeather: boolean) {
         gl.uniform1i(weather, showWeather ? 1 : 0);

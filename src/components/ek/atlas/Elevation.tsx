@@ -377,6 +377,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, view, setView, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>water.tap(point)||editTap(point), editActive:editActive||water.editActive, editHint:water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && view!=="water" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>water.tap(point)||editTap(point), editActive:editActive||water.editActive, editHint:water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

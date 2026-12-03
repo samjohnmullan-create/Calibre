@@ -782,12 +782,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const globePlaces: GlobePlace[] = [];
   if (globeOpen && !globeBlock) {
     for (const f of visible) {
-      if (f.kind !== "marker" || !f.geometry[0]) continue;
+      if (f.kind !== "marker" || !f.geometry[0] || (f.is_secret && !canReadSecrets)) continue;
       const entry = f.lore_entry_id ? permittedLore.find((e) => e.id === f.lore_entry_id) : null;
       if (!entry) continue;
       const entryId = entry.id;
       globePlaces.push({
-        id: f.id, name: entry.name, point: f.geometry[0], artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
+        id: f.id, name: entry.name, kind: entry.type, point: f.geometry[0], artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
         open: () => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId } }),
       });
     }
@@ -796,7 +796,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         const coverage = coverageOf(child);
         if (!coverage || (child.lore_entry_id && !permittedLore.some((entry) => entry.id === child.lore_entry_id))) continue;
         globePlaces.push({
-          id: child.id, name: child.name, point: centroid(coverage),
+          id: child.id, name: child.name, kind:"map", point: centroid(coverage),
           artwork: bannerPath(permittedLore.find((entry) => entry.id === child.lore_entry_id)?.properties),
           open: () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: child.id }, search: { focus: undefined } }),
         });
@@ -824,17 +824,17 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           {isWorldMap && (
             <Dialog open={globeOpen} onOpenChange={setGlobeOpen}>
               <DialogTrigger asChild><Button variant="secondary" size="icon" aria-label="Globe view" title="Globe view" className="h-11 w-11 shrink-0 shadow-panel"><Globe2 className="h-4 w-4" /></Button></DialogTrigger>
-              <DialogContent className="flex h-[min(46rem,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-5xl flex-col gap-3 overflow-y-auto rounded-xl p-3 motion-reduce:animate-none sm:p-5">
+              <DialogContent className="flex h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] w-[calc(100%-0.5rem)] max-w-[min(96vw,100rem)] flex-col gap-2 overflow-y-auto rounded-xl p-2 motion-reduce:animate-none sm:p-4">
                 <div className="pr-12">
                   <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
-                  <DialogDescription className="mt-1">Drag to turn the globe. Select a place to open its map or lore.</DialogDescription>
+                  <DialogDescription className="mt-1">Explore the world, inspect its terrain, find places or estimate journeys. Drag to rotate; pinch to zoom.</DialogDescription>
                   <GlobeViewShortcuts onOpen={switchAtlasView}/>
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
                   : <GlobePreview key={map.image_path} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
                       terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
-                      onOpenTerrain={() => switchAtlasView("elevation")} />}
+                      spanKm={spanKm} staleTerrain={elev.staleTerrain} onFlatMap={()=>switchAtlasView("all")} onOpenTerrain={() => switchAtlasView("elevation")} />}
               </DialogContent>
             </Dialog>
           )}

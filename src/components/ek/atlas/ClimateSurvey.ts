@@ -37,18 +37,18 @@ export function useSurvey(key:string, grid:SurveyGrid, latitude:(y:number)=>numb
     setSelection({key,points:next,collecting:next.length<2});
     return true;
   }
-  function graph(field:"rain"|"height",label:string,unit:string,color:string) {
+  function graph(field:"rain"|"height"|"temp",label:string,unit:string,color:string) {
     const values=samples.filter((s):s is Sample=>s!==null).map(s=>s[field]);
     if (!values.length) return null;
-    const max=Math.max(1,...values);
+    const max=Math.max(1,...values),min=Math.min(0,...values);
     let drawing=false, d="";
     samples.forEach((s,i)=>{
       if (!s) { drawing=false;return; }
-      const x=2+196*i/(samples.length-1), y=38-36*s[field]/max;
+      const x=2+196*i/(samples.length-1), y=38-36*(s[field]-min)/Math.max(1,max-min);
       d+=(drawing?" L":" M")+x+" "+y;
       drawing=true;
     });
-    return h("div",{children:[label+" · 0–"+format(max)+" "+unit,h("svg",{viewBox:"0 0 200 40",role:"img","aria-label":label+" along section A to B",style:{width:"100%",height:42,background:"rgba(128,128,128,.08)"},preserveAspectRatio:"none",children:h("path",{d,fill:"none",stroke:color,strokeWidth:2,vectorEffect:"non-scaling-stroke"})})]});
+    return h("div",{children:[label+" · "+format(min)+"–"+format(max)+" "+unit,h("svg",{viewBox:"0 0 200 40",role:"img","aria-label":label+" along section A to B",style:{width:"100%",height:42,background:"rgba(128,128,128,.08)"},preserveAspectRatio:"none",children:h("path",{d,fill:"none",stroke:color,strokeWidth:2,vectorEffect:"non-scaling-stroke"})})]});
   }
   const panel=h("section",{"aria-label":"Climate survey",className:"space-y-2 rounded border p-2",children:[
     h("label",{className:"flex items-center gap-2",children:[h("input",{type:"checkbox",checked:showWind,onChange:(e:ChangeEvent<HTMLInputElement>)=>setShowWind(e.target.checked)}),"Show wind arrows"]}),
@@ -58,7 +58,7 @@ export function useSurvey(key:string, grid:SurveyGrid, latitude:(y:number)=>numb
     selecting && h("p",{role:"status",children:points.length?"Tap the other side of the ridge for B.":"Tap the first point on the map for A."}),
     samples.length>0 && h("div",{className:"space-y-1",children:[
       h("p",{children:"A · "+pointText(samples[0])}),h("p",{children:"B · "+pointText(samples.at(-1) ?? null)}),
-      graph("height","Elevation","m","#ca9945"),
+      graph("height","Elevation","m","#ca9945"),graph("temp","Temperature","°C","#d0784a"),graph("rain","Annual rainfall","mm","#5799c5"),
       samples.some(s=>!s)&&h("p",{children:"Gaps mark water."})]})
   ]});
   const marks=[];

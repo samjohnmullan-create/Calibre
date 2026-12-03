@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { qk, useMaps, useMyRole, useRealms, useSignedUrl, type MapRow } from "@/lib/ek/api";
 import { usePrefs } from "@/lib/ek/prefs";
 import { EmptyPrimer } from "@/components/ek/EmptyPrimer";
+import { atlasCatalog } from "@/lib/ek/atlas-catalog";
 import { childrenOf } from "@/lib/ek/maps";
 import { MAP_SCALES, REALM_KINDS } from "@/lib/ek/lore-types";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,8 @@ function AtlasIndex() {
   const { data: prefs } = usePrefs();
   const canEdit = role === "owner" || role === "editor";
   const sparkOn = prefs?.features.spark !== false;
+  const [query,setQuery]=useState(""),[realmFilter,setRealmFilter]=useState(""),[scaleFilter,setScaleFilter]=useState(""),[libraryMode,setLibraryMode]=useState<"catalog"|"tree">("catalog");
+  const catalog=atlasCatalog(maps,query,realmFilter,scaleFilter);
   const [realmName, setRealmName] = useState(""); const [kind, setKind] = useState("world");
   const roots = maps.filter((m) => !m.parent_map_id || !maps.some((x) => x.id === m.parent_map_id));
 
@@ -49,10 +52,10 @@ function AtlasIndex() {
   return (
     <div className="workspace-page">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Maps</h1></div>
+        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Living Atlas</h1><p className="text-sm text-muted-foreground mt-1">Explore worlds, nested maps and geographical layers.</p></div>
         <div className="flex gap-2">
-          <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import</Link></Button>
-          <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Create map</Link></Button>
+          {canEdit&&<Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import</Link></Button>}
+          {canEdit&&sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Create map</Link></Button>}
         </div>
       </div>
       {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
@@ -65,18 +68,24 @@ function AtlasIndex() {
           </>}
         </EmptyPrimer>
       ) : (
-        <div className="mt-8 space-y-3">{roots.map((m) => <MapNode key={m.id} m={m} maps={maps} projectId={projectId} depth={0} realmName={realms.find((r) => r.id === m.realm_id)?.name} />)}</div>
+        <div className="mt-5 space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{[["Maps",maps.length],["World globes",maps.filter(m=>m.scale==="world"&&m.image_path).length],["Nested maps",maps.filter(m=>m.parent_map_id).length],["Calibrated",maps.filter(m=>m.calibration_status==="calibrated").length]].map(([label,value])=><div key={label} className="rounded-lg border bg-card p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-display text-2xl">{value}</p></div>)}</div>
+        <div className="flex gap-2"><Button variant={libraryMode==="catalog"?"default":"outline"} onClick={()=>setLibraryMode("catalog")}>Find maps</Button><Button variant={libraryMode==="tree"?"default":"outline"} onClick={()=>setLibraryMode("tree")}>World hierarchy</Button></div>
+        {libraryMode==="catalog"?<><div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_180px]"><Input aria-label="Search atlas" placeholder="Search any map or ancestor…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter realm" className="min-h-11 w-full rounded border bg-background p-2 text-sm" value={realmFilter} onChange={e=>setRealmFilter(e.target.value)}><option value="">All worlds & planes</option>{realms.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select><select aria-label="Filter scale" className="min-h-11 w-full rounded border bg-background p-2 text-sm" value={scaleFilter} onChange={e=>setScaleFilter(e.target.value)}><option value="">Every map scale</option>{MAP_SCALES.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}</select></div>
+        <p className="text-xs text-muted-foreground">{catalog.length} matching maps</p><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{catalog.map(r=><CatalogCard key={r.map.id} projectId={projectId} row={r}/>)}</div>{!catalog.length&&<p className="text-sm text-muted-foreground">No matching maps.</p>}</>:<div className="space-y-3">{roots.map(m=><MapNode key={m.id} m={m} maps={maps} projectId={projectId} depth={0} realmName={realms.find(r=>r.id===m.realm_id)?.name}/>)}
+        {atlasCatalog(maps,"","","").some(r=>r.cycle)&&<p className="text-xs text-muted-foreground">Some maps have a circular parent link. Find them in the catalog; existing links are unchanged.</p>}</div>}
+        </div>
       )}
 
       <section className="mt-12">
         <h2 className="text-xl font-semibold">Worlds & planes</h2>
         
         <ul className="mt-4 flex flex-wrap gap-2">{realms.map((r) => <li key={r.id} className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"><Globe className="h-3.5 w-3.5 text-primary" />{r.name}<span className="text-xs text-muted-foreground">{r.kind}</span></li>)}</ul>
-        <form onSubmit={addRealm} className="mt-4 flex max-w-lg flex-wrap gap-2">
+        {canEdit&&<form onSubmit={addRealm} className="mt-4 flex max-w-lg flex-wrap gap-2">
           <Input className="min-w-40 flex-1" aria-label="New world or plane" placeholder="New world or plane" value={realmName} onChange={(e) => setRealmName(e.target.value)} />
           <Select value={kind} onValueChange={setKind}><SelectTrigger aria-label="World kind" className="w-40"><SelectValue /></SelectTrigger><SelectContent>{REALM_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select>
           <Button aria-label="Add world or plane" type="submit" variant="secondary" disabled={!realmName.trim()}><Plus className="h-4 w-4" /></Button>
-        </form>
+        </form>}
       </section>
     </div>
   );
@@ -108,4 +117,11 @@ function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: Ma
       </>}
     </div>
   );
+}
+
+function CatalogCard({projectId,row}:{projectId:string;row:{map:MapRow;items:MapRow[];cycle:boolean}}){
+ const m=row.map,{data:url}=useSignedUrl(m.image_path);
+ return <Link to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} className="group min-w-0 overflow-hidden rounded-xl border bg-card hover:border-primary">
+ <div className="relative aspect-[2/1] bg-muted overflow-hidden">{url?<img src={url} loading="lazy" alt="" className="h-full w-full object-cover"/>:<div className="grid h-full place-items-center"><MapIcon className="size-8 text-muted-foreground"/></div>}<span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
+ <div className="p-3 space-y-1"><p className="text-xs text-muted-foreground break-words">{row.items.slice(0,-1).map(x=>x.name).join(" / ")||"Root map"}</p><h3 className="font-display text-xl break-words group-hover:text-primary">{m.name}</h3><p className="text-xs text-muted-foreground">{MAP_SCALES.find(s=>s.key===m.scale)?.label??m.scale}{m.parent_map_id?" · "+(m.calibration_status==="calibrated"?"Calibrated":m.calibration_status==="approximate"?"Approximate position":"Not calibrated"):""}</p>{row.cycle&&<p className="text-xs text-destructive">Circular hierarchy · review parent links</p>}</div></Link>;
 }
