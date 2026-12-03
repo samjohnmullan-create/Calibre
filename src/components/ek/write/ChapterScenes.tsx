@@ -20,14 +20,14 @@ export function ChapterScenes({
   bookId,
   chapterId,
   stage,
-  selection, passage, lore, beforeGenerate,
+  selection, passage, lore, beforeGenerate, openRequest = 0,
 }: {
   projectId: string;
   bookId: string;
   chapterId: string;
   stage: (s: string) => void;
   selection: () => ScenePassage | null;
-  passage: ScenePassage | null; lore: LinkEntry[]; beforeGenerate: () => Promise<boolean>;
+  passage: ScenePassage | null; lore: LinkEntry[]; beforeGenerate: () => Promise<boolean>; openRequest?: number;
 }) {
   const beats = useQuery(beatsQuery(chapterId)),
     qc = useQueryClient();
@@ -61,6 +61,11 @@ export function ChapterScenes({
     sceneField.current?.scrollIntoView({block:"center"});
   }
   useEffect(() => { if (passage) stagePassage(passage); }, [passage]);
+  useEffect(() => {
+    if (!openRequest || !panel.current) return;
+    panel.current.open = true;
+    panel.current.scrollIntoView?.({ block: "start" });
+  }, [openRequest]);
   const links = writingLinks(brief);
   const selectedIds = links.map(l => l.id);
   // Resolve unlinked prose separately: a linked name must not accidentally
@@ -136,7 +141,7 @@ export function ChapterScenes({
     setImage(final);
   }
   return (
-    <details ref={panel} className="my-4 rounded border p-3">
+    <details ref={panel} className="my-4 min-w-0 scroll-mt-4 rounded border p-3">
       <summary>Scene cards, artwork &amp; chapter voice</summary>
       <fieldset disabled={busy} className="mt-3 space-y-3">
         <label className="block">
