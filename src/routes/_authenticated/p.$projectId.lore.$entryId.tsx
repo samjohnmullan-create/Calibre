@@ -1,3 +1,4 @@
+import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
 import { MusicForge } from "@/components/ek/MusicForge";
@@ -119,6 +120,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const invalidate = useInvalidateLore(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
   const { data: role } = useMyRole(projectId);
+  const { owner: queueOwner } = useReviewQueue();
   const canEdit = role === "owner" || role === "editor";
   const [mode, setMode] = useState<"edit" | "read">("edit");
   const reading = !canEdit || mode === "read";
@@ -414,7 +416,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
-              artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} launchJobId={artworkLaunchJob} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
+              artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} launchJobId={artworkLaunchJob} queueOwner={queueOwner} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("profile")} title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
           {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator toolRequest={speciesTool} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
