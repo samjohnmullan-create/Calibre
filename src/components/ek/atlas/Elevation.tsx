@@ -99,13 +99,13 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   const climate = useMemo(() => (active && view !== "elevation" && latKnown && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError]); // eslint-disable-line react-hooks/exhaustive-deps
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
   const [raster, setRaster] = useState<{source: string | null; view: View; image: string} | null>(null);
-  const img = raster?.source === map.image_path && raster.view === view ? raster.image : null;
+  const img = raster && raster.source === map.image_path && raster.view === view ? raster.image : null;
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
   const requestedStep = contourInterval === "auto" ? automaticContourInterval(maximum) : Number(contourInterval);
   const step = Math.max(requestedStep, Math.ceil(maximum / 100 / requestedStep) * requestedStep);
-  const contours = useMemo(() => active && view === "elevation" && model && showContours && !preview && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, view, model, showContours, preview, hf, mask, gw, gh, step]);
+  const contours = useMemo(() => active && !terrainReadError && !terrainLoading && view === "elevation" && model && showContours && !preview && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, terrainReadError, terrainLoading, view, model, showContours, preview, hf, mask, gw, gh, step]);
   useEffect(() => {
-    if (!hf || !mask || !active) { setRaster(null); return; }
+    if (!hf || !mask || !active || terrainReadError || terrainLoading) { setRaster(null); return; }
     if (view !== "elevation") {
       if (!climate) { setRaster(null); return; }
       const px = new Uint8ClampedArray(gw * gh * 4);
@@ -140,7 +140,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     if (!ctx) return;
     ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
     setRaster({source:map.image_path,view,image:cv.toDataURL("image/png")});
-  }, [hf, mask, active, spanKm, gw, gh, view, climate, model, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hf, mask, active, terrainReadError, terrainLoading, spanKm, gw, gh, view, climate, model, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveModel(next: ElevationModel) {
     const { data: current, error } = await supabase.from("maps").select("image_path").eq("id", map.id).eq("project_id", map.project_id).single();
@@ -217,13 +217,13 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   }
 
   const eq = equatorY(lat);
-  const under: ReactNode = active && view === "elevation" && preview ? (
+  const under: ReactNode = active && !terrainReadError && !terrainLoading && view === "elevation" && preview ? (
     <svg aria-label="Proposed elevation on the current map artwork" viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
       {preview.ridges.map(({ pts }, i) => <polyline key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="none" stroke="#f5b54a" strokeWidth={3} vectorEffect="non-scaling-stroke" />)}
       {preview.plateaus.map(({ pts }, i) => <polygon key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="#e38b3233" stroke="#f5b54a" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
       {preview.peaks.map(({ x, y }, i) => <circle key={i} cx={x * 1000} cy={y * 1000} r={3} fill="#f5b54a" stroke="#392615" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />)}
     </svg>
-  ) : active && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
+  ) : active && !terrainReadError && !terrainLoading && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
     {view !== "elevation" && latKnown && !terrainReadError && !terrainLoading && <svg aria-label="Latitude lines" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
       {[-60, -30, 30, 60].filter((v) => v < lat.north && v > lat.south).map((v) => { const y = ((lat.north - v) / (lat.north - lat.south)) * 100; return <line key={v} x1="0" x2="100" y1={y} y2={y} stroke="white" strokeOpacity="0.45" strokeDasharray="1 1.5" strokeWidth="1" vectorEffect="non-scaling-stroke" />; })}
       {eq !== null && <line x1="0" x2="100" y1={eq * 100} y2={eq * 100} stroke="#f5b54a" strokeWidth="2" vectorEffect="non-scaling-stroke" data-equator />}
@@ -307,6 +307,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     </div>
   ) : null;
 
-  return { under, panel, tap, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && !(preview && view === "elevation") && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, tap, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && !terrainReadError && !terrainLoading && !(preview && view === "elevation") && !!img && (showRelief || view !== "elevation") };
 
 }
