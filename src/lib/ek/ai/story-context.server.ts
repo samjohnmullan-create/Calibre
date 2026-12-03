@@ -31,16 +31,18 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
     const fields=[chapter.summary,input.direction,input.selection,chapterVoice,book?.synopsis,...(ideas??[]).map(i=>i.text),...(beats??[]).flatMap(b=>[b.text,b.note])];
     for(const text of fields)for(const link of writingLinks(text??""))ids.add(link.id);
   }
+  const excluded = new Set(input.excludedLoreIds ?? []);
+  for (const id of excluded) ids.delete(id);
   const terms = `${chapter.summary ?? ""} ${input.direction} ${input.selection}`.toLowerCase();
   const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
-  const visibleLore = lore.filter(l => !l.is_secret || ids.has(l.id) || input.action === "continuity");
+  const visibleLore = lore.filter(l => !excluded.has(l.id) && (!l.is_secret || ids.has(l.id) || input.action === "continuity"));
   const matching = visibleLore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && l.name.trim() && terms.includes(l.name.toLowerCase())));
   const reasons = new Map(matching.map(l => [l.id, ids.has(l.id) ? "Selected or referenced" : l.type === "event" && input.context.events && active(l.start_year,l.end_year) ? "Event in chapter era" : "Name matches writing context"]));
   matching.sort((a,b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
   // Expand only when the author enabled lore context. Existing explicit selections
   // retain their original semantics; automatic discovery excludes secret entries.
   if (input.context.lore) {
-    const discovered = resolveWorldContext(lore, relationships ?? [], {
+    const discovered = resolveWorldContext(visibleLore, relationships ?? [], {
       projectId: chapter.project_id,
       seedIds: [...ids].filter((id): id is string => typeof id === "string"),
       year: chapter.year ?? undefined,
@@ -55,7 +57,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const visibleIds = new Set(visibleLore.map(l => l.id));
   const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key))), deepDive: boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
   return { chapter, names: visibleLore.map(l => l.name), sources: records.map(l => ({ id: l.id, name: l.name, reason: reasons.get(l.id) ?? "Connected lore" })), payload: {
-    book, profile, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
+    book, profile: {...profile, lore: profile.lore.filter(id => !excluded.has(id))}, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
     lore: records,
     worldIndex: input.context.lore ? visibleLore.map(l => ({ id:l.id, name:l.name, type:l.type, summary:l.summary?.slice(0,160) })).slice(0,250) : [],
     relationships: (relationships ?? []).filter(r => visibleIds.has(r.source_id) && visibleIds.has(r.target_id)).filter(r => ids.has(r.source_id) || ids.has(r.target_id)).filter(r => active(r.valid_from, r.valid_to)).slice(0,80),
