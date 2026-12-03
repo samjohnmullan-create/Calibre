@@ -518,6 +518,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function chooseGroup(g: Group) {
     if (g === group && commandsOpen && !inspectorVisible) { setCommandsOpen(false); return; }
+    if (g !== group && (draft.length || editGeom || markerSaving.current || placing || markerPreview)) { toast.info("Finish or cancel the current edit before changing tools."); return; }
     setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
     setGroup(g); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null); setHoverPoint(null);
     if (g === "terrain") { setToolRaw("select"); setLensId("physical"); return; }
@@ -807,8 +808,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     <TooltipProvider delayDuration={300}>
       <div className={cn("command-centre relative flex h-full flex-col", inspectorVisible && "command-inspecting")}>
         {/* top bar */}
-        <div className={cn("absolute inset-x-0 top-0 z-30 grid items-start gap-1 p-2 md:gap-2 md:p-3", isWorldMap ? "grid-cols-[minmax(0,1fr)_repeat(5,auto)]" : "grid-cols-[minmax(0,1fr)_repeat(4,auto)]")}>
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border bg-popover/95 px-2 py-1.5 text-sm shadow-panel backdrop-blur">
+        <div className="absolute inset-x-0 top-0 z-30 flex min-w-0 items-start gap-1 p-2 md:gap-2 md:p-3">
+          <div className="flex h-11 min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border bg-popover/95 px-1.5 text-sm shadow-panel backdrop-blur">
             <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-9 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span className={isWorldMap ? "hidden sm:inline" : undefined}>Atlas</span></Link>
             {chain.map((m, i) => (
               <span key={m.id} className="flex shrink-0 items-center gap-1">
@@ -822,7 +823,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
           {isWorldMap && (
             <Dialog open={globeOpen} onOpenChange={setGlobeOpen}>
-              <DialogTrigger asChild><Button variant="secondary" size="icon" aria-label="Globe view" title="Globe view" className="h-11 w-11 shadow-panel"><Globe2 className="h-4 w-4" /></Button></DialogTrigger>
+              <DialogTrigger asChild><Button variant="secondary" size="icon" aria-label="Globe view" title="Globe view" className="h-11 w-11 shrink-0 shadow-panel"><Globe2 className="h-4 w-4" /></Button></DialogTrigger>
               <DialogContent className="flex h-[min(46rem,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-5xl flex-col gap-3 overflow-y-auto rounded-xl p-3 motion-reduce:animate-none sm:p-5">
                 <div className="pr-12">
                   <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
@@ -852,7 +853,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Layers" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="max-h-[70dvh] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto"><LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} /></PopoverContent>
           </Popover>
-          <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="h-11 w-11 shrink-0 shadow-panel" />
+          <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="hidden h-11 w-11 shrink-0 shadow-panel sm:inline-flex" />
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="max-h-[75dvh] w-72 max-w-[calc(100vw-1rem)] space-y-1 overflow-y-auto p-2">
@@ -861,6 +862,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <Link to="/p/$projectId/lore" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Lore</Link>
                 <Link to="/p/$projectId/write" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Write</Link>
               </div>
+              <FieldGuideButton variant="sheet" chapter="atlas" className="w-full sm:hidden" />
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ mapId: map.id, parent: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Position, calibrate & details</Link>
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ parent: map.id, mapId: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Import a more detailed map inside this one</Link>
               <SparkButton actions={["text"]} variant="spark" disabled={sugg.busy} onClick={sugg.run} className="h-auto w-full justify-start whitespace-normal px-3 py-2 text-left"><Sparkles />{sugg.busy ? "Studying the map…" : "Suggest places on this map with Spark"}</SparkButton>
