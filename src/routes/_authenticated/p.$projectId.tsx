@@ -14,7 +14,7 @@ import { SparkModeSwitch } from "@/components/ek/SparkModeSwitch";
 import { MessageSquareHeart } from "lucide-react";
 import { Brand } from "@/components/ek/Brand";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { usePrefs } from "@/lib/ek/prefs";
 import { ThemePickerButton } from "@/components/ek/ThemePicker";
 import { Button } from "@/components/ui/button";
@@ -123,7 +123,7 @@ function ProjectShell() {
           </header>
         )}
         {(role === "owner" || role === "editor") && <SparkActivityCentre key={projectId} projectId={projectId} />}
-        <main className={cn("min-h-0 min-w-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden")}>
+        <main className={cn("min-h-0 min-w-0 flex-1", isAtlasMap ? "overflow-hidden" : "overflow-y-auto")}>
           <Outlet />
         </main>
         {/* Mobile tab bar */}
@@ -135,7 +135,7 @@ function ProjectShell() {
 
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
         <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <SheetHeader><SheetTitle>More</SheetTitle></SheetHeader>
+          <SheetHeader><SheetTitle>More</SheetTitle><SheetDescription className="sr-only">Additional worldbuilding workspaces and account settings</SheetDescription></SheetHeader>
           <div className="grid gap-1 p-2 pb-6">
             <FounderAccountBadge />
             {WORKSPACE_GROUPS.map(group => {
