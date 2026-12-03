@@ -32,7 +32,7 @@ begin
  if operation in ('start','start_scene','list','refunds','cleanup') then
   perform pg_advisory_xact_lock(hashtextextended('spark-audio:'||uid::text,0));
   update public.calibre_spark_audio_jobs set status='failed',payload=null,error='Audio generation was interrupted.'
-   where owner=uid and ((status='queued' and created_at<ts-case when scene_id is null then interval '5 minutes' else interval '30 minutes' end) or (status='running' and coalesce(claimed_at,created_at)<ts-interval '5 minutes'));
+   where owner=uid and ((status='queued' and created_at<ts - (case when scene_id is null then interval '5 minutes' else interval '30 minutes' end)) or (status='running' and coalesce(claimed_at,created_at)<ts-interval '5 minutes'));
   update public.calibre_spark_audio_jobs set status='expired' where owner=uid and status in ('ready','failed') and ledger is null and created_at<ts-interval '7 days';
   delete from public.calibre_spark_audio_jobs where owner=uid and status='expired' and result_removed and ledger is null;
  end if;
@@ -76,10 +76,10 @@ begin
   if not found then return jsonb_build_object('status','conflict'); end if;
   return jsonb_build_object('status','created','id',job.id,'attempt',job.attempt);
  when 'load' then
-  if job.id is null or token is distinct from job.attempt or job.status not in ('queued','running') or ((job.status='queued' and job.created_at<ts-case when job.scene_id is null then interval '5 minutes' else interval '30 minutes' end) or (job.status='running' and coalesce(job.claimed_at,job.created_at)<ts-interval '5 minutes')) then return jsonb_build_object('status','stale'); end if;
+  if job.id is null or token is distinct from job.attempt or job.status not in ('queued','running') or ((job.status='queued' and job.created_at<ts - (case when job.scene_id is null then interval '5 minutes' else interval '30 minutes' end)) or (job.status='running' and coalesce(job.claimed_at,job.created_at)<ts-interval '5 minutes')) then return jsonb_build_object('status','stale'); end if;
   return jsonb_build_object('status','ready','payload',job.payload,'path',path);
  when 'reserve' then
-  if job.id is null or token is distinct from job.attempt or job.status<>'queued' or job.ledger is not null or job.created_at<ts-case when job.scene_id is null then interval '5 minutes' else interval '30 minutes' end then return jsonb_build_object('status','stale'); end if;
+  if job.id is null or token is distinct from job.attempt or job.status<>'queued' or job.ledger is not null or job.created_at<ts - (case when job.scene_id is null then interval '5 minutes' else interval '30 minutes' end) then return jsonb_build_object('status','stale'); end if;
   if job.scene_id is not null and exists(select 1 from public.calibre_spark_audio_jobs where owner=uid and scene_id=job.scene_id and project_id=pid and chapter_id=cid and scene_position<job.scene_position and status in ('queued','running')) then return jsonb_build_object('status','stale'); end if;
   if mode is null or mode not in ('lite','thinking') then raise exception 'Invalid billing mode'; end if;
   if not public.check_rate_limit(uid,'write',case when public.user_tier(uid)>=3 then 120 else 60 end,3600) then return jsonb_build_object('status','limited'); end if;
