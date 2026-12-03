@@ -28,3 +28,6 @@ Combined scene export: browser-local decoding of completed clips and ordered mon
 
 
 Local Audio Mixing Studio: assemble the scene first, then import one clip per ambience, effects and music layer, adjust gain and start offset, optionally loop, render locally with peak protection and download a mixed WAV. No upload, generation or cloud storage. Ten-minute scene and 15 MB per imported track limits; no timeline editing or AI sound generation yet.
+
+
+Sound Forge foundation: reusable saved sound briefs on non-character lore entries, explicit name/summary prompt composition, bounded experimental ElevenLabs SFX v3 adapter (1–10 seconds, MP3, existing Spark write action). Requires server-only ELEVENLABS_API_KEY; no key configured or generation tested in this change. Music brief only, cloud audio disabled, manual MP3 import to mixer. Review costs and provider compatibility before broader use. References: https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert ; https://openrouter.ai/bytedance-seed/seed-audio-1-5 ; https://openrouter.ai/google/lyria-3-clip-preview.

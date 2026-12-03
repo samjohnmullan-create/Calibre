@@ -1,0 +1,7 @@
+import {describe,it,expect} from "vitest";
+import {defaultSoundBrief,soundPrompt,readSoundBrief,writeSoundBrief,effectPayload,soundRequestSchema,supportsSoundForge} from "../lib/ek/sound-forge";
+describe("Sound Forge",()=>{
+ it("chooses a suitable sound type and preserves lore properties",()=>{expect(defaultSoundBrief("fauna").kind).toBe("creature");expect(defaultSoundBrief("biome").kind).toBe("ambience");const old=[{key:"Habitat",value:"Forest"}],brief={...defaultSoundBrief("fauna"),prompt:"Low rumbling call"};const next=writeSoundBrief(old,brief);expect(next).toContainEqual(old[0]);expect(readSoundBrief(next,"fauna")).toEqual(brief);expect(supportsSoundForge("character")).toBe(false);});
+ it("builds a bounded reviewable prompt from the explicit entry",()=>{const result=soundPrompt(defaultSoundBrief("biome"),{name:"Silver woods",summary:"Dense pines"});expect(result).toContain("Silver woods");expect(result).toContain("Dense pines");expect(result.length).toBeLessThanOrEqual(450);});
+ it("bounds paid effect duration and excludes music",()=>{const brief={...defaultSoundBrief("fauna"),prompt:"Low growl"};expect(effectPayload(brief)).toMatchObject({model_id:"eleven_text_to_sound_v3",duration_seconds:5});expect(()=>effectPayload({...brief,duration:30})).toThrow();expect(()=>effectPayload({...brief,kind:"music"})).toThrow();const id="00000000-0000-4000-8000-000000000001";expect(soundRequestSchema.safeParse({projectId:id,entryId:id,brief}).success).toBe(true);});
+});
