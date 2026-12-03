@@ -168,18 +168,18 @@ function Studio() {
     </nav>
   );
   return <WritingLore.Provider value={{projectId,entries:lore}}><div>
-    <div className="flex items-center gap-2 border-b px-4 py-2">
-      <Button variant="ghost" size="icon" className="hidden lg:inline-flex" title={panels.chapters ? "Collapse chapters" : "Open chapters"} aria-label={panels.chapters ? "Collapse chapters" : "Open chapters"} onClick={() => setPanels({ chapters: !panels.chapters })}>{panels.chapters ? <PanelLeftClose /> : <PanelLeftOpen />}</Button>
-      <Button variant="outline" size="sm" className="lg:hidden" onClick={() => setChapterSheet(true)}><BookOpen />Chapters</Button>
-      <span className="min-w-0 flex-1 truncate font-display text-lg">{readableWriting(book.title)}</span>
-      <Button variant="ghost" size="icon" title={docket ? "Hide desk" : "Open desk"} aria-label={docket ? "Hide desk" : "Open desk"} onClick={() => setPanels({ dock: !docket })}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>
+    <div className="flex min-w-0 items-center gap-2 border-b bg-background px-3 py-2 sm:px-4">
+      <Button variant="ghost" size="icon" className="hidden 2xl:inline-flex" title={panels.chapters ? "Collapse chapters" : "Open chapters"} aria-label={panels.chapters ? "Collapse chapters" : "Open chapters"} onClick={() => setPanels({ chapters: !panels.chapters })}>{panels.chapters ? <PanelLeftClose /> : <PanelLeftOpen />}</Button>
+      <Button variant="outline" size="sm" className="h-11 shrink-0 2xl:hidden" onClick={() => setChapterSheet(true)}><BookOpen />Chapters</Button>
+      <span className="min-w-0 flex-1 truncate font-display text-base sm:text-lg">{readableWriting(book.title)}</span>
+      <Button variant="ghost" size="icon" className="hidden xl:inline-flex" title={docket ? "Hide desk" : "Open desk"} aria-label={docket ? "Hide desk" : "Open desk"} onClick={() => setPanels({ dock: !docket })}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>
       <Button variant="ghost" size="icon" title={zen ? "Leave focus mode" : "Focus mode"} aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={() => setZen(!zen)}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
     </div>
-    <div className={cn("grid min-h-[calc(100dvh-7rem)]", !zen && panels.chapters ? "lg:grid-cols-[230px_minmax(0,1fr)]" : "grid-cols-1")}>
-      {!zen && panels.chapters && <div className="hidden lg:block">{chapterNav}</div>}
+    <div className={cn("grid min-w-0", !zen && panels.chapters ? "2xl:grid-cols-[230px_minmax(0,1fr)]" : "grid-cols-1")}>
+      {!zen && panels.chapters && <div className="hidden 2xl:block">{chapterNav}</div>}
       <main className="min-w-0">
-        {!zen && <nav aria-label="Manuscript workflow" className="flex flex-wrap gap-2 border-b px-4 py-2">
-          {(["dump", "style", "outline", "write"] as const).map(view => <Button key={view} size="sm" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
+        {!zen && <nav aria-label="Manuscript workflow" className="flex min-w-0 gap-1 overflow-x-auto border-b px-3 py-2 sm:gap-2 sm:px-4">
+          {(["dump", "style", "outline", "write"] as const).map(view => <Button key={view} size="sm" className="min-h-11 shrink-0" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
             {{ dump: "Mind dump", style: "Genre & voice", outline: "Outline", write: "Write" }[view]}
           </Button>)}
         </nav>}
@@ -195,7 +195,7 @@ function Studio() {
         </>}
       </main>
     </div>
-    <Sheet open={chapterSheet} onOpenChange={setChapterSheet}><SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto"><SheetTitle>Books and chapters</SheetTitle><SheetDescription className="sr-only">Choose a chapter or start another</SheetDescription>{chapterNav}</SheetContent></Sheet>
+    <Sheet open={chapterSheet} onOpenChange={setChapterSheet}><SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-2xl px-3 pb-[max(1rem,env(safe-area-inset-bottom))]"><SheetTitle>Books and chapters</SheetTitle><SheetDescription className="sr-only">Choose a chapter or start another</SheetDescription>{chapterNav}</SheetContent></Sheet>
   </div></WritingLore.Provider>;
 }
 
@@ -384,18 +384,14 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const [SIcon, sLabel] = Status as [typeof Check, string];
   return (
     <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{(status === "error" || status === "dirty") && <button type="button" className="underline" onClick={() => void save()}>{status === "error" ? "Retry" : "Save now"}</button>}</span>
         {status !== "saved" && <span className={cn(!locallyProtected && "text-destructive")}>{locallyProtected ? "Recovery copy on this device" : "Local recovery unavailable"}</span>}
         <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
-        <div className="flex gap-1">
-          {!zen && <Button size="icon" variant="ghost" aria-label={docket ? "Hide lore docket" : "Show lore docket"} onClick={onDocket}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>}
-          <Button size="icon" variant="ghost" aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={onZen}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
-        </div>
       </div>
-      <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-3 h-auto min-h-12 w-full rounded-sm bg-transparent py-2 font-display text-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-3xl md:text-4xl" />
       {!zen && <section>
-        <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
+        <Button variant="ghost" size="sm" className="mt-2 min-h-11" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />
           <LorePick label="Setting" value={draft.location_id} options={places} onChange={(v) => update({ location_id: v })} />
@@ -405,10 +401,10 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
               <SelectContent>{WRITING_STATUSES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent></Select></label>
         </div>
         <ChapterCast projectId={projectId} chapterId={meta.id} povId={draft.pov_character_id} lore={lore} /></>}
-        <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.beats} onClick={() => setPanels({ beats: !panels.beats })}>{panels.beats ? <ChevronUp /> : <ChevronDown />}Outline & beats</Button>
+        <Button variant="ghost" size="sm" className="mt-2 min-h-11" aria-expanded={panels.beats} onClick={() => setPanels({ beats: !panels.beats })}>{panels.beats ? <ChevronUp /> : <ChevronDown />}Outline & beats</Button>
         {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onValueChange={value => update({ summary: value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
       </section>}
-      <div className="manuscript mt-6 font-serif text-lg leading-relaxed">
+      <div className="manuscript mt-4 min-w-0 break-words font-serif text-base leading-relaxed sm:text-lg">
         <LoreEditor onIllustrate={()=>{const p=selectedPassage(editorRef.current); if(p)setPassage(p);}} projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"
           onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
       </div>
