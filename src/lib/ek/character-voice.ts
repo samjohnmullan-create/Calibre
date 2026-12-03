@@ -11,15 +11,43 @@ export const VOICE_MODELS={
   "fr_marie_neutral","fr_marie_happy","fr_marie_excited","fr_marie_curious","fr_marie_sad","fr_marie_angry"
  ]
 } as const;
-export type VoiceModel=keyof typeof VOICE_MODELS;
+export type VoiceModel=keyof typeof VOICE_MODELS|typeof EXTRA_VOICE_MODELS[number];
+
+// Candidate IDs are only enabled after the live OpenRouter speech catalog confirms them.
+export const EXTRA_VOICE_MODELS=[
+ "google/gemini-3.8-flash-tts","google/gemini-3.8-flash-lite-tts","google/gemini-2.5-pro-tts","google/gemini-3.1-flash-tts-preview",
+ "elevenlabs/eleven-v4","elevenlabs/eleven-v4-turbo","elevenlabs/eleven-v3","elevenlabs/eleven-flash-v2.5",
+ "fish-audio/drama-3","fish-audio/s2.1-pro","fish-audio/s2.1-pro-free:free","hexgrad/kokoro-82m","heygen/heygen-voice-1-turbo","heygen/heygen-voice-1-turbo:free",
+ "microsoft/mai-voice-2","microsoft/mai-voice-2.1","microsoft/mai-voice-2.1-flash","minimax/speech-2.8-hd","minimax/speech-2.8-turbo","qwen/qwen-audio-3.0-tts-flash","qwen/qwen-audio-3.0-tts-plus","deepgram/aura-2"
+] as const;
+export const SPEECH_DEFAULT="provider-default";
+export type SpeechCatalogItem={id:VoiceModel;label:string;voices:string[]};
+export const STATIC_VOICE_CATALOG:SpeechCatalogItem[]=Object.entries(VOICE_MODELS).map(([id,voices])=>({id:id as VoiceModel,label:id,voices:[...voices]}));
+export function parseSpeechCatalog(raw:unknown):SpeechCatalogItem[]{
+ const rows=(raw as {data?:unknown})?.data;
+ if(!Array.isArray(rows))throw new Error("Invalid speech catalog");
+ const seen=new Set<string>();
+ return rows.flatMap((r:unknown)=>{
+  if(!r||typeof r!=="object")return [];
+  const item=r as {id?:unknown;name?:unknown;supported_voices?:unknown;architecture?:{output_modalities?:unknown}};
+  if(typeof item.id!=="string"||seen.has(item.id)||!(EXTRA_VOICE_MODELS as readonly string[]).includes(item.id)||!Array.isArray(item.architecture?.output_modalities)||!item.architecture.output_modalities.includes("speech"))return [];
+  const voices=Array.isArray(item.supported_voices)?[...new Set(item.supported_voices.filter((v):v is string=>typeof v==="string"&&v.length>0&&v.length<=80))].slice(0,500):[];
+  // Only Fish's documented provider-default adapters may omit a voice.
+  if(!voices.length&&item.id.startsWith("fish-audio/"))voices.push(SPEECH_DEFAULT);
+  if(!voices.length)return [];
+  seen.add(item.id);
+  return [{id:item.id as VoiceModel,label:typeof item.name==="string"?item.name.slice(0,120):item.id,voices}];
+ });
+}
+
 export const voiceProfileSchema=z.object({
- model:z.enum(["x-ai/grok-voice-tts-1.0","mistralai/voxtral-mini-tts-2603"]),
- voice:z.string().max(80),
+ model:z.enum(["x-ai/grok-voice-tts-1.0","mistralai/voxtral-mini-tts-2603",...EXTRA_VOICE_MODELS]),
+ voice:z.string().min(1).max(80),
  description:z.string().max(1000).default(""),
  accent:z.string().max(160).default(""),
  pronunciation:z.string().max(1000).default(""),
  pronunciationRules:z.string().max(1000).optional()
-}).strict().refine(v=>(VOICE_MODELS[v.model] as readonly string[]).includes(v.voice),"Voice is not supported by this model");
+}).strict().refine(v=>!(v.model in VOICE_MODELS)||(VOICE_MODELS[v.model as keyof typeof VOICE_MODELS] as readonly string[]).includes(v.voice),"Voice is not supported by this model");
 export type VoiceProfile=z.infer<typeof voiceProfileSchema>;
 export const DEFAULT_VOICE:VoiceProfile={model:"x-ai/grok-voice-tts-1.0",voice:"eve",description:"",accent:"",pronunciation:""};
 export const DEFAULT_AUDITION="Every road has a story. Some of them are worth telling, and some are better left to the silence.";
@@ -50,13 +78,14 @@ export function speechText(text:string,rawRules=""){
  return spoken;
 }
 export function voiceLabel(voice:string){
+ if(voice===SPEECH_DEFAULT)return "Provider default";
  const match=voice.match(/^(en|gb|fr)_([a-z]+)_([a-z]+)$/);
  if(!match)return voice[0]?.toUpperCase()+voice.slice(1);
  const [,locale,person,emotion]=match;
  const cap=(s:string)=>s[0]!.toUpperCase()+s.slice(1);
  return cap(person!)+" · "+({en:"US English",gb:"UK English",fr:"French"}[locale!]??locale)+" · "+cap(emotion!);
 }
-export function speechRequest(profile:VoiceProfile,text:string){const p=voiceProfileSchema.parse(profile);return {model:p.model,voice:p.voice,input:speechText(text,p.pronunciationRules),response_format:"mp3" as const};}
+export function speechRequest(profile:VoiceProfile,text:string){const p=voiceProfileSchema.parse(profile);return {model:p.model,...(p.voice===SPEECH_DEFAULT?{}:{voice:p.voice}),input:speechText(text,p.pronunciationRules),response_format:"mp3" as const};}
 
 // Keep requests explicit and bounded; each segment is a separate audition charge.
 // Preserve original text exactly across segment boundaries.

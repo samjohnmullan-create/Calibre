@@ -7,3 +7,6 @@ Added optional spoken replies using server-loaded saved character voice profiles
 
 
 Private audio library: explicit saves to a proposed private `character-audio` bucket, account/project/character paths, authenticated blob downloads and delete action. SQL is review-only in docs/character-audio-storage.sql, not applied. Before enabling production: verify live bucket/policies, test owner/editor/viewer and cross-project denial, assess storage quota and orphan-file cleanup when characters/worlds are deleted. Existing artwork policy is not reused. No cloud storage is active until SQL is reviewed and applied.
+
+
+Model comparison release: exact chat model selection with provider-reported model and elapsed time, and a separate comparison of the latest question. Live speech discovery filters 22 candidate IDs against OpenRouter's published speech catalog; new voices checked server-side before paid requests, existing presets preserved. Audio remains MP3-only, so unsupported formats fail visibly. Cloud audio controls remain hidden pending storage verification. Existing write coin action retained; per-model pricing and actual provider testing remain pending.

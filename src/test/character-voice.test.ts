@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_VOICE,voiceProfileSchema,writeVoiceProfile,readVoiceProfile,speechRequest,speechText,splitSpeech,VOICE_MODELS,voiceLabel} from "../lib/ek/character-voice";
+import {DEFAULT_VOICE,voiceProfileSchema,writeVoiceProfile,readVoiceProfile,speechRequest,speechText,splitSpeech,VOICE_MODELS,voiceLabel,parseSpeechCatalog,SPEECH_DEFAULT} from "../lib/ek/character-voice";
 describe("character voice profile",()=>{
  it("preserves existing lore and the provider identity",()=>{const old=[{key:"Age",value:"40"}];const next=writeVoiceProfile(old,DEFAULT_VOICE);expect(next).toContainEqual(old[0]);expect(readVoiceProfile(next)).toEqual(DEFAULT_VOICE);expect(readVoiceProfile(old)).toBeNull();});
  it("rejects unsupported provider and voice combinations",()=>{expect(voiceProfileSchema.safeParse({...DEFAULT_VOICE,voice:"invalid"}).success).toBe(false);expect(voiceProfileSchema.safeParse({...DEFAULT_VOICE,model:"custom"}).success).toBe(false);});
@@ -33,4 +33,15 @@ describe("spoken reply segments",()=>{
   expect(parts.every(p=>speechText(p,profile.pronunciationRules).length<=300)).toBe(true);
  });
  it("does not truncate long words silently",()=>expect(()=>splitSpeech("x".repeat(301),DEFAULT_VOICE)).toThrow());
+});
+
+describe("live speech discovery",()=>{
+ it("only admits catalogued speech models and supported voices",()=>{
+  const entry={id:"elevenlabs/eleven-v4",name:"Eleven v4",architecture:{output_modalities:["speech"]},supported_voices:["george","george"]};
+  expect(parseSpeechCatalog({data:[entry,{...entry,id:"unlisted/model"},{...entry,id:"hexgrad/kokoro-82m",architecture:{output_modalities:["text"]}}]})).toEqual([{id:entry.id,label:entry.name,voices:["george"]}]);
+ });
+ it("omits the voice for documented Fish default adapters",()=>{
+  const id="fish-audio/drama-3";expect(parseSpeechCatalog({data:[{id,name:"Drama 3",architecture:{output_modalities:["speech"]},supported_voices:null}]}))[0]?.voices).toEqual([SPEECH_DEFAULT]);
+  expect(speechRequest({...DEFAULT_VOICE,model:id,voice:SPEECH_DEFAULT},"Hi")).not.toHaveProperty("voice");
+ });
 });

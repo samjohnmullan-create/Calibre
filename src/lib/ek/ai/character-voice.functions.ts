@@ -1,7 +1,11 @@
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {voiceSampleInput,speechRequest,readVoiceProfile} from "@/lib/ek/character-voice";
+import {voiceSampleInput,speechRequest,readVoiceProfile,STATIC_VOICE_CATALOG} from "@/lib/ek/character-voice";
 
+export const listCharacterSpeechModels=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>{
+ try{return {items:await (await import("./speech-catalog.server")).speechCatalog(),live:true};}
+ catch{return {items:STATIC_VOICE_CATALOG,live:false};}
+});
 export const generateVoiceSample=createServerFn({method:"POST"})
  .middleware([requireSupabaseAuth])
  .inputValidator((input:unknown)=>voiceSampleInput.parse(input))
@@ -15,6 +19,7 @@ export const generateVoiceSample=createServerFn({method:"POST"})
   if(!key)return {ok:false as const,error:"OpenRouter speech is not configured. No coins charged."};
   const profile=data.profile??readVoiceProfile(entry.properties);
   if(!profile)return {ok:false as const,error:"Save a voice in Voice Forge before listening to replies."};
+  try{if(!await (await import("./speech-catalog.server")).validateCatalogVoice(profile))return {ok:false as const,error:"This voice is not currently published for the selected model."};}catch{return {ok:false as const,error:"Speech catalog unavailable. Try an existing voice."};}
   let payload:ReturnType<typeof speechRequest>;
   try{payload=speechRequest(profile,data.text);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid speech settings."};}
   const {charged}=await import("./coins.server");

@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {conversationInput,loadConversationArchive,INTERVIEW_PROMPTS} from "../lib/ek/character-conversation";
+import {conversationInput,loadConversationArchive,INTERVIEW_PROMPTS,CHAT_MODELS,resolveChatModel} from "../lib/ek/character-conversation";
 const id="00000000-0000-4000-8000-000000000001";
 const valid={projectId:id,entryId:id,mode:"interview",message:"What do you remember?"};
 describe("character conversation input",()=>{
@@ -27,4 +27,9 @@ describe("conversation archives",()=>{
   expect(()=>loadConversationArchive("x".repeat(600001),id,id)).toThrow();
  });
  it("provides prompts for every mode",()=>expect(Object.values(INTERVIEW_PROMPTS).every(p=>p.length>0)).toBe(true));
+});
+
+describe("explicit character chat routing",()=>{
+ it("routes auto to the previous effective models",()=>{expect(resolveChatModel("auto","lite")).toBe("deepseek/deepseek-v4.1-flash");expect(resolveChatModel("auto","thinking")).toBe("minimax/minimax-m3.1-flash");});
+ it("preserves every explicit choice",()=>{for(const m of CHAT_MODELS.slice(1))expect(resolveChatModel(m.id,"thinking")).toBe(m.id);expect(conversationInput.safeParse({...valid,model:"unlisted/model"}).success).toBe(false);});
 });
