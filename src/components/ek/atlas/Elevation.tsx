@@ -98,15 +98,16 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   const wrapLongitude = map.scale === "world" && Math.abs(W / H - 2) < 0.05 && lat.north === 90 && lat.south === -90;
   const climate = useMemo(() => (active && view !== "elevation" && latKnown && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError]); // eslint-disable-line react-hooks/exhaustive-deps
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
-  const [img, setImg] = useState<string | null>(null);
+  const [raster, setRaster] = useState<{source: string | null; view: View; image: string} | null>(null);
+  const img = raster?.source === map.image_path && raster.view === view ? raster.image : null;
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
   const requestedStep = contourInterval === "auto" ? automaticContourInterval(maximum) : Number(contourInterval);
   const step = Math.max(requestedStep, Math.ceil(maximum / 100 / requestedStep) * requestedStep);
   const contours = useMemo(() => active && view === "elevation" && model && showContours && !preview && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, view, model, showContours, preview, hf, mask, gw, gh, step]);
   useEffect(() => {
-    if (!hf || !mask || !active) { setImg(null); return; }
+    if (!hf || !mask || !active) { setRaster(null); return; }
     if (view !== "elevation") {
-      if (!climate) { setImg(null); return; }
+      if (!climate) { setRaster(null); return; }
       const px = new Uint8ClampedArray(gw * gh * 4);
       for (let k = 0; k < gw * gh; k++) {
         if (!mask[k]) continue;
@@ -116,9 +117,9 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
       const cv = document.createElement("canvas"); cv.width = gw; cv.height = gh;
       const ctx = cv.getContext("2d"); if (!ctx) return;
       ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-      setImg(cv.toDataURL("image/png")); return;
+      setRaster({source:map.image_path,view,image:cv.toDataURL("image/png")}); return;
     }
-    if (!model) { setImg(null); return; }
+    if (!model) { setRaster(null); return; }
     const cellM = ((spanKm ?? 3000) * 1000) / gw;
     const tokens = getComputedStyle(document.documentElement);
     const heights = [0, 300, 900, 1800, 3000, 6000];
@@ -138,8 +139,8 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-    setImg(cv.toDataURL("image/png"));
-  }, [hf, mask, active, spanKm, gw, gh, view, climate, model, worldPlan, fertileField]); // eslint-disable-line react-hooks/exhaustive-deps
+    setRaster({source:map.image_path,view,image:cv.toDataURL("image/png")});
+  }, [hf, mask, active, spanKm, gw, gh, view, climate, model, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveModel(next: ElevationModel) {
     const { data: current, error } = await supabase.from("maps").select("image_path").eq("id", map.id).eq("project_id", map.project_id).single();
@@ -205,8 +206,10 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   }
 
   const survey = useSurvey(JSON.stringify([latPath,map.image_path]), { mask, climate, width: gw, height: gh, heights: hf }, y => latAt(lat,y), angle => windAt(angle, lat.wind), active && view !== "elevation");
+  useEffect(()=>setProbe(null),[map.image_path,view,model,lat.north,lat.south,lat.wind]);
   function tap(p: Pt) {
-    if (!active || !mask) return;
+    if (!active || !mask || terrainReadError || terrainLoading || (view !== "elevation" && !climate)) return;
+    p=[Math.max(0,Math.min(1,p[0])),Math.max(0,Math.min(1,p[1]))];
     const i = Math.min(gw - 1, Math.floor(p[0] * gw)), j = Math.min(gh - 1, Math.floor(p[1] * gh)), k = j * gw + i;
     const la = latAt(lat, p[1]);
     const m = mask[k] && model ? heightAt(model, p[0], p[1], gw / gh) : 0;
@@ -221,12 +224,12 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
       {preview.peaks.map(({ x, y }, i) => <circle key={i} cx={x * 1000} cy={y * 1000} r={3} fill="#f5b54a" stroke="#392615" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />)}
     </svg>
   ) : active && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
-    {view !== "elevation" && <svg aria-label="Latitude lines" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+    {view !== "elevation" && latKnown && !terrainReadError && !terrainLoading && <svg aria-label="Latitude lines" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
       {[-60, -30, 30, 60].filter((v) => v < lat.north && v > lat.south).map((v) => { const y = ((lat.north - v) / (lat.north - lat.south)) * 100; return <line key={v} x1="0" x2="100" y1={y} y2={y} stroke="white" strokeOpacity="0.45" strokeDasharray="1 1.5" strokeWidth="1" vectorEffect="non-scaling-stroke" />; })}
       {eq !== null && <line x1="0" x2="100" y1={eq * 100} y2={eq * 100} stroke="#f5b54a" strokeWidth="2" vectorEffect="non-scaling-stroke" data-equator />}
     </svg>}
-    {view !== "elevation" && survey.overlay}
-    {img && (showRelief || view !== "elevation") && <img src={img} alt="" width={W} height={H} style={{ opacity: (view === "elevation" ? strength : survey.opacity) / 100 }} className="absolute inset-0 h-full w-full max-w-none" />}
+    {view !== "elevation" && climate && survey.overlay}
+    {img && (view === "elevation" ? showRelief : !!climate) && <img src={img} alt="" width={W} height={H} style={{ opacity: (view === "elevation" ? strength : survey.opacity) / 100 }} className="absolute inset-0 h-full w-full max-w-none" />}
     {contours && (contours.major || contours.minor) && <svg aria-label="Elevation contour lines" viewBox={`0 0 ${gw} ${gh}`} preserveAspectRatio="none" className={`absolute inset-0 h-full w-full terrain-contours ${showRelief ? "terrain-contours-over-relief" : ""}`}>
       {!showRelief && <path d={contours.major} className="terrain-contour-case" strokeWidth="2" vectorEffect="non-scaling-stroke" opacity={0.6} />}
       <path d={contours.minor} strokeWidth="0.65" vectorEffect="non-scaling-stroke" opacity={showRelief ? 0.44 : 0.72} />
@@ -270,10 +273,10 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
         <p className="rounded bg-muted px-2 py-1">{probe ? <><b>{fmtLat(probe.lat)}</b> · {probe.wind}{probe.t !== undefined && <><br />{Math.round(probe.t)}°C<br /><b>{probe.biome}</b></>}</> : "Tap land to read its climate"}</p>
         {!mask && !maskQuery.isError && <p className="text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />Preparing terrain…</p>}
       </div> : preview ? <div className="space-y-2 text-xs">
-        <p>Review Spark’s terrain marks on the current artwork before replacing the saved elevation.</p>
+        <p>Review proposed terrain marks on the current artwork before replacing the saved elevation.</p>
         <p className="text-muted-foreground">{preview.peaks.length} peaks · {preview.ridges.length} ranges · {preview.plateaus.length} plateaus</p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void acceptDraft()}>Use this terrain</Button>
+          <Button size="sm" disabled={busy||terrainReadError||terrainLoading||!canEdit} onClick={() => void acceptDraft()}>Use this terrain</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setDraft(null)}>Discard draft</Button>
         </div>
       </div> : model ? <>
