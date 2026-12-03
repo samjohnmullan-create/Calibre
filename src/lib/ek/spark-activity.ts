@@ -48,7 +48,8 @@ export type ActivityItem = {
   id: string;
   entryId: string | null;
   name: string;
-  kind: "review" | "artwork" | "reference-sheet" | "character-draft";
+  kind: "review" | "artwork" | "reference-sheet" | "character-draft" | "audio";
+  chapterId?: string;
   time: number;
   group: ActivityGroup;
   status: string;
@@ -97,4 +98,10 @@ export function observeActivity(previous: ActivityObservation | undefined, items
     next.set(key, { time: job.time, group: job.group });
   }
   return { next, completed, failed };
+}
+
+export function audioActivityItem(job: {id:string;chapterId:string;label:string;status:"queued"|"running"|"ready"|"failed";createdAt:string;error:string|null}): ActivityItem {
+ return {id:job.id,entryId:null,chapterId:job.chapterId,name:job.label,kind:"audio",time:Date.parse(job.createdAt),
+ group:job.status==="ready"?"Ready":job.status==="failed"?"Failed":"Active",
+ status:job.status==="ready"?"Audio ready":job.status==="failed"?"Failed":job.status==="running"?"Generating audio":"Queued",error:job.error};
 }

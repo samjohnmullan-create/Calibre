@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  activityPollingInterval, filterActivity, imageActivityItem, imageActivityStatus,
+  audioActivityItem, activityPollingInterval, filterActivity, imageActivityItem, imageActivityStatus,
   isActiveImageJob, observeActivity, parseSparkActivity, reviewActivityItem,
   type ImageActivity,
 } from "@/lib/ek/spark-activity";
@@ -61,4 +61,13 @@ describe("Spark Activity reliability", () => {
     expect(filterActivity(items,"Ready","silver review")).toEqual([ready]);
     expect(items).toEqual([ready,active]);
   });
+});
+
+it("groups audio jobs separately and observes their exact completion",()=>{
+ const job={id,chapterId:"chapter",label:"Narration segment",createdAt:"2026-12-04T00:00:00Z",error:null};
+ const active=audioActivityItem({...job,status:"queued"}),ready=audioActivityItem({...job,status:"ready"});
+ expect(active).toMatchObject({kind:"audio",group:"Active",chapterId:"chapter",entryId:null});
+ expect(ready).toMatchObject({group:"Ready",status:"Audio ready"});
+ expect(observeActivity(observeActivity(undefined,[active]).next,[ready]).completed).toEqual([ready]);
+ expect(filterActivity([ready],"Ready","narration")).toEqual([ready]);
 });

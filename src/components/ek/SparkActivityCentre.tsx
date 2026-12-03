@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertCircle, CheckCircle2, Clock3, ImageIcon, ListChecks, RefreshCw, ScrollText, Search } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock3, ImageIcon, ListChecks, RefreshCw, ScrollText, Search, AudioLines } from "lucide-react";
 import { toast } from "sonner";
 import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
 import { listCharacterDraftJobs, discardCharacterDraftJob } from "@/lib/ek/ai/character-draft-queue.functions";
@@ -11,20 +11,22 @@ import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { backgroundAudioAvailable, listBackgroundAudio, getBackgroundAudio } from "@/lib/ek/ai/narration.functions";
 import { listSparkImageActivity } from "@/lib/ek/ai/spark-activity.functions";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import {
-  activityKey, activityPollingInterval, filterActivity, imageActivityItem, isActiveImageJob,
+  audioActivityItem, activityKey, activityPollingInterval, filterActivity, imageActivityItem, isActiveImageJob,
   observeActivity, reviewActivityItem, sparkActivityImagesKey,
   type ActivityItem, type ActivityObservation, type ImageActivity,
 } from "@/lib/ek/spark-activity";
 
 const filters = ["All", "Active", "Ready", "Failed"] as const;
 type Filter = typeof filters[number];
-type Source = "reviews" | "characters" | "runpod" | "tencent";
+type Source = "reviews" | "characters" | "runpod" | "tencent" | "audio";
 
 function kindLabel(job: ActivityItem) {
+  if (job.kind === "audio") return "Background narration";
   if (job.kind === "review") return "Lore review";
   if (job.kind === "character-draft") return "Character draft";
   if (job.kind === "reference-sheet") return "Reference sheet";
@@ -47,6 +49,23 @@ function ActivityStatus({ job }: { job: ActivityItem }) {
   </span>;
 }
 
+function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}){
+ const read=useServerFn(getBackgroundAudio);
+ const [url,setUrl]=useState<string|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const objectUrl=useRef<string|null>(null),mounted=useRef(true),running=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[]);
+ async function load(){
+  if(!job.chapterId||running.current)return;running.current=true;setBusy(true);setError("");
+  try{const r=await read({data:{projectId,chapterId:job.chapterId,id:job.id}});if(!mounted.current)return;if(!r.ok){setError(r.error);return;}
+   if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+   objectUrl.current=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0))],{type:r.mime}));setUrl(objectUrl.current);
+  }catch{if(mounted.current)setError("Audio unavailable.");}
+  finally{running.current=false;if(mounted.current)setBusy(false);}
+ }
+ if(job.group!=="Ready")return null;
+ return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
+}
+
 export function SparkActivityCentre({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("All");
@@ -59,6 +78,10 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
   const discardDraft = useServerFn(discardCharacterDraftJob);
   const listImages = useServerFn(listSparkImageActivity);
   const owner = reviews.owner;
+  const checkAudio=useServerFn(backgroundAudioAvailable),listAudio=useServerFn(listBackgroundAudio);
+  const audioEnabled=useQuery({queryKey:["durable-audio-enabled",owner],enabled:!!owner,queryFn:()=>checkAudio(),staleTime:60000,retry:false}).data?.enabled===true;
+  const audio=useQuery({queryKey:["spark-audio-jobs",owner,projectId],enabled:!!owner&&audioEnabled,queryFn:()=>listAudio({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.some(j=>j.status==="queued"||j.status==="running"),open),refetchIntervalInBackground:false,gcTime:0,staleTime:0,retry:false});
+  const audioItems=useMemo(()=>audioEnabled?(audio.data??[]).map(audioActivityItem):[],[audioEnabled,audio.data]);
   const draftsKey = characterDraftJobsKey(projectId, owner);
   const drafts = useQuery<CharacterDraftJob[]>({
     queryKey: draftsKey,
@@ -91,16 +114,16 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
   const draftItems = useMemo(() => (drafts.data ?? []).map(job => reviewActivityItem("character-draft", job)), [drafts.data]);
   const runpodItems = useMemo(() => (runpod.data ?? []).map(imageActivityItem), [runpod.data]);
   const tencentItems = useMemo(() => (tencent.data ?? []).map(imageActivityItem), [tencent.data]);
-  const activity = useMemo(() => owner ? [...reviewItems, ...draftItems, ...runpodItems, ...tencentItems] : [],
-    [owner, reviewItems, draftItems, runpodItems, tencentItems]);
+  const activity = useMemo(() => owner ? [...reviewItems, ...draftItems, ...runpodItems, ...tencentItems, ...audioItems] : [],
+    [owner, reviewItems, draftItems, runpodItems, tencentItems, audioItems]);
   const counts = { All: activity.length, Active: 0, Ready: 0, Failed: 0 };
   for (const job of activity) counts[job.group]++;
   const visible = filterActivity(activity, filter, search);
-  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending);
-  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching;
+  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending || (audioEnabled&&audio.isPending));
+  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching || (audioEnabled&&audio.isFetching);
   const unavailable = [
     reviews.error && "Lore reviews", drafts.isError && "Character drafts",
-    runpod.isError && "Runpod", tencent.isError && "Tencent",
+    runpod.isError && "Runpod", tencent.isError && "Tencent", audioEnabled&&audio.isError&&"Audio",
   ].filter(Boolean).join(", ");
   const scope = owner ? owner + ":" + projectId : "";
   const observations = useRef<{ scope: string; sources: Partial<Record<Source, ActivityObservation>> }>({ scope: "", sources: {} });
@@ -115,6 +138,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
       { source: "characters", healthy: drafts.isSuccess && !drafts.isFetching, items: draftItems },
       { source: "runpod", healthy: runpod.isSuccess && !runpod.isFetching, items: runpodItems },
       { source: "tencent", healthy: tencent.isSuccess && !tencent.isFetching, items: tencentItems },
+      { source: "audio", healthy: audioEnabled&&audio.isSuccess&&!audio.isFetching, items: audioItems },
     ];
     let ready = 0, failed = 0;
     for (const source of sources) {
@@ -138,7 +162,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
     });
   }, [scope, reviewItems, draftItems, runpodItems, tencentItems,
     reviews.loading, reviews.fetching, reviews.error, drafts.isSuccess, drafts.isFetching,
-    runpod.isSuccess, runpod.isFetching, tencent.isSuccess, tencent.isFetching]);
+    runpod.isSuccess, runpod.isFetching, tencent.isSuccess, tencent.isFetching, audioEnabled,audio.isSuccess,audio.isFetching,audioItems]);
 
   const previousScope = useRef(scope);
   useEffect(() => {
@@ -150,7 +174,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
 
   function refresh() {
     if (!owner) return;
-    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch()]);
+    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
   }
 
   async function removeJob(job: ActivityItem) {
@@ -217,7 +241,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
         {!visible.length && (loading ? <p role="status" className="text-sm text-muted-foreground">Loading activity…</p>
           : <p className="text-sm text-muted-foreground">{!owner ? "Sign in to view activity." : unavailable ? "No matching jobs from the available sources." : search.trim() || filter !== "All" ? "No jobs match this filter." : "No background Spark jobs in this world yet."}</p>)}
         {visible.map(job => {
-          const Icon = job.kind === "review" || job.kind === "character-draft" ? ScrollText : ImageIcon;
+          const Icon = job.kind === "audio" ? AudioLines : job.kind === "review" || job.kind === "character-draft" ? ScrollText : ImageIcon;
           const validTime = Number.isFinite(job.time) && job.time > 0;
           return <article key={activityKey(job)} className="space-y-2 rounded-lg border bg-card p-3">
             <div className="flex items-start gap-2">
@@ -234,7 +258,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
             {job.uncertain && <p className="text-xs text-muted-foreground">Submission has not been confirmed. Refresh rather than starting a duplicate paid job.</p>}
             {job.group === "Failed" && <p className="text-xs text-muted-foreground">Inspect the original tool before trying again. A new generation may cost coins.</p>}
             <div className="flex flex-wrap gap-2">
-              {job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
+              {job.kind==="audio" ? <AudioActivityResult key={scope+":"+job.id} projectId={projectId} job={job}/> : job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
                 <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: job.entryId }}
                   search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" || job.kind === "character-draft" || job.kind === "artwork" ? job.id : undefined }}
                   onClick={() => setOpen(false)}>{actionLabel(job)}</Link>
