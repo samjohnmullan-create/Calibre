@@ -20,7 +20,7 @@ export type ReviewCharge = { status: "reserved"; ledger: string } | { status: "s
 /** Storage contract: SQLite remains synchronous locally; a shared database may perform I/O. */
 export interface ReviewJobStore<T> {
   start(owner: string, input: ReviewJobInput): Awaitable<ReviewJobStart<T>>;
-  beginRetry(owner: string, projectId: string, id: string, expectedAt: number): Awaitable<ReviewJobStart<T>>;
+  beginRetry(owner: string, projectId: string, id: string, expectedAt: number, payload?: unknown): Awaitable<ReviewJobStart<T>>;
   list(owner: string, projectId: string): Awaitable<SparkReviewJob<T>[]>;
   clear(owner: string, projectId: string, id: string): Awaitable<boolean>;
   reserveCharge?(owner: string, id: string, attemptAt: number, mode: SparkMode): Promise<ReviewCharge>;

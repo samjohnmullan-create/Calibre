@@ -30,7 +30,7 @@ export function createPostgresReviewStore<T>(kind: ReviewQueueKind, rpc: ReviewQ
       throw new Error("Spark charge reservation returned an invalid result.");
     },
     start: (owner: string, input: ReviewJobInput) => start("start", { owner, ...input }),
-    beginRetry: (owner, projectId, id, expectedAt) => start("retry", { owner, projectId, id, expectedAt }),
+    beginRetry: (owner, projectId, id, expectedAt, payload) => start("retry", { owner, projectId, id, expectedAt, ...(payload === undefined ? {} : { payload }) }),
     async list(owner, projectId) {
       return (await call("list", { owner, projectId }) as Row<T>[]).map(toJob);
     },

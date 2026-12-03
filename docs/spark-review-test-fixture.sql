@@ -12,5 +12,5 @@ $$;
 
 -- Minimal copies of the real membership and lore tables for worker access checks.
 create table public.project_members(project_id uuid, user_id uuid, role text);
-create table public.lore_entries(id uuid, project_id uuid);
+create table public.lore_entries(id uuid, project_id uuid, type text, updated_at timestamptz);
 grant select on public.project_members, public.lore_entries to service_role;

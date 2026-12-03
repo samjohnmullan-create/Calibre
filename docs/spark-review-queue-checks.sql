@@ -92,3 +92,53 @@ begin
   if public.calibre_spark_review_queue('load','lore',ref)->>'status' is distinct from 'stale' then raise exception 'Terminal payload accessible'; end if;
 end $$;
 reset role;
+
+-- Character creation has no existing lore id. Retry must atomically replace the
+-- private input and preserve the prior result if the retry fails.
+set role service_role;
+do $$
+declare
+  uid uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  pid uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  eid uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  input jsonb := jsonb_build_object('owner',uid,'projectId',pid,'entryId','','name','New character','snapshot','fixture');
+  payload jsonb := '{"version":1,"data":{"mode":"create","images":["synthetic image"]},"updatedAt":null}'::jsonb;
+  retry_payload jsonb := '{"version":1,"data":{"mode":"create","images":[]},"previousResult":{"suggestions":[]}}'::jsonb;
+  started jsonb;
+  ref jsonb;
+  retried jsonb;
+begin
+  started := public.calibre_spark_review_queue('start','character',input || jsonb_build_object('payload',payload));
+  if started->>'ok' is distinct from 'true' or (started->'job') ? 'payload' then raise exception 'New character queue failed'; end if;
+  ref := jsonb_build_object('owner',uid,'projectId',pid,'id',started->'job'->>'id','attemptAt',started->'job'->>'started_at');
+  if public.calibre_spark_review_queue('load','character',ref)->'payload' is distinct from payload then raise exception 'New character payload unavailable'; end if;
+  perform public.calibre_spark_review_queue('finish','character',ref || jsonb_build_object('ok',true,'review',jsonb_build_object('suggestions',jsonb_build_array('first'))));
+  retried := public.calibre_spark_review_queue('retry','character',ref || jsonb_build_object('expectedAt',ref->>'attemptAt','payload',retry_payload));
+  if retried->>'ok' is distinct from 'true' or (retried->'job') ? 'payload' then raise exception 'Character retry failed or leaked payload'; end if;
+  if public.calibre_spark_review_queue('load','character',ref)->>'status' is distinct from 'stale' then raise exception 'Stale character attempt can still read input'; end if;
+  ref := ref || jsonb_build_object('attemptAt',retried->'job'->>'started_at');
+  if public.calibre_spark_review_queue('load','character',ref)->'payload' is distinct from retry_payload then raise exception 'Retry payload not replaced'; end if;
+  perform public.calibre_spark_review_queue('finish','character',ref || jsonb_build_object('ok',false,'error','test retry failed'));
+  if public.calibre_spark_review_queue('list','character',ref)->0->'result'->'suggestions' is distinct from '["first"]'::jsonb then raise exception 'Previous character draft lost'; end if;
+end $$;
+reset role;
+
+update public.lore_entries set type='character', updated_at='2026-12-03T01:00:00Z' where id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+set role service_role;
+do $$
+declare
+  uid uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  pid uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  eid uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  started jsonb;
+  ref jsonb;
+  input jsonb := jsonb_build_object('owner',uid,'projectId',pid,'entryId',eid,'name','Existing character','snapshot','fixture');
+begin
+  started := public.calibre_spark_review_queue('start','character',input || jsonb_build_object('payload','{"version":1,"data":{"mode":"fill"},"updatedAt":"2026-12-03T00:00:00Z"}'::jsonb));
+  if started->>'ok' is distinct from 'true' then raise exception 'Existing character queue failed'; end if;
+  ref := jsonb_build_object('owner',uid,'projectId',pid,'id',started->'job'->>'id','attemptAt',started->'job'->>'started_at');
+  if public.calibre_spark_review_queue('load','character',ref)->>'status' is distinct from 'denied' then raise exception 'Stale character revision allowed'; end if;
+  perform public.calibre_spark_review_queue('finish','character',ref || jsonb_build_object('ok',false,'error','stale fixture'));
+  perform public.calibre_spark_review_queue('clear','character',ref);
+end $$;
+reset role;

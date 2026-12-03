@@ -54,11 +54,14 @@ begin
       where kind=queue_kind and owner=uid and ledger is null and started_at < ts-604800000;
   end if;
 
+  if operation in ('start','retry') and args ? 'payload' and
+     (jsonb_typeof(args->'payload') <> 'object' or octet_length((args->'payload')::text) >
+        case when queue_kind='character' then 6000000 else 2000000 end) then
+    raise exception 'Invalid durable payload';
+  end if;
+
   case operation
   when 'start' then
-    if args ? 'payload' and (jsonb_typeof(args->'payload') <> 'object' or octet_length((args->'payload')::text)>2000000) then
-      raise exception 'Invalid durable payload';
-    end if;
     select * into old from public.calibre_spark_review_jobs
       where kind=queue_kind and owner=uid and project_id=pid and entry_id=args->>'entryId';
     if old.status='running' then return jsonb_build_object('ok',false,'error','A draft is already running. Open Spark Activity.'); end if;
@@ -74,7 +77,7 @@ begin
     return jsonb_build_object('ok',true,'job',to_jsonb(old)-'owner'-'ledger'-'kind'-'payload');
   when 'retry' then
     update public.calibre_spark_review_jobs
-      set status='running',error=null,started_at=greatest(started_at+1,ts)
+      set status='running',error=null,started_at=greatest(started_at+1,ts),payload=args->'payload'
       where kind=queue_kind and owner=uid and project_id=pid and id=jid
         and started_at=(args->>'expectedAt')::bigint and status='ready' and result is not null and ledger is null
         and (select count(*) from public.calibre_spark_review_jobs where kind=queue_kind and owner=uid and status='running') < 3
@@ -89,18 +92,27 @@ begin
     get diagnostics affected=row_count;
     return to_jsonb(affected=1);
   when 'load' then
-    if queue_kind <> 'lore' or uid is null or pid is null or jid is null or attempt is null then
+    if uid is null or pid is null or jid is null or attempt is null then
       raise exception 'Invalid durable review reference';
     end if;
     select * into old from public.calibre_spark_review_jobs
       where kind=queue_kind and owner=uid and project_id=pid and id=jid and started_at=attempt
         and status='running' and started_at >= ts-300000;
     if not found then return jsonb_build_object('status','stale'); end if;
-    if not exists (select 1 from public.project_members m where m.project_id=pid and m.user_id=uid and m.role in ('owner','editor'))
-       or not exists (select 1 from public.lore_entries e where e.project_id=pid and e.id::text=old.entry_id) then
+    if not exists (select 1 from public.project_members m where m.project_id=pid and m.user_id=uid and m.role in ('owner','editor')) then
       return jsonb_build_object('status','denied');
     end if;
     if old.payload is null then return jsonb_build_object('status','missing'); end if;
+    if queue_kind='lore' and not exists
+        (select 1 from public.lore_entries e where e.project_id=pid and e.id::text=old.entry_id) then
+      return jsonb_build_object('status','denied');
+    end if;
+    if queue_kind='character' and (
+      (old.entry_id='' and old.payload->'data'->>'mode' is distinct from 'create') or
+      (old.entry_id<>'' and not exists (select 1 from public.lore_entries e
+        where e.project_id=pid and e.id::text=old.entry_id and e.type in ('character','ruler')
+          and e.updated_at = (old.payload->>'updatedAt')::timestamptz))
+    ) then return jsonb_build_object('status','denied'); end if;
     return jsonb_build_object('status','ready','payload',old.payload);
   when 'reserve' then
     if uid is null or jid is null or attempt is null or selected_mode is null or selected_mode not in ('lite','thinking') then

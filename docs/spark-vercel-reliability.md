@@ -30,3 +30,9 @@ No production schema, environment variables or live site changed by this PR.
 - Reuse atomic reservations and refund reconciliation; disable automatic retries of an ambiguous paid model call.
 - `CALIBRE_DURABLE_LORE_REVIEWS=1` is required to select the new lore store and dispatcher. Do not enable until the SQL proposal is reviewed and installed in the intended environment and a protected preview has exercised a real workflow. Existing queues are unchanged otherwise.
 - Character draft and Tencent image queues are not yet migrated. This change is the first consumer, not an all-queue cutover.
+
+## Batch 4: durable character drafts (off by default)
+- Preserve the existing two-pass character generation prompts, image references, field validation, targeted retries and authored revision checks. Capture the prepared request with the signed-in RLS client, not a persisted access token.
+- New character and existing character drafts use the shared PostgreSQL job contract. The retry transaction installs a fresh private payload and attempt number while retaining the prior result. The workflow receives only identifiers; the database rechecks world editor membership and the character revision before provider use and result storage.
+- Character inputs may include three existing bounded JPEG references; the private character payload limit is 6 MB. Terminal jobs clear private input. Existing HTTP request-size limits still apply.
+- Enable with `CALIBRE_DURABLE_CHARACTER_DRAFTS=1` only after SQL rollout and preview workflow verification. Do not activate either feature flag until the reviewed schema is installed. Tencent remains on the old path.
