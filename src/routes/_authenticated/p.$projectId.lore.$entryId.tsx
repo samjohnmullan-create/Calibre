@@ -141,6 +141,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [galleryOpen,setGalleryOpen]=useState(false);
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
+  const [artworkLaunchJob, setArtworkLaunchJob] = useState<string>();
   const [reviewLaunch, setReviewLaunch] = useState(0);
   const [characterSparkOpen, setCharacterSparkOpen] = useState(false);
   const [characterDraftId, setCharacterDraftId] = useState<string>();
@@ -163,6 +164,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
       if (entry.type === "species") setSpeciesTool((current) => ({ section: "references", sequence: (current?.sequence ?? 0) + 1 }));
     } else {
       setCharacterTab("art");
+      if (activity === "artwork") setArtworkLaunchJob(activityJob);
       setSparkLaunch((launch) => ({ ...launch, [activity]: launch[activity] + 1 }));
     }
     if (entry.type === "species") {
@@ -358,7 +360,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     if(characterWorkspace&&tab)setCharacterTab(tab);
     if(tool.speciesSection){const section=tool.speciesSection;setSpeciesTool(old=>({section,sequence:(old?.sequence??0)+1}));}
     if(tool.launch==="outfit"){requestOutfit();return;}
-    if(tool.launch){const launch=tool.launch;setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
+    if(tool.launch){const launch=tool.launch;if(launch==="artwork")setArtworkLaunchJob(undefined);setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
     requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=revealEntrySection(tool.section);const nested=tool.nested?revealEntrySection(tool.nested):null;(nested??section)?.scrollIntoView?.({block:"start"});}));
   }
   const nav = [
@@ -412,7 +414,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
-              artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
+              artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} launchJobId={artworkLaunchJob} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("profile")} title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
           {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator toolRequest={speciesTool} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
