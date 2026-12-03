@@ -1,2 +1,4 @@
 # Batch 002: Voice Forge
 Start with reusable provider/model/voice profiles and bounded MP3 auditions. OpenRouter speech endpoint uses existing key and Spark write charge/refund path. Allowlisted Grok and Voxtral starter voices; other voice catalogs, custom voice creation, emotional controls, pronunciation application, private persistent audio storage and narration remain pending. Voice design notes are metadata only. No sample generation performed during development. Validate real provider responses, costs and authenticated UI before expanding. Release only after GitHub checks; verify production alias.
+
+Added all 30 documented Voxtral 2 preset variants, human-readable labels, and optional literal pronunciation substitutions. Speech text is validated before coin reservation; max 300 characters after substitution. No real audio request performed. Docs: https://docs.mistral.ai/studio/audio/text-to-speech/voices and https://openrouter.ai/blog/tutorials/text-to-speech/.

@@ -13,10 +13,12 @@ export const generateVoiceSample=createServerFn({method:"POST"})
   if(error||!entry||!["character","ruler"].includes(entry.type))return {ok:false as const,error:"Character not found or access denied."};
   const key=process.env.OPENROUTER_API_KEY?.trim();
   if(!key)return {ok:false as const,error:"OpenRouter speech is not configured. No coins charged."};
+  let payload:ReturnType<typeof speechRequest>;
+  try{payload=speechRequest(data.profile,data.text);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid speech settings."};}
   const {charged}=await import("./coins.server");
   return charged(context.userId,"write",async()=>{
    try{
-    const r=await fetch("https://openrouter.ai/api/v1/audio/speech",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},body:JSON.stringify(speechRequest(data.profile,data.text)),signal:AbortSignal.timeout(55000)});
+    const r=await fetch("https://openrouter.ai/api/v1/audio/speech",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},body:JSON.stringify(payload),signal:AbortSignal.timeout(55000)});
     if(!r.ok){await r.body?.cancel();return {ok:false as const,error:"Speech provider declined the sample (HTTP "+r.status+"). Try another voice or model."};}
     const mime=(r.headers.get("content-type")??"").split(";")[0].trim().toLowerCase();
     if(!["audio/mpeg","audio/mp3","application/octet-stream"].includes(mime)||!r.body)return {ok:false as const,error:"Speech provider returned an unsupported audio format."};
