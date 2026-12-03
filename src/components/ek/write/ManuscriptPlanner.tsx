@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ek/write/WritingFields";
 import { LinkedWriting, Textarea } from "@/components/ek/write/WritingFields";
+import { readableWriting } from "@/lib/ek/writing-links";
 import { supabase } from "@/integrations/supabase/client";
 import { ideasQuery } from "@/lib/ek/studio-data";
 
@@ -57,7 +58,7 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
     <h2 className="font-display text-2xl">{mode === "dump" ? "Mind dump" : "Book outline"}</h2>
     {mode === "dump" ? <>
       <label className="block space-y-2"><span>What’s on your mind?</span>
-        <Textarea rows={6} value={note} disabled={busy} onChange={e => setNote(e.target.value)}
+        <Textarea rows={6} value={note} disabled={busy} onValueChange={setNote}
           placeholder="A scene you can picture, a line of dialogue, a twist you haven’t figured out yet…" /></label>
       <Button disabled={busy || !note.trim() || !ideas.isSuccess} onClick={saveNote}>Save idea</Button>
       {ideas.isError && <Button variant="outline" onClick={() => ideas.refetch()}>Retry loading ideas</Button>}
@@ -71,17 +72,17 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
       {!chapters.length && <p>Add the first chapter when you know where the story begins.</p>}
       <ol className="space-y-2">{chapters.map((chapter, i) => <li key={chapter.id} className="rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <button className="min-w-0 flex-1 text-left font-semibold" onClick={() => openChapter(chapter.id)}>{i + 1}. {chapter.title}</button>
-          <Button variant="ghost" size="sm" aria-label={`Move ${chapter.title} up`} disabled={busy || i === 0} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,-1);} finally {setBusy(false);} }}>↑</Button>
-          <Button variant="ghost" size="sm" aria-label={`Move ${chapter.title} down`} disabled={busy || i === chapters.length-1} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,1);} finally {setBusy(false);} }}>↓</Button>
+          <button className="min-w-0 flex-1 text-left font-semibold" onClick={() => openChapter(chapter.id)}>{i + 1}. {readableWriting(chapter.title)}</button>
+          <Button variant="ghost" size="sm" aria-label={`Move ${readableWriting(chapter.title)} up`} disabled={busy || i === 0} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,-1);} finally {setBusy(false);} }}>↑</Button>
+          <Button variant="ghost" size="sm" aria-label={`Move ${readableWriting(chapter.title)} down`} disabled={busy || i === chapters.length-1} onClick={async () => {setBusy(true); try {await moveChapter(chapter.id,1);} finally {setBusy(false);} }}>↓</Button>
         </div>
         {chapter.summary && <p className="mt-2 whitespace-pre-wrap text-sm"><LinkedWriting text={chapter.summary}/></p>}
       </li>)}</ol>
       {!compose && <Button onClick={() => setCompose(true)}>Outline a chapter</Button>}
     </>}
     {compose && <form className="space-y-3 rounded-lg border p-4" onSubmit={e => {e.preventDefault(); void addChapter();}}>
-      <label className="block">Chapter title<Input value={title} autoFocus disabled={busy} onChange={e => setTitle(e.target.value)} /></label>
-      <label className="block">What happens in this chapter?<Textarea rows={5} value={summary} disabled={busy} onChange={e => setSummary(e.target.value)} /></label>
+      <label className="block">Chapter title<Input value={title} autoFocus disabled={busy} onValueChange={setTitle} /></label>
+      <label className="block">What happens in this chapter?<Textarea rows={5} value={summary} disabled={busy} onValueChange={setSummary} /></label>
       <div className="flex gap-2"><Button disabled={busy || !title.trim()}>Add to outline</Button>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {setCompose(false); setSummary(""); setTitle("");}}>Cancel</Button></div>
     </form>}
