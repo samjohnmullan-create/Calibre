@@ -1,0 +1,18 @@
+# Spark reliability: Vercel migration, batch 1
+
+## Verified baseline
+- Lore review and character drafts store private results and coin ledger IDs in local SQLite; Tencent stores image bytes in another SQLite database. These files are not shared across Vercel function instances and cannot be assumed writable or durable.
+- Review and Tencent runners use setImmediate without a guaranteed invocation lifecycle.
+- Runpod already persists provider state in spark_image_jobs and files in spark-job-results. Keep its current callback and RLS checks.
+- Production stays on the current release. This batch changes the review store boundary to support async I/O, includes a proposed Postgres adapter and schema, and does not select or provision it yet.
+
+## Next release gates
+1. Validate the SQL contract in an isolated database: concurrent starts, user/world/kind separation, retry fencing, result preservation, charge reconciliation and grants. No schema modification in the Lovable-managed migration directory; use the authorised schema path.
+2. Close the reserve-before-record gap: ledger creation and recording must be atomic or reconciled by a stable attempt reference. Never automatically retry a paid provider call with an ambiguous outcome.
+3. Evaluate Vercel durable Workflows/Queues with the current Nitro/Lovable wrapper and pinned dependencies. Persist an immutable, private job payload or reference; do not put API keys or user access tokens in queue payloads. Recheck access at execution and before returning drafts. For a bounded waitUntil fallback verify the actual Nitro adapter and function timeout; it is not durable execution.
+4. Connect the Postgres adapter only after storage and worker tests pass. No SQLite or tmp fallback for shared production queues.
+5. Adapt Tencent: keep images in private object storage, scope metadata to account/world/entry, retain current explicit review and image size limits. Preserve Runpod's path and avoid double charges.
+6. Verify browser close/reopen, redeploy during a running job, duplicate request, timeout, provider error, retry, old results, and revoked access on protected preview. Never write approved canon automatically.
+7. Preserve cPanel as rollback until tested; old local SQLite records require a controlled export or expiry rather than pretending they migrated.
+
+No production schema, environment variables or live site changed by this PR.

@@ -112,7 +112,7 @@ export const draftCharacter = createServerFn({ method: "POST" })
     const memories = readMemories(subject.properties);
     const worldEvents = (events.data ?? []).slice(0, 30).map((event) => ({ ...event, summary: event.summary?.slice(0, 240) }));
     const settings: CharacterDraftDetails = { mode: data.mode, name: data.name, speciesId: data.mode === "create" ? speciesId : undefined };
-    const job = startChargedReviewJob(characterDraftJobs(), userId, {
+    const job = await startChargedReviewJob(characterDraftJobs(), userId, {
       projectId: data.projectId, entryId: data.entryId ?? "",
       name: subject.name || "New character", snapshot: JSON.stringify(settings),
     }, async (mode) => {

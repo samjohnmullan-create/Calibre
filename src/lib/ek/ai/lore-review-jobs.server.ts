@@ -8,7 +8,22 @@ const REVIEW_RETENTION = 7 * 24 * 60 * 60 * 1000;
 
 export type SparkReviewJob<T> = Omit<ReviewJob, "review"> & { review?: T };
 type JobRow = Omit<ReviewJob, "review"> & { result: string | null };
-type JobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot">;
+export type ReviewJobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot">;
+type JobInput = ReviewJobInput;
+type Awaitable<T> = T | Promise<T>;
+export type ReviewJobStart<T> = { ok: true; job: SparkReviewJob<T> } | { ok: false; error: string };
+
+/** Storage contract: SQLite remains synchronous locally; a shared database may perform I/O. */
+export interface ReviewJobStore<T> {
+  start(owner: string, input: ReviewJobInput): Awaitable<ReviewJobStart<T>>;
+  beginRetry(owner: string, projectId: string, id: string, expectedAt: number): Awaitable<ReviewJobStart<T>>;
+  list(owner: string, projectId: string): Awaitable<SparkReviewJob<T>[]>;
+  clear(owner: string, projectId: string, id: string): Awaitable<boolean>;
+  rememberCharge(id: string, ledger: string, attemptAt?: number): Awaitable<boolean>;
+  finish(id: string, result: { ok: true; review: T } | { ok: false; error: string }, attemptAt?: number): Awaitable<void>;
+  refunds(owner: string): Awaitable<{ id: string; ledger: string }[]>;
+  settleRefund(id: string, ledger: string): Awaitable<void>;
+}
 
 export function openLoreReviewJobs<T = LoreReview>(path: string, now = Date.now, noun = "review") {
   const db = openSparkJobDatabase(path);
@@ -107,7 +122,7 @@ export function openLoreReviewJobs<T = LoreReview>(path: string, now = Date.now,
 
 let store: ReturnType<typeof openLoreReviewJobs<LoreReview>> | undefined;
 
-export function loreReviewJobs() {
+export function loreReviewJobs(): ReviewJobStore<LoreReview> {
   // Keep private drafts outside the served and deployed application directories.
   return store ??= openLoreReviewJobs<LoreReview>(process.env.CALIBRE_REVIEW_DB_PATH ?? sparkJobDatabasePath("reviews.sqlite"));
 }
