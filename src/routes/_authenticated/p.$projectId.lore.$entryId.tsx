@@ -438,7 +438,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           </>}
           <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} /></div>
         </div>
-        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-2 lg:row-start-1")}>
+        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-2 xl:row-start-1")}>
           {!reading && <EntrySection id="generation-intelligence" hidden={hiddenTab("art")} title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
