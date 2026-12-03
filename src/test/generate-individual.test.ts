@@ -3,6 +3,7 @@ import {proposeIndividual,applyIndividual} from "@/lib/ek/generate-individual";
 import {setSpeciesRule} from "@/lib/ek/species-questionnaire";
 import {saveRace,setRace,setHiddenTraits} from "@/lib/ek/species-races";
 import {setSpeciesTraitOverride,inheritedSpeciesFacts} from "@/lib/ek/visual-lore";
+import {setVisualDNALock} from "@/lib/ek/visual-dna";
 import type {Property} from "@/lib/ek/api";
 let parent:Property[]=[{key:"Available sexes",value:"Male, Female"},{key:"Ears",value:"Pointed"},{key:"Hair growth",value:"None"}];
 parent=setSpeciesRule(parent,"Eyes",{mode:"choice",options:["Green","Blue"]});
@@ -23,4 +24,10 @@ describe("Generate individual",()=>{
  it("does not invent missing values or apply a stale proposal",()=>{expect(proposeIndividual([],{name:"Unknown",properties:[]})).toEqual([]);expect(applyIndividual([{key:"Eyes",value:"Red"}],[{key:"Eyes",previous:"Blue",value:"Green"}])).toEqual([{key:"Eyes",value:"Red"}]);});
  it("does not generate child traits from adult measurement rules",()=>{expect(proposeIndividual([{key:"Life stage",value:"Infant"}],species,false,()=>0).some(p=>p.key==="Height")).toBe(false);});
  it("keeps no-hair as an individual choice and skips dependent attributes",()=>{let p=setSpeciesRule([],"Hair",{mode:"choice",options:["None","Silver"]});p=setSpeciesRule(p,"Hair length",{mode:"choice",options:["Long"]});expect(proposeIndividual([],{name:"Elf",properties:p},false,()=>0)).toEqual([{key:"Hair",previous:"",value:"None"}]);});
+});
+
+it("will not apply an old candidate after its trait has been locked",()=>{
+ const original=[{key:"Eyes",value:"Blue"}];
+ const locked=setVisualDNALock(original,"Eyes","Blue");
+ expect(applyIndividual(locked,[{key:"Eyes",previous:"Blue",value:"Green"}])).toEqual(locked);
 });
