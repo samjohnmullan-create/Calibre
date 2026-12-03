@@ -50,6 +50,7 @@ export type ActivityItem = {
   name: string;
   kind: "review" | "artwork" | "reference-sheet" | "character-draft" | "audio";
   chapterId?: string;
+  audioKind?: "speech"|"ambience"|"effects"|"music";
   time: number;
   group: ActivityGroup;
   status: string;
@@ -100,8 +101,8 @@ export function observeActivity(previous: ActivityObservation | undefined, items
   return { next, completed, failed };
 }
 
-export function audioActivityItem(job: {id:string;chapterId:string;label:string;status:"queued"|"running"|"ready"|"failed";createdAt:string;error:string|null}): ActivityItem {
- return {id:job.id,entryId:null,chapterId:job.chapterId,name:job.label,kind:"audio",time:Date.parse(job.createdAt),
+export function audioActivityItem(job: import("./background-scene").BackgroundAudioJob): ActivityItem {
+ return {id:job.id,entryId:job.entryId??null,chapterId:job.chapterId??undefined,audioKind:job.audioKind??"speech",name:job.label,kind:"audio",time:Date.parse(job.createdAt),
  group:job.status==="ready"?"Ready":job.status==="failed"?"Failed":"Active",
  status:job.status==="ready"?"Audio ready":job.status==="failed"?"Failed":job.status==="running"?"Generating audio":"Queued",error:job.error};
 }

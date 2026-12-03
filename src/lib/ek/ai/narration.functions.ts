@@ -27,7 +27,7 @@ export const narratePassage=createServerFn({method:"POST"})
  });
 
 const audioScope=z.object({projectId:z.string().uuid()});
-const audioJobScope=audioScope.extend({chapterId:z.string().uuid(),id:z.string().uuid()});
+const audioJobScope=audioScope.extend({chapterId:z.string().uuid().optional(),entryId:z.string().uuid().optional(),id:z.string().uuid()}).strict().refine(v=>Boolean(v.chapterId)!==Boolean(v.entryId),"Choose exactly one audio scope.");
 export const backgroundAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>{const a=await import("./durable-audio.server");return {enabled:a.durableAudioEnabled(),scenes:a.durableSceneEnabled()};});
 export const queueNarration=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>narrationRequest.extend({id:z.string().uuid()}).parse(input)).handler(async({data,context})=>{
  const adapter=await import("./durable-audio.server");

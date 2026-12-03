@@ -1,7 +1,9 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {BackgroundAudioJob} from "@/lib/ek/background-scene";
+import type {PreparedSound} from "./sound-provider.server";
+import type {PreparedMusic} from "./music-provider.server";
 import type {PreparedSpeech} from "./speech.server";
-import {executeDurableAudio,reconcileAudio,type DurableAudioRef,type AudioWorkerDeps} from "./durable-audio-worker.server";
+import {executeDurableAudio,reconcileAudio,MUSIC_RESULT_LIMIT,type DurableAudioRef,type AudioWorkerDeps} from "./durable-audio-worker.server";
 import {sparkModeOf,refundCoins} from "./coins.server";
 const BUCKET="spark-audio-results";
 export function durableAudioEnabled(){return process.env.CALIBRE_DURABLE_AUDIO==="1";}
@@ -13,14 +15,16 @@ async function rpc(operation:string,args:Record<string,unknown>){
 }
 function worker():AudioWorkerDeps{
  return {rpc,mode:sparkModeOf,refund:refundCoins,
+ generateSound:async payload=>(await import("./sound-provider.server")).executePreparedSound(payload,process.env.ELEVENLABS_API_KEY??""),
+ generateMusic:async payload=>(await import("./music-provider.server")).executePreparedMusic(payload,process.env.OPENROUTER_API_KEY??""),
  generate:async payload=>(await import("./speech.server")).executePreparedSpeech(payload,process.env.OPENROUTER_API_KEY??""),
  write:async(path,blob)=>{const {error}=await (await admin()).storage.from(BUCKET).upload(path,blob,{contentType:"audio/mpeg",upsert:false,cacheControl:"0"});if(error)throw new Error("Audio storage failed.");},
  remove:async path=>{const {error}=await (await admin()).storage.from(BUCKET).remove([path]);if(error)throw new Error("Audio cleanup failed.");}};
 }
 export async function runAudioJob(ref:DurableAudioRef){await executeDurableAudio(ref,worker());}
-export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech,label="Narration segment"){
+export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech|PreparedSound|PreparedMusic,label="Narration segment",audioKind:"speech"|"ambience"|"effects"|"music"="speech"){
  if(!durableAudioEnabled())return {ok:false as const,error:"Background narration is not enabled."};
- const started=await rpc("start",{...input,payload,label}) as {status:string;id?:string;attempt?:string};
+ const started=await rpc("start",{...input,payload,label,audioKind}) as {status:string;id?:string;attempt?:string};
  if(!["created","existing"].includes(started.status)||!started.attempt||started.id!==input.id)return {ok:false as const,error:started.status==="busy"?"Three audio jobs are already active.":started.status==="full"?"Your temporary audio queue is full.":"Audio job could not be queued."};
  if(started.status==="created"){
   const job={...input,attempt:started.attempt};
@@ -38,10 +42,10 @@ export async function listAudioJobs(owner:string,projectId:string):Promise<Audio
 }
 export async function readAudioJob(input:Omit<DurableAudioRef,"attempt">){
  if(!durableAudioEnabled())return {ok:false as const,error:"Background audio is unavailable."};
- const result=await rpc("preview",input) as {path?:string}|null;
+ const result=await rpc("preview",input) as {path?:string;audioKind?:string}|null;
  if(!result?.path||!result.path.startsWith(input.owner+"/"+input.id+"/")||!/^([a-f0-9-]+)\/([a-f0-9-]+)\/([a-f0-9-]+)\.mp3$/.test(result.path))return {ok:false as const,error:"Recording unavailable."};
  const {data,error}=await (await admin()).storage.from(BUCKET).download(result.path);
- if(error||!data||data.size>1500000)return {ok:false as const,error:"Recording unavailable."};
+ if(error||!data||data.size>(result.audioKind==="music"?MUSIC_RESULT_LIMIT:1500000))return {ok:false as const,error:"Recording unavailable."};
  const current=await rpc("preview",input) as {path?:string}|null;
  if(current?.path!==result.path)return {ok:false as const,error:"Recording access changed."};
  return {ok:true as const,audio:Buffer.from(await data.arrayBuffer()).toString("base64"),mime:"audio/mpeg" as const};
@@ -60,3 +64,5 @@ export async function startAudioScene(input:{owner:string;projectId:string;chapt
  }
  return {ok:true as const,id:input.sceneId};
 }
+
+export function durableLoreAudioEnabled(){return durableAudioEnabled()&&process.env.CALIBRE_DURABLE_LORE_AUDIO==="1";}

@@ -28,7 +28,7 @@ type Filter = typeof filters[number];
 type Source = "reviews" | "characters" | "runpod" | "tencent" | "audio";
 
 function kindLabel(job: ActivityItem) {
-  if (job.kind === "audio") return "Background narration";
+  if (job.kind === "audio") return job.audioKind==="music"?"Music Forge":job.audioKind==="effects"||job.audioKind==="ambience"?"Sound Forge":"Background narration";
   if (job.kind === "review") return "Lore review";
   if (job.kind === "character-draft") return "Character draft";
   if (job.kind === "reference-sheet") return "Reference sheet";
@@ -57,15 +57,15 @@ function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}
  const objectUrl=useRef<string|null>(null),mounted=useRef(true),running=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[]);
  async function load(){
-  if(!job.chapterId||running.current)return;running.current=true;setBusy(true);setError("");
-  try{const r=await read({data:{projectId,chapterId:job.chapterId,id:job.id}});if(!mounted.current)return;if(!r.ok){setError(r.error);return;}
+  if((!job.chapterId&&!job.entryId)||running.current)return;running.current=true;setBusy(true);setError("");
+  try{const r=await read({data:{projectId,...(job.chapterId?{chapterId:job.chapterId}:{entryId:job.entryId!}),id:job.id}});if(!mounted.current)return;if(!r.ok){setError(r.error);return;}
    if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
    objectUrl.current=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0))],{type:r.mime}));setUrl(objectUrl.current);
   }catch{if(mounted.current)setError("Audio unavailable.");}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  if(job.group!=="Ready")return null;
- return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role="dialogue"/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
+ return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role={job.audioKind==="music"?"music":job.audioKind==="ambience"?"ambience":job.audioKind==="effects"?"effects":"dialogue"}/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
 
 export function SparkActivityCentre({ projectId }: { projectId: string }) {

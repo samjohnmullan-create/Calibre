@@ -4,6 +4,7 @@ import {useServerFn} from "@tanstack/react-start";
 import {SaveWorldAudio,WorldAudioLibrary} from "@/components/ek/WorldAudioLibrary";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
+import {QueueLoreAudio} from "./QueueLoreAudio";
 import {SparkButton} from "./SparkButton";
 import {soundForgeAvailability,generateSoundEffect} from "@/lib/ek/ai/sound-forge.functions";
 import {readSoundBrief,writeSoundBrief,soundPrompt,SOUND_TYPES,SOUND_LABELS,type SoundBrief} from "@/lib/ek/sound-forge";
@@ -37,6 +38,7 @@ export function SoundForge({projectId,entryId,name,type,summary,properties,readO
  <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={brief.loop} disabled={busy} onChange={e=>change({loop:e.target.checked})}/>Request a seamless loop</label>
  <label className="block text-xs">Prompt influence · {Math.round(brief.influence*100)}%<input className="block w-full" type="range" min={0} max={1} step={0.05} disabled={busy} value={brief.influence} onChange={e=>change({influence:Number(e.target.value)})}/></label>
  {brief.kind==="music"?<p className="text-xs text-muted-foreground">Music prompts can be saved; full music generation is not enabled.</p>:!status.data?.effects?<p className="text-xs text-muted-foreground">{status.isPending?"Checking provider…":"Sound effects provider is not configured or unavailable."}</p>:<SparkButton type="button" actions={["write"]} disabled={busy||!brief.prompt.trim()} onClick={audition}>{busy?"Generating sound…":"Generate sound audition"}</SparkButton>}
+ <QueueLoreAudio projectId={projectId} entryId={entryId} request={{kind:"sound",brief}} disabled={busy||brief.kind==="music"||!brief.prompt.trim()}/>
  {audio&&<><audio controls src={audio} className="w-full" aria-label="Generated sound audition"/><a href={audio} download="sound-forge-sample.mp3" className="text-xs text-primary underline">Download MP3 for Audio Mixing Studio</a><SaveWorldAudio key={audio} projectId={projectId} url={audio} label={name+" sound"} role={brief.kind==="ambience"?"ambience":"effects"}/></>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  <p className="text-xs text-muted-foreground">One paid request per audition. Download or save to the private library when available.</p>
