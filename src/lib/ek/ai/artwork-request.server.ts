@@ -134,7 +134,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     }
     if (background && request_id && !reviewInputs) {
       const existing = cloud?.id === TENCENT_IMAGE_MODEL
-        ? (await import("./tencent-jobs.server")).tencentJobs().existing({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id })
+        ? await (await import("./tencent-jobs.server")).existingTencentJob({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id })
         : await (await import("./image-jobs.server")).existingImageJob(request_id, caller.userId, project_id, entry_id);
       if (existing) return Response.json({ id: existing.id, status: existing.status }, {status:202});
     }
@@ -312,7 +312,15 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       const sheet = referenceSheet ? { subject, name: entry.name,
         facts: parsed.data.includeSheetFacts ? referenceSheetFacts(entry.properties, subject) : [],
       } as const : undefined;
-      return startTencentJob({ id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id, sheet },
+      const job = { id: request_id, userId: caller.userId, projectId: project_id, entryId: entry_id, sheet };
+      if (process.env.CALIBRE_DURABLE_TENCENT === "1") {
+        const { startDurableTencentJob } = await import("./durable-tencent-jobs.server");
+        return startDurableTencentJob(job, {
+          prompt: openRouterPrompt, size: referenceSheet ? "1536x1024" : spec.size,
+          cloudResolution, tencent: tencentOptions,
+        }, references);
+      }
+      return startTencentJob(job,
         () => generateOpenRouterArtwork(key!, openRouterPrompt, referenceSheet ? "1536x1024" : spec.size, false, references, undefined, cloud.id,
           { cloudResolution, tencent: tencentOptions, binary: true }));
     }

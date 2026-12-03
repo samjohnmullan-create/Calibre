@@ -135,10 +135,15 @@ export async function listImageJobs(userId: string, projectId: string, entryId: 
 
 export async function listTencentImageJobs(userId: string, projectId: string, entryId: string) {
   const { listTencentJobs } = await import("./tencent-jobs.server");
-  return (await listTencentJobs(userId, projectId, entryId)).map((job) => ({
-    ...job, imageUrl: job.status === "completed" ? "/api/generate-artwork?" + new URLSearchParams({ project_id: projectId, entry_id: entryId, result: job.id }) : null,
-    authenticatedPreview: true,
-  }));
+  const jobs = await listTencentJobs(userId, projectId, entryId);
+  const durable = process.env.CALIBRE_DURABLE_TENCENT === "1";
+  const preview = durable ? (await import("./durable-tencent-jobs.server")).durableTencentPreviewUrl : undefined;
+  return Promise.all(jobs.map(async job => ({
+    ...job, imageUrl: job.status !== "completed" ? null : preview
+      ? await preview({id:job.id,userId,projectId,entryId})
+      : "/api/generate-artwork?" + new URLSearchParams({ project_id: projectId, entry_id: entryId, result: job.id }),
+    authenticatedPreview: !durable,
+  })));
 }
 
 export async function listProjectImageJobs(userId: string, projectId: string, supabase: SupabaseClient<Database>): Promise<ImageActivity[]> {

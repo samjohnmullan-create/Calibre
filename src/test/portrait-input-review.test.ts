@@ -4,10 +4,12 @@ import { handleArtworkRequest } from "@/lib/ek/ai/artwork-request.server";
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { summarizeVisualProfile } from "@/lib/ek/portrait-input-review";
 
-const { rpc, loadReferences, reserveCoins, startTencentJob } = vi.hoisted(() => ({
+const { rpc, loadReferences, reserveCoins, startTencentJob, startDurableTencentJob, existingTencentJob } = vi.hoisted(() => ({
   rpc: vi.fn(async () => ({ data: true, error: null })),
   loadReferences: vi.fn(),
   reserveCoins: vi.fn(),
+  existingTencentJob: vi.fn(async () => undefined),
+  startDurableTencentJob: vi.fn(async (_input:unknown,_options:unknown,_refs:unknown) => Response.json({status:"running"},{status:202})),
   startTencentJob: vi.fn((_input: unknown, _generate: () => Promise<Response>) => Response.json({ status: "running" }, { status: 202 })),
 }));
 const project = "00000000-0000-4000-8000-000000000001";
@@ -21,7 +23,8 @@ const lore = {
   properties: [{ key: "Eye colour", value: "Copper" }, { key: "Sex", value: "Female" }, { key: "Eyes", value: "Copper" }], cover_path: facePath,
 };
 let loreType = lore.type;
-vi.mock("@/lib/ek/ai/tencent-jobs.server", () => ({ tencentJobs: () => ({ existing: () => undefined }), startTencentJob }));
+vi.mock("@/lib/ek/ai/tencent-jobs.server", () => ({ existingTencentJob, startTencentJob }));
+vi.mock("@/lib/ek/ai/durable-tencent-jobs.server", () => ({startDurableTencentJob}));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
   clientFromRequest: async () => ({ userId: "owner", supabase: {
     rpc,
@@ -64,6 +67,7 @@ function request(options: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   loreType = lore.type;
+  vi.stubEnv("CALIBRE_DURABLE_TENCENT", "0");
   vi.stubEnv("OPENROUTER_API_KEY", "mock");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "mock");
   loadReferences.mockImplementation(async (_client, _project, _entry, _lore, _exclude, selection) =>
@@ -218,4 +222,15 @@ it("summarizes the actual canonical profile with lock conflicts and coverage", (
   expect(result.loreCoverage).toEqual([{label:"Entry",sourceChars:100,includedChars:4,extracted:true},{label:"Linked species",sourceChars:3,includedChars:3,extracted:false}]);
   expect(JSON.stringify(result)).not.toContain("private/path.png");
   expect(JSON.stringify(result)).not.toContain("internal");
+});
+
+it("routes durable Tencent reference sheets through the authorised prepared job without charging or calling the provider in the browser request",async()=>{
+  vi.stubEnv("CALIBRE_DURABLE_TENCENT","1");
+  const send=vi.fn();vi.stubGlobal("fetch",send);
+  const response=await handleArtworkRequest(request({reviewInputs:undefined,portrait:undefined,styleReferencePath:undefined,tencent:undefined,background:true,request_id:requestId,referenceSheet:"photorealistic",cloudResolution:"4K",includeSheetFacts:true}));
+  expect(response.status).toBe(202);
+  expect(existingTencentJob).toHaveBeenCalledWith({id:requestId,userId:"owner",projectId:project,entryId:entry});
+  expect(startDurableTencentJob).toHaveBeenCalledTimes(1);
+  expect(startDurableTencentJob).toHaveBeenCalledWith(expect.objectContaining({id:requestId,entryId:entry,sheet:expect.objectContaining({name:"Iria",subject:"character"})}),expect.objectContaining({size:"1536x1024",cloudResolution:"4K",prompt:expect.any(String)}),expect.arrayContaining([expect.objectContaining({path:facePath,image:expect.any(Blob)})]));
+  expect(startTencentJob).not.toHaveBeenCalled();expect(reserveCoins).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled();
 });

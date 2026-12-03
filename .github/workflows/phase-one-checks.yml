@@ -27,3 +27,30 @@ jobs:
       - name: Compile application
         if: always()
         run: bun run build
+  spark-postgres-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: spark-ci-only
+          POSTGRES_DB: spark_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d spark_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate queue contract using isolated PostgreSQL
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in docs/spark-review-test-fixture.sql docs/spark-review-queue-proposal.sql docs/spark-review-queue-checks.sql docs/spark-tencent-queue-proposal.sql docs/spark-tencent-queue-checks.sql; do
+            docker exec -i "$DB_CONTAINER" psql -U postgres -d spark_test -v ON_ERROR_STOP=1 < "$file"
+          done

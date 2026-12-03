@@ -37,6 +37,8 @@ export const getCharacterDraftJob = createServerFn({ method: "POST" })
 export const discardCharacterDraftJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth]).inputValidator(jobInput)
   .handler(async ({ data, context }) => {
+    const allowed = await context.supabase.rpc("can_edit_project", { _project: data.projectId });
+    if (allowed.error || !allowed.data) return false;
     const { characterDraftJobs } = await import("./character-draft-jobs.server");
     return characterDraftJobs().clear(context.userId, data.projectId, data.id);
   });
