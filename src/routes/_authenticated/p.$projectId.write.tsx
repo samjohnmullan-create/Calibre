@@ -11,6 +11,7 @@ import { useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
 import { serializeChapterWrite, waitForChapterWrites } from "@/lib/ek/chapter-save";
+import { chapterRecoveryKey, readRecovery, writeRecovery, clearRecovery, type RecoveryCopy } from "@/lib/ek/chapter-recovery";
 import { selectedPassage, type ScenePassage } from "@/components/ek/write/selected-passage";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
 import { BookWorkshop } from "@/components/ek/write/BookWorkshop";
@@ -199,6 +200,17 @@ function Studio() {
 
 type Draft = Pick<Chapter, "title" | "summary" | "status" | "pov_character_id" | "location_id" | "year"> & { content: JSONContent | null };
 
+function isRecoveryDraft(value: unknown): value is Draft {
+  if (!value || typeof value !== "object") return false;
+  const d = value as Partial<Draft>;
+  const nullableText = (v: unknown) => v === null || typeof v === "string";
+  return typeof d.title === "string" && nullableText(d.summary) &&
+    typeof d.status === "string" && WRITING_STATUSES.some(s => s.id === d.status) &&
+    nullableText(d.pov_character_id) && nullableText(d.location_id) &&
+    (d.year === null || (typeof d.year === "number" && Number.isInteger(d.year))) &&
+    (d.content === null || (typeof d.content === "object" && d.content?.type === "doc"));
+}
+
 function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen, docket, onZen, onDocket, onDeleted }: {
   projectId: string; meta: ChapterMeta; lore: ReturnType<typeof useLoreIndex>["data"] & object; chapters: ChapterMeta[]; panels: StudioPanels; setPanels: (p: Partial<StudioPanels>) => void; zen: boolean; docket: boolean; onZen: () => void; onDocket: () => void; onDeleted: () => void;
 }) {
@@ -214,18 +226,64 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const latest = useRef<Draft | null>(null);
   const lastSaved = useRef<Draft | null>(null);
+  const recoveryKey = useRef<string | null>(null);
+  const copyId = useRef<string | null>(null);
+  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [recovery, setRecovery] = useState<RecoveryCopy<Draft> | null>(null);
+  const [locallyProtected, setLocallyProtected] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const owner = data.session?.user.id;
+      if (owner) {
+        recoveryKey.current = chapterRecoveryKey(owner, projectId, meta.id);
+        try { setRecovery(readRecovery(window.localStorage, recoveryKey.current, isRecoveryDraft)); } catch { /* blocked storage */ }
+      }
+    }).catch(() => { /* database save still available */ }).finally(() => { if (active) setRecoveryReady(true); });
+    return () => { active = false; };
+  }, [projectId, meta.id]);
+
+  function protect(next: Draft) {
+    const key = recoveryKey.current;
+    if (!key) { setLocallyProtected(false); return; }
+    try {
+      const id = crypto.randomUUID();
+      const ok = writeRecovery(window.localStorage, key, { version: 1, id, savedAt: Date.now(), draft: next });
+      if (ok) copyId.current = id;
+      setLocallyProtected(ok);
+    } catch { setLocallyProtected(false); }
+  }
+
+  function resolveRecovery(restore: boolean) {
+    if (!recovery) return;
+    if (restore) {
+      latest.current = recovery.draft;
+      setDraft(recovery.draft);
+      copyId.current = recovery.id;
+      setLocallyProtected(true);
+      // The author must review and explicitly save (or make an edit).
+      // Merely reopening this chapter never overwrites server content.
+      setStatus("dirty");
+    } else if (recoveryKey.current) {
+      let cleared = false;
+      try { cleared = clearRecovery(window.localStorage, recoveryKey.current, recovery.id); } catch { /* blocked storage */ }
+      if (!cleared) { toast.error("Recovery copy changed or could not be removed. Reopen this chapter to check it."); return; }
+    }
+    setRecovery(null);
+  }
   const pending = useRef<{ snapshot: Draft; result: Promise<boolean> } | null>(null);
   const mounted = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const words = useMemo(() => wordCount(extractText(draft?.content, Number.MAX_SAFE_INTEGER)), [draft?.content]);
 
   useEffect(() => {
-    if (!full || loadingBody || latest.current) return;
+    if (!recoveryReady || !full || loadingBody || latest.current) return;
     const initial: Draft = { title: full.title, summary: full.summary, status: full.status, pov_character_id: full.pov_character_id, location_id: full.location_id, year: full.year, content: (full.content as JSONContent) ?? null };
     latest.current = initial;
     lastSaved.current = initial;
     setDraft(initial);
-  }, [full, loadingBody]);
+  }, [full, loadingBody, recoveryReady]);
 
   function update(p: Partial<Draft>) {
     if (!latest.current) return;
@@ -235,6 +293,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     latest.current = next;
     setDraft(next);
     setStatus("dirty");
+    protect(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => { void save(); }, 800);
   }
@@ -247,13 +306,18 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     if (pending.current?.snapshot === snapshot) return pending.current.result;
     if (lastSaved.current === snapshot) return Promise.resolve(true);
     if (mounted.current) setStatus("saving");
+    const localKey = recoveryKey.current;
+    const savedCopyId = copyId.current;
 
     const result = serializeChapterWrite(meta.id, async () => {
       try {
         const text = extractText(snapshot.content, Number.MAX_SAFE_INTEGER);
         const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
-        const { error } = await supabase.from("chapters").update(row).eq("id", meta.id);
-        if (error) throw new Error(error.message);
+        const { data: saved, error } = await supabase.from("chapters").update(row).eq("id", meta.id).select("id").maybeSingle();
+        if (error || !saved) throw new Error(error?.message ?? "Chapter could not be saved. Check your editing access.");
+        if (localKey && savedCopyId) {
+          try { clearRecovery(window.localStorage, localKey, savedCopyId); } catch { /* safe to leave a copy */ }
+        }
         lastSaved.current = snapshot;
         qc.setQueryData<ChapterMeta[]>(chKey(meta.manuscript_id), (l) => l?.map((c) => c.id === meta.id ? { ...c, ...row, content: undefined, content_text: undefined } as ChapterMeta : c));
         qc.setQueryData(["chapterBody", meta.id], { title: row.title, summary: row.summary, status: row.status, pov_character_id: row.pov_character_id, location_id: row.location_id, year: row.year, content: row.content, content_text: text });
@@ -283,7 +347,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Best-effort warning for reload/tab close; normal in-app navigation flushes
-  // the debounce above. Persistent offline recovery is a separate feature.
+  // the debounce above. Browser recovery is a second line of defence.
   useEffect(() => {
     if (status === "saved") return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -295,11 +359,24 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     await waitForChapterWrites(meta.id);
     const { error } = await supabase.from("chapters").delete().eq("id", meta.id);
     if (error) { toast.error(error.message); void save(); return; }
+    if (recoveryKey.current && copyId.current) {
+      try { clearRecovery(window.localStorage, recoveryKey.current, copyId.current); } catch { /* blocked storage */ }
+    }
     await qc.invalidateQueries({ queryKey: chKey(meta.manuscript_id) }); onDeleted();
   }
 
   if (loadError && !draft) return <div role="alert" className="p-6">This chapter could not be loaded.<Button variant="outline" onClick={() => refetch()}>Retry</Button></div>;
-  if (!draft) return <div className="text-sm text-muted-foreground">Loading chapter…</div>;
+  if (!draft) return <div role="status" className="text-sm text-muted-foreground">Loading chapter…</div>;
+  if (recovery) return (
+    <section className="mx-auto max-w-xl space-y-4 rounded-lg border bg-card p-5" aria-label="Recover unfinished chapter">
+      <h2 className="font-display text-2xl">Unfinished writing recovered</h2>
+      <p className="text-sm text-muted-foreground">A local copy from {new Date(recovery.savedAt).toLocaleString()} is available on this device. The saved chapter may have changed since then. Restore the copy into the editor to review it before saving, or discard it and continue with the saved version.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => resolveRecovery(true)}>Review recovered draft</Button>
+        <Button variant="outline" onClick={() => resolveRecovery(false)}>Discard local copy</Button>
+      </div>
+    </section>
+  );
   const people = lore.filter((e) => typeDef(e.type).category === "People" || e.type === "species");
   const places = lore.filter((e) => typeDef(e.type).geographic);
   const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
@@ -308,6 +385,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{(status === "error" || status === "dirty") && <button type="button" className="underline" onClick={() => void save()}>{status === "error" ? "Retry" : "Save now"}</button>}</span>
+        {status !== "saved" && <span className={cn(!locallyProtected && "text-destructive")}>{locallyProtected ? "Recovery copy on this device" : "Local recovery unavailable"}</span>}
         <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
         <div className="flex gap-1">
           {!zen && <Button size="icon" variant="ghost" aria-label={docket ? "Hide lore docket" : "Show lore docket"} onClick={onDocket}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>}
