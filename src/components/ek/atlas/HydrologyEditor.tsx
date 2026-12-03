@@ -34,7 +34,8 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
  const writing=useRef(false);
  const [error,setError]=useState("");
  const [message,setMessage]=useState("");
- const [approved,setApproved]=useState(false);
+ const [approval,setApproval]=useState("");
+ const setApproved=(v:boolean)=>setApproval(v?JSON.stringify([preview,elevation,!!mask,warnings]):"");
  const [vertex,setVertex]=useState("0");
  const blocked=query.isError||query.isPending||terrainBusy;
  const editActive=!!preview&&active&&interactive&&canEdit&&!blocked;
@@ -43,6 +44,7 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
  const reports=useMemo(()=>active&&current&&!blocked?assessRivers(current,elevation,mask?{mask,width:gw,height:gh}:null,aspect,map.scale==="world"):[],[active,current,blocked,elevation,mask,gw,gh,aspect,map.scale]);
  const report=selection?.kind==="river"?reports[selection.index]:undefined;
  const warnings=reports.flatMap((r,i)=>r.warnings.map(w=>(current?.rivers[i]?.name||"River "+(i+1))+": "+w));
+ const approved=approval===JSON.stringify([preview,elevation,!!mask,warnings]);
  useEffect(()=>{if(!draft)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[draft]);
  function discard(){setDraft(null);setSelection(null);setAction(null);setPoints([]);setPast([]);setFuture([]);setApproved(false);setError("");}
  function begin(){if(!base||blocked||!canEdit||busy)return;discard();basis.current=JSON.stringify(saved??null);setDraft(base);setMessage("");}
@@ -99,7 +101,7 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
     <SelectTrigger aria-label="Water feature" className="h-11"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="none">Select water feature</SelectItem>{current.rivers.map((_,i)=><SelectItem key={"r"+i} value={"river:"+i}>{label("river",i)}</SelectItem>)}{current.lakes.map((_,i)=><SelectItem key={"l"+i} value={"lake:"+i}>{label("lake",i)}</SelectItem>)}</SelectContent>
    </Select>}
    {selected&&selection&&<div className="space-y-2 rounded border p-2">
-    {preview&&canEdit&&<><label className="block">Name<Input key={selection.kind+":"+selection.index+":"+selected.name} defaultValue={selected.name} maxLength={60} disabled={busy||!!action||!editActive} className="mt-1 h-10" onBlur={e=>{if(e.currentTarget.value!==selected.name)commit(updateWaterFeature(preview,selection,{name:e.currentTarget.value}));}}/></label>
+    {preview&&canEdit&&<><label className="block">Name<Input key={selection.kind+":"+selection.index+":"+selected.name} defaultValue={selected.name} maxLength={60} disabled={busy||!!action||!editActive} className="mt-1 h-10" onBlur={e=>{if(e.currentTarget.value!==selected.name){try{commit(updateWaterFeature(preview,selection,{name:e.currentTarget.value}));}catch(error){setError((error as Error).message);}}}}/></label>
     <div className="flex flex-wrap gap-1"><Select value={Number(vertex)<selected.pts.length?vertex:"0"} disabled={busy||!!action||!editActive} onValueChange={setVertex}><SelectTrigger aria-label="Water control point" className="h-10"><SelectValue/></SelectTrigger><SelectContent>{selected.pts.map((_,i)=><SelectItem key={i} value={String(i)}>Point {i+1}{selection.kind==="river"?(i===0?" · Source":i===selected.pts.length-1?" · Mouth":""):""}</SelectItem>)}</SelectContent></Select>
     <Button type="button" size="sm" variant="outline" disabled={busy||!!action||!editActive} onClick={()=>arm({type:"move",selection,vertex:Math.min(Number(vertex),selected.pts.length-1)})}>Move point</Button>
     {selection.kind==="river"&&<Button type="button" size="sm" variant="outline" disabled={busy||!!action||!editActive} onClick={()=>commit(reverseRiver(preview,selection.index))}>Reverse flow</Button>}
