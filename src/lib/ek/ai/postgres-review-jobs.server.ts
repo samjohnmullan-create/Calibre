@@ -1,4 +1,4 @@
-import type { ReviewJobInput, ReviewJobStart, ReviewJobStore, SparkReviewJob } from "./lore-review-jobs.server";
+import type { ReviewCharge, ReviewJobInput, ReviewJobStart, ReviewJobStore, SparkReviewJob } from "./lore-review-jobs.server";
 
 export type ReviewQueueKind = "lore" | "character";
 export type ReviewQueueRpc = (operation: string, kind: ReviewQueueKind, args: Record<string, unknown>) => Promise<unknown>;
@@ -23,6 +23,12 @@ export function createPostgresReviewStore<T>(kind: ReviewQueueKind, rpc: ReviewQ
     return value.ok ? { ok: true, job: toJob(value.job) } : value;
   }
   return {
+    async reserveCharge(owner, id, attemptAt, mode) {
+      const value = await call("reserve", { owner, id, attemptAt, mode }) as ReviewCharge;
+      if (value?.status === "reserved" && typeof value.ledger === "string" && value.ledger) return value;
+      if (value?.status === "stale" || value?.status === "limited" || value?.status === "insufficient") return value;
+      throw new Error("Spark charge reservation returned an invalid result.");
+    },
     start: (owner: string, input: ReviewJobInput) => start("start", { owner, ...input }),
     beginRetry: (owner, projectId, id, expectedAt) => start("retry", { owner, projectId, id, expectedAt }),
     async list(owner, projectId) {
@@ -38,4 +44,17 @@ export function createPostgresReviewStore<T>(kind: ReviewQueueKind, rpc: ReviewQ
     async refunds(owner) { return await call("refunds", { owner }) as { id: string; ledger: string }[]; },
     async settleRefund(id, ledger) { await call("settle", { id, ledger }); },
   };
+}
+
+/** Server-only Supabase transport. Do not select until the schema and execution lifecycle are verified. */
+export function createSupabaseReviewStore<T>(kind: ReviewQueueKind): ReviewJobStore<T> {
+  return createPostgresReviewStore<T>(kind, async (operation, queueKind, args) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const client = supabaseAdmin as unknown as import("@supabase/supabase-js").SupabaseClient;
+    const { data, error } = await client.rpc("calibre_spark_review_queue", {
+      operation, queue_kind: queueKind, args,
+    });
+    if (error) throw new Error("Spark job storage is temporarily unavailable.");
+    return data;
+  });
 }

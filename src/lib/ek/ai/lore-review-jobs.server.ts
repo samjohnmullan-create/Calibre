@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { openSparkJobDatabase, sparkJobDatabasePath } from "./spark-job-database.server";
 import type { LoreReview } from "@/lib/ek/lore-review";
 import type { ReviewJob } from "@/lib/ek/review-queue";
+import type { SparkMode } from "@/lib/ek/spark-modes";
 
 const REVIEW_TIMEOUT = 5 * 60 * 1000;
 const REVIEW_RETENTION = 7 * 24 * 60 * 60 * 1000;
@@ -13,12 +14,15 @@ type JobInput = ReviewJobInput;
 type Awaitable<T> = T | Promise<T>;
 export type ReviewJobStart<T> = { ok: true; job: SparkReviewJob<T> } | { ok: false; error: string };
 
+export type ReviewCharge = { status: "reserved"; ledger: string } | { status: "stale" | "limited" | "insufficient" };
+
 /** Storage contract: SQLite remains synchronous locally; a shared database may perform I/O. */
 export interface ReviewJobStore<T> {
   start(owner: string, input: ReviewJobInput): Awaitable<ReviewJobStart<T>>;
   beginRetry(owner: string, projectId: string, id: string, expectedAt: number): Awaitable<ReviewJobStart<T>>;
   list(owner: string, projectId: string): Awaitable<SparkReviewJob<T>[]>;
   clear(owner: string, projectId: string, id: string): Awaitable<boolean>;
+  reserveCharge?(owner: string, id: string, attemptAt: number, mode: SparkMode): Promise<ReviewCharge>;
   rememberCharge(id: string, ledger: string, attemptAt?: number): Awaitable<boolean>;
   finish(id: string, result: { ok: true; review: T } | { ok: false; error: string }, attemptAt?: number): Awaitable<void>;
   refunds(owner: string): Awaitable<{ id: string; ledger: string }[]>;

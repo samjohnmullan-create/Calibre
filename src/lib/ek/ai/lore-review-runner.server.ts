@@ -47,20 +47,31 @@ export async function startChargedReviewJob<T>(
     let chargeRecorded = false;
     try {
       const mode = await sparkModeOf(owner);
-      const reserved = await reserveCoins(owner, "write", mode, chargeRef);
-      if (!reserved || reserved === "limited") {
-        await store.finish(id, { ok: false, error: reserved === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS }, startedAt);
-        return;
+      if (store.reserveCharge) {
+        const reserved = await store.reserveCharge(owner, id, startedAt, mode);
+        if (reserved.status === "stale") return;
+        if (reserved.status !== "reserved") {
+          await store.finish(id, { ok: false, error: reserved.status === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS }, startedAt);
+          return;
+        }
+        chargeRecorded = true;
+      } else {
+        const reserved = await reserveCoins(owner, "write", mode, chargeRef);
+        if (!reserved || reserved === "limited") {
+          await store.finish(id, { ok: false, error: reserved === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS }, startedAt);
+          return;
+        }
+        ledger = reserved;
+        chargeRecorded = await store.rememberCharge(id, ledger, startedAt);
+        if (!chargeRecorded) return;
       }
-      ledger = reserved;
-      chargeRecorded = await store.rememberCharge(id, ledger, startedAt);
-      if (!chargeRecorded) return;
       await store.finish(id, await review(mode), startedAt);
     } catch {
       await store.finish(id, { ok: false, error: "Spark could not finish this job. You can start it again." }, startedAt);
     } finally {
       if (ledger && !chargeRecorded) await refundCoins(ledger);
-      if (chargeRecorded) await refundFailedReviews(owner, store);
+      // A reservation can commit even if its response is interrupted.
+      if (chargeRecorded || store.reserveCharge) await refundFailedReviews(owner, store);
     }
   }
 }

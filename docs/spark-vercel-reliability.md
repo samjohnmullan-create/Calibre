@@ -16,3 +16,9 @@
 7. Preserve cPanel as rollback until tested; old local SQLite records require a controlled export or expiry rather than pretending they migrated.
 
 No production schema, environment variables or live site changed by this PR.
+
+## Batch 2: atomic reservations and real PostgreSQL checks
+- The reserve operation locks the exact attempt, applies existing write-mode rate and pricing rules, spends coins, and saves the ledger in the same transaction. A replay returns stale rather than starting another provider request. Unlimited-account sentinel IDs are retained.
+- Added the service-role Supabase RPC transport and worker tests for successful reservation, stale attempts and ambiguous response recovery. Existing storage selection remains unchanged pending schema rollout and worker execution changes.
+- CI runs the proposal against disposable PostgreSQL 17 and fake billing functions, checks RLS and grants, scope, deduplication, charges, retries and refunds. No live database or secret is used.
+- Remaining gate: durable workflow execution. Prefer a supported Vercel Workflow SDK integration compatible with pinned TanStack Start/Nitro dependencies. Bounded waitUntil alone cannot resume after a crash. Verify preview, interrupted requests, and dependency lock before activation.

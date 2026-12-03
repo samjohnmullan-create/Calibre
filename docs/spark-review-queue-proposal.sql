@@ -34,6 +34,8 @@ declare
   affected integer;
   count_running integer;
   count_total integer;
+  charged_ledger uuid;
+  selected_mode text := args->>'mode';
 begin
   if queue_kind not in ('lore','character') or queue_kind is null then
     raise exception 'Unknown queue kind';
@@ -82,6 +84,27 @@ begin
     delete from public.calibre_spark_review_jobs where kind=queue_kind and owner=uid and project_id=pid and id=jid and status<>'running' and ledger is null;
     get diagnostics affected=row_count;
     return to_jsonb(affected=1);
+  when 'reserve' then
+    if uid is null or jid is null or attempt is null or selected_mode is null or selected_mode not in ('lite','thinking') then
+      raise exception 'Invalid Spark charge reservation';
+    end if;
+    -- Lock the exact attempt and record the ledger in the same transaction as the spend.
+    select * into old from public.calibre_spark_review_jobs
+      where kind=queue_kind and owner=uid and id=jid and started_at=attempt and status='running'
+      for update;
+    if not found or old.ledger is not null then
+      return jsonb_build_object('status','stale');
+    end if;
+    if not public.check_rate_limit(uid, 'write', case when public.user_tier(uid)>=3 then 120 else 60 end, 3600) then
+      return jsonb_build_object('status','limited');
+    end if;
+    charged_ledger := public.spend_coins(uid, case when selected_mode='thinking' then 'text_thinking' else 'write' end,
+      'spark-review:' || jid::text || ':' || attempt::text);
+    if charged_ledger is null then return jsonb_build_object('status','insufficient'); end if;
+    update public.calibre_spark_review_jobs set ledger=charged_ledger::text
+      where id=jid and kind=queue_kind and started_at=attempt and status='running';
+    if not found then raise exception 'Could not record Spark charge'; end if;
+    return jsonb_build_object('status','reserved','ledger',charged_ledger::text);
   when 'charge' then
     update public.calibre_spark_review_jobs set ledger=args->>'ledger'
       where kind=queue_kind and id=jid and status='running' and ledger is null and (attempt is null or started_at=attempt);
