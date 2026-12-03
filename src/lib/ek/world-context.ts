@@ -1,8 +1,8 @@
 // Pure resolver. Callers must authorize the project and load permitted records server-side.
-export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; start_year?: number | null };
+export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null };
 export type ContextEdge = { project_id: string; source_id: string; target_id: string; valid_from?: number | null; valid_to?: number | null };
 export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[], edges: readonly ContextEdge[], options: {
-  projectId: string; seedIds: readonly string[]; year?: number; allowSecret?: boolean; maxDepth?: number; limit?: number;
+  projectId: string; seedIds: readonly string[]; year?: number; allowSecret?: boolean; maxDepth?: number; limit?: number; query?: string;
 }) {
   const { projectId, year } = options;
   if (year !== undefined && !Number.isFinite(year)) throw new Error("Invalid context year");
@@ -20,6 +20,20 @@ export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[
       neighbors.add(b); adjacency.set(a, neighbors);
     }
   }
+  // Mentions are graph edges too, but never traverse hidden or foreign entries.
+  for (const entry of allowed.values()) for (const target of entry.mentions ?? []) {
+    if (!allowed.has(target)) continue;
+    for (const [a,b] of [[entry.id,target],[target,entry.id]] as const) {
+      const neighbors = adjacency.get(a) ?? new Set<string>();
+      neighbors.add(b); adjacency.set(a, neighbors);
+    }
+  }
+  const terms = new Set((options.query ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+  const relevance = (id: string) => {
+    const entry = allowed.get(id)!;
+    const words = new Set((entry.name + " " + (entry.summary ?? "")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+    return [...terms].filter(term => words.has(term)).length;
+  };
   const seen = new Set<string>();
   const queue: {id:string; distance:number; via?:string}[] = [];
   for (const id of options.seedIds) if (allowed.has(id) && !seen.has(id)) {
@@ -30,9 +44,25 @@ export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[
     const item=queue[i]!;
     result.push({entry:allowed.get(item.id)!,distance:item.distance,via:item.via});
     if (item.distance >= depth) continue;
-    for (const id of [...(adjacency.get(item.id) ?? [])].sort()) if (!seen.has(id)) {
+    for (const id of [...(adjacency.get(item.id) ?? [])].sort((a,b) => relevance(b)-relevance(a) || a.localeCompare(b))) if (!seen.has(id)) {
       seen.add(id); queue.push({id,distance:item.distance+1,via:item.id});
     }
+  }
+  return result;
+}
+
+// Preserve complete JSON records and enforce a UTF-8 byte budget.
+export function budgetContext<T>(records: readonly T[], maxBytes: number): T[] {
+  if (!Number.isFinite(maxBytes) || maxBytes < 2) throw new Error("Invalid context budget");
+  const encoder = new TextEncoder();
+  const result: T[] = [];
+  let used = 2;
+  for (const record of records) {
+    const encoded = JSON.stringify(record);
+    if (encoded === undefined) continue;
+    const cost = encoder.encode(encoded).length + (result.length ? 1 : 0);
+    if (used + cost > maxBytes) continue;
+    result.push(record); used += cost;
   }
   return result;
 }
