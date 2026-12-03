@@ -44,3 +44,7 @@ No production schema, environment variables or live site changed by this PR.
 - Completed images are returned through short-lived signed URLs, bypassing Vercel's response-size limit. The reference-sheet UI does not send a user's bearer token to storage URLs.
 - Cleanup uses only queue-owned paths and a grace period for interrupted uploads; list/start/worker operations reconcile existing failed charges. Global cleanup for inactive accounts and authenticated preview tests remain release gates.
 - `CALIBRE_DURABLE_TENCENT=1` is required to select this path. Keep all durable flags disabled until the reviewed SQL, private bucket, full regression checks and actual preview workflow runs pass. No change to existing Runpod jobs or live database.
+
+## Release validation
+- Batch 5 isolated PostgreSQL contract, Tencent worker tests, compilation and preview build succeeded. Full suite caught four legacy artwork mocks using the old store entry point; update the mock and add a durable reference-sheet request regression before cutover.
+- Production keys are scoped only to production. Do not retrieve or print them or broaden access to all previews. Validate the Workflow runtime with synthetic inputs first, then use a protected production candidate or branch-scoped credentials for the real generation checks.
