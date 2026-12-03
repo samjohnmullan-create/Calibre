@@ -5,7 +5,7 @@ import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
+import { AudioLines, Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useMyRole, useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
@@ -33,7 +33,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId")({
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false }, component: ProjectShell });
 
-const ICONS = { home: Home, atlas: Map, lore: ScrollText, species: Dna, timeline: Clock, relationships: Network, write: PenLine, scenes: Clapperboard } as const;
+const ICONS = { home: Home, atlas: Map, lore: ScrollText, species: Dna, timeline: Clock, relationships: Network, write: PenLine, scenes: Clapperboard, audio: AudioLines } as const;
 
 function WorkspaceLink({ item, projectId, selected, mobile = false, onClick }: { item: WorkspaceItem; projectId: string; selected: boolean; mobile?: boolean; onClick?: () => void }) {
   const Icon = ICONS[item.id];
@@ -44,6 +44,7 @@ function WorkspaceLink({ item, projectId, selected, mobile = false, onClick }: {
       : (mobile ? "text-muted-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent/60"));
   const children = <><Icon aria-hidden className={cn("shrink-0", mobile ? "h-5 w-5" : "h-4 w-4")} /><span className="truncate">{item.label}</span></>;
   const common = { params: { projectId }, onClick, className, "aria-current": selected ? "page" as const : undefined };
+  if (item.id === "audio") return <Link {...common} to="/p/$projectId/lore" search={{ studio: "audio" }}>{children}</Link>;
   if (item.id === "scenes") return <Link {...common} to="/p/$projectId/lore" search={{ studio: "scenes" }}>{children}</Link>;
   if (item.id === "lore") return <Link {...common} to="/p/$projectId/lore" search={{}}>{children}</Link>;
   return <Link {...common} to={item.to}>{children}</Link>;

@@ -11,10 +11,12 @@ describe("workspace navigation", () => {
   it("honors disabled features without filling mobile tabs with unrelated workspaces", () => {
     const { visible, tabs, more } = workspaceNavigation({ atlas: false, write: false, timeline: false, relationships: false });
     expect(tabs.map(n => n.id)).toEqual(["home","lore"]);
-    expect(more.map(n => n.id)).toEqual(["species","scenes"]);
-    expect(visible).toHaveLength(4);
+    expect(more.map(n => n.id)).toEqual(["species","audio","scenes"]);
+    expect(visible).toHaveLength(5);
   });
   it("distinguishes lore and scenes, including trailing slashes and nested entries", () => {
+    expect(activeWorkspace("abc", "/p/abc/lore/", "?studio=audio")).toBe("audio");
+    expect(activeWorkspace("abc", "/p/abc/lore/entry-1", "?studio=audio")).toBe("lore");
     expect(activeWorkspace("abc", "/p/abc/lore/", "?studio=scenes")).toBe("scenes");
     expect(activeWorkspace("abc", "/p/abc/lore", "?tag=animals")).toBe("lore");
     expect(activeWorkspace("abc", "/p/abc/lore/entry-1", "?studio=scenes")).toBe("lore");

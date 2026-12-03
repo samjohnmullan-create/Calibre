@@ -27,3 +27,13 @@ export function instrumentAuditionPrompt(properties:unknown,name:string){
  const family=loreFact(properties,"Instrument family").trim().slice(0,50);
  return ["Isolated original fictional instrument "+name.trim().slice(0,50)+".",tone&&"Timbre: "+tone+".",method&&"Technique: "+method+".",mechanism&&"Mechanism: "+mechanism+".",family&&"Family: "+family+".","Single instrument demonstration; no voices or accompaniment."].filter(Boolean).join(" ").slice(0,450);
 }
+
+export const INSTRUMENT_FAMILIES=["Plucked strings","Bowed strings","Struck strings","Woodwind","Brass / horns","Reeds","Membrane percussion","Resonant percussion","Keys","Mechanical","Magical / hybrid"] as const;
+export const INSTRUMENT_GROUPS=[
+ {name:"Construction",keys:["Instrument family","Form & materials","Sound mechanism"]},
+ {name:"Acoustics & performance",keys:["Playing technique","Tuning & range","Timbre & dynamics","Musical role"]},
+ {name:"Culture & craft",keys:["Cultural origin","Craft & makers","Performance traditions"]}
+] as const;
+export function instrumentLyriaPrompt(properties:unknown,name:string){
+ return ["Create an original 30-second solo musical demonstration of the fictional instrument "+name.trim().slice(0,80)+".",instrumentSoundDescription(properties),"A few isolated notes, then a short melodic or rhythmic phrase showing the instrument's range and dynamics. One instrument only, no vocals, no backing instruments. Approximate its described sound musically; do not imitate a named performer."].filter(Boolean).join(" ").slice(0,1600);
+}

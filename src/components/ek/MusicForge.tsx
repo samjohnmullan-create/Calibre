@@ -1,3 +1,4 @@
+import {instrumentLyriaPrompt} from "@/lib/ek/instrument-forge";
 import {useEffect,useRef,useState} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {useQueryClient} from "@tanstack/react-query";
@@ -11,7 +12,7 @@ import {SparkButton} from "./SparkButton";
 import {generateMusicClip} from "@/lib/ek/ai/music-forge.functions";
 import {readMusicBrief,writeMusicBrief,buildMusicPrompt,type MusicBrief} from "@/lib/ek/music-forge";
 import type {Property,LoreEntry} from "@/lib/ek/api";
-export function MusicForge({projectId,entryId,name,summary,properties,entries,readOnly,onChange}:{projectId:string;entryId:string;name:string;summary?:string|null;properties:Property[];entries:LoreEntry[];readOnly:boolean;onChange:(p:Property[])=>void}){
+export function MusicForge({projectId,entryId,name,summary,properties,entries,readOnly,onChange,instrument=false}:{instrument?:boolean;projectId:string;entryId:string;name:string;summary?:string|null;properties:Property[];entries:LoreEntry[];readOnly:boolean;onChange:(p:Property[])=>void}){
  const [brief,setBrief]=useState<MusicBrief>(()=>readMusicBrief(properties)),[busy,setBusy]=useState(false),[sample,setSample]=useState<string|null>(null),[error,setError]=useState("");
  const request=useServerFn(generateMusicClip),qc=useQueryClient(),running=useRef(false),active=useRef(true),url=useRef<string|null>(null);
  const instruments=entries.filter(e=>e.project_id===projectId&&e.type==="instrument"&&!e.is_secret);
@@ -36,6 +37,7 @@ export function MusicForge({projectId,entryId,name,summary,properties,entries,re
  <label className="block text-xs">Mood<Input value={brief.mood} maxLength={100} readOnly={locked} onChange={e=>patch({mood:e.target.value})}/></label>
  <label className="block text-xs">Approximate tempo · {brief.tempo} BPM<input className="block w-full" type="range" min={40} max={220} value={brief.tempo} disabled={locked} onChange={e=>patch({tempo:Number(e.target.value)})}/></label>
  <div className="space-y-1"><p className="text-xs font-medium">Fictional instruments (up to four)</p>{instruments.length?<div className="max-h-44 overflow-y-auto space-y-2">{instruments.map(i=><label key={i.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={brief.instrumentIds.includes(i.id)} disabled={locked||(!brief.instrumentIds.includes(i.id)&&brief.instrumentIds.length>=4)} onChange={e=>patch({instrumentIds:e.target.checked?[...brief.instrumentIds,i.id]:brief.instrumentIds.filter(id=>id!==i.id)})}/>{i.name}</label>)}</div>:<p className="text-xs text-muted-foreground">Create a Musical instrument lore entry to use its acoustic description here.</p>}</div>
+ {instrument&&!readOnly&&<Button type="button" variant="outline" disabled={busy} onClick={()=>{if(brief.prompt&&!window.confirm("Replace the reviewed music prompt?"))return;patch({prompt:instrumentLyriaPrompt(properties,name)});}}>Build instrument audition</Button>}
  {!readOnly&&<Button type="button" variant="outline" disabled={busy} onClick={()=>{if(brief.prompt&&!window.confirm("Replace the reviewed music prompt?"))return;patch({prompt:buildMusicPrompt(brief,{name,summary},instruments)});}}>Build lore-aware music prompt</Button>}
  <label className="block text-xs">Reviewed music prompt<Textarea rows={5} maxLength={1600} value={brief.prompt} readOnly={locked} onChange={e=>patch({prompt:e.target.value})}/></label>
  {!readOnly&&<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>onChange(writeMusicBrief(properties,brief))}>Save music brief</Button><SparkButton type="button" actions={["write"]} disabled={busy||!brief.prompt.trim()} onClick={generate}>{busy?"Generating music…":"Generate Lyria preview"}</SparkButton></div>}

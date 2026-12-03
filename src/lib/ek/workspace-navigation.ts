@@ -2,7 +2,7 @@ import type { FeatureId } from "./theme";
 
 type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write";
 export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling";
-export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes";
+export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes" | "audio";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
@@ -12,6 +12,7 @@ export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "timeline", to: "/p/$projectId/timeline", label: "Timeline", group: "Chronicle", feature: "timeline" },
   { id: "relationships", to: "/p/$projectId/relationships", label: "Relationships", group: "Chronicle", feature: "relationships" },
   { id: "write", to: "/p/$projectId/write", label: "Write", group: "Storytelling", feature: "write", mobile: true },
+  { id: "audio", to: "/p/$projectId/lore", label: "Audio Studio", group: "Storytelling" },
   { id: "scenes", to: "/p/$projectId/lore", label: "Scene Studio", group: "Storytelling" },
 ];
 export const WORKSPACE_GROUPS: readonly WorkspaceGroup[] = ["Overview", "Worldbuilding", "Chronicle", "Storytelling"];
@@ -26,8 +27,9 @@ export function activeWorkspace(projectId: string, pathname: string, search = ""
   const root = "/p/" + projectId;
   if (normalized === root) return "home";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "scenes") return "scenes";
+  if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "audio") return "audio";
   return WORKSPACE_NAV.find(n => {
-    if (n.id === "home" || n.id === "scenes") return false;
+    if (n.id === "home" || n.id === "scenes" || n.id === "audio") return false;
     const path = n.to.replace("$projectId", projectId);
     return normalized === path || normalized.startsWith(path + "/");
   })?.id;

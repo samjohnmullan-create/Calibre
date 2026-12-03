@@ -1,3 +1,4 @@
+import { AudioStudio } from "@/components/ek/AudioStudio";
 import { SceneLibrary } from "@/components/ek/SceneLibrary";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -20,8 +21,8 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
   loader: async ({ context, params }) => { await context.queryClient.ensureQueryData(loreIndexQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
-  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" } => ({
-    ...(s.studio==="scenes"?{studio:"scenes" as const}:{}),
+  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio" } => ({
+    ...(s.studio==="scenes"||s.studio==="audio"?{studio:s.studio}:{}),
     ...(typeof s.tag === "string" && s.tag ? { tag: s.tag } : {}),
     ...(typeof s.cat === "string" && s.cat ? { cat: s.cat } : {}),
   }),
@@ -50,6 +51,7 @@ function LoreLibrary() {
     (!cat || typeDef(e.type).category === cat) && (!tag || e.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) &&
     (!q || e.name.toLowerCase().includes(q.toLowerCase()) || (e.summary ?? "").toLowerCase().includes(q.toLowerCase())));
   const counts = (c: string) => lore.filter((e) => typeDef(e.type).category === c).length;
+  if(search.studio==="audio")return <AudioStudio key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
   if(search.studio==="scenes")return <SceneLibrary key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
 
   return (
