@@ -76,16 +76,18 @@ export function assessRivers(model:Hydrology,elevation:ElevationModel|null|undef
  };
  // Evaluate the interpolated elevation, not zero-valued water pixels: those can include narrow rivers and inland lakes.
  const altitude=(p:Pt)=>elevation?heightAt(elevation,p[0],p[1],aspect):null;
- const tol=validRaster?Math.max(2/validRaster.height,.004):.008;
+ const tol=validRaster?Math.min(.025,Math.max(2/validRaster.height,.004)):.008;
  const result=model.rivers.map((r,index):RiverAssessment=>{
   const start=r.pts[0],end=r.pts.at(-1)!;
   const startM=altitude(start),endM=altitude(end);
   let low=startM??0,rise=0;
   const warnings:string[]=[];
   if(elevation){
+   const totalLength=r.pts.slice(1).reduce((n,b,i)=>n+Math.hypot((b[0]-r.pts[i][0])*aspect,b[1]-r.pts[i][1]),0);
    for(let i=1;i<r.pts.length;i++){
     const a=r.pts[i-1],b=r.pts[i];
-    const steps=Math.max(1,Math.min(256,Math.ceil(Math.hypot((b[0]-a[0])*aspect,b[1]-a[1])*256)));
+    const length=Math.hypot((b[0]-a[0])*aspect,b[1]-a[1]);
+    const steps=Math.max(1,Math.min(256,Math.ceil(length/(totalLength||1)*256)));
     for(let j=1;j<=steps;j++){
      const h=altitude([a[0]+(b[0]-a[0])*j/steps,a[1]+(b[1]-a[1])*j/steps])!;
      rise=Math.max(rise,h-low);low=Math.min(low,h);
