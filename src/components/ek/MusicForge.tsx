@@ -5,6 +5,7 @@ import {SaveWorldAudio,WorldAudioLibrary} from "@/components/ek/WorldAudioLibrar
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
+import {SongwritingStudio} from "./SongwritingStudio";
 import {QueueLoreAudio} from "./QueueLoreAudio";
 import {SparkButton} from "./SparkButton";
 import {generateMusicClip} from "@/lib/ek/ai/music-forge.functions";
@@ -41,6 +42,7 @@ export function MusicForge({projectId,entryId,name,summary,properties,entries,re
  {!readOnly&&<QueueLoreAudio projectId={projectId} entryId={entryId} request={{kind:"music",prompt:brief.prompt}} disabled={busy||!brief.prompt.trim()}/>}
  <p className="text-xs text-muted-foreground">Experimental Lyria 3 Clip · approximately 30 seconds · one paid Spark request. MP3 output only; provider format compatibility is not yet confirmed.</p>
  {sample&&<><audio controls src={sample} className="w-full" aria-label="Generated music"/><a className="text-xs text-primary underline" href={sample} download="music-forge-preview.mp3">Download music MP3</a><SaveWorldAudio key={sample} projectId={projectId} url={sample} label={name+" music"} role="music"/></>}
+ <SongwritingStudio key={entryId} brief={brief} name={name} summary={summary} instruments={instruments} properties={properties} readOnly={readOnly} onChange={onChange}/>
  {!readOnly&&<WorldAudioLibrary projectId={projectId} role="music"/>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  </div>;

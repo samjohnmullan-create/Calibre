@@ -19,11 +19,11 @@ export function collectMusicEvent(line:string,parts:string[]){
 // OpenRouter documents concatenation of base64 fragments before decoding. Some
 // upstream encoders may emit independently padded pieces; decode only complete
 // padded groups, and reject malformed or noncanonical streams instead of silently truncating.
-export function musicBase64Groups(parts:readonly string[]){
+export function musicBase64Groups(parts:readonly string[],limit=MAX_MUSIC_BASE64){
  const groups:string[]=[];let pending="",total=0;
  for(const part of parts){
   if(!/^[A-Za-z0-9+/]+={0,2}$/.test(part))throw new Error("Invalid audio stream.");
-  total+=part.length;if(total>MAX_MUSIC_BASE64)throw new Error("Music output exceeds the preview size limit.");
+  total+=part.length;if(total>limit)throw new Error("Music output exceeds the preview size limit.");
   pending+=part;
   if(part.endsWith("=")){
    if(pending.length%4!==0)throw new Error("Invalid padded audio stream.");
