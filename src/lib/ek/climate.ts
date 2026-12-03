@@ -20,6 +20,8 @@ export const LAT_PRESETS: { id: string; label: string; north: number; south: num
 export function cleanLatitudes(raw: Partial<Latitudes> | null | undefined): Latitudes {
   let north = clamp(raw?.north ?? 90, -90, 90), south = clamp(raw?.south ?? -90, -90, 90);
   if (north <= south) [north, south] = [Math.min(90, south + 1), north];
+  // Equal values at the north pole must still span a valid band.
+  if (north <= south) south = Math.max(-90, north - 1);
   return { version: 1, north, south, ...(raw?.wind === "west" || raw?.wind === "east" ? { wind: raw.wind } : {}) };
 }
 /** Latitude at normalised image y (0 = top). */
