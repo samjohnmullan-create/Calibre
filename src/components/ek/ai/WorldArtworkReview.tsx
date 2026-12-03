@@ -1,0 +1,71 @@
+import { useEffect, useState } from "react";
+import { loadImage } from "@/lib/ek/ai/map-gen-client";
+import { landMask, smoothMask } from "@/lib/ek/landmass";
+import { reviewWorldArtwork, type ArtworkPlanReview } from "@/lib/ek/world-artwork-review";
+import type { WorldPlan } from "@/lib/ek/world-plan";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type Layer = "terrain" | "water" | "biomes";
+export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed }: {
+  src: string; plan: WorldPlan; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void;
+}) {
+  const [result,setResult]=useState<ArtworkPlanReview|null>(null);
+  const [error,setError]=useState("");
+  const [layers,setLayers]=useState<Layer[]>(["terrain","water"]);
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    setResult(null);setError("");
+    void (async()=>{
+      try{
+        const image=await loadImage(src);
+        const scale=Math.min(1,384/Math.max(image.naturalWidth,image.naturalHeight));
+        const w=Math.max(2,Math.round(image.naturalWidth*scale)),h=Math.max(2,Math.round(image.naturalHeight*scale));
+        const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+        const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Map preview unavailable.");
+        ctx.drawImage(image,0,0,w,h);
+        const px=ctx.getImageData(0,0,w,h).data;
+        const mask=smoothMask(landMask(px,w,h),w,h);
+        const report=reviewWorldArtwork(plan,mask,w,h,globe);
+        if(live)setResult(report);
+      }catch{if(live)setError("The automatic artwork check could not run. You can still inspect the overlay manually.");}
+    })();
+    return()=>{live=false;};
+  },[src,plan,globe,attempt]);
+  const issue=(kind:string,index:number)=>result?.issues.some(i=>i.kind===kind&&i.index===index);
+  const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
+  return <section className="min-w-0 space-y-3 p-3">
+    <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image.</p></div>
+    <div className="flex flex-wrap gap-2">
+      {(["terrain","water","biomes"] as const).map(layer=><Button key={layer} type="button" size="sm" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":"Biomes"}</Button>)}
+    </div>
+    <div className="relative overflow-hidden rounded-lg border bg-canvas">
+      <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
+      <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {layers.includes("biomes")&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill={issue("biome",i)?"#ef444444":"#22c55e33"} stroke={issue("biome",i)?"#ef4444":"#4ade80"} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("terrain")&&plan.elevation.plateaus.map((p,i)=><polygon key={i} points={points(p.pts)} fill="#eab30844" stroke={issue("plateau",i)?"#ef4444":"#facc15"} strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("terrain")&&plan.elevation.ridges.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke={issue("ridge",i)?"#ef4444":"#fbbf24"} strokeWidth={2.5} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("water")&&plan.lakes.map((l,i)=><polygon key={i} points={points(l.pts)} fill="#38bdf855" stroke="#7dd3fc" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("water")&&plan.rivers.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke={issue("river",i)?"#ef4444":"#38bdf8"} strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("terrain")&&plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r={5} fill={issue("peak",i)?"#ef4444":"#facc15"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
+      </svg>
+    </div>
+    {!result&&!error&&<p role="status" className="text-xs text-muted-foreground">Checking land and water alignment…</p>}
+    {error&&<div role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>}
+    {result&&<div className="space-y-2">
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="rounded border p-2"><p className="text-muted-foreground">Detected land</p><strong>{Math.round(result.landFraction*100)}%</strong></div>
+        <div className="rounded border p-2"><p className="text-muted-foreground">Central land coverage</p><strong>{Math.round(result.centralLandFraction*100)}%</strong></div>
+      </div>
+      <p className="text-xs text-muted-foreground">Colour-based estimates of the rectangular image, not measured planetary area. Unusual art styles can confuse the detector.</p>
+      <details className="rounded border p-2" open={undefined}><summary className="cursor-pointer text-sm font-medium">Review notes ({result.issues.length+result.warnings.length})</summary>
+        {result.issues.length+result.warnings.length?<ul className="mt-2 space-y-1 text-xs">{[...result.warnings,...result.issues.map(i=>i.message)].map((message,i)=><li key={i}>{message}</li>)}</ul>:<p className="mt-2 text-xs text-muted-foreground">No obvious land-mask or plan consistency warnings. This does not verify the actual mountain heights.</p>}
+      </details>
+    </div>}
+    <label className={cn("flex items-start gap-2 rounded-md border p-3 text-sm",reviewed&&"border-primary")}>
+      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed} onChange={e=>onReviewed(e.target.checked)} />
+      <span>I have inspected the proposed positions and want to keep the world data with this artwork.</span>
+    </label>
+  </section>;
+}
