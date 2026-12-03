@@ -1,3 +1,4 @@
+import { isCanonical } from "../canon-status";
 import { resolveWorldContext, budgetContext } from "../world-context";
 import { writingLinks } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -35,7 +36,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   for (const id of excluded) ids.delete(id);
   const terms = `${chapter.summary ?? ""} ${input.direction} ${input.selection}`.toLowerCase();
   const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
-  const visibleLore = lore.filter(l => !excluded.has(l.id) && (!l.is_secret || ids.has(l.id) || input.action === "continuity"));
+  const visibleLore = lore.filter(l => isCanonical(l.properties) && !excluded.has(l.id) && (!l.is_secret || ids.has(l.id) || input.action === "continuity"));
   const matching = visibleLore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && l.name.trim() && terms.includes(l.name.toLowerCase())));
   const reasons = new Map(matching.map(l => [l.id, ids.has(l.id) ? "Selected or referenced" : l.type === "event" && input.context.events && active(l.start_year,l.end_year) ? "Event in chapter era" : "Name matches writing context"]));
   matching.sort((a,b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
@@ -55,9 +56,9 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   }
   const cleanProps = (v: unknown) => Array.isArray(v) ? v.filter((p: { key?: string; value?: string }) => p.value && !p.value.includes("/") && !/image|figure|token|banner|path|secret/i.test(p.key ?? "")).slice(0,40) : v;
   const visibleIds = new Set(visibleLore.map(l => l.id));
-  const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key) && !["_character_knowledge","_character_memories"].includes(p.key.trim().toLowerCase()))), deepDive: boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
+  const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key) && !["_character_knowledge","_character_memories","_canon_status"].includes(p.key.trim().toLowerCase()))), deepDive: boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
   return { chapter, names: visibleLore.map(l => l.name), sources: records.map(l => ({ id: l.id, name: l.name, reason: reasons.get(l.id) ?? "Connected lore" })), payload: {
-    book, profile: {...profile, lore: profile.lore.filter(id => !excluded.has(id))}, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
+    book, profile: {...profile, lore: profile.lore.filter(id => visibleIds.has(id))}, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
     lore: records,
     worldIndex: input.context.lore ? visibleLore.map(l => ({ id:l.id, name:l.name, type:l.type, summary:l.summary?.slice(0,160) })).slice(0,250) : [],
     relationships: (relationships ?? []).filter(r => visibleIds.has(r.source_id) && visibleIds.has(r.target_id)).filter(r => ids.has(r.source_id) || ids.has(r.target_id)).filter(r => active(r.valid_from, r.valid_to)).slice(0,80),

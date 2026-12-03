@@ -4,6 +4,7 @@ import { revealEntrySection } from "@/components/ek/WorkspaceSections";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
 import { WardrobePanel } from "@/components/ek/WardrobePanel";
+import { CANON_STATES, CANON_LABELS, canonState, setCanonState, type CanonState } from "@/lib/ek/canon-status";
 import { CharacterKnowledge } from "@/components/ek/CharacterKnowledge";
 import { CharacterMemories } from "@/components/ek/CharacterMemories";
 import { SceneStudio } from "@/components/ek/SceneStudio";
@@ -387,7 +388,12 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
       {reading ? (draft.summary && <p className="mt-2 text-base text-muted-foreground">{draft.summary}</p>)
         : <Textarea value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} aria-label="Summary" placeholder="One-line summary"
           className="mt-2 min-h-0 resize-none border-0 bg-transparent px-0 text-base text-muted-foreground shadow-none focus-visible:ring-2 focus-visible:ring-ring" rows={2} />}
-      <DossierVitals entry={shape} label={T.label} years={years} />
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+         <span className="font-medium">Canon status</span>
+         {reading||!canEdit?<span className="rounded border px-2 py-1">{CANON_LABELS[canonState(draft.properties)]}</span>:<select aria-label="Canon status" className="min-h-10 max-w-full rounded-md border bg-background px-2" value={canonState(draft.properties)} onChange={e=>{const next=e.target.value as CanonState;if(CANON_STATES.includes(next))update({properties:setCanonState(latest.current.properties,next)});}}>{CANON_STATES.map(state=><option key={state} value={state}>{CANON_LABELS[state]}</option>)}</select>}
+         <span className="text-muted-foreground">Non-canon entries are excluded from Writing Studio's structured lore context. This is not a privacy setting.</span>
+       </div>
+       <DossierVitals entry={shape} label={T.label} years={years} />
       {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
