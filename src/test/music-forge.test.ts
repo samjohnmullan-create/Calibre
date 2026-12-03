@@ -1,8 +1,9 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_MUSIC,buildMusicPrompt,writeMusicBrief,readMusicBrief,musicRequestSchema} from "../lib/ek/music-forge";
+import {DEFAULT_MUSIC,supportsMusicForge,buildMusicPrompt,writeMusicBrief,readMusicBrief,musicRequestSchema} from "../lib/ek/music-forge";
 import {collectMusicEvent} from "../lib/ek/music-stream";
 const id="00000000-0000-4000-8000-000000000001";
 describe("music forge",()=>{
+ it("supports character themes without enabling creature-effect tools",()=>{expect(supportsMusicForge("character")).toBe(true);expect(supportsMusicForge("ruler")).toBe(true);expect(supportsMusicForge("civilisation")).toBe(true);expect(supportsMusicForge("unknown")).toBe(false);});
  it("uses only selected instrument descriptions and preserves the brief",()=>{
   const brief={...DEFAULT_MUSIC,instrumentIds:[id]},prompt=buildMusicPrompt(brief,{name:"Moon festival"},[{id,name:"Crystal harp",properties:[{key:"Timbre & dynamics",value:"Glassy"},{key:"Secrets",value:"Do not disclose"}]},{id:"unselected",name:"Drum",properties:[]}]);
   expect(prompt).toContain("Crystal harp");expect(prompt).toContain("Glassy");expect(prompt).not.toContain("Do not disclose");expect(prompt).not.toContain("Drum");expect(readMusicBrief(writeMusicBrief([],brief))).toEqual(brief);

@@ -69,7 +69,7 @@ function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  if(job.group!=="Ready")return null;
- return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role={job.audioKind==="music"?"music":job.audioKind==="ambience"?"ambience":job.audioKind==="effects"?"effects":"dialogue"}/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
+ return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background audio recording"/><a className="text-xs text-primary underline" href={url} download={(job.audioKind==="music"||job.audioKind==="music-pro")?"forge-music.mp3":"background-audio.mp3"}>Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role={(job.audioKind==="music"||job.audioKind==="music-pro")?"music":job.audioKind==="ambience"?"ambience":job.audioKind==="effects"?"effects":"dialogue"}/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
 
 export function SparkActivityCentre({ projectId }: { projectId: string }) {

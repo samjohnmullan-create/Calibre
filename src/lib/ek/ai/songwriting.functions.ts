@@ -1,8 +1,7 @@
 import {z} from "zod";
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {songPlanSchema,musicBriefSchema} from "@/lib/ek/music-forge";
-import {supportsSoundForge} from "@/lib/ek/sound-forge";
+import {songPlanSchema,musicBriefSchema,supportsMusicForge} from "@/lib/ek/music-forge";
 import {instrumentSoundDescription} from "@/lib/ek/instrument-forge";
 import {effortFor,modelFor} from "@/lib/ek/spark-modes";
 const input=z.object({projectId:z.string().uuid(),entryId:z.string().uuid(),plan:songPlanSchema,brief:musicBriefSchema,direction:z.string().trim().max(500)}).strict();
@@ -10,7 +9,7 @@ export const draftLoreLyrics=createServerFn({method:"POST"}).middleware([require
  const db=context.supabase,allowed=await db.rpc("can_edit_project",{_project:data.projectId});
  if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can draft lyrics."};
  const entry=await db.from("lore_entries").select("name,type,summary").eq("project_id",data.projectId).eq("id",data.entryId).maybeSingle();
- if(entry.error||!entry.data||!supportsSoundForge(entry.data.type))return {ok:false as const,error:"Lore entry unavailable."};
+ if(entry.error||!entry.data||!supportsMusicForge(entry.data.type))return {ok:false as const,error:"Lore entry unavailable."};
  const ids=[...new Set(data.brief.instrumentIds)];
  const instruments=ids.length?await db.from("lore_entries").select("name,properties").eq("project_id",data.projectId).eq("type","instrument").eq("is_secret",false).in("id",ids):{data:[],error:null};
  if(instruments.error)return {ok:false as const,error:"Could not read selected instruments."};

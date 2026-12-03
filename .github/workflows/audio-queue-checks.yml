@@ -4,6 +4,8 @@ on:
     branches: [calibre-batch, calibre-import]
     paths:
       - 'docs/spark-audio-queue-*.sql'
+      - 'docs/world-audio-storage.sql'
+      - 'docs/world-audio-*.sql'
       - '.github/workflows/audio-queue-checks.yml'
   workflow_dispatch:
 permissions:
@@ -47,3 +49,9 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-pro-music-checks.sql
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-chapter-upgrade.sql
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-chapter-checks.sql
+          psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-character-music-upgrade.sql
+          psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-character-music-checks.sql
+          psql -v ON_ERROR_STOP=1 -f docs/world-audio-library-fixture.sql
+          psql -v ON_ERROR_STOP=1 -f docs/world-audio-storage.sql
+          psql -v ON_ERROR_STOP=1 -f docs/world-audio-library-quota.sql
+          psql -v ON_ERROR_STOP=1 -f docs/world-audio-library-checks.sql

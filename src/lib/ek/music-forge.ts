@@ -1,7 +1,9 @@
 import {z} from "zod";
 import type {Property} from "./api";
 import {loreFact,setLoreFact} from "./visual-lore";
+import {supportsSoundForge} from "./sound-forge";
 import {instrumentSoundDescription} from "./instrument-forge";
+export function supportsMusicForge(type:string){return type==="character"||type==="ruler"||supportsSoundForge(type);}
 export const MUSIC_KEY="_music_forge_brief";
 export const MUSIC_MODEL="google/lyria-3-clip-preview";
 export const MUSIC_PRO_MODEL="google/lyria-3-pro-preview";

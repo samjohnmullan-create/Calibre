@@ -1,7 +1,7 @@
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {musicRequestSchema} from "@/lib/ek/music-forge";
-import {supportsSoundForge} from "@/lib/ek/sound-forge";
+import {supportsMusicForge} from "@/lib/ek/music-forge";
 export const generateMusicClip=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>musicRequestSchema.parse(input)).handler(async({data,context})=>{
  const {supabase:db,userId}=context;
  const {data:edit,error:denied}=await db.rpc("can_edit_project",{_project:data.projectId});

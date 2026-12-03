@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {MUSIC_PRO_MODEL} from "@/lib/ek/music-forge";
+import {MUSIC_PRO_MODEL,supportsMusicForge} from "@/lib/ek/music-forge";
 import {soundBriefSchema,effectPayload,supportsSoundForge} from "@/lib/ek/sound-forge";
 const schema=z.object({projectId:z.string().uuid(),entryId:z.string().uuid(),id:z.string().uuid(),request:z.discriminatedUnion("kind",[
  z.object({kind:z.literal("sound"),brief:soundBriefSchema}).strict(),
@@ -18,7 +18,7 @@ export const queueLoreAudio=createServerFn({method:"POST"}).middleware([requireS
  const db=context.supabase,allowed=await db.rpc("can_edit_project",{_project:data.projectId});
  if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can generate audio."};
  const entry=await db.from("lore_entries").select("id,type,name").eq("project_id",data.projectId).eq("id",data.entryId).maybeSingle();
- if(entry.error||!entry.data||!supportsSoundForge(entry.data.type))return {ok:false as const,error:"Lore entry unavailable."};
+ if(entry.error||!entry.data||!(data.request.kind==="sound"?supportsSoundForge(entry.data.type):supportsMusicForge(entry.data.type)))return {ok:false as const,error:"Lore entry unavailable."};
  const scope={owner:context.userId,projectId:data.projectId,entryId:data.entryId,id:data.id};
  if(data.request.kind==="music-pro"){
   if(!adapter.durableMusicProEnabled()||!process.env.OPENROUTER_API_KEY?.trim())return {ok:false as const,error:"Full-song generation is not enabled."};
