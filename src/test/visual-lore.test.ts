@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {selectedSpeciesId,setSpeciesLink,inheritedSpeciesFacts,setSpeciesTraitOverride,resetSpeciesTrait,withSpeciesDefaults,visualLoreContext,MAX_VISUAL_LORE_CHARS} from "@/lib/ek/visual-lore";
+import {setSpeciesRule} from "@/lib/ek/species-questionnaire";
 import {figurePrompt} from "@/lib/ek/culture";
 import {artworkPrompt,bodyForm} from "@/lib/ek/archetypes";
 import {clothingPrompt} from "@/lib/ek/clothing";
@@ -14,3 +15,11 @@ describe("Species-linked visual lore",()=>{
 });
 
 it("inherits custom, biological and cultural traits and allows exclusions to be reset",()=>{const custom={...species,properties:[...species.properties,{key:"Diet",value:"Herbivore"},{key:"Lunar resonance",value:"Strong"},{key:"Technology",value:"Bronze age"}]};const inherited=inheritedSpeciesFacts(entry.properties,custom);expect(inherited).toContainEqual({key:"Diet",value:"Herbivore"});expect(inherited).toContainEqual({key:"Lunar resonance",value:"Strong"});expect(inherited).toContainEqual({key:"Technology",value:"Bronze age"});const excluded=setSpeciesTraitOverride(entry.properties,"Diet","");expect(inheritedSpeciesFacts(excluded,custom).some(p=>p.key==="Diet")).toBe(false);expect(inheritedSpeciesFacts(resetSpeciesTrait(excluded,"Diet"),custom)).toContainEqual({key:"Diet",value:"Herbivore"});expect(inheritedSpeciesFacts(setSpeciesTraitOverride(entry.properties,"Skin tone","Green"),custom).some(p=>p.key==="Skin tone")).toBe(false);});
+
+it("does not inherit adult measurements for explicitly juvenile characters",()=>{
+ const properties=setSpeciesRule([],"Typical adult height",{mode:"range",min:160,max:200,typical:180,unit:"cm"});
+ const linked={name:"Elf",properties};
+ expect(inheritedSpeciesFacts([{key:"Life stage",value:"Adult"}],linked)).toContainEqual({key:"Height",value:"180 cm"});
+ expect(inheritedSpeciesFacts([{key:"Life stage",value:"Child"}],linked).some(p=>p.key==="Height")).toBe(false);
+ expect(withSpeciesDefaults({name:"Young elf",properties:[{key:"Life stage",value:"Infant"},{key:"Height",value:"55 cm"}]},linked).properties).toContainEqual({key:"Height",value:"55 cm"});
+});

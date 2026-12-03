@@ -15,6 +15,30 @@ describe("shared editor sections",()=>{
   section.open=false;revealEntrySection("test-section");
   expect(input.value).toBe("edited");
  });
+ it("opens nested disclosures when a deep link targets a child",()=>{
+  render(<EntrySection id="outer-test" title="Outer"><details id="inner-test"><summary>Inner</summary><div id="nested-target">Target</div></details></EntrySection>);
+  const outer=document.getElementById("outer-test") as HTMLDetailsElement;
+  const inner=document.getElementById("inner-test") as HTMLDetailsElement;
+  expect(outer.open).toBe(false);
+  expect(inner.open).toBe(false);
+  expect(revealEntrySection("nested-target")).toBe(outer);
+  expect(outer.open).toBe(true);
+  expect(inner.open).toBe(true);
+  expect(revealEntrySection("missing-target")).toBeNull();
+ });
+ it("reports only its own disclosure state",()=>{
+  const changed=vi.fn();
+  render(<EntrySection id="toggle-test" title="Gallery" onOpenChange={changed}><details id="toggle-child"><summary>Child</summary></details></EntrySection>);
+  const section=document.getElementById("toggle-test") as HTMLDetailsElement;
+  section.open=true;
+  fireEvent(section,new Event("toggle"));
+  expect(changed).toHaveBeenLastCalledWith(true);
+  changed.mockClear();
+  const child=document.getElementById("toggle-child") as HTMLDetailsElement;
+  child.open=true;
+  fireEvent(child,new Event("toggle",{bubbles:true}));
+  expect(changed).not.toHaveBeenCalled();
+ });
  it("keeps every contextual tool accessible without starting generation",()=>{
   const onOpen=vi.fn();
   render(<SparkEntryToolkit capabilities={caps} review={<button>Review lore</button>} onOpen={onOpen}/>);
