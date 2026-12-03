@@ -1,6 +1,6 @@
 import { isVisualDNALocked } from "./visual-dna";
 import type {Property} from "./api";
-import {readSpeciesRules} from "./species-questionnaire";
+import {readSpeciesRules,speciesRuleAppliesToIndividual} from "./species-questionnaire";
 import {allowedSpeciesOptions,raceResolvedProperties,selectedRace,selectedRaceId,speciesTraitHidden} from "./species-races";
 import {loreFact,loreProperties,isSpeciesTraitExcluded,setSpeciesTraitOverride,speciesRuleTarget,type VisualLoreEntry} from "./visual-lore";
 
@@ -38,10 +38,7 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
   if(loreFact(original,target)&&!reroll||isSpeciesTraitExcluded(original,target)||speciesTraitHidden(target,species.properties,working))continue;
   if(rule.mode==="choice"){add(target,pick(rule.options,random));continue;}
   // Adult measurements are not used for explicitly non-adult characters.
-  if(["Typical adult height","Typical adult weight"].includes(key)){
-   const stage=norm(loreFact(working,"Life stage"));
-   if(stage&&!["adult","middle-aged","elderly","elder","ancient","ageless"].includes(stage))continue;
-  }
+  if(!speciesRuleAppliesToIndividual(key,working))continue;
   const value=measurement(rule.min,rule.max,random);
   add(target,(String(value)+" "+rule.unit).trim());
  }
@@ -49,5 +46,5 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
  return proposals.filter(p=>!speciesTraitHidden(p.key,species.properties,working));
 }
 export function applyIndividual(properties:Property[],proposals:IndividualProposal[]):Property[]{
- return proposals.reduce((out,p)=>loreFact(out,p.key)===p.previous&&!isSpeciesTraitExcluded(out,p.key)?setSpeciesTraitOverride(out,p.key,p.value):out,properties);
+ return proposals.reduce((out,p)=>loreFact(out,p.key)===p.previous&&!isSpeciesTraitExcluded(out,p.key)&&!isVisualDNALocked(out,p.key)?setSpeciesTraitOverride(out,p.key,p.value):out,properties);
 }
