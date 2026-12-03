@@ -10,3 +10,6 @@ Private audio library: explicit saves to a proposed private `character-audio` bu
 
 
 Model comparison release: exact chat model selection with provider-reported model and elapsed time, and a separate comparison of the latest question. Live speech discovery filters 22 candidate IDs against OpenRouter's published speech catalog; new voices checked server-side before paid requests, existing presets preserved. Audio remains MP3-only, so unsupported formats fail visibly. Cloud audio controls remain hidden pending storage verification. Existing write coin action retained; per-model pricing and actual provider testing remain pending.
+
+
+Narration Studio: selected manuscript text (mentions rendered as names) or pasted passage, up to 2,000 characters. Dedicated narrator preset or saved character voice, per-segment billing and playback, downloadable MP3. Common server-only synthesis path. No manuscript edits or cloud storage; full chapter jobs and multi-speaker automatic assignment remain pending.

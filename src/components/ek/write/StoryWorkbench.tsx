@@ -14,6 +14,7 @@ import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon } from "@/components/ek/SparkIcon";
 import { LoreDocket } from "./LoreDocket";
 import { selectedPassage, type ScenePassage } from "./selected-passage";
+import { NarrationStudio } from "./NarrationStudio";
 import { ChapterScenes } from "./ChapterScenes";
 import { StoryIdeas } from "./StoryNotes";
 import { CreateLinkedLore } from "@/components/ek/CreateLinkedLore";
@@ -34,7 +35,7 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
  const [busy,setBusy]=useState(false),[hold,setHold]=useState<string|null>(null),[stopping,setStopping]=useState(false),[error,setError]=useState<string|null>(null);
  const [result,setResult]=useState<{text:string;action:StoryAction;actual:number|null;refunded:number;stopped?:boolean;conservative?:boolean;names:string[]}|null>(null);
  const reviewRef=useRef<HTMLElement|null>(null);
- const [sceneRequest,setSceneRequest]=useState(0);
+ const [sceneRequest,setSceneRequest]=useState(0),[narrationRequest,setNarrationRequest]=useState(0);
  const [preview,setPreview]=useState<{sources:{id:string;name:string;reason:string}[];year:number|null;loreBytes:number}|null>(null),[previewBusy,setPreviewBusy]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
  const [previewAction,setPreviewAction]=useState<StoryAction>("draft");
  const [exclusionState,setExclusionState]=useState<{chapterId:string;items:{id:string;name:string}[]}>({chapterId,items:[]});
@@ -126,11 +127,13 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
             <Button variant="outline" size="sm" className="min-h-11" onClick={()=>{setTab("spark");setMobile(true);}}><SparkIcon/>Spark</Button>
           </div>
           <Button variant="outline" size="sm" className="min-h-11" onClick={()=>setSceneRequest(n=>n+1)}>Scenes</Button>
+          <Button variant="outline" size="sm" className="min-h-11" onClick={()=>setNarrationRequest(n=>n+1)}>Narrate selection</Button>
           {result&&<Button variant="secondary" size="sm" className="min-h-11" onClick={()=>{setTab("spark");setMobile(true);}}>{busy?"Spark is writing…":"View draft"}</Button>}
         </nav>}
         {!zen&&!mobile&&directorPanel}
         {children}
         {(!zen||passage)&&<ChapterScenes projectId={projectId} bookId={bookId} chapterId={chapterId} stage={s=>stage("draft",s)} passage={passage} lore={lore} beforeGenerate={beforeGenerate} openRequest={sceneRequest} selection={()=>selectedPassage(editor.current)}/>}
+        {!zen&&<NarrationStudio key={chapterId} projectId={projectId} chapterId={chapterId} lore={lore} openRequest={narrationRequest} beforeGenerate={beforeGenerate} selection={()=>{const ed=editor.current;return ed&&!ed.state.selection.empty?ed.state.doc.textBetween(ed.state.selection.from,ed.state.selection.to,"\n",n=>n.type.name==="mention"?String(n.attrs.label):""):"";}}/>}
         {!mobile&&review}
       </div>
     </div>
