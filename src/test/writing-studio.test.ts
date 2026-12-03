@@ -25,3 +25,13 @@ describe("Writing Studio length and costs",()=>{
  it("preserves the shared lore excerpt limit outside writing",()=>expect(extractText(proseDocument("x".repeat(24000))).length).toBe(20000));
  it("rejects requested lengths above the supported 4,000-word preset",()=>expect(storyInput.safeParse({chapterId:"00000000-0000-4000-8000-000000000001",action:"draft",words:4001}).success).toBe(false));
 });
+describe("Writing Studio lore exclusions",()=>{
+ const chapterId="00000000-0000-4000-8000-000000000001";
+ const loreId="00000000-0000-4000-8000-000000000002";
+ it("keeps old requests compatible",()=>expect(storyInput.parse({chapterId,action:"draft"}).excludedLoreIds).toBeUndefined());
+ it("preserves valid exclusions",()=>expect(storyInput.parse({chapterId,action:"draft",excludedLoreIds:[loreId]}).excludedLoreIds).toEqual([loreId]));
+ it("rejects invalid IDs and oversized exclusion lists",()=>{
+  expect(storyInput.safeParse({chapterId,action:"draft",excludedLoreIds:["invalid"]}).success).toBe(false);
+  expect(storyInput.safeParse({chapterId,action:"draft",excludedLoreIds:Array(101).fill(loreId)}).success).toBe(false);
+ });
+});
