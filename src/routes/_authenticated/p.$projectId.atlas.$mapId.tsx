@@ -517,8 +517,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setToolRaw("select");setRegionParentId(null);setNewLoreType(null);setSelected(null);setNewId(null);setPicker(null);setChildHint(null);setInspectorCollapsed(false);setPresetId(null);setLibraryId(null);setHoverPoint(null);previousContext.current=null;
   }
   function chooseGroup(g: Group) {
-    if (g === group && commandsOpen && !inspectorVisible) { setCommandsOpen(false); return; }
-    if (g !== group && (draft.length || editGeom || markerSaving.current || placing || markerPreview)) { toast.info("Finish or cancel the current edit before changing tools."); return; }
+    if (g === group && !inspectorVisible) { setCommandsOpen(!commandsOpen); return; }
+    if (draft.length || editGeom || markerSaving.current || placing || markerPreview) { toast.info("Finish or cancel the current edit before changing tools."); return; }
     setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
     setGroup(g); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null); setHoverPoint(null);
     if (g === "terrain") { setToolRaw("select"); setLensId("physical"); return; }
