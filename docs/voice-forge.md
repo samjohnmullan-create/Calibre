@@ -22,3 +22,6 @@ Scene queue: bounded sequential batches of 12 missing clips, total Spark charge 
 
 
 Audio Director: per-line supported Voxtral emotional variants. Server resolves delivery against the saved speaker profile; unsupported delivery is rejected before synthesis/charging. No generic acting prompts, whispers, shouting, or arbitrary pitch controls until provider support is verified. Scene edits invalidate local clips; download before editing.
+
+
+Combined scene export: browser-local decoding of completed clips and ordered mono PCM WAV assembly, optional inter-clip silence, limits of 10 minutes/120 clips. No provider or cloud requests, individual MP3s retained. Device/browser compatibility needs manual testing. No music or effects mixing yet.
