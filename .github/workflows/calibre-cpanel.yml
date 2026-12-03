@@ -1,15 +1,6 @@
-name: Calibre cPanel release
+name: Calibre legacy cPanel release (manual only)
+# Vercel handles active deployments; retain this manual fallback for recovery.
 on:
-  push:
-    branches: [calibre-import]
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'vite.config.ts'
-      - 'package.json'
-      - 'bun.lock'
-      - 'app.cjs'
-      - '.github/workflows/calibre-cpanel.yml'
   workflow_dispatch:
 permissions:
   contents: read
