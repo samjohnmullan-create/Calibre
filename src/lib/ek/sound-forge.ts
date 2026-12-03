@@ -1,5 +1,6 @@
 import {z} from "zod";
 import type {Property} from "./api";
+import {instrumentAuditionPrompt} from "./instrument-forge";
 import {loreFact,setLoreFact} from "./visual-lore";
 export const SOUND_KEY="_sound_forge_brief";
 export const SOUND_TYPES=["ambience","effect","creature","instrument","music"] as const;
@@ -17,8 +18,9 @@ export function readSoundBrief(properties:unknown,type:string):SoundBrief{
  return defaultSoundBrief(type);
 }
 export function writeSoundBrief(properties:Property[],brief:SoundBrief){return setLoreFact(properties,SOUND_KEY,JSON.stringify(soundBriefSchema.parse(brief)));}
-export function soundPrompt(brief:SoundBrief,subject:{name:string;summary?:string|null}){
+export function soundPrompt(brief:SoundBrief,subject:{name:string;summary?:string|null;properties?:unknown}){
  const b=soundBriefSchema.parse(brief);
+ if(b.kind==="instrument"&&subject.properties!==undefined)return instrumentAuditionPrompt(subject.properties,subject.name);
  const title=subject.name.trim().slice(0,80);
  const direction={ambience:"Environmental ambience, natural acoustic space, no intelligible speech or music.",effect:"Isolated sound effect, clear onset and decay, no music or narration.",creature:"Distinct fictional creature vocalisation, organic animal-like acoustics, no human words.",instrument:"Isolated fictional instrument timbre demonstration, no vocals or backing track.",music:"Original short musical motif, instrumental only, no vocals or imitation of existing songs."}[b.kind];
  const context=subject.summary?.trim().slice(0,180)??"";

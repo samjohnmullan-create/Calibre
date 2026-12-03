@@ -1,4 +1,5 @@
 import type { Property } from "./api";
+import {INSTRUMENT_FIELDS} from "./instrument-forge";
 // Guided field sets per lore type. Values live in canonical lore properties.
 export interface BlueprintField { key: string; hint: string; long?: boolean }
 export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[] }> = {
@@ -74,6 +75,7 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
     { key: "Public standing", hint: "Beloved, feared, despised by the barons" }, { key: "Regalia", hint: "Crown, sceptre, seal" },
     { key: "Reign", hint: "Years on the throne" }, { key: "Rivals & pretenders", hint: "Usurpers, exiled kin", long: true },
   ] },
+  instrument: { title: "Musical instrument", fields: INSTRUMENT_FIELDS.map(field=>({...field})) },
   artefact: { title: "Artefact", fields: [
     { key: "Form & materials", hint: "Star-iron blade, wyrmbone amulet" }, { key: "Maker & forging", hint: "Who made it, when, at what price", long: true },
     { key: "Powers", hint: "What it grants", long: true }, { key: "Attunement", hint: "Who can wield it" }, { key: "Curse or toll", hint: "What it takes from the bearer" },

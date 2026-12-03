@@ -1,6 +1,6 @@
 import {
   User, Crown, MapPin, Castle, Mountain, Landmark, Users, Shield, Sparkles, Leaf, Bug,
-  Gem, Swords, ScrollText, BookOpen, Lightbulb, Globe, Church, Flame, Languages, PawPrint, Sprout, Route, type LucideIcon,
+  Gem, Music, Swords, ScrollText, BookOpen, Lightbulb, Globe, Church, Flame, Languages, PawPrint, Sprout, Route, type LucideIcon,
 } from "lucide-react";
 
 export interface LoreTypeDef {
@@ -34,6 +34,7 @@ export const BUILTIN_TYPES: LoreTypeDef[] = [
   { key: "deity", label: "Deity", category: "Religion", icon: Flame, props: ["Domain", "Symbol"] },
   { key: "religion", label: "Religion", category: "Religion", icon: Church, props: ["Tenets", "Clergy"] },
   { key: "magic", label: "Magic system", category: "Magic", icon: Sparkles, props: ["Source", "Cost", "Limitations"] },
+  { key: "instrument", label: "Musical instrument", category: "Objects", icon: Music, props: ["Instrument family", "Timbre & dynamics", "Cultural origin"] },
   { key: "artefact", label: "Artefact", category: "Objects", icon: Gem, props: ["Owner", "Powers"] },
   { key: "event", label: "Event", category: "History", icon: Swords },
   { key: "story", label: "Story note", category: "Stories", icon: BookOpen },

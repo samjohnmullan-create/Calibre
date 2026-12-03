@@ -31,3 +31,6 @@ Local Audio Mixing Studio: assemble the scene first, then import one clip per am
 
 
 Sound Forge foundation: reusable saved sound briefs on non-character lore entries, explicit name/summary prompt composition, bounded experimental ElevenLabs SFX v3 adapter (1–10 seconds, MP3, existing Spark write action). Requires server-only ELEVENLABS_API_KEY; no key configured or generation tested in this change. Music brief only, cloud audio disabled, manual MP3 import to mixer. Review costs and provider compatibility before broader use. References: https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert ; https://openrouter.ai/bytedance-seed/seed-audio-1-5 ; https://openrouter.ai/google/lyria-3-clip-preview.
+
+
+Instrument Forge: registered a built-in musical instrument lore type (Objects), guided canonical instrument fields, and a reviewed sound audition prompt built from selected acoustic properties, excluding raw lore/secret fields. Existing Sound Forge effects adapter can audition timbre when configured. OpenRouter Lyria 3 Clip ($0.04/30s) is a candidate for full motifs, but streamed audio decoding and payload limits must be verified before enabling paid music requests.
