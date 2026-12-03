@@ -147,7 +147,7 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
               rows={2}
               maxLength={6000}
               value={profile[key as keyof typeof styleFields]}
-              onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
+              onValueChange={value => setProfile({ ...profile, [key]: value })}
             />
           </label>
         ))}
@@ -158,7 +158,7 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           aria-label="Search world lore"
           placeholder="Find a character, place or event"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onValueChange={setSearch}
         />
         {(lore.data ?? [])
           .filter(
@@ -196,7 +196,7 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           maxLength={10000}
           placeholder="Paste your own prose or describe a moment to preview."
           value={sample}
-          onChange={(e) => setSample(e.target.value)}
+          onValueChange={setSample}
         />
         <div className="flex flex-wrap gap-2">
           {spark("Suggest voice from sample", () => suggest("analyse"), !sample.trim())}
@@ -217,7 +217,7 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           max={24}
           placeholder="Let Spark choose"
           value={count}
-          onChange={(e) => setCount(e.target.value)}
+          onValueChange={setCount}
         />
       </label>
       {spark(
@@ -245,15 +245,15 @@ function Workshop({ projectId, bookId, chapters, initial }: Props & { initial: P
           <Input
             aria-label="Proposed chapter title"
             value={card.title}
-            onChange={(e) =>
-              setCards(cards.map((c) => (c.id === card.id ? { ...c, title: e.target.value } : c)))
+            onValueChange={value =>
+              setCards(cards.map((c) => (c.id === card.id ? { ...c, title: value } : c)))
             }
           />
           <Textarea
             aria-label="Proposed chapter summary"
             value={card.summary}
-            onChange={(e) =>
-              setCards(cards.map((c) => (c.id === card.id ? { ...c, summary: e.target.value } : c)))
+            onValueChange={value =>
+              setCards(cards.map((c) => (c.id === card.id ? { ...c, summary: value } : c)))
             }
           />
           <div className="flex flex-wrap gap-2">
