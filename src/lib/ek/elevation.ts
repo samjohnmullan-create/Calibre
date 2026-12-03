@@ -14,6 +14,18 @@ export function matchesMapArtwork(data: { sourceImagePath?: string } | null | un
 }
 
 export const elevationPath = (projectId: string, mapId: string) => `${projectId}/elevation/${mapId}.json`;
+
+/** Bound the longest raster axis so unusually tall maps cannot allocate enormous fields. */
+export function terrainGridSize(width: number, height: number, longest = 384) {
+  const limit = Math.max(8, Math.min(1024, Number.isFinite(longest) ? Math.round(longest) : 384));
+  const w = Number.isFinite(width) && width > 0 ? width : 1;
+  const h = Number.isFinite(height) && height > 0 ? height : 1;
+  return { gw: Math.max(8, Math.round(limit * w / Math.max(w,h))), gh: Math.max(8, Math.round(limit * h / Math.max(w,h))) };
+}
+export function automaticContourInterval(maximum: number) {
+  return maximum > 3000 ? 500 : maximum > 1200 ? 250 : maximum >= 100 ? 100 : maximum >= 40 ? 25 : 10;
+}
+
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Number.isFinite(v) ? v : a));
 const cp = (p: Pt): Pt => [clamp(p[0], 0, 1), clamp(p[1], 0, 1)];
 
@@ -156,8 +168,10 @@ function contourLinework(points: Map<number, ContourPoint>) {
 /** Continuous contours of the same terrain samples used by the heatmap. */
 export function contourPaths(hf: Float32Array, mask: Uint8Array, gw: number, gh: number, step: number) {
   let major = "", minor = "";
-  if (!Number.isFinite(step) || step <= 0) return { major, minor };
+  if (!Number.isFinite(step) || step <= 0 || gw < 2 || gh < 2 || hf.length !== gw * gh || mask.length !== hf.length) return { major, minor };
   const max = hf.reduce((a, b) => Math.max(a, b), 0);
+  // Avoid freezing the editor with excessively dense contour requests.
+  if (max / step > 100) return { major, minor };
   for (let level = step; level <= max; level += step) {
     const points = new Map<number, ContourPoint>();
     for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {

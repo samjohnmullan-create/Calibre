@@ -1,5 +1,6 @@
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
+import { revealEntrySection } from "@/components/ek/WorkspaceSections";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
 import { WardrobePanel } from "@/components/ek/WardrobePanel";
@@ -129,6 +130,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
+  const [galleryOpen,setGalleryOpen]=useState(false);
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [reviewLaunch, setReviewLaunch] = useState(0);
   const [characterSparkOpen, setCharacterSparkOpen] = useState(false);
@@ -306,10 +308,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const hiddenTab=(tab:CharacterTab)=>characterWorkspace&&selectedTab!==tab;
   useEffect(()=>{
     if(!characterWorkspace)return;
-    function reveal(){const id=window.location.hash.slice(1),tab=CHARACTER_SECTION_TABS[id];if(!tab)return;setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>{const target=document.getElementById(id);const details=target?.closest<HTMLDetailsElement>("details[data-entry-section]");if(details)details.open=true;(details??target)?.scrollIntoView({block:"start"});}));}
+    function reveal(){const id=window.location.hash.slice(1),tab=CHARACTER_SECTION_TABS[id];if(!tab)return;setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>{revealEntrySection(id)?.scrollIntoView?.({block:"start"});}));}
     reveal();window.addEventListener("hashchange",reveal);return ()=>window.removeEventListener("hashchange",reveal);
   },[characterWorkspace]);
-  function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");const section=document.getElementById("figure-wardrobe") as HTMLDetailsElement|null;if(section)section.open=true;setOutfitRequest(n=>n+1);}
+  function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("figure-wardrobe")?.scrollIntoView?.({block:"start"})));setOutfitRequest(n=>n+1);}
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
   const dossier = dossierFor(shape, T.label);
@@ -348,7 +350,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     if(tool.speciesSection){const section=tool.speciesSection;setSpeciesTool(old=>({section,sequence:(old?.sequence??0)+1}));}
     if(tool.launch==="outfit"){requestOutfit();return;}
     if(tool.launch){const launch=tool.launch;setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=document.getElementById(tool.section);if(section instanceof HTMLDetailsElement)section.open=true;const nested=tool.nested?document.getElementById(tool.nested):null;if(nested instanceof HTMLDetailsElement)nested.open=true;(section??nested)?.scrollIntoView({block:"start"});}));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=revealEntrySection(tool.section);const nested=tool.nested?revealEntrySection(tool.nested):null;(nested??section)?.scrollIntoView?.({block:"start"});}));
   }
   const nav = [
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
@@ -372,9 +374,9 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
       </>} />
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
-        <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="h-9 w-auto gap-2" />
-        <button aria-label="Favourite" onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-9 w-9 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
-        <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
+        <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="min-h-11 w-auto gap-2" />
+        <button aria-label="Favourite" aria-pressed={draft.is_favorite} onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-11 w-11 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
+        <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex min-h-11 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
 
       </div>}
       <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><T.icon className="h-3.5 w-3.5" />{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
@@ -392,8 +394,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
       {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog key={characterDraftId ?? "new"} projectId={projectId} jobId={characterDraftId}
         existing={{ id: entry.id, coverPath, beforeDraft: flush, apply: applyCharacterDraft }}
         onClose={() => setCharacterSparkOpen(false)} />}
-      <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"lg:gap-6 lg:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
-        <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-1")}>
+      <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"xl:gap-6 xl:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+        <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
               artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
@@ -424,7 +426,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="smart-wardrobe" hidden={hiddenTab("wardrobe")} title="Smart wardrobe & outfit builder"><SmartWardrobeLibrary key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {characterWorkspace&&wardrobeAvailable&&!reading&&<EntrySection id="wardrobe-design" hidden={hiddenTab("wardrobe")} title="Wardrobe design"><WardrobePanel entryId={entry.id} properties={draft.properties} onChange={properties=>update({properties})} onGenerate={requestOutfit} hasFigure={Boolean(draft.properties.find(p=>p.key===FIGURE_KEY)?.value)}/></EntrySection>}
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}
-          <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery"><LoreGallery projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
+          <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
           {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
             {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={identityKeys} inherited={inheritedTraits} /></EntrySection>}
             {hasAttributes && <EntrySection id="attributes" hidden={hiddenTab("profile")} title="Attributes"><div className="space-y-4">
@@ -436,7 +438,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           </>}
           <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} /></div>
         </div>
-        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"lg:col-start-2 lg:row-start-1")}>
+        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-2 xl:row-start-1")}>
           {!reading && <EntrySection id="generation-intelligence" hidden={hiddenTab("art")} title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}

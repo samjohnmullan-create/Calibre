@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { handleArtworkRequest } from "@/lib/ek/ai/artwork-request.server";
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
+import { summarizeVisualProfile } from "@/lib/ek/portrait-input-review";
 
 const { rpc, loadReferences, reserveCoins, startTencentJob, startDurableTencentJob, existingTencentJob } = vi.hoisted(() => ({
   rpc: vi.fn(async () => ({ data: true, error: null })),
@@ -178,6 +179,49 @@ it.each([
   expect(JSON.parse(fetchImage.mock.calls[0][1].body)).toMatchObject({
     model: TENCENT_IMAGE_MODEL, resolution: "2K", aspect_ratio: "3:2", input_references: [{ type: "image_url" }],
   });
+});
+
+
+it("reviews ordinary lore artwork without generating or charging", async () => {
+  loreType = "settlement";
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const response = await handleArtworkRequest(request({
+    portrait: undefined, styleReferencePath: undefined, tencent: undefined,
+    brief: "Market square at dusk",
+  }));
+  expect(response.status).toBe(200);
+  const review = await response.json();
+  expect(review).toMatchObject({ subject: "Iria", direction: "Market square at dusk", lockedTraits: [], connectedLore: [] });
+  expect(review.references).toContainEqual({ label: "Face", role: "subject appearance and visual continuity" });
+  expect(review.loreCoverage).toEqual([{label:"Entry",sourceChars:lore.body_text.length,includedChars:lore.body_text.length,extracted:false}]);
+  expect(send).not.toHaveBeenCalled();
+  expect(reserveCoins).not.toHaveBeenCalled();
+  expect(startTencentJob).not.toHaveBeenCalled();
+});
+
+it("does not allow a scene generation request to masquerade as a free review", async () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const response = await handleArtworkRequest(request({manuscriptScene:true,scenePassage:"A market scene"}));
+  expect(response.status).toBe(400);
+  expect(send).not.toHaveBeenCalled();
+  expect(reserveCoins).not.toHaveBeenCalled();
+});
+
+it("summarizes the actual canonical profile with lock conflicts and coverage", () => {
+  const profile = {
+    subject:{name:"Iria",facts:[{key:"Eyes",value:"Green"}],lore:"eyes"},
+    species:{name:"Elf",race:{name:"Coastal"},lore:"fur",inheritedDefaults:[{key:"Height",value:"180 cm"}],excludedTraits:["wings"]},
+    lockedTraits:[{key:"Eyes",value:"Copper"},{key:"Height",value:"180 cm"}],
+    anatomicalMarkings:[{type:"Scar",side:"Left",region:"Face",location:"Cheek",locked:true,referencePath:"private/path.png",id:"internal"}],
+    loreExtraction:{subject:{sourceChars:100,retainedChars:4}}
+  };
+  const result=summarizeVisualProfile("Profile\n"+JSON.stringify(profile));
+  expect(result).toMatchObject({subject:"Iria",species:"Elf",lineage:"Coastal",excludedTraits:["wings"],lockConflicts:[{key:"Eyes",locked:"Copper",current:"Green"}]});
+  expect(result.loreCoverage).toEqual([{label:"Entry",sourceChars:100,includedChars:4,extracted:true},{label:"Linked species",sourceChars:3,includedChars:3,extracted:false}]);
+  expect(JSON.stringify(result)).not.toContain("private/path.png");
+  expect(JSON.stringify(result)).not.toContain("internal");
 });
 
 it("routes durable Tencent reference sheets through the authorised prepared job without charging or calling the provider in the browser request",async()=>{

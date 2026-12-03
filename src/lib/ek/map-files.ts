@@ -6,24 +6,59 @@ import type { MapRow } from "./api";
 import { childLatitudes, cleanLatitudes, climatePath, type Latitudes } from "./climate";
 import { transformOf } from "./maps";
 import { worldPlanInputSchema, type WorldPlan } from "./world-plan";
+import { cleanModel, type ElevationModel } from "./elevation";
 
-async function readJson(path: string): Promise<unknown | null> {
-  // Most maps have no such file. Asking the folder first keeps a missing file from being a failed download.
-  const cut = path.lastIndexOf("/"); const name = path.slice(cut + 1);
-  const listed = await supabase.storage.from("project-files").list(path.slice(0, cut), { search: name, limit: 5 });
-  if (!listed.error && !listed.data?.some((f) => f.name === name)) return null;
-  const { data, error } = await supabase.storage.from("project-files").download(path);
-  if (error || !data) return null;
-  try { return JSON.parse(await data.text()); } catch { return null; }
+/** Missing files are normal. Failed reads, malformed JSON and invalid documents
+ * are errors, not evidence that the author has no terrain. */
+export async function readMapJson(path: string): Promise<unknown | null> {
+  const cut = path.lastIndexOf("/");
+  const name = path.slice(cut + 1);
+  const bucket = supabase.storage.from("project-files");
+  const listed = await bucket.list(path.slice(0, cut), { search: name, limit: 100 });
+  if (listed.error) throw new Error("Could not check saved map data. Retry the read.");
+  if (!listed.data?.some(f => f.name === name)) {
+    if ((listed.data?.length ?? 0) < 100) return null;
+    // A truncated search is not proof of absence. Try the exact file.
+  }
+  const { data, error } = await bucket.download(path);
+  if (error || !data) throw new Error("Could not read saved map data. Retry the read.");
+  try {
+    const parsed: unknown = JSON.parse(await data.text());
+    if (parsed === null) throw new Error("Empty document");
+    return parsed;
+  } catch { throw new Error("Saved map data is not valid JSON. The original file has been retained."); }
+}
+
+export async function loadElevation(path: string): Promise<ElevationModel | null> {
+  const raw = await readMapJson(path);
+  if (raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Saved elevation is invalid.");
+  const model = raw as Partial<ElevationModel>;
+  if (model.version !== 1 || typeof model.lowlandM !== "number" ||
+      !Number.isFinite(model.lowlandM) || !Array.isArray(model.peaks) ||
+      !Array.isArray(model.ridges) || !Array.isArray(model.plateaus)) {
+    throw new Error("Saved elevation has an unsupported format.");
+  }
+  try { return cleanModel(model); }
+  catch { throw new Error("Saved elevation could not be interpreted."); }
 }
 export async function loadLatitudes(path: string): Promise<Latitudes | null> {
-  const raw = await readJson(path);
-  return raw ? cleanLatitudes(raw as Partial<Latitudes>) : null;
+  const raw = await readMapJson(path);
+  if (raw === null) return null;
+  const lat = raw as Partial<Latitudes>;
+  if (typeof raw !== "object" || Array.isArray(raw) ||
+      !Number.isFinite(lat.north) || !Number.isFinite(lat.south) ||
+      lat.north! > 90 || lat.south! < -90 || lat.north! <= lat.south!) {
+    throw new Error("Saved map latitudes are invalid.");
+  }
+  return cleanLatitudes(lat);
 }
 export async function loadWorldPlan(path: string): Promise<WorldPlan | null> {
-  const raw = await readJson(path);
-  if (!raw) return null;
-  try { return worldPlanInputSchema.parse(raw); } catch { return null; }
+  const raw = await readMapJson(path);
+  if (raw === null) return null;
+  const plan = worldPlanInputSchema.safeParse(raw);
+  if (!plan.success) throw new Error("Saved world plan has an unsupported format.");
+  return plan.data;
 }
 export const latitudesKey = (path: string) => ["climate-lat", path] as const;
 

@@ -1,5 +1,5 @@
 import type {Property} from "./api";
-import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE,resolveSpeciesRule} from "./species-questionnaire";
+import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE,resolveSpeciesRule,speciesRuleTarget,speciesRuleAppliesToIndividual} from "./species-questionnaire";
 export const SPECIES_GROUP_KINDS = [
  {value:"race",label:"Race",plural:"Races"},
  {value:"subspecies",label:"Subspecies",plural:"Subspecies"},
@@ -145,6 +145,13 @@ export function speciesTraitHidden(key:string,species:unknown,individual:unknown
  const read=(k:string)=>get(individual,k)||(rules[k]?resolveSpeciesRule(rules[k],props(individual)):get(effective,k));
  return hiddenTraits(effective).some(value=>norm(value)===norm(key))||anatomyTraitIrrelevant(key,read);
 }
+/** Resolve the same effective species/group rule for a character field and its UI. */
+export function characterSpeciesRule(key:string,species:unknown,individual:unknown) {
+ const rules=readSpeciesRules(raceResolvedProperties(species,individual));
+ const match=Object.entries(rules).find(([source])=>norm(source)===norm(key))??
+  Object.entries(rules).find(([source])=>norm(speciesRuleTarget(source))===norm(key));
+ return match?{key:match[0],rule:match[1],applies:speciesRuleAppliesToIndividual(match[0],individual)}:undefined;
+}
 export function allowedSpeciesOptions(key:string,species:unknown,individual:unknown):string[]|undefined{
  if(!species)return undefined;
  const effective=raceResolvedProperties(species,individual);
@@ -153,9 +160,8 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
   const available=get(effective,"Available sexes").split(",").map(s=>s.trim()).filter(Boolean);
   if(available.length)return available;
  }
- const rule=readSpeciesRules(effective)[key];
- if(rule?.mode==="choice"&&rule.options.length)return rule.options;
- if(rule)return undefined;
+ const match=characterSpeciesRule(key,species,individual);
+ if(match){const {rule,applies}=match;if(applies&&rule.mode==="choice"&&rule.options.length)return rule.options;return undefined;}
  // Only discrete appearance/body traits use a recorded fixed value as a narrowed option set.
  // Do not turn narrative facts or culture into mandatory dropdowns.
  const discrete=SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions).some(q=>q.key===key&&!!q.options)&&["anatomy","covering","face"].some(id=>SPECIES_QUESTIONNAIRE.find(s=>s.id===id)?.questions.some(q=>q.key===key));
@@ -164,4 +170,4 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
  return undefined;
 }
 
-export function speciesChoiceIsSingle(key:string,species:unknown,individual:unknown):boolean{return readSpeciesRules(raceResolvedProperties(species,individual))[key]?.mode==="choice";}
+export function speciesChoiceIsSingle(key:string,species:unknown,individual:unknown):boolean{const match=characterSpeciesRule(key,species,individual);return !!match?.applies&&match.rule.mode==="choice";}

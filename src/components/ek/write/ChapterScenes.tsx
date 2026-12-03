@@ -20,14 +20,14 @@ export function ChapterScenes({
   bookId,
   chapterId,
   stage,
-  selection, passage, lore, beforeGenerate,
+  selection, passage, lore, beforeGenerate, openRequest = 0,
 }: {
   projectId: string;
   bookId: string;
   chapterId: string;
   stage: (s: string) => void;
   selection: () => ScenePassage | null;
-  passage: ScenePassage | null; lore: LinkEntry[]; beforeGenerate: () => Promise<boolean>;
+  passage: ScenePassage | null; lore: LinkEntry[]; beforeGenerate: () => Promise<boolean>; openRequest?: number;
 }) {
   const beats = useQuery(beatsQuery(chapterId)),
     qc = useQueryClient();
@@ -53,17 +53,26 @@ export function ChapterScenes({
     [busy, setBusy] = useState(false);
   const panel = useRef<HTMLDetailsElement>(null);
   const sceneField = useRef<HTMLLabelElement>(null);
-  const [captured, setCaptured] = useState<ReturnType<typeof writingLinks>>([]);
   const [surrounding, setSurrounding] = useState("");
   function stagePassage(s: ScenePassage) {
     if (s.text.length > 16000) { toast.info("Select a shorter passage (up to 16,000 characters)."); return; }
-    setCaptured(writingLinks(s.text)); setBrief(readableWriting(s.text)); setSurrounding(s.context); setImage("");
+    setBrief(s.text); setSurrounding(s.context); setImage("");
     if (panel.current) panel.current.open = true;
     sceneField.current?.scrollIntoView({block:"center"});
   }
   useEffect(() => { if (passage) stagePassage(passage); }, [passage]);
-  const selectedIds = [...writingLinks(brief),...captured.filter(l=>namedInPassage(l.label,brief))].map(l=>l.id);
-  const named = lore.filter(e=>namedInPassage(e.name, readableWriting(brief)));
+  useEffect(() => {
+    if (!openRequest || !panel.current) return;
+    panel.current.open = true;
+    panel.current.scrollIntoView?.({ block: "start" });
+  }, [openRequest]);
+  const links = writingLinks(brief);
+  const selectedIds = links.map(l => l.id);
+  // Resolve unlinked prose separately: a linked name must not accidentally
+  // introduce a second, similarly named character into an illustration.
+  let plain = brief;
+  for (const link of [...links].reverse()) plain = plain.slice(0, link.start) + " " + plain.slice(link.end);
+  const named = lore.filter(e => namedInPassage(e.name, plain));
   const sources = [...new Set([...selectedIds,...named.filter(e=>!named.some(other=>other.id!==e.id && other.name.toLowerCase()===e.name.toLowerCase())).map(e=>e.id)])];
   const download = usePreparedArtwork(image || undefined, prepare);
   async function run(task: () => Promise<void>) {
@@ -132,7 +141,7 @@ export function ChapterScenes({
     setImage(final);
   }
   return (
-    <details ref={panel} className="my-4 rounded border p-3">
+    <details ref={panel} className="my-4 min-w-0 scroll-mt-4 rounded border p-3">
       <summary>Scene cards, artwork &amp; chapter voice</summary>
       <fieldset disabled={busy} className="mt-3 space-y-3">
         <label className="block">
@@ -141,7 +150,7 @@ export function ChapterScenes({
             maxLength={2000}
             placeholder="Leave blank to use the book voice"
             value={voice ?? override.data ?? ""}
-            onChange={(e) => setVoice(e.target.value)}
+            onValueChange={setVoice}
           />
         </label>
         <Button
@@ -155,7 +164,7 @@ export function ChapterScenes({
           <summary>New scene card</summary>
           <label>
             Scene title
-            <Input maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+            <Input maxLength={200} value={name} onValueChange={setName} />
           </label>
           {Object.entries(fields).map(([k, v]) => (
             <label className="block" key={k}>
@@ -163,7 +172,7 @@ export function ChapterScenes({
               <Input
                 maxLength={500}
                 value={v}
-                onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
+                onValueChange={value => setFields({ ...fields, [k]: value })}
               />
             </label>
           ))}
@@ -192,7 +201,7 @@ export function ChapterScenes({
             rows={4}
             maxLength={16000}
             value={brief}
-            onChange={(e) => setBrief(e.target.value)}
+            onValueChange={setBrief}
           />
         </label>
         <Button

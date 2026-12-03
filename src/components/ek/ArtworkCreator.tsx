@@ -467,7 +467,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
             </fieldset>}
             <div className="space-y-1.5"><Label htmlFor="art-brief">Extra direction (optional)</Label>
               <Textarea id="art-brief" value={brief} maxLength={2000} disabled={gen || reviewing} onChange={(e) => setBrief(e.target.value)} placeholder={IDEAS[spec.kind]} className="min-h-28" /></div>
-            {portraitReviewAvailable && <PortraitInputReview review={inputReview?.result}
+            {<PortraitInputReview review={inputReview?.result}
               stale={!!inputReview && inputReview.settings !== reviewSettings()} loading={reviewing}
               error={reviewError} disabled={gen || busy} onReview={() => void reviewInputs()} />}
             <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" onClick={generate} disabled={gen || busy || reviewing || (parental && !pairReady) || !!outfitError || !!evolutionError || !!poseError || !!guideError} className="w-full"><Flame className="h-4 w-4" />{queueArtwork ? `Queue ${queuedArtworkLabel}` : draft ? "Generate another" : "Generate with Spark"}</SparkButton>

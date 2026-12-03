@@ -1,6 +1,6 @@
-import { isVisualDNALocked } from "./visual-dna";
+import { isVisualDNALocked, isVisualDNAKey, setVisualDNALock } from "./visual-dna";
 import type {Property} from "./api";
-import {readSpeciesRules} from "./species-questionnaire";
+import {readSpeciesRules,speciesRuleAppliesToIndividual} from "./species-questionnaire";
 import {allowedSpeciesOptions,raceResolvedProperties,selectedRace,selectedRaceId,speciesTraitHidden} from "./species-races";
 import {loreFact,loreProperties,isSpeciesTraitExcluded,setSpeciesTraitOverride,speciesRuleTarget,type VisualLoreEntry} from "./visual-lore";
 
@@ -14,7 +14,7 @@ function measurement(min:number,max:number,random:()=>number){
  const t=fraction(random);const raw=min*(1-t)+max*t;
  return Math.max(min,Math.min(max,raw));
 }
-export function proposeIndividual(properties:unknown,species:VisualLoreEntry,reroll=false,random:()=>number=Math.random):IndividualProposal[]{
+export function proposeIndividual(properties:unknown,species:VisualLoreEntry,reroll=false,random:()=>number=Math.random,keep:ReadonlySet<string>=new Set()):IndividualProposal[]{
  const original=loreProperties(properties);
  if(selectedRaceId(original)&&!selectedRace(species.properties,original))throw new Error("Select an available race before generating an individual.");
  let working=[...original];
@@ -22,7 +22,7 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
  const rules=readSpeciesRules(raceResolvedProperties(species.properties,original));
  function add(key:string,value:string){
   const previous=loreFact(original,key);
-  if(isVisualDNALocked(original,key)||!value||value===previous||(!reroll&&previous)||isSpeciesTraitExcluded(original,key)||speciesTraitHidden(key,species.properties,working))return;
+  if(keep.has(norm(key))||isVisualDNALocked(original,key)||!value||value===previous||(!reroll&&previous)||isSpeciesTraitExcluded(original,key)||speciesTraitHidden(key,species.properties,working))return;
   if(proposals.some(p=>norm(p.key)===norm(key)))return;
   proposals.push({key,value,previous});working=setSpeciesTraitOverride(working,key,value);
  }
@@ -38,10 +38,7 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
   if(loreFact(original,target)&&!reroll||isSpeciesTraitExcluded(original,target)||speciesTraitHidden(target,species.properties,working))continue;
   if(rule.mode==="choice"){add(target,pick(rule.options,random));continue;}
   // Adult measurements are not used for explicitly non-adult characters.
-  if(["Typical adult height","Typical adult weight"].includes(key)){
-   const stage=norm(loreFact(working,"Life stage"));
-   if(stage&&!["adult","middle-aged","elderly","elder","ancient","ageless"].includes(stage))continue;
-  }
+  if(!speciesRuleAppliesToIndividual(key,working))continue;
   const value=measurement(rule.min,rule.max,random);
   add(target,(String(value)+" "+rule.unit).trim());
  }
@@ -49,5 +46,40 @@ export function proposeIndividual(properties:unknown,species:VisualLoreEntry,rer
  return proposals.filter(p=>!speciesTraitHidden(p.key,species.properties,working));
 }
 export function applyIndividual(properties:Property[],proposals:IndividualProposal[]):Property[]{
- return proposals.reduce((out,p)=>loreFact(out,p.key)===p.previous&&!isSpeciesTraitExcluded(out,p.key)?setSpeciesTraitOverride(out,p.key,p.value):out,properties);
+ return proposals.reduce((out,p)=>loreFact(out,p.key)===p.previous&&!isSpeciesTraitExcluded(out,p.key)&&!isVisualDNALocked(out,p.key)?setSpeciesTraitOverride(out,p.key,p.value):out,properties);
+}
+
+
+/** Apply exactly the author-selected preview; fail rather than silently dropping
+ * stale, locked or anatomically incompatible selections. Locks are opt-in
+ * snapshots for visual generation and are stored only after explicit approval. */
+export function applyReviewedIndividual(properties:Property[],species:VisualLoreEntry,proposals:IndividualProposal[],lockKeys:readonly string[]=[]):Property[]{
+ const seen=new Set<string>();
+ for(const p of proposals){
+  const key=norm(p.key);
+  if(seen.has(key)||!p.value.trim()||loreFact(properties,p.key)!==p.previous||isVisualDNALocked(properties,p.key)||isSpeciesTraitExcluded(properties,p.key)){
+   throw new Error("The proposed traits changed. Roll a fresh candidate before applying.");
+  }
+  seen.add(key);
+ }
+ let next=applyIndividual(properties,proposals);
+ const hidden=proposals.filter(p=>speciesTraitHidden(p.key,species.properties,next));
+ if(hidden.length)throw new Error("These selected traits conflict with the resulting anatomy: "+hidden.map(p=>p.key).join(", ")+". Adjust your selection.");
+ const locks=new Set(lockKeys.map(norm));
+ for(const p of proposals)if(locks.has(norm(p.key))&&isVisualDNAKey(p.key))next=setVisualDNALock(next,p.key,p.value);
+ return next;
+}
+
+/** Seed the reroll with explicitly retained preview values, then roll only the
+ * remaining traits. Preserve original previous values for later stale checks. */
+export function rerollIndividual(properties:Property[],species:VisualLoreEntry,previous:IndividualProposal[],keepKeys:readonly string[],rerollExisting=false,random:()=>number=Math.random):IndividualProposal[]{
+ const keep=new Set(keepKeys.map(norm));
+ const retained=previous.filter(p=>keep.has(norm(p.key)));
+ const seeded=applyReviewedIndividual(properties,species,retained);
+ const rolled=proposeIndividual(seeded,species,rerollExisting,random,keep);
+ const combined=[...retained,...rolled];
+ // A newly rolled controller (e.g. hair growth) may make a retained feature
+ // inapplicable. Do not silently discard a trait the author asked to keep.
+ applyReviewedIndividual(properties,species,combined);
+ return combined;
 }

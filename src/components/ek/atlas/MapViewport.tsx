@@ -23,10 +23,10 @@ export const MapViewport = forwardRef<ViewportApi, {
   overlay?: ReactNode; className?: string; cursor?: string; under?: ReactNode;
   /** Rendered beneath the map image in the same pixel space (e.g. dimmed parent map for edge context). */
   behind?: ReactNode; animating?: boolean;
-  placementMode?: boolean; onHover?: (point: Pt | null) => void;
+  placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
   onObjectStart?: (point: Pt) => boolean; onObjectMove?: (point: Pt) => void;
   onObjectEnd?: (point: Pt) => void; onObjectCancel?: () => void;
-}>(function MapViewport({ imageUrl, W, H, initialView, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
+}>(function MapViewport({ imageUrl, W, H, initialView, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ x: 0, y: 0, k: 0.1 });
   const viewRef = useRef(view); viewRef.current = view;
@@ -156,7 +156,7 @@ export const MapViewport = forwardRef<ViewportApi, {
       if (g && !g.moved && wasSingle) {
         const p = toNorm(e.clientX, e.clientY);
         const now = Date.now();
-        if (placementMode) { cbs.current.onTap?.(p, e); lastTap.current = 0; }
+        if (placementMode || singleTapMode) { cbs.current.onTap?.(p, e); lastTap.current = 0; }
         else if (now - lastTap.current < 300) { cbs.current.onDoubleTap?.(p); lastTap.current = 0; }
         else { lastTap.current = now; cbs.current.onTap?.(p, e); }
       }
