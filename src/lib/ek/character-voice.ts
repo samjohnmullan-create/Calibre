@@ -27,7 +27,7 @@ export function readVoiceProfile(properties:unknown):VoiceProfile|null{
  try{const r=voiceProfileSchema.safeParse(JSON.parse(loreFact(properties,VOICE_KEY)||"null"));return r.success?r.data:null;}catch{return null;}
 }
 export function writeVoiceProfile(properties:Property[],profile:VoiceProfile){return setLoreFact(properties,VOICE_KEY,JSON.stringify(voiceProfileSchema.parse(profile)));}
-export const voiceSampleInput=z.object({projectId:z.string().uuid(),entryId:z.string().uuid(),profile:voiceProfileSchema,text:z.string().trim().min(1).max(300)}).strict();
+export const voiceSampleInput=z.object({projectId:z.string().uuid(),entryId:z.string().uuid(),profile:voiceProfileSchema.optional(),text:z.string().trim().min(1).max(300)}).strict();
 // Pronunciation rules are literal, user-authored spoken spellings, not provider instructions.
 export function parsePronunciationRules(raw:string){
  const rules=new Map<string,string>();
@@ -57,3 +57,25 @@ export function voiceLabel(voice:string){
  return cap(person!)+" · "+({en:"US English",gb:"UK English",fr:"French"}[locale!]??locale)+" · "+cap(emotion!);
 }
 export function speechRequest(profile:VoiceProfile,text:string){const p=voiceProfileSchema.parse(profile);return {model:p.model,voice:p.voice,input:speechText(text,p.pronunciationRules),response_format:"mp3" as const};}
+
+// Keep requests explicit and bounded; each segment is a separate audition charge.
+// Preserve original text exactly across segment boundaries.
+export function splitSpeech(text:string,profile:VoiceProfile):string[]{
+ const p=voiceProfileSchema.parse(profile);
+ const original=z.string().trim().min(1).max(2000).parse(text);
+ const rules=parsePronunciationRules(p.pronunciationRules??"");
+ const tokens=original.match(/\s+|[\p{L}\p{M}\p{N}'’-]+|[^\s\p{L}\p{M}\p{N}'’-]+/gu)??[];
+ const out:string[]=[];let part="",size=0;
+ for(const token of tokens){
+  const spoken=rules.get(token.normalize("NFC").toLowerCase())??token;
+  if(token.length>300||spoken.length>300)throw new Error("One word is too long to speak; shorten the reply.");
+  if(part.length+token.length>300||size+spoken.length>300){
+   if(part.trim())out.push(part);
+   part="";size=0;
+  }
+  part+=token;size+=spoken.length;
+ }
+ if(part.trim())out.push(part);
+ for(const item of out)speechText(item,p.pronunciationRules);
+ return out;
+}

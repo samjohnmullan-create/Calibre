@@ -1,6 +1,6 @@
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {voiceSampleInput,speechRequest} from "@/lib/ek/character-voice";
+import {voiceSampleInput,speechRequest,readVoiceProfile} from "@/lib/ek/character-voice";
 
 export const generateVoiceSample=createServerFn({method:"POST"})
  .middleware([requireSupabaseAuth])
@@ -9,12 +9,14 @@ export const generateVoiceSample=createServerFn({method:"POST"})
   const db=context.supabase;
   const {data:edit,error:denied}=await db.rpc("can_edit_project",{_project:data.projectId});
   if(denied||!edit)return {ok:false as const,error:"Only world editors can audition voices."};
-  const {data:entry,error}=await db.from("lore_entries").select("id,type").eq("project_id",data.projectId).eq("id",data.entryId).maybeSingle();
+  const {data:entry,error}=await db.from("lore_entries").select("id,type,properties").eq("project_id",data.projectId).eq("id",data.entryId).maybeSingle();
   if(error||!entry||!["character","ruler"].includes(entry.type))return {ok:false as const,error:"Character not found or access denied."};
   const key=process.env.OPENROUTER_API_KEY?.trim();
   if(!key)return {ok:false as const,error:"OpenRouter speech is not configured. No coins charged."};
+  const profile=data.profile??readVoiceProfile(entry.properties);
+  if(!profile)return {ok:false as const,error:"Save a voice in Voice Forge before listening to replies."};
   let payload:ReturnType<typeof speechRequest>;
-  try{payload=speechRequest(data.profile,data.text);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid speech settings."};}
+  try{payload=speechRequest(profile,data.text);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid speech settings."};}
   const {charged}=await import("./coins.server");
   return charged(context.userId,"write",async()=>{
    try{

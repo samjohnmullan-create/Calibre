@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {DEFAULT_VOICE,voiceProfileSchema,writeVoiceProfile,readVoiceProfile,speechRequest,speechText,VOICE_MODELS,voiceLabel} from "../lib/ek/character-voice";
+import {DEFAULT_VOICE,voiceProfileSchema,writeVoiceProfile,readVoiceProfile,speechRequest,speechText,splitSpeech,VOICE_MODELS,voiceLabel} from "../lib/ek/character-voice";
 describe("character voice profile",()=>{
  it("preserves existing lore and the provider identity",()=>{const old=[{key:"Age",value:"40"}];const next=writeVoiceProfile(old,DEFAULT_VOICE);expect(next).toContainEqual(old[0]);expect(readVoiceProfile(next)).toEqual(DEFAULT_VOICE);expect(readVoiceProfile(old)).toBeNull();});
  it("rejects unsupported provider and voice combinations",()=>{expect(voiceProfileSchema.safeParse({...DEFAULT_VOICE,voice:"invalid"}).success).toBe(false);expect(voiceProfileSchema.safeParse({...DEFAULT_VOICE,model:"custom"}).success).toBe(false);});
@@ -21,4 +21,16 @@ describe("expressive voices and pronunciation",()=>{
   expect(()=>speechText("Hello","hello = heh\nHELLO = hay")).toThrow();
   expect(()=>speechText("x ".repeat(100),"x = long word")).toThrow();
  });
+});
+
+describe("spoken reply segments",()=>{
+ it("keeps text in order and respects the provider limit",()=>{
+  const text="Aelthar travelled far. ".repeat(50).trim();
+  const profile={...DEFAULT_VOICE,pronunciationRules:"Aelthar = Ayl thar"};
+  const parts=splitSpeech(text,profile);
+  expect(parts.join("")).toBe(text);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.every(p=>speechText(p,profile.pronunciationRules).length<=300)).toBe(true);
+ });
+ it("does not truncate long words silently",()=>expect(()=>splitSpeech("x".repeat(301),DEFAULT_VOICE)).toThrow());
 });
