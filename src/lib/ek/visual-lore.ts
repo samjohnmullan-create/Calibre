@@ -3,7 +3,7 @@ import { markingsForPrompt } from "./anatomical-markings";
 import { visualDNALocksForPrompt } from "./visual-dna";
 import { raceResolvedProperties, selectedRace, setRace, speciesTraitHidden, selectedRaceId } from "./species-races";
 import type { Property } from "./api";
-import { isClinicalSpeciesFact, readSpeciesRules, resolveSpeciesRule, speciesRuleSummary } from "./species-questionnaire";
+import { isClinicalSpeciesFact, readSpeciesRules, resolveSpeciesRule, speciesRuleSummary, speciesRuleTarget, speciesRuleAppliesToIndividual } from "./species-questionnaire";
 import { identityFields } from "./character-identity";
 
 /** One canonical link, kept in the existing lore property store. Display text remains compatible with older entries. */
@@ -54,16 +54,14 @@ export function speciesDefaultFacts(species:VisualLoreEntry|null|undefined,indiv
   const configured=new Set(Object.keys(rules).map(normalized));
   const plain=visualLoreFacts(raceProperties).filter(p=>!INDIVIDUAL_ONLY.has(normalized(p.key))&&!configured.has(normalized(p.key))&&!loreProperties(species.properties).some(raw=>raw.key.startsWith("_")&&identityFields.some(f=>f.key===raw.key&&f.label===p.key)));
   const resolved=Object.entries(rules).flatMap(([key,rule])=>{
-    if(INDIVIDUAL_ONLY.has(normalized(key)))return [];
+    if(INDIVIDUAL_ONLY.has(normalized(key))||!speciesRuleAppliesToIndividual(key,individual))return [];
     const value=resolveSpeciesRule(rule,loreProperties(individual));
     return value?[{key:speciesRuleTarget(key),value}]:[];
   });
   const resolvedKeys=new Set(resolved.map(p=>normalized(p.key)));
   return [...plain.filter(p=>!resolvedKeys.has(normalized(p.key))),...resolved].filter(p=>!speciesTraitHidden(p.key,species.properties,individual));
 }
-export function speciesRuleTarget(key:string):string {
- return key==="Typical adult height"?"Height":key==="Typical adult weight"?"Weight":key;
-}
+export { speciesRuleTarget } from "./species-questionnaire";
 export function inheritedSpeciesFacts(properties:unknown,species:VisualLoreEntry|null|undefined):Property[] {
   const own=new Set(loreProperties(properties).filter(p=>p.value.trim()).map(p=>normalized(p.key)));
   const excluded=new Set(exclusions(properties));
