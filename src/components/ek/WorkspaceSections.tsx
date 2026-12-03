@@ -1,6 +1,20 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { Component, useEffect, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+
+/** A broken optional tool must not take down the entire lore editor. */
+class SectionRecovery extends Component<{title:string;children:ReactNode},{failed:boolean}> {
+  state={failed:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  render(){
+    if(!this.state.failed)return this.props.children;
+    return <div role="alert" className="space-y-2 text-sm">
+      <p>{this.props.title} could not load. Other sections are still available.</p>
+      <p className="text-xs text-muted-foreground">Retry this section or reopen the entry. Unsaved input inside the failed section may need to be entered again.</p>
+      <button type="button" className="rounded-md border px-3 py-2 text-xs" onClick={()=>this.setState({failed:false})}>Retry section</button>
+    </div>;
+  }
+}
 
 /** Keep children mounted: closing a section must not discard drafts or interrupt generation. */
 export function EntrySection({ id, title, children, hidden = false, onOpenChange }: { id?: string; title: string; children: ReactNode; hidden?: boolean; onOpenChange?: (open: boolean) => void }) {
@@ -9,7 +23,7 @@ export function EntrySection({ id, title, children, hidden = false, onOpenChange
       <span className="min-w-0 break-words">{title}</span>
       <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none group-open/entry:rotate-90" />
     </summary>
-    <div className="min-w-0 border-t p-2.5 sm:p-4">{children}</div>
+    <div className="min-w-0 border-t p-2.5 sm:p-4"><SectionRecovery title={title}>{children}</SectionRecovery></div>
   </details>;
 }
 

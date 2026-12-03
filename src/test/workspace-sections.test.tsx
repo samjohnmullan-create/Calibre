@@ -52,3 +52,19 @@ describe("shared editor sections",()=>{
   }
  });
 });
+
+describe("section failure isolation",()=>{
+ it("keeps other sections usable and allows retry after a render failure",()=>{
+  let fail=true;
+  function Tool(){if(fail)throw new Error("Test render failure");return <p>Recovered tool</p>;}
+  const log=vi.spyOn(console,"error").mockImplementation(()=>{});
+  try{
+   render(<><EntrySection title="Broken tool"><Tool/></EntrySection><EntrySection title="Other details"><input aria-label="Other draft" defaultValue="intact"/></EntrySection></>);
+   expect(screen.getByText("Broken tool could not load. Other sections are still available.")).toBeTruthy();
+   expect((screen.getByLabelText("Other draft") as HTMLInputElement).value).toBe("intact");
+   fail=false;
+   fireEvent.click(screen.getByText("Retry section"));
+   expect(screen.getByText("Recovered tool")).toBeTruthy();
+  }finally{log.mockRestore();}
+ });
+});
