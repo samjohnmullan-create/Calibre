@@ -120,7 +120,13 @@ async function refundFailures(userId: string) {
   }));
 }
 
+export async function existingTencentJob(input: JobInput) {
+  if(process.env.CALIBRE_DURABLE_TENCENT === "1")return (await import("./durable-tencent-jobs.server")).existingDurableTencentJob(input);
+  return tencentJobs().existing(input);
+}
+
 export async function listTencentJobs(userId: string, projectId: string, entryId?: string) {
+  if(process.env.CALIBRE_DURABLE_TENCENT === "1")return (await import("./durable-tencent-jobs.server")).listDurableTencentJobs(userId,projectId,entryId);
   const jobs = tencentJobs().list(userId, projectId, entryId);
   await refundFailures(userId).catch(() => {});
   return jobs.map(({ sheet, ...job }) => ({ ...job, model: TENCENT_IMAGE_MODEL, sheet: sheet ? JSON.parse(sheet) as QueuedReferenceSheet : null }));

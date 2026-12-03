@@ -16,6 +16,12 @@ export const Route = createFileRoute("/api/generate-artwork")({
       .eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry unavailable.", { status: 404 });
     if (parsed.data.result) {
+      if (process.env.CALIBRE_DURABLE_TENCENT === "1") {
+        const {durableTencentPreviewUrl}=await import("@/lib/ek/ai/durable-tencent-jobs.server");
+        const url=await durableTencentPreviewUrl({id:parsed.data.result,userId:caller.userId,projectId:project_id,entryId:entry_id});
+        return url ? new Response(null,{status:303,headers:{Location:url,"Cache-Control":"private, no-store"}})
+          : new Response("Artwork preview unavailable.",{status:404});
+      }
       const { tencentJobs } = await import("@/lib/ek/ai/tencent-jobs.server");
       const image = tencentJobs().result({ id: parsed.data.result, userId: caller.userId, projectId: project_id, entryId: entry_id });
       if (!image) return new Response("Artwork preview unavailable.", { status: 404 });

@@ -26,7 +26,7 @@ function SourceTile({source,rank,disabled,onClick}:{source:ArtworkSource;rank:nu
     <span className="block truncate">{source.label}</span>
   </button>;
 }
-type SheetJob = { id: string; status: string; error: string | null; createdAt: string; imageUrl: string | null; sheet: QueuedReferenceSheet };
+type SheetJob = { id: string; status: string; error: string | null; createdAt: string; imageUrl: string | null; sheet: QueuedReferenceSheet; authenticatedPreview?: boolean };
 
 export function ReferenceSheetStudio({launch,projectId,entryId,name,properties,sources,onBeforeGenerate,subject="character",approvedPaths=[]}:{launch?:ReferenceSheetLaunch;projectId:string;entryId:string;name:string;properties:unknown;sources:ArtworkSource[];onBeforeGenerate:()=>Promise<void>;subject?:SheetSubject;approvedPaths?:string[]}){
   const species = subject === "species";
@@ -87,14 +87,20 @@ export function ReferenceSheetStudio({launch,projectId,entryId,name,properties,s
   }, [launch]);
 
   const viewQueued = useCallback(async (job: SheetJob) => {
-    if (!job.imageUrl?.startsWith("/api/generate-artwork?") || job.sheet.subject !== subject) return;
+    if (!job.imageUrl || job.sheet.subject !== subject) return;
     setBusy(true); setError(""); setRequestedJobId(undefined);
     try {
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("Sign in again.");
-      const response = await fetch(job.imageUrl, {
-        headers: { Authorization: "Bearer " + data.session.access_token }, cache: "no-store",
-      });
+      const headers=new Headers();
+      if(job.authenticatedPreview !== false){
+        if(!job.imageUrl.startsWith("/api/generate-artwork?"))throw new Error("Invalid private sheet preview.");
+        headers.set("Authorization","Bearer "+data.session.access_token);
+      }else{
+        // Signed storage links must never receive the user's session bearer.
+        if(new URL(job.imageUrl).protocol!=="https:")throw new Error("Invalid sheet storage link.");
+      }
+      const response = await fetch(job.imageUrl, { headers, cache: "no-store" });
       if (!response.ok) throw new Error(await imageResponseError(response));
       const image = await response.blob();
       const rendered = await renderReferenceSheet(job.sheet.name, [], [{ label: "Generated sheet", image }],

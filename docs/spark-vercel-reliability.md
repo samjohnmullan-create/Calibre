@@ -36,3 +36,11 @@ No production schema, environment variables or live site changed by this PR.
 - New character and existing character drafts use the shared PostgreSQL job contract. The retry transaction installs a fresh private payload and attempt number while retaining the prior result. The workflow receives only identifiers; the database rechecks world editor membership and the character revision before provider use and result storage.
 - Character inputs may include three existing bounded JPEG references; the private character payload limit is 6 MB. Terminal jobs clear private input. Existing HTTP request-size limits still apply.
 - Enable with `CALIBRE_DURABLE_CHARACTER_DRAFTS=1` only after SQL rollout and preview workflow verification. Do not activate either feature flag until the reviewed schema is installed. Tencent remains on the old path.
+
+## Batch 5: durable Tencent queue (off by default)
+- New service-role-only Tencent queue tracks exact job attempts, atomic cover charges, current editor/admin permissions, results and refunds. It retains the existing three-active and twelve-result limits.
+- Provision a separate private Supabase Storage bucket named `calibre-spark-tencent`, with 20 MiB file limit and allowed MIME types application/json, image/png, image/jpeg, image/webp. Do not widen the existing Runpod PNG bucket or add public/client access policies. Validate storage settings before activation.
+- Stage the exact already-authorised references, prompt and options in the private bucket. Workflow arguments contain only IDs and attempt time, not image bytes, tokens or credentials. The worker reuses the existing OpenRouter request path, including 4K resolution and reference controls.
+- Completed images are returned through short-lived signed URLs, bypassing Vercel's response-size limit. The reference-sheet UI does not send a user's bearer token to storage URLs.
+- Cleanup uses only queue-owned paths and a grace period for interrupted uploads; list/start/worker operations reconcile existing failed charges. Global cleanup for inactive accounts and authenticated preview tests remain release gates.
+- `CALIBRE_DURABLE_TENCENT=1` is required to select this path. Keep all durable flags disabled until the reviewed SQL, private bucket, full regression checks and actual preview workflow runs pass. No change to existing Runpod jobs or live database.

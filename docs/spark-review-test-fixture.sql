@@ -14,3 +14,6 @@ $$;
 create table public.project_members(project_id uuid, user_id uuid, role text);
 create table public.lore_entries(id uuid, project_id uuid, type text, updated_at timestamptz);
 grant select on public.project_members, public.lore_entries to service_role;
+
+create table public.user_roles(user_id uuid, role text);
+grant select on public.user_roles to service_role;
