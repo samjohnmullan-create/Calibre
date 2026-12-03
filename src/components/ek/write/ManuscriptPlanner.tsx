@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ek/write/WritingFields";
 import { LinkedWriting, Textarea } from "@/components/ek/write/WritingFields";
 import { supabase } from "@/integrations/supabase/client";
+import { BookWorkshop } from "./BookWorkshop";
 import { ideasQuery } from "@/lib/ek/studio-data";
 
 type Chapter = { id: string; title: string; summary: string | null; sort_order: number };
@@ -19,6 +20,8 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sparkOpen,setSparkOpen] = useState(false);
+  const [sparkStarted,setSparkStarted] = useState(false);
   const [compose, setCompose] = useState(false);
   const bookIdeas = ideas.data?.filter(idea => idea.chapter_id === null) ?? [];
 
@@ -60,6 +63,10 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
         <Textarea rows={6} value={note} disabled={busy} onValueChange={value => setNote(value)}
           placeholder="A scene you can picture, a line of dialogue, a twist you haven’t figured out yet…" /></label>
       <Button disabled={busy || !note.trim() || !ideas.isSuccess} onClick={saveNote}>Save idea</Button>
+      <Button variant="outline" aria-expanded={sparkOpen} onClick={()=>{setSparkStarted(true);setSparkOpen(!sparkOpen);}}>
+        {sparkOpen ? "Hide writing friend" : "Ask Spark about these ideas"}
+      </Button>
+      {sparkStarted && <div hidden={!sparkOpen}><BookWorkshop projectId={projectId} bookId={bookId} chapters={chapters} mindDumpSeed={note}/></div>}
       {ideas.isError && <Button variant="outline" onClick={() => ideas.refetch()}>Retry loading ideas</Button>}
       {bookIdeas.map(idea => <article key={idea.id} className="space-y-3 rounded-lg border bg-card p-4">
         <p className="whitespace-pre-wrap break-words"><LinkedWriting text={idea.text}/></p>
