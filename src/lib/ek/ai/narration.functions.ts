@@ -84,3 +84,8 @@ export const queueBackgroundScene=createServerFn({method:"POST"}).middleware([re
  }
  return adapter.startAudioScene({owner:context.userId,projectId:data.projectId,chapterId:data.chapterId,sceneId:data.sceneId,label:data.label},prepared);
 });
+
+export const getBackgroundAudioLink=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(audioJobScope).handler(async({data,context})=>{
+ const allowed=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(allowed.error||!allowed.data)return {ok:false as const,error:"Audio unavailable."};
+ return (await import("./durable-audio.server")).signAudioJob({owner:context.userId,...data});
+});

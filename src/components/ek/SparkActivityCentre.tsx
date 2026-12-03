@@ -13,7 +13,7 @@ import {SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { backgroundAudioAvailable, listBackgroundAudio, getBackgroundAudio } from "@/lib/ek/ai/narration.functions";
+import { backgroundAudioAvailable, listBackgroundAudio, getBackgroundAudioLink } from "@/lib/ek/ai/narration.functions";
 import { listSparkImageActivity } from "@/lib/ek/ai/spark-activity.functions";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
@@ -28,7 +28,7 @@ type Filter = typeof filters[number];
 type Source = "reviews" | "characters" | "runpod" | "tencent" | "audio";
 
 function kindLabel(job: ActivityItem) {
-  if (job.kind === "audio") return job.audioKind==="music"?"Music Forge":job.audioKind==="effects"||job.audioKind==="ambience"?"Sound Forge":"Background narration";
+  if (job.kind === "audio") return (job.audioKind==="music"||job.audioKind==="music-pro")?"Music Forge":job.audioKind==="effects"||job.audioKind==="ambience"?"Sound Forge":"Background narration";
   if (job.kind === "review") return "Lore review";
   if (job.kind === "character-draft") return "Character draft";
   if (job.kind === "reference-sheet") return "Reference sheet";
@@ -52,15 +52,19 @@ function ActivityStatus({ job }: { job: ActivityItem }) {
 }
 
 function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}){
- const read=useServerFn(getBackgroundAudio);
+ const read=useServerFn(getBackgroundAudioLink);
  const [url,setUrl]=useState<string|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const objectUrl=useRef<string|null>(null),mounted=useRef(true),running=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[]);
  async function load(){
   if((!job.chapterId&&!job.entryId)||running.current)return;running.current=true;setBusy(true);setError("");
   try{const r=await read({data:{projectId,...(job.chapterId?{chapterId:job.chapterId}:{entryId:job.entryId!}),id:job.id}});if(!mounted.current)return;if(!r.ok){setError(r.error);return;}
+   const response=await fetch(r.url,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store"});if(!response.ok||!response.body)throw new Error("Recording unavailable.");
+   const reader=response.body.getReader(),parts:Uint8Array[]=[];let size=0;
+   try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>r.maxBytes||!mounted.current)throw new Error("Recording unavailable.");parts.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
+   if(!mounted.current)return;
    if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
-   objectUrl.current=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0))],{type:r.mime}));setUrl(objectUrl.current);
+   objectUrl.current=URL.createObjectURL(new Blob(parts.map(p=>new Uint8Array(p)),{type:"audio/mpeg"}));setUrl(objectUrl.current);
   }catch{if(mounted.current)setError("Audio unavailable.");}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }

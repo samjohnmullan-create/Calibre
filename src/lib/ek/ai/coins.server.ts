@@ -5,7 +5,7 @@ import { parsePrefs } from "@/lib/ek/theme";
 async function admin() { return (await import("@/integrations/supabase/client.server")).supabaseAdmin; }
 
 /** Hourly caps per Spark job type (shared by both modes), so one account can't run up large AI costs even with coins. */
-const RATE_LIMITS: Record<SparkBase, number> = { text: 60, write: 60, import: 60, quick: 120, assist: 60, token: 30, image: 20, cover: 20, map: 10, map_hd: 5 };
+const RATE_LIMITS: Record<SparkBase, number> = { text: 60, write: 60, import: 60, quick: 120, assist: 60, token: 30, image: 20, cover: 20, map: 10, map_hd: 5, music_pro: 6 };
 
 /** The member's saved Spark mode; the server decides, so the browser can't pick Thinking at the Lite price. */
 export async function sparkModeOf(userId: string): Promise<SparkMode> {

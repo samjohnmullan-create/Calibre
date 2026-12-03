@@ -22,7 +22,7 @@ function worker():AudioWorkerDeps{
  remove:async path=>{const {error}=await (await admin()).storage.from(BUCKET).remove([path]);if(error)throw new Error("Audio cleanup failed.");}};
 }
 export async function runAudioJob(ref:DurableAudioRef){await executeDurableAudio(ref,worker());}
-export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech|PreparedSound|PreparedMusic,label="Narration segment",audioKind:"speech"|"ambience"|"effects"|"music"="speech"){
+export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech|PreparedSound|PreparedMusic,label="Narration segment",audioKind:"speech"|"ambience"|"effects"|"music"|"music-pro"="speech"){
  if(!durableAudioEnabled())return {ok:false as const,error:"Background narration is not enabled."};
  const started=await rpc("start",{...input,payload,label,audioKind}) as {status:string;id?:string;attempt?:string};
  if(!["created","existing"].includes(started.status)||!started.attempt||started.id!==input.id)return {ok:false as const,error:started.status==="busy"?"Three audio jobs are already active.":started.status==="full"?"Your temporary audio queue is full.":"Audio job could not be queued."};
@@ -66,3 +66,15 @@ export async function startAudioScene(input:{owner:string;projectId:string;chapt
 }
 
 export function durableLoreAudioEnabled(){return durableAudioEnabled()&&process.env.CALIBRE_DURABLE_LORE_AUDIO==="1";}
+
+export function durableMusicProEnabled(){return durableLoreAudioEnabled()&&process.env.CALIBRE_LYRIA_PRO==="1";}
+export async function signAudioJob(input:Omit<DurableAudioRef,"attempt">){
+ if(!durableAudioEnabled())return {ok:false as const,error:"Background audio is unavailable."};
+ const result=await rpc("preview",input) as {path?:string;audioKind?:string}|null;
+ if(!result?.path||!result.path.startsWith(input.owner+"/"+input.id+"/")||!/^([a-f0-9-]+)\/([a-f0-9-]+)\/([a-f0-9-]+)\.mp3$/.test(result.path))return {ok:false as const,error:"Recording unavailable."};
+ const {data,error}=await (await admin()).storage.from(BUCKET).createSignedUrl(result.path,120);
+ if(error||!data?.signedUrl)return {ok:false as const,error:"Recording unavailable."};
+ const current=await rpc("preview",input) as {path?:string}|null;
+ if(current?.path!==result.path)return {ok:false as const,error:"Recording access changed."};
+ return {ok:true as const,url:data.signedUrl,maxBytes:result.audioKind==="music-pro"?12000000:result.audioKind==="music"?MUSIC_RESULT_LIMIT:1500000};
+}

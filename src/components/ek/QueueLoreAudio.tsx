@@ -5,7 +5,7 @@ import {useReviewQueue} from "@/components/ek/ReviewQueue";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {loreAudioAvailability,queueLoreAudio} from "@/lib/ek/ai/lore-audio.functions";
 import type {SoundBrief} from "@/lib/ek/sound-forge";
-type Request={kind:"sound";brief:SoundBrief}|{kind:"music";prompt:string};
+type Request={kind:"sound";brief:SoundBrief}|{kind:"music";prompt:string}|{kind:"music-pro";prompt:string};
 export function QueueLoreAudio({projectId,entryId,request,disabled}:{projectId:string;entryId:string;request:Request;disabled:boolean}){
  const {owner}=useReviewQueue(),check=useServerFn(loreAudioAvailability),submit=useServerFn(queueLoreAudio),qc=useQueryClient();
  const availability=useQuery({queryKey:["lore-audio-availability",owner],enabled:!!owner,queryFn:()=>check(),staleTime:60000,retry:false});
@@ -24,5 +24,5 @@ export function QueueLoreAudio({projectId,entryId,request,disabled}:{projectId:s
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  if(!availability.data?.[request.kind])return null;
- return <div className="space-y-1"><SparkButton type="button" actions={["write"]} disabled={busy||disabled} onClick={queue}>{busy?"Submitting…":"Generate in background"}</SparkButton>{notice&&<p role="status" className="text-xs">{notice}</p>}</div>;
+ return <div className="space-y-1"><SparkButton type="button" actions={[request.kind==="music-pro"?"music_pro":"write"]} disabled={busy||disabled} onClick={queue}>{busy?"Submitting…":request.kind==="music-pro"?"Generate full song in background":"Generate in background"}</SparkButton>{notice&&<p role="status" className="text-xs">{notice}</p>}</div>;
 }

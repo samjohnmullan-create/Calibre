@@ -50,7 +50,7 @@ export type ActivityItem = {
   name: string;
   kind: "review" | "artwork" | "reference-sheet" | "character-draft" | "audio";
   chapterId?: string;
-  audioKind?: "speech"|"ambience"|"effects"|"music";
+  audioKind?: "speech"|"ambience"|"effects"|"music"|"music-pro";
   time: number;
   group: ActivityGroup;
   status: string;

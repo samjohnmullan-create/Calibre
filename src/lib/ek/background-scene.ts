@@ -6,7 +6,7 @@ export const backgroundSceneRequest=narrationRequest.pick({projectId:true,chapte
  parts:z.array(narrationRequest.pick({text:true,speaker:true,delivery:true})).min(1).max(MAX_BACKGROUND_SCENE_PARTS)
 }).strict().refine(v=>v.parts.reduce((n,p)=>n+p.text.length,0)<=2000,"Scene must be 2,000 characters or shorter.");
 export type BackgroundScenePart=z.infer<typeof backgroundSceneRequest>["parts"][number];
-export type BackgroundAudioJob={id:string;chapterId:string|null;entryId?:string|null;audioKind?:"speech"|"ambience"|"effects"|"music";label:string;status:"queued"|"running"|"ready"|"failed";createdAt:string;error:string|null;sceneId?:string|null;scenePosition?:number|null;sceneTotal?:number|null;sceneTitle?:string|null};
+export type BackgroundAudioJob={id:string;chapterId:string|null;entryId?:string|null;audioKind?:"speech"|"ambience"|"effects"|"music"|"music-pro";label:string;status:"queued"|"running"|"ready"|"failed";createdAt:string;error:string|null;sceneId?:string|null;scenePosition?:number|null;sceneTotal?:number|null;sceneTitle?:string|null};
 export function groupBackgroundScenes(jobs:readonly BackgroundAudioJob[]){
  const groups=new Map<string,BackgroundAudioJob[]>();
  for(const job of jobs){if(job.sceneId){const group=groups.get(job.sceneId)??[];group.push(job);groups.set(job.sceneId,group);}}

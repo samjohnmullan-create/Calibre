@@ -4,8 +4,9 @@ export const SPARK_MODES: readonly SparkMode[] = ["lite", "thinking"];
 export const isSparkMode = (v: unknown): v is SparkMode => v === "lite" || v === "thinking";
 
 /** What a Spark button asks for; resolves to a priced coin_prices action per mode. */
-export type SparkBase = "quick" | "assist" | "text" | "write" | "import" | "token" | "image" | "cover" | "map" | "map_hd";
+export type SparkBase = "quick" | "assist" | "text" | "write" | "import" | "token" | "image" | "cover" | "map" | "map_hd" | "music_pro";
 export const SPARK_ACTIONS = {
+  music_pro: { lite: "music_pro", thinking: "music_pro" },
   quick: { lite: "quick", thinking: "quick_thinking" },
   assist: { lite: "assist", thinking: "assist_thinking" },
   text: { lite: "text", thinking: "text_thinking" },
