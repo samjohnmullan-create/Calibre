@@ -1,18 +1,24 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { SparkActivityCentre } from "@/components/ek/SparkActivityCentre";
-import { parseSparkActivity } from "@/lib/ek/spark-activity";
+import { parseSparkActivity, sparkActivityImagesKey } from "@/lib/ek/spark-activity";
 
-const { list } = vi.hoisted(() => ({
-  list: vi.fn(async () => [
-    { id: "image-a", entryId: "entry-a", name: "Ashkeep", model: "FLUX", status: "completed", createdAt: 3000, error: null },
+const { list, notifyReady, notifyFailed, jobs } = vi.hoisted(() => {
+  const jobs = [
+    { id: "00000000-0000-4000-8000-000000000004", entryId: "entry-a", name: "Ashkeep", model: "FLUX", status: "completed", createdAt: 3000, error: null },
     { id: "00000000-0000-4000-8000-000000000001", entryId: "entry-sheet", name: "Sablekin", model: "Tencent", status: "completed", createdAt: 2500, error: null, referenceSheet: true },
     { id: "image-b", entryId: "entry-b", name: "Beckon", model: "SDXL", status: "unknown", createdAt: 2000, error: "Confirmation pending" },
     { id: "image-c", entryId: "entry-c", name: "Cinder", model: "SDXL", status: "failed", createdAt: 1000, error: "Worker timed out" },
-  ]),
-}));
+  ];
+  return { jobs, list: vi.fn(async ({data}: {data:{projectId:string;provider?:string}}) => jobs.filter(job => data.provider === "tencent" ? job.model === "Tencent" : job.model !== "Tencent")), notifyReady: vi.fn(), notifyFailed: vi.fn() };
+});
+vi.mock("sonner", () => ({ toast: { success: notifyReady, error: notifyFailed } }));
+beforeEach(() => {
+  vi.clearAllMocks();
+  list.mockImplementation(async ({data}) => jobs.filter(job => data.provider === "tencent" ? job.model === "Tencent" : job.model !== "Tencent"));
+});
 vi.mock("@/components/ek/CharacterDraftDialog", () => ({ CharacterDraftDialog: () => null }));
 vi.mock("@/lib/ek/ai/character-draft-queue.functions", () => ({
   listCharacterDraftJobs: async () => [
@@ -34,30 +40,37 @@ vi.mock("@/components/ek/ReviewQueue", () => ({
   }),
 }));
 
-it("loads image jobs on demand and groups them with the current world's lore reviews", async () => {
+function renderActivity() {
   const root = createRootRoute();
   const home = createRoute({ getParentRoute: () => root, staticData: { sitemap: false }, path: "/", component: () => <SparkActivityCentre projectId="world" /> });
   const loreEntry = createRoute({ getParentRoute: () => root, staticData: { sitemap: false }, path: "/p/$projectId/lore/$entryId", validateSearch: parseSparkActivity });
   const router = createRouter({ routeTree: root.addChildren([home, loreEntry]), history: createMemoryHistory() });
-  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  return client;
+}
+
+it("loads provider summaries before opening and groups them with the current world\'s lore reviews", async () => {
+  renderActivity();
   const trigger = await screen.findByRole("button", { name: /Spark activity/i });
-  expect(list).not.toHaveBeenCalled();
+  await waitFor(() => expect(trigger).toHaveTextContent("1 active"));
+  expect(list).toHaveBeenCalledWith({ data: { projectId: "world", provider: "runpod" } });
+  expect(list).toHaveBeenCalledWith({ data: { projectId: "world", provider: "tencent" } });
   fireEvent.click(trigger);
   expect(await screen.findByText("Ashkeep")).toBeVisible();
-  expect(list).toHaveBeenCalledWith({ data: { projectId: "world" } });
   expect(screen.getByText("Duskfall")).toBeVisible();
   expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open review" })).toHaveAttribute("href", "/p/world/lore/entry-d?spark=review");
+  expect(screen.getByRole("link", { name: "Review result" })).toHaveAttribute("href", "/p/world/lore/entry-d?spark=review");
 
-  fireEvent.click(screen.getByRole("button", { name: "Active" }));
+  fireEvent.click(screen.getByRole("button", { name: /1 Active/ }));
   expect(screen.getByText("Beckon")).toBeVisible();
   expect(screen.getByText(/Awaiting confirmation/)).toBeVisible();
   expect(screen.queryByText("Ashkeep")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Ready" }));
-  expect(screen.getByRole("link", { name: "Open image queue" })).toHaveAttribute("href", "/p/world/lore/entry-a?spark=artwork");
+  fireEvent.click(screen.getByRole("button", { name: /5 Ready/ }));
+  expect(screen.getByRole("link", { name: "View artwork" })).toHaveAttribute("href", "/p/world/lore/entry-a?spark=artwork&sparkJob=00000000-0000-4000-8000-000000000004");
   expect(screen.getByText("Duskfall")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Open reference sheet" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "View sheet" })).toHaveAttribute(
     "href", "/p/world/lore/entry-sheet?spark=reference-sheet&sparkJob=00000000-0000-4000-8000-000000000001",
   );
 
@@ -66,7 +79,7 @@ it("loads image jobs on demand and groups them with the current world's lore rev
   );
   expect(screen.getByRole("button", { name: "Open character draft" })).toBeVisible();
 
-  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  fireEvent.click(screen.getByRole("button", { name: /1 Failed/ }));
   expect(screen.getByText("Worker timed out")).toBeVisible();
   expect(screen.queryByText("Duskfall")).not.toBeInTheDocument();
 });
@@ -76,4 +89,29 @@ it("accepts only supported Spark activity links", () => {
   expect(parseSparkActivity({ spark: "artwork" })).toEqual({ spark: "artwork" });
   expect(parseSparkActivity({ spark: "token" })).toEqual({ spark: "token" });
   expect(parseSparkActivity({ spark: "approve" })).toEqual({});
+});
+
+it("keeps the healthy provider visible when the other fails", async () => {
+  list.mockImplementation(async ({data}) => {
+    if (data.provider === "tencent") throw new Error("Provider unavailable");
+    return jobs.filter(job => job.model !== "Tencent");
+  });
+  renderActivity();
+  fireEvent.click(await screen.findByRole("button", { name: /Spark activity/i }));
+  expect(await screen.findByText("Some activity could not be refreshed")).toBeVisible();
+  expect(screen.getByText("Ashkeep")).toBeVisible();
+  expect(screen.queryByText("Sablekin")).not.toBeInTheDocument();
+});
+
+it("announces an observed completion once while the window is closed", async () => {
+  const client = renderActivity();
+  const trigger = await screen.findByRole("button", { name: /Spark activity/i });
+  await waitFor(() => expect(trigger).toHaveTextContent("1 active"));
+  expect(notifyReady).not.toHaveBeenCalled();
+  const key=[...sparkActivityImagesKey("sam","world"),"runpod"];
+  await act(async () => {
+    client.setQueryData(key,jobs.filter(job => job.model !== "Tencent").map(job => job.id==="image-b"?{...job,status:"completed",error:null}:job));
+  });
+  await waitFor(() => expect(notifyReady).toHaveBeenCalledTimes(1));
+  expect(notifyReady).toHaveBeenCalledWith("Spark result ready",expect.objectContaining({action:expect.objectContaining({label:"View activity"})}));
 });

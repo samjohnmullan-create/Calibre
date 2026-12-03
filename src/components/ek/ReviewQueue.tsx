@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { discardLoreReview, listLoreReviews, reviewLore } from "@/lib/ek/ai/lore-review.functions";
-import { sparkActivityImagesKey } from "@/lib/ek/spark-activity";
+import { activityPollingInterval, sparkActivityImagesKey } from "@/lib/ek/spark-activity";
 import type { ReviewJob } from "@/lib/ek/review-queue";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -28,6 +28,7 @@ export function ReviewQueueProvider({ children, projectId }: { children: ReactNo
       if (previous && previous !== next) {
         queryClient.removeQueries({ queryKey: ["spark-lore-reviews", previous] });
         queryClient.removeQueries({ queryKey: sparkActivityImagesKey(previous) });
+        queryClient.removeQueries({ predicate: ({ queryKey }) => (queryKey[0] === "character-draft-jobs" && queryKey[2] === previous) || (queryKey[0] === "character-draft" && queryKey[1] === previous) || (queryKey[0] === "spark-image-jobs" && queryKey[3] === previous) });
       }
       previous = next;
       setOwner(next);
@@ -43,7 +44,8 @@ export function ReviewQueueProvider({ children, projectId }: { children: ReactNo
     queryKey: key,
     enabled: Boolean(owner),
     queryFn: () => list({ data: { projectId } }),
-    refetchInterval: (query) => query.state.data?.some((job) => job.status === "running") ? 4000 : false,
+    refetchInterval: (query) => query.state.data?.some((job) => job.status === "running") ? 4000 : activityPollingInterval(false),
+    refetchIntervalInBackground: false,
     staleTime: 0,
   });
 

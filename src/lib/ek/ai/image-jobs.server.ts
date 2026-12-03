@@ -114,12 +114,20 @@ export async function imageJobCallback(request: Request): Promise<Response> {
   } catch { return new Response(null,{status:503}); }
 }
 
-export async function listImageJobs(userId: string, projectId: string, entryId: string): Promise<Response> {
-  const query = () => table().select("*").eq("user_id",userId).eq("project_id",projectId).eq("entry_id",entryId).order("created_at",{ascending:false}).limit(20);
+export async function listImageJobs(userId: string, projectId: string, entryId: string, requestedId?: string): Promise<Response> {
+  const base = () => table().select("*").eq("user_id",userId).eq("project_id",projectId).eq("entry_id",entryId);
+  const query = async () => {
+    const recent = await base().order("created_at",{ascending:false}).limit(20);
+    if (recent.error || !requestedId || recent.data?.some(row => row.id === requestedId)) return recent;
+    // Activity can link to an older result; exact lookup retains all three scope predicates.
+    const requested = await base().eq("id",requestedId).maybeSingle();
+    if (requested.error) return { ...recent, data: null, error: requested.error };
+    return { ...recent, data: requested.data ? [requested.data, ...(recent.data ?? [])] : recent.data };
+  };
   const first = await query();
   if (first.error) return json({ error: "Queue unavailable." },503);
   const rows = (first.data ?? []) as JobRow[];
-  await Promise.allSettled(rows.filter(r => !terminal(r.status) && r.provider_job_id).slice(0,5).map(r => reconcile(r,r.provider_job_id!)));
+  await Promise.allSettled(rows.filter(r => !terminal(r.status) && r.provider_job_id).sort((a,b)=>Number(b.id===requestedId)-Number(a.id===requestedId)).slice(0,5).map(r => reconcile(r,r.provider_job_id!)));
   const latest = await query();
   if (latest.error) return json({error:"Queue unavailable."},503);
   const jobs = await Promise.all(((latest.data ?? []) as JobRow[]).map(async r => {

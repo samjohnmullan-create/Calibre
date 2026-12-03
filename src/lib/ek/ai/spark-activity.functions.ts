@@ -4,16 +4,17 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export const listSparkImageActivity = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ projectId: z.string().uuid() }))
+  .inputValidator(z.object({ projectId: z.string().uuid(), provider: z.enum(["runpod", "tencent"]).optional() }))
   .handler(async ({ data, context }) => {
     const { data: allowed, error } = await context.supabase.rpc("can_edit_project", { _project: data.projectId });
     if (error) throw new Error("Image activity could not be loaded.");
     if (!allowed) return [];
     const { listProjectImageJobs } = await import("./image-jobs.server");
     const { listTencentJobs } = await import("./tencent-jobs.server");
+    // Each provider can be refreshed independently without hiding another provider on failure.
     const [runpod, tencent] = await Promise.all([
-      listProjectImageJobs(context.userId, data.projectId, context.supabase),
-      listTencentJobs(context.userId, data.projectId),
+      data.provider === "tencent" ? Promise.resolve([]) : listProjectImageJobs(context.userId, data.projectId, context.supabase),
+      data.provider === "runpod" ? Promise.resolve([]) : listTencentJobs(context.userId, data.projectId),
     ]);
     if (!tencent.length) return runpod;
     const visible = await context.supabase.from("lore_entries").select("id,name")
