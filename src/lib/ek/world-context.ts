@@ -1,0 +1,38 @@
+// Pure resolver. Callers must authorize the project and load permitted records server-side.
+export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; start_year?: number | null };
+export type ContextEdge = { project_id: string; source_id: string; target_id: string; valid_from?: number | null; valid_to?: number | null };
+export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[], edges: readonly ContextEdge[], options: {
+  projectId: string; seedIds: readonly string[]; year?: number; allowSecret?: boolean; maxDepth?: number; limit?: number;
+}) {
+  const { projectId, year } = options;
+  if (year !== undefined && !Number.isFinite(year)) throw new Error("Invalid context year");
+  const depth = Math.max(0, Math.min(3, Math.floor(options.maxDepth ?? 2)));
+  const limit = Math.max(0, Math.min(100, Math.floor(options.limit ?? 30)));
+  const allowed = new Map(entries.filter(e => e.project_id === projectId &&
+    (e.is_secret === false || options.allowSecret === true) &&
+    (year === undefined || e.start_year == null || e.start_year <= year)).map(e => [e.id, e]));
+  const adjacency = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (edge.project_id !== projectId || !allowed.has(edge.source_id) || !allowed.has(edge.target_id)) continue;
+    if (year !== undefined && ((edge.valid_from != null && edge.valid_from > year) || (edge.valid_to != null && edge.valid_to < year))) continue;
+    for (const [a,b] of [[edge.source_id,edge.target_id],[edge.target_id,edge.source_id]] as const) {
+      const neighbors = adjacency.get(a) ?? new Set<string>();
+      neighbors.add(b); adjacency.set(a, neighbors);
+    }
+  }
+  const seen = new Set<string>();
+  const queue: {id:string; distance:number; via?:string}[] = [];
+  for (const id of options.seedIds) if (allowed.has(id) && !seen.has(id)) {
+    seen.add(id); queue.push({id,distance:0});
+  }
+  const result: {entry:T; distance:number; via?:string}[] = [];
+  for (let i=0; i<queue.length && result.length<limit; i++) {
+    const item=queue[i]!;
+    result.push({entry:allowed.get(item.id)!,distance:item.distance,via:item.via});
+    if (item.distance >= depth) continue;
+    for (const id of [...(adjacency.get(item.id) ?? [])].sort()) if (!seen.has(id)) {
+      seen.add(id); queue.push({id,distance:item.distance+1,via:item.id});
+    }
+  }
+  return result;
+}
