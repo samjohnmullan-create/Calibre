@@ -53,17 +53,21 @@ export function ChapterScenes({
     [busy, setBusy] = useState(false);
   const panel = useRef<HTMLDetailsElement>(null);
   const sceneField = useRef<HTMLLabelElement>(null);
-  const [captured, setCaptured] = useState<ReturnType<typeof writingLinks>>([]);
   const [surrounding, setSurrounding] = useState("");
   function stagePassage(s: ScenePassage) {
     if (s.text.length > 16000) { toast.info("Select a shorter passage (up to 16,000 characters)."); return; }
-    setCaptured(writingLinks(s.text)); setBrief(readableWriting(s.text)); setSurrounding(s.context); setImage("");
+    setBrief(s.text); setSurrounding(s.context); setImage("");
     if (panel.current) panel.current.open = true;
     sceneField.current?.scrollIntoView({block:"center"});
   }
   useEffect(() => { if (passage) stagePassage(passage); }, [passage]);
-  const selectedIds = [...writingLinks(brief),...captured.filter(l=>namedInPassage(l.label,brief))].map(l=>l.id);
-  const named = lore.filter(e=>namedInPassage(e.name, readableWriting(brief)));
+  const links = writingLinks(brief);
+  const selectedIds = links.map(l => l.id);
+  // Resolve unlinked prose separately: a linked name must not accidentally
+  // introduce a second, similarly named character into an illustration.
+  let plain = brief;
+  for (const link of [...links].reverse()) plain = plain.slice(0, link.start) + " " + plain.slice(link.end);
+  const named = lore.filter(e => namedInPassage(e.name, plain));
   const sources = [...new Set([...selectedIds,...named.filter(e=>!named.some(other=>other.id!==e.id && other.name.toLowerCase()===e.name.toLowerCase())).map(e=>e.id)])];
   const download = usePreparedArtwork(image || undefined, prepare);
   async function run(task: () => Promise<void>) {
