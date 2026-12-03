@@ -10,3 +10,5 @@
 - Base includes text conversation, interview and roleplay (GitHub checks passed; production deploy blocked by daily quota).
 - Add mode-specific suggested questions and explicit local transcript export/import. Transcript files are experimental, not canon; no automatic cloud storage.
 - Next: test the batch, improve session UX and reviewable memory extraction; release when Vercel permits.
+
+- Added author-reviewed conversion of individual replies into existing personal memory or knowledge records. No AI charge, automatic canon change, or database migration. Existing editor autosave handles persistence.

@@ -4,12 +4,15 @@ import {useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
+import {ConversationDiscoveryReview} from "./ConversationDiscoveryReview";
+import type {ConversationDiscovery} from "@/lib/ek/conversation-discoveries";
 import {SparkButton} from "./SparkButton";
 import {speakWithCharacter} from "@/lib/ek/ai/character-conversation.functions";
 import {CONVERSATION_MODES,INTERVIEW_PROMPTS,conversationArchive,loadConversationArchive,conversationInput,type ConversationInput,type ConversationTurn} from "@/lib/ek/character-conversation";
 
-export function CharacterConversation({projectId,entryId,name,onBeforeSend}:{projectId:string;entryId:string;name:string;onBeforeSend:()=>Promise<void>}) {
+export function CharacterConversation({projectId,entryId,name,onBeforeSend,onApproveDiscovery}:{projectId:string;entryId:string;name:string;onBeforeSend:()=>Promise<void>;onApproveDiscovery:(draft:ConversationDiscovery)=>void}) {
  const [mode,setMode]=useState<ConversationInput["mode"]>("conversation"),[year,setYear]=useState(""),[message,setMessage]=useState(""),[history,setHistory]=useState<ConversationTurn[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [review,setReview]=useState<{reply:string;index:number}|null>(null),[notice,setNotice]=useState("");
  const fileRef=useRef<HTMLInputElement>(null);
  const running=useRef(false),send=useServerFn(speakWithCharacter),qc=useQueryClient();
  function saveTranscript(){
@@ -25,7 +28,7 @@ export function CharacterConversation({projectId,entryId,name,onBeforeSend}:{pro
    if(file.size>600000)throw new Error("Conversation file is too large.");
    const saved=loadConversationArchive(await file.text(),projectId,entryId);
    if(running.current)return;
-   setMode(saved.mode);setYear(saved.year===undefined?"":String(saved.year));setHistory(saved.history);setMessage("");setError("");
+   setReview(null);setNotice("");setMode(saved.mode);setYear(saved.year===undefined?"":String(saved.year));setHistory(saved.history);setMessage("");setError("");
   }catch(e){setError(e instanceof Error?e.message:"Cannot read conversation.");}
  }
  async function ask(){
@@ -48,10 +51,12 @@ export function CharacterConversation({projectId,entryId,name,onBeforeSend}:{pro
  <label className="block text-xs">Mode<select className="min-h-10 w-full rounded border bg-background p-2 text-sm" value={mode} disabled={busy||history.length>0} onChange={e=>setMode(e.target.value as ConversationInput["mode"])}>{CONVERSATION_MODES.map(m=><option key={m} value={m}>{m[0].toUpperCase()+m.slice(1)}</option>)}</select></label>
  <label className="block text-xs">World year<Input type="number" step={1} placeholder="Current character" value={year} disabled={busy||history.length>0} onChange={e=>setYear(e.target.value)}/></label></div>
  {year.trim()&&<p className="text-xs text-muted-foreground">Historical mode omits undated personality and knowledge. Unknown details may remain unknown.</p>}
- <div aria-live="polite" className="max-h-96 space-y-2 overflow-y-auto rounded border p-2">{history.length?history.map((turn,i)=><div key={i} className={"rounded p-3 break-words "+(turn.role==="user"?"bg-muted":"border bg-card")}><p className="text-xs font-medium text-muted-foreground">{turn.role==="user"?"You":name}</p><p className="whitespace-pre-wrap text-sm">{turn.text}</p></div>):<p className="p-2 text-sm text-muted-foreground">Try asking about their hopes, fears or a memory.</p>}{busy&&<p role="status" className="p-2 text-xs">Waiting for a reply…</p>}</div>
+ <div aria-live="polite" className="max-h-96 space-y-2 overflow-y-auto rounded border p-2">{history.length?history.map((turn,i)=><div key={i} className={"rounded p-3 break-words "+(turn.role==="user"?"bg-muted":"border bg-card")}><p className="text-xs font-medium text-muted-foreground">{turn.role==="user"?"You":name}</p><p className="whitespace-pre-wrap text-sm">{turn.text}</p>{turn.role==="assistant"&&<Button type="button" variant="ghost" size="sm" disabled={busy} onClick={()=>{setReview({reply:turn.text,index:i});setNotice("");}}>Review as memory or belief</Button>}</div>):<p className="p-2 text-sm text-muted-foreground">Try asking about their hopes, fears or a memory.</p>}{busy&&<p role="status" className="p-2 text-xs">Waiting for a reply…</p>}</div>
+ {review&&<ConversationDiscoveryReview key={review.index+":"+review.reply} reply={review.reply} onCancel={()=>setReview(null)} onApprove={draft=>{onApproveDiscovery(draft);setReview(null);setNotice("Added to the character editor. Check the page save status.");}}/>}
+ {notice&&<p role="status" className="text-xs text-muted-foreground">{notice}</p>}
  <div className="space-y-1"><p className="text-xs font-medium">Suggested questions</p><div className="flex flex-wrap gap-1">{INTERVIEW_PROMPTS[mode].map(q=><Button key={q} type="button" variant="outline" size="sm" className="h-auto min-h-9 max-w-full whitespace-normal text-left" disabled={busy} onClick={()=>setMessage(q)}>{q}</Button>)}</div></div>
  <Textarea aria-label="Message to character" rows={3} maxLength={2000} value={message} onChange={e=>setMessage(e.target.value)} disabled={busy} placeholder="What would you like to ask?"/>
- <div className="flex flex-wrap items-center gap-2"><SparkButton type="button" actions={["write"]} disabled={busy||!message.trim()} onClick={ask}>Send message</SparkButton><Button type="button" variant="ghost" disabled={busy||!history.length} onClick={()=>{if(window.confirm("Clear this experimental conversation?")){setHistory([]);setError("");}}}>New conversation</Button></div>
+ <div className="flex flex-wrap items-center gap-2"><SparkButton type="button" actions={["write"]} disabled={busy||!message.trim()} onClick={ask}>Send message</SparkButton><Button type="button" variant="ghost" disabled={busy||!history.length} onClick={()=>{if(window.confirm("Clear this experimental conversation?")){setHistory([]);setReview(null);setNotice("");setError("");}}}>New conversation</Button></div>
  <div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" disabled={busy||!history.length} onClick={saveTranscript}>Save transcript</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>fileRef.current?.click()}>Load transcript</Button><input ref={fileRef} type="file" accept=".json,application/json" className="hidden" aria-label="Load saved character conversation" onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void restoreTranscript(f);}}/></div>
  <p className="text-xs text-muted-foreground">Saved transcripts are files on your device, not cloud backups. They can contain private fictional lore; share them only when intended.</p>
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
