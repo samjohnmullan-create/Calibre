@@ -258,7 +258,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return (f.kind === "area" || f.kind === "marker") && (resourcesOf(ps).some((r) => ["grain", "vineyard", "timber"].includes(r))
       || /forest|rainforest|taiga|grassland|savanna|scrub/.test(kind) || /farm|field|forest|wood|orchard|meadow|pasture|vineyard/i.test(`${e?.name ?? ""} ${f.label ?? ""}`));
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
-  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
@@ -436,7 +436,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     finally { markerSaving.current = false; setMarkerBusy(false); cancelMarkerEdit(); }
   }
   function startMarkerDrag(p: Pt) {
-    if (!selectedF || !markerEditable || markerSaving.current || tool !== "select" || inspectorVisible || markerPreview) return false;
+    if (elev.editActive || !selectedF || !markerEditable || markerSaving.current || tool !== "select" || inspectorVisible || markerPreview) return false;
     const k = api.current?.getView().k ?? 1;
     if (!hitTestAll(visible, p, W, H, k).some(f => f.id === selectedF.id)) return false;
     markerDrag.current = { feature: selectedF, start: p }; return true;
@@ -657,7 +657,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
 
   function onTap(p: Pt) {
-    if (markerPreview || markerSaving.current || elev.surveyTap(p)) return;
+    if (markerPreview || markerSaving.current || elev.editTap(p) || elev.surveyTap(p)) return;
     if (mapView.grid) readCell(p);
     if (!previousContext.current && tool !== "select") previousContext.current = { group, open: commandsOpen, preset: presetId };
     setCommandsOpen(false);
@@ -698,7 +698,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setChildHint(hit ? null : (showChildren && kids.find((c) => pointInPolygon(p, coverageOf(c)!))) || null);
   }
   function onDoubleTap(p: Pt) {
-    if (libraryPlacing) return;
+    if (libraryPlacing || elev.editActive) return;
     if (tool === "area" || tool === "region" || tool === "line") return finishDraft();
     const child = showChildren && kids.find((c) => pointInPolygon(p, coverageOf(c)!));
     if (child) enter(child);
@@ -878,9 +878,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
         <div className="map-enter relative min-h-0 flex-1">
           <MapViewport ref={api} imageUrl={url} W={W} H={H} animating={animating} under={elev.under} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
-            placementMode={libraryPlacing} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
+            placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
-            cursor={tool === "select" ? "grab" : "crosshair"}
+            cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited ? inherited : []} fromChildren={showChildren ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
@@ -900,6 +900,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(true)}><X className="h-4 w-4" />Cancel</Button>
           <Button size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(false)}><Check className="h-4 w-4" />Done</Button>
         </div>}
+        {elev.editHint && !commandsOpen && <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3"><Button variant="secondary" size="sm" className="pointer-events-auto max-w-full whitespace-normal shadow-panel" onClick={()=>setCommandsOpen(true)}>{elev.editHint} · Open terrain tools</Button></div>}
         {/* drawing controls */}
         {((draft.length > 0 && tool !== "ai" && tool !== "slice") || (tool === "edit" && editGeom)) && (
           <div className="absolute inset-x-0 bottom-24 z-30 flex justify-center gap-2 md:bottom-24">
