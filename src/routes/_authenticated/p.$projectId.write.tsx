@@ -190,7 +190,7 @@ function Studio() {
         </div>
         {(mode === "write" || zen) && <>
         {chapter ? <ChapterEditor key={chapter.id} projectId={projectId} meta={chapter} lore={lore} chapters={chapters} panels={panels} setPanels={setPanels} zen={zen} docket={docket}
-          onZen={() => setZen(!zen)} onDocket={() => setPanels({ dock: !docket })} onDeleted={() => go(book.id)} />
+          onDeleted={() => go(book.id)} />
           : <div className="py-20 text-center"><p className="text-muted-foreground">This book has no chapters yet.</p><Button className="mt-4" onClick={newChapter}><Plus />Write the first chapter</Button></div>}
         </>}
       </main>
@@ -212,8 +212,8 @@ function isRecoveryDraft(value: unknown): value is Draft {
     (d.content === null || (typeof d.content === "object" && d.content?.type === "doc"));
 }
 
-function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen, docket, onZen, onDocket, onDeleted }: {
-  projectId: string; meta: ChapterMeta; lore: ReturnType<typeof useLoreIndex>["data"] & object; chapters: ChapterMeta[]; panels: StudioPanels; setPanels: (p: Partial<StudioPanels>) => void; zen: boolean; docket: boolean; onZen: () => void; onDocket: () => void; onDeleted: () => void;
+function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen, docket, onDeleted }: {
+  projectId: string; meta: ChapterMeta; lore: ReturnType<typeof useLoreIndex>["data"] & object; chapters: ChapterMeta[]; panels: StudioPanels; setPanels: (p: Partial<StudioPanels>) => void; zen: boolean; docket: boolean; onDeleted: () => void;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
