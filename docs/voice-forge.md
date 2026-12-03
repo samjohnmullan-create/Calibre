@@ -4,3 +4,6 @@ Start with reusable provider/model/voice profiles and bounded MP3 auditions. Ope
 Added all 30 documented Voxtral 2 preset variants, human-readable labels, and optional literal pronunciation substitutions. Speech text is validated before coin reservation; max 300 characters after substitution. No real audio request performed. Docs: https://docs.mistral.ai/studio/audio/text-to-speech/voices and https://openrouter.ai/blog/tutorials/text-to-speech/.
 
 Added optional spoken replies using server-loaded saved character voice profiles, explicitly charged short segments and free in-session replay. Persistent audio storage remains pending review of access policies and storage limits.
+
+
+Private audio library: explicit saves to a proposed private `character-audio` bucket, account/project/character paths, authenticated blob downloads and delete action. SQL is review-only in docs/character-audio-storage.sql, not applied. Before enabling production: verify live bucket/policies, test owner/editor/viewer and cross-project denial, assess storage quota and orphan-file cleanup when characters/worlds are deleted. Existing artwork policy is not reused. No cloud storage is active until SQL is reviewed and applied.
