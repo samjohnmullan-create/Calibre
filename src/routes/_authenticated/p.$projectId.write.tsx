@@ -123,7 +123,7 @@ function Studio() {
           <SelectTrigger aria-label="Book"><SelectValue /></SelectTrigger>
           <SelectContent>{books.map((b) => <SelectItem key={b.id} value={b.id}>{b.title}</SelectItem>)}<SelectItem value="__new">+ New book</SelectItem></SelectContent>
         </Select>
-        <Input aria-label="Book title" className="mt-3 font-display text-lg" value={book.title} onChange={(e) => patchBook({ title: e.target.value })} />
+        <Input aria-label="Book title" className="mt-3 font-display text-lg" value={book.title} onValueChange={value => patchBook({ title: value })} />
         <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
           <span>{total.toLocaleString()} words</span><span>·</span>
           <label className="inline-flex items-center gap-1">goal <input aria-label="Word goal" inputMode="numeric" className="w-20 rounded border bg-transparent px-1 py-0.5" value={book.target_word_count ?? ""} placeholder="—" onChange={(e) => patchBook({ target_word_count: e.target.value ? Number(e.target.value.replace(/\D/g, "")) || null : null })} /></label>
@@ -236,20 +236,20 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
           <Button size="icon" variant="ghost" aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={onZen}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
         </div>
       </div>
-      <Input aria-label="Chapter title" value={draft.title} onChange={(e) => update({ title: e.target.value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       {!zen && <section>
         <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />
           <LorePick label="Setting" value={draft.location_id} options={places} onChange={(v) => update({ location_id: v })} />
-          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onChange={(e) => update({ year: e.target.value === "" || e.target.value === "-" ? null : Number(e.target.value) || 0 })} /></label>
+          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onValueChange={value => update({ year: value === "" || value === "-" ? null : Number(value) || 0 })} /></label>
           <label className="text-xs text-muted-foreground">Status
             <Select value={draft.status} onValueChange={(v) => update({ status: v })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
               <SelectContent>{WRITING_STATUSES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent></Select></label>
         </div>
         <ChapterCast projectId={projectId} chapterId={meta.id} povId={draft.pov_character_id} lore={lore} /></>}
         <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.beats} onClick={() => setPanels({ beats: !panels.beats })}>{panels.beats ? <ChevronUp /> : <ChevronDown />}Outline & beats</Button>
-        {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
+        {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onValueChange={value => update({ summary: value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
       </section>}
       <div className="manuscript mt-6 font-serif text-lg leading-relaxed">
         <LoreEditor onIllustrate={()=>{const p=selectedPassage(editorRef.current); if(p)setPassage(p);}} projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"

@@ -57,7 +57,7 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
     <h2 className="font-display text-2xl">{mode === "dump" ? "Mind dump" : "Book outline"}</h2>
     {mode === "dump" ? <>
       <label className="block space-y-2"><span>What’s on your mind?</span>
-        <Textarea rows={6} value={note} disabled={busy} onChange={e => setNote(e.target.value)}
+        <Textarea rows={6} value={note} disabled={busy} onValueChange={value => setNote(value)}
           placeholder="A scene you can picture, a line of dialogue, a twist you haven’t figured out yet…" /></label>
       <Button disabled={busy || !note.trim() || !ideas.isSuccess} onClick={saveNote}>Save idea</Button>
       {ideas.isError && <Button variant="outline" onClick={() => ideas.refetch()}>Retry loading ideas</Button>}
@@ -80,8 +80,8 @@ export function ManuscriptPlanner({ projectId, bookId, chapters, mode, openChapt
       {!compose && <Button onClick={() => setCompose(true)}>Outline a chapter</Button>}
     </>}
     {compose && <form className="space-y-3 rounded-lg border p-4" onSubmit={e => {e.preventDefault(); void addChapter();}}>
-      <label className="block">Chapter title<Input value={title} autoFocus disabled={busy} onChange={e => setTitle(e.target.value)} /></label>
-      <label className="block">What happens in this chapter?<Textarea rows={5} value={summary} disabled={busy} onChange={e => setSummary(e.target.value)} /></label>
+      <label className="block">Chapter title<Input value={title} autoFocus disabled={busy} onValueChange={value => setTitle(value)} /></label>
+      <label className="block">What happens in this chapter?<Textarea rows={5} value={summary} disabled={busy} onValueChange={value => setSummary(value)} /></label>
       <div className="flex gap-2"><Button disabled={busy || !title.trim()}>Add to outline</Button>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {setCompose(false); setSummary(""); setTitle("");}}>Cancel</Button></div>
     </form>}

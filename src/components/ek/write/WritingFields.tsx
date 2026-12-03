@@ -39,25 +39,100 @@ export function LinkedWriting({ text, linksOnly = false }: { text: string; links
 }
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
-function useWritingField(initial: string) {
+type ValueProps = {
+  value?: string | number | readonly string[];
+  defaultValue?: string | number | readonly string[];
+  onValueChange?: (value: string) => void;
+  onValueBlur?: (value: string) => void;
+  maxLength?: number;
+};
+
+function projectField(raw: string) {
+  let display = "",
+    end = 0;
+  const links = writingLinks(raw).map((link) => {
+    display += raw.slice(end, link.start);
+    const start = display.length;
+    display += "@" + link.label;
+    end = link.end;
+    return { start, end: display.length, token: raw.slice(link.start, link.end) };
+  });
+  return { display: display + raw.slice(end), links };
+}
+
+// Keep IDs on untouched mentions. Editing inside a name turns it into ordinary text.
+function replaceRange(
+  model: ReturnType<typeof projectField>,
+  start: number,
+  end: number,
+  insert: string,
+) {
+  function part(from: number, to: number) {
+    let text = "",
+      cursor = from;
+    for (const link of model.links) {
+      if (link.start < from || link.end > to) continue;
+      text += model.display.slice(cursor, link.start) + link.token;
+      cursor = link.end;
+    }
+    return text + model.display.slice(cursor, to);
+  }
+  return part(0, start) + insert + part(end, model.display.length);
+}
+
+function useWritingField(p: ValueProps) {
   const { entries } = useContext(WritingLore);
   const picker = useRef<LoreLinkPickerHandle>(null);
+  const [local, setLocal] = useState(String(p.defaultValue ?? ""));
+  const raw = String(p.value ?? local);
+  const model = projectField(raw);
   const [target, setTarget] = useState<{
     el: Field;
     start: number;
     end: number;
     query: string;
   } | null>(null);
-  const [text, setText] = useState(initial);
-  function inspect(el: Field) {
-    setText(el.value);
+  const [focused, setFocused] = useState(false);
+  function save(next: string) {
+    if (p.maxLength != null && next.length > p.maxLength && next.length > raw.length) return false;
+    setLocal(next);
+    p.onValueChange?.(next);
+    return true;
+  }
+  function inspect(el: Field, current = model) {
     const end = el.selectionStart ?? 0;
     const match = /(?:^|\s)@([^@\[\]\n]{0,80})$/.exec(el.value.slice(0, end));
+    const start = match ? end - match[1].length - 1 : -1;
     setTarget(
-      match && end === el.selectionEnd && !el.readOnly
-        ? { el, end, start: end - match[1].length - 1, query: match[1] }
+      match &&
+        !el.readOnly &&
+        end === el.selectionEnd &&
+        !current.links.some((link) => link.start === start)
+        ? { el, start, end, query: match[1] }
         : null,
     );
+  }
+  function change(el: Field) {
+    const next = el.value,
+      old = model.display;
+    let left = 0,
+      right = 0;
+    const caret = el.selectionEnd ?? next.length;
+    while (
+      right < next.length - caret &&
+      right < old.length &&
+      old[old.length - 1 - right] === next[next.length - 1 - right]
+    )
+      right++;
+    while (left < old.length - right && left < next.length - right && old[left] === next[left])
+      left++;
+    const value = replaceRange(
+      model,
+      left,
+      old.length - right,
+      next.slice(left, next.length - right),
+    );
+    if (save(value)) inspect(el, projectField(value));
   }
   const menu = target && (
     <div className="absolute z-50" onMouseDown={(e) => e.preventDefault()}>
@@ -67,16 +142,8 @@ function useWritingField(initial: string) {
         onChoose={(choice) => {
           if (choice.kind !== "entry") return;
           const { el, start, end } = target;
-          const token = writingToken(choice.entry) + " ";
-          if (
-            el.hasAttribute("maxlength") &&
-            el.maxLength >= 0 &&
-            el.value.length - (end - start) + token.length > el.maxLength
-          )
-            return;
-          el.setRangeText(token, start, end, "end");
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          setText(el.value);
+          if (!save(replaceRange(model, start, end, writingToken(choice.entry) + " "))) return;
+          el.setRangeText("@" + choice.entry.name + " ", start, end, "end");
           setTarget(null);
           el.focus();
         }}
@@ -84,13 +151,20 @@ function useWritingField(initial: string) {
     </div>
   );
   return {
-    text,
-    menu,
+    raw,
+    model,
+    change,
     inspect,
-    close: () => setTarget(null),
+    menu,
+    focused,
+    setFocused,
+    blur() {
+      setTarget(null);
+      setFocused(false);
+      p.onValueBlur?.(raw);
+    },
     key(e: React.KeyboardEvent) {
-      if (!target) return;
-      if (e.key === "Escape" || picker.current?.onKeyDown(e.nativeEvent)) {
+      if (target && (e.key === "Escape" || picker.current?.onKeyDown(e.nativeEvent))) {
         e.preventDefault();
         e.stopPropagation();
         if (e.key === "Escape") setTarget(null);
@@ -99,55 +173,62 @@ function useWritingField(initial: string) {
   };
 }
 
-export function Textarea(p: ComponentProps<"textarea">) {
-  const f = useWritingField(String(p.value ?? p.defaultValue ?? ""));
+type WriteProps<T extends "input" | "textarea"> = Omit<ComponentProps<T>, "onChange" | "onBlur"> &
+  ValueProps;
+
+export function Textarea({
+  onValueChange,
+  onValueBlur,
+  defaultValue,
+  ...p
+}: WriteProps<"textarea">) {
+  const f = useWritingField({ ...p, defaultValue, onValueChange, onValueBlur });
   return (
     <span className="relative block">
       <PlainTextarea
         {...p}
+        value={f.model.display}
+        onFocus={() => f.setFocused(true)}
+        onChange={(e) => f.change(e.currentTarget)}
         onSelect={(e) => f.inspect(e.currentTarget)}
-        onChange={(e) => {
-          f.inspect(e.currentTarget);
-          p.onChange?.(e);
-        }}
-        onBlur={(e) => {
-          f.close();
-          p.onBlur?.(e);
-        }}
+        onBlur={f.blur}
         onKeyDown={(e) => {
           f.key(e);
           if (!e.defaultPrevented) p.onKeyDown?.(e);
         }}
       />
       {f.menu}
-      <LinkedWriting text={String(p.value ?? f.text)} linksOnly />
+      {!f.focused && <LinkedWriting text={f.raw} linksOnly />}
     </span>
   );
 }
-
-export function Input(p: ComponentProps<"input">) {
-  const f = useWritingField(String(p.value ?? p.defaultValue ?? ""));
-  if (p.inputMode === "numeric" || (p.type && p.type !== "text")) return <PlainInput {...p} />;
+export function Input({ onValueChange, onValueBlur, defaultValue, ...p }: WriteProps<"input">) {
+  const f = useWritingField({ ...p, defaultValue, onValueChange, onValueBlur });
+  if ((p.type && p.type !== "text") || p.inputMode === "numeric")
+    return (
+      <PlainInput
+        {...p}
+        defaultValue={defaultValue}
+        onChange={(e) => onValueChange?.(e.target.value)}
+        onBlur={(e) => onValueBlur?.(e.target.value)}
+      />
+    );
   return (
     <span className="relative block">
       <PlainInput
         {...p}
+        value={f.model.display}
+        onFocus={() => f.setFocused(true)}
+        onChange={(e) => f.change(e.currentTarget)}
         onSelect={(e) => f.inspect(e.currentTarget)}
-        onChange={(e) => {
-          f.inspect(e.currentTarget);
-          p.onChange?.(e);
-        }}
-        onBlur={(e) => {
-          f.close();
-          p.onBlur?.(e);
-        }}
+        onBlur={f.blur}
         onKeyDown={(e) => {
           f.key(e);
           if (!e.defaultPrevented) p.onKeyDown?.(e);
         }}
       />
       {f.menu}
-      <LinkedWriting text={String(p.value ?? f.text)} linksOnly />
+      {!f.focused && <LinkedWriting text={f.raw} linksOnly />}
     </span>
   );
 }
