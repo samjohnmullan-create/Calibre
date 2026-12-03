@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {conversationInput} from "../lib/ek/character-conversation";
+import {conversationInput,loadConversationArchive,INTERVIEW_PROMPTS} from "../lib/ek/character-conversation";
 const id="00000000-0000-4000-8000-000000000001";
 const valid={projectId:id,entryId:id,mode:"interview",message:"What do you remember?"};
 describe("character conversation input",()=>{
@@ -16,4 +16,15 @@ describe("character conversation input",()=>{
   expect(conversationInput.safeParse({...valid,history:pair.slice(1)}).success).toBe(false);
   expect(conversationInput.safeParse({...valid,history:Array.from({length:6},()=>pair).flat()}).success).toBe(false);
  });
+});
+
+describe("conversation archives",()=>{
+ const archive={version:1,projectId:id,entryId:id,mode:"interview",year:12,history:[{role:"user",text:"Question"},{role:"assistant",text:"Answer"}]};
+ it("restores complete exchanges for the same character",()=>expect(loadConversationArchive(JSON.stringify(archive),id,id)).toEqual(archive));
+ it("rejects mismatched characters and malformed transcripts",()=>{
+  expect(()=>loadConversationArchive(JSON.stringify(archive),id,"00000000-0000-4000-8000-000000000002")).toThrow();
+  expect(()=>loadConversationArchive(JSON.stringify({...archive,history:archive.history.slice(1)}),id,id)).toThrow();
+  expect(()=>loadConversationArchive("x".repeat(600001),id,id)).toThrow();
+ });
+ it("provides prompts for every mode",()=>expect(Object.values(INTERVIEW_PROMPTS).every(p=>p.length>0)).toBe(true));
 });

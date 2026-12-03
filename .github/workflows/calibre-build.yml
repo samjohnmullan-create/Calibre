@@ -1,7 +1,7 @@
 name: Calibre independent build check
 on:
   push:
-    branches: [calibre-import]
+    branches: [calibre-import, calibre-batch]
   pull_request:
     branches: [calibre-import]
   workflow_dispatch:
