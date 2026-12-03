@@ -7,7 +7,8 @@
 // the build fails. Never add compression (compressPublicAssets, vite-plugin-compression):
 // hosting already compresses at the edge.
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
-import { loadEnv } from "vite";
+import { loadEnv, type ConfigEnv } from "vite";
+import { workflow } from "workflow/vite";
 import path from 'node:path';
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/tanstack/vite";
@@ -18,7 +19,7 @@ import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/tanstack/vite";
 const serverEnv = loadEnv(process.env.NODE_ENV ?? "development", process.cwd(), "");
 Object.assign(process.env, serverEnv);
 
-export default defineConfig({
+const calibreConfig = defineConfig({
   // Vercel requires its own Nitro preset; keep the existing cPanel build as a fallback.
   nitro: process.env.VERCEL === "1"
     ? { preset: "vercel" }
@@ -37,3 +38,9 @@ export default defineConfig({
     server: { entry: "server" },
   },
 });
+
+// Workflow transforms must precede the framework plugins installed by Lovable.
+export default async (env: ConfigEnv) => {
+  const config = await calibreConfig(env);
+  return { ...config, plugins: [workflow(), ...(config.plugins ?? [])] };
+};

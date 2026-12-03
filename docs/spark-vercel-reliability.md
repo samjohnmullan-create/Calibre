@@ -22,3 +22,11 @@ No production schema, environment variables or live site changed by this PR.
 - Added the service-role Supabase RPC transport and worker tests for successful reservation, stale attempts and ambiguous response recovery. Existing storage selection remains unchanged pending schema rollout and worker execution changes.
 - CI runs the proposal against disposable PostgreSQL 17 and fake billing functions, checks RLS and grants, scope, deduplication, charges, retries and refunds. No live database or secret is used.
 - Remaining gate: durable workflow execution. Prefer a supported Vercel Workflow SDK integration compatible with pinned TanStack Start/Nitro dependencies. Bounded waitUntil alone cannot resume after a crash. Verify preview, interrupted requests, and dependency lock before activation.
+
+## Batch 3: durable lore review worker (off by default)
+- Installed Workflow SDK 5.8.2 with the exact generated Bun lockfile. Prepend its Vite transforms to the existing framework configuration. Preserve the cPanel preset.
+- Prepare lore prompts using the signed-in user's RLS-scoped client, then store the private prepared input in the proposed PostgreSQL queue. Dispatch only account/world/job IDs and an attempt timestamp to the durable workflow.
+- Recheck membership and entry existence before generating and before storing a draft. The queue strips private payloads from list/start/retry responses and clears them on completion or expiry.
+- Reuse atomic reservations and refund reconciliation; disable automatic retries of an ambiguous paid model call.
+- `CALIBRE_DURABLE_LORE_REVIEWS=1` is required to select the new lore store and dispatcher. Do not enable until the SQL proposal is reviewed and installed in the intended environment and a protected preview has exercised a real workflow. Existing queues are unchanged otherwise.
+- Character draft and Tencent image queues are not yet migrated. This change is the first consumer, not an all-queue cutover.

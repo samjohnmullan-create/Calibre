@@ -48,7 +48,10 @@ export function createPostgresReviewStore<T>(kind: ReviewQueueKind, rpc: ReviewQ
 
 /** Server-only Supabase transport. Do not select until the schema and execution lifecycle are verified. */
 export function createSupabaseReviewStore<T>(kind: ReviewQueueKind): ReviewJobStore<T> {
-  return createPostgresReviewStore<T>(kind, async (operation, queueKind, args) => {
+  return createPostgresReviewStore<T>(kind, callSupabaseReviewQueue);
+}
+
+export async function callSupabaseReviewQueue(operation: string, queueKind: ReviewQueueKind, args: Record<string, unknown>) {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const client = supabaseAdmin as unknown as import("@supabase/supabase-js").SupabaseClient;
     const { data, error } = await client.rpc("calibre_spark_review_queue", {
@@ -56,5 +59,4 @@ export function createSupabaseReviewStore<T>(kind: ReviewQueueKind): ReviewJobSt
     });
     if (error) throw new Error("Spark job storage is temporarily unavailable.");
     return data;
-  });
 }

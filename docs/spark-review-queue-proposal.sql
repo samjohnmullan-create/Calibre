@@ -13,6 +13,7 @@ create table public.calibre_spark_review_jobs (
   started_at bigint not null,
   status text not null check (status in ('running', 'ready', 'failed')),
   result jsonb,
+  payload jsonb,
   error text,
   ledger text,
   unique (kind, owner, project_id, entry_id)
@@ -47,7 +48,7 @@ begin
     perform pg_advisory_xact_lock(hashtextextended(queue_kind || ':' || uid::text, 0));
     update public.calibre_spark_review_jobs
       set status = case when result is null then 'failed' else 'ready' end,
-          error = 'This Spark job was interrupted. You can start it again.'
+          error = 'This Spark job was interrupted. You can start it again.', payload = null
       where kind=queue_kind and owner=uid and status='running' and started_at < ts-300000;
     delete from public.calibre_spark_review_jobs
       where kind=queue_kind and owner=uid and ledger is null and started_at < ts-604800000;
@@ -55,6 +56,9 @@ begin
 
   case operation
   when 'start' then
+    if args ? 'payload' and (jsonb_typeof(args->'payload') <> 'object' or octet_length((args->'payload')::text)>2000000) then
+      raise exception 'Invalid durable payload';
+    end if;
     select * into old from public.calibre_spark_review_jobs
       where kind=queue_kind and owner=uid and project_id=pid and entry_id=args->>'entryId';
     if old.status='running' then return jsonb_build_object('ok',false,'error','A draft is already running. Open Spark Activity.'); end if;
@@ -65,9 +69,9 @@ begin
     if count_running >= 3 then return jsonb_build_object('ok',false,'error','Three drafts are already running.'); end if;
     if old.id is null and count_total >= 20 then return jsonb_build_object('ok',false,'error','The draft queue is full.'); end if;
     if old.id is not null then delete from public.calibre_spark_review_jobs where id=old.id and ledger is null; end if;
-    insert into public.calibre_spark_review_jobs(kind,owner,project_id,entry_id,name,snapshot,started_at,status)
-      values(queue_kind,uid,pid,args->>'entryId',args->>'name',args->>'snapshot',ts,'running') returning * into old;
-    return jsonb_build_object('ok',true,'job',to_jsonb(old)-'owner'-'ledger'-'kind');
+    insert into public.calibre_spark_review_jobs(kind,owner,project_id,entry_id,name,snapshot,started_at,status,payload)
+      values(queue_kind,uid,pid,args->>'entryId',args->>'name',args->>'snapshot',ts,'running',args->'payload') returning * into old;
+    return jsonb_build_object('ok',true,'job',to_jsonb(old)-'owner'-'ledger'-'kind'-'payload');
   when 'retry' then
     update public.calibre_spark_review_jobs
       set status='running',error=null,started_at=greatest(started_at+1,ts)
@@ -76,14 +80,28 @@ begin
         and (select count(*) from public.calibre_spark_review_jobs where kind=queue_kind and owner=uid and status='running') < 3
       returning * into old;
     if not found then return jsonb_build_object('ok',false,'error','This draft changed or the queue is busy. Refresh and try again.'); end if;
-    return jsonb_build_object('ok',true,'job',to_jsonb(old)-'owner'-'ledger'-'kind');
+    return jsonb_build_object('ok',true,'job',to_jsonb(old)-'owner'-'ledger'-'kind'-'payload');
   when 'list' then
-    return (select coalesce(jsonb_agg(to_jsonb(j)-'owner'-'ledger'-'kind' order by started_at desc),'[]'::jsonb)
+    return (select coalesce(jsonb_agg(to_jsonb(j)-'owner'-'ledger'-'kind'-'payload' order by started_at desc),'[]'::jsonb)
       from public.calibre_spark_review_jobs j where kind=queue_kind and owner=uid and project_id=pid);
   when 'clear' then
     delete from public.calibre_spark_review_jobs where kind=queue_kind and owner=uid and project_id=pid and id=jid and status<>'running' and ledger is null;
     get diagnostics affected=row_count;
     return to_jsonb(affected=1);
+  when 'load' then
+    if queue_kind <> 'lore' or uid is null or pid is null or jid is null or attempt is null then
+      raise exception 'Invalid durable review reference';
+    end if;
+    select * into old from public.calibre_spark_review_jobs
+      where kind=queue_kind and owner=uid and project_id=pid and id=jid and started_at=attempt
+        and status='running' and started_at >= ts-300000;
+    if not found then return jsonb_build_object('status','stale'); end if;
+    if not exists (select 1 from public.project_members m where m.project_id=pid and m.user_id=uid and m.role in ('owner','editor'))
+       or not exists (select 1 from public.lore_entries e where e.project_id=pid and e.id::text=old.entry_id) then
+      return jsonb_build_object('status','denied');
+    end if;
+    if old.payload is null then return jsonb_build_object('status','missing'); end if;
+    return jsonb_build_object('status','ready','payload',old.payload);
   when 'reserve' then
     if uid is null or jid is null or attempt is null or selected_mode is null or selected_mode not in ('lite','thinking') then
       raise exception 'Invalid Spark charge reservation';
@@ -115,6 +133,7 @@ begin
       set status=case when (args->>'ok')::boolean or result is not null then 'ready' else 'failed' end,
           result=case when (args->>'ok')::boolean then args->'review' else result end,
           error=case when (args->>'ok')::boolean then null else args->>'error' end,
+          payload=null,
           ledger=case when (args->>'ok')::boolean then null else ledger end
       where kind=queue_kind and id=jid and status='running' and (attempt is null or started_at=attempt);
     return 'null'::jsonb;

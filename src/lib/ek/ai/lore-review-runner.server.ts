@@ -36,13 +36,19 @@ export async function startChargedReviewJob<T>(
   const chargeRef = retry ? crypto.randomUUID() : id;
   // The provider request has its own timeout and does not use the browser's signal.
   setImmediate(() => {
-    void run().catch((error: unknown) => {
+    void runChargedReviewAttempt(store, owner, id, startedAt, review, chargeRef).catch((error: unknown) => {
       console.error("Spark review worker failed", id, error instanceof Error ? error.name : "Unknown error");
     });
   });
   return result;
 
-  async function run() {
+}
+
+export async function runChargedReviewAttempt<T>(
+  store: ReviewJobStore<T>, owner: string, id: string, startedAt: number,
+  review: (mode: SparkMode) => Promise<{ ok: true; review: T } | { ok: false; error: string }>,
+  chargeRef = id,
+) {
     let ledger: string | undefined;
     let chargeRecorded = false;
     try {
@@ -74,4 +80,3 @@ export async function startChargedReviewJob<T>(
       if (chargeRecorded || store.reserveCharge) await refundFailedReviews(owner, store);
     }
   }
-}

@@ -62,3 +62,33 @@ begin
   if (select count(*) from public.fixture_coin_spends) <> 2 then raise exception 'Unexpected duplicate spend'; end if;
   if (select count(distinct ref) from public.fixture_coin_spends) <> 2 then raise exception 'Attempt reference not unique'; end if;
 end $$;
+
+-- Private payloads can be loaded only for the active, authorised attempt.
+insert into public.project_members(project_id,user_id,role) values
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','editor');
+insert into public.lore_entries(id,project_id) values
+ ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+set role service_role;
+do $$
+declare
+  uid uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  pid uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  eid uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  other_id uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  started jsonb;
+  ref jsonb;
+  payload jsonb := '{"version":1,"private":"synthetic fixture"}'::jsonb;
+  listed jsonb;
+begin
+  started := public.calibre_spark_review_queue('start','lore',jsonb_build_object('owner',uid,'projectId',pid,'entryId',eid,'name','Private','snapshot','fixture','payload',payload));
+  if started->>'ok' is distinct from 'true' or (started->'job') ? 'payload' then raise exception 'Start leaked payload'; end if;
+  ref := jsonb_build_object('owner',uid,'projectId',pid,'id',started->'job'->>'id','attemptAt',started->'job'->>'started_at');
+  if public.calibre_spark_review_queue('load','lore',ref)->'payload' is distinct from payload then raise exception 'Payload not durable'; end if;
+  listed := public.calibre_spark_review_queue('list','lore',ref);
+  if (listed->0) ? 'payload' then raise exception 'List leaked payload'; end if;
+  if public.calibre_spark_review_queue('load','lore',ref || jsonb_build_object('owner',other_id))->>'status' is distinct from 'stale' then raise exception 'Wrong owner received payload'; end if;
+  if public.calibre_spark_review_queue('load','lore',ref || jsonb_build_object('projectId',other_id))->>'status' is distinct from 'stale' then raise exception 'Wrong world received payload'; end if;
+  perform public.calibre_spark_review_queue('finish','lore',ref || jsonb_build_object('ok',false,'error','test complete'));
+  if public.calibre_spark_review_queue('load','lore',ref)->>'status' is distinct from 'stale' then raise exception 'Terminal payload accessible'; end if;
+end $$;
+reset role;

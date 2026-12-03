@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { openSparkJobDatabase, sparkJobDatabasePath } from "./spark-job-database.server";
 import type { LoreReview } from "@/lib/ek/lore-review";
 import type { ReviewJob } from "@/lib/ek/review-queue";
+import { createSupabaseReviewStore } from "./postgres-review-jobs.server";
 import type { SparkMode } from "@/lib/ek/spark-modes";
 
 const REVIEW_TIMEOUT = 5 * 60 * 1000;
@@ -9,7 +10,7 @@ const REVIEW_RETENTION = 7 * 24 * 60 * 60 * 1000;
 
 export type SparkReviewJob<T> = Omit<ReviewJob, "review"> & { review?: T };
 type JobRow = Omit<ReviewJob, "review"> & { result: string | null };
-export type ReviewJobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot">;
+export type ReviewJobInput = Pick<ReviewJob, "projectId" | "entryId" | "name" | "snapshot"> & { payload?: unknown };
 type JobInput = ReviewJobInput;
 type Awaitable<T> = T | Promise<T>;
 export type ReviewJobStart<T> = { ok: true; job: SparkReviewJob<T> } | { ok: false; error: string };
@@ -64,7 +65,8 @@ export function openLoreReviewJobs<T = LoreReview>(path: string, now = Date.now,
         if (existing?.ledger) return { ok: false as const, error: `The previous ${noun} is still being refunded. Try again shortly.` };
         if (Number(counts?.running) >= 3) return { ok: false as const, error: `Three ${noun}s are already running.` };
         if (!existing && Number(counts?.total) >= 20) return { ok: false as const, error: `The ${noun} queue is full. Apply or discard a finished draft first.` };
-        const job: SparkReviewJob<T> = { ...input, id: randomUUID(), startedAt: now(), status: "running" };
+        const {payload: _privatePayload, ...publicInput} = input;
+        const job: SparkReviewJob<T> = { ...publicInput, id: randomUUID(), startedAt: now(), status: "running" };
         db.prepare("DELETE FROM lore_review_jobs WHERE owner = ? AND projectId = ? AND entryId = ?")
           .run(owner, input.projectId, input.entryId);
         db.prepare("INSERT INTO lore_review_jobs (id, owner, projectId, entryId, name, snapshot, startedAt, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -125,8 +127,10 @@ export function openLoreReviewJobs<T = LoreReview>(path: string, now = Date.now,
 }
 
 let store: ReturnType<typeof openLoreReviewJobs<LoreReview>> | undefined;
+let durableStore: ReviewJobStore<LoreReview> | undefined;
 
 export function loreReviewJobs(): ReviewJobStore<LoreReview> {
+  if (process.env.CALIBRE_DURABLE_LORE_REVIEWS === "1") return durableStore ??= createSupabaseReviewStore<LoreReview>("lore");
   // Keep private drafts outside the served and deployed application directories.
   return store ??= openLoreReviewJobs<LoreReview>(process.env.CALIBRE_REVIEW_DB_PATH ?? sparkJobDatabasePath("reviews.sqlite"));
 }

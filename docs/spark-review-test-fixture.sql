@@ -9,3 +9,8 @@ create function public.spend_coins(_user uuid, _action text, _ref text) returns 
 language sql security definer set search_path='' as $$
   insert into public.fixture_coin_spends(owner,action,ref) values(_user,_action,_ref) returning id
 $$;
+
+-- Minimal copies of the real membership and lore tables for worker access checks.
+create table public.project_members(project_id uuid, user_id uuid, role text);
+create table public.lore_entries(id uuid, project_id uuid);
+grant select on public.project_members, public.lore_entries to service_role;
