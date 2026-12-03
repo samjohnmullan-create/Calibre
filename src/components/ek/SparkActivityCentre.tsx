@@ -8,6 +8,8 @@ import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
 import { listCharacterDraftJobs, discardCharacterDraftJob } from "@/lib/ek/ai/character-draft-queue.functions";
 import { characterDraftJobsKey, type CharacterDraftJob } from "@/lib/ek/character-draft-queue";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
+import {BackgroundSceneCollection} from "@/components/ek/write/BackgroundSceneCollection";
+import {SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -63,7 +65,7 @@ function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  if(job.group!=="Ready")return null;
- return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
+ return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background narration recording"/><a className="text-xs text-primary underline" href={url} download="background-narration.mp3">Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role="dialogue"/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
 
 export function SparkActivityCentre({ projectId }: { projectId: string }) {
@@ -240,6 +242,7 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
         </div>}
         {!visible.length && (loading ? <p role="status" className="text-sm text-muted-foreground">Loading activity…</p>
           : <p className="text-sm text-muted-foreground">{!owner ? "Sign in to view activity." : unavailable ? "No matching jobs from the available sources." : search.trim() || filter !== "All" ? "No jobs match this filter." : "No background Spark jobs in this world yet."}</p>)}
+        {filter==="All"&&!search.trim()&&audioEnabled&&<BackgroundSceneCollection key={scope} projectId={projectId} jobs={audio.data??[]}/>}
         {visible.map(job => {
           const Icon = job.kind === "audio" ? AudioLines : job.kind === "review" || job.kind === "character-draft" ? ScrollText : ImageIcon;
           const validTime = Number.isFinite(job.time) && job.time > 0;

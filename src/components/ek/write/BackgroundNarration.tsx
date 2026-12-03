@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useServerFn} from "@tanstack/react-start";
+import {BackgroundSceneCollection} from "./BackgroundSceneCollection";
+import {SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import {Button} from "@/components/ui/button";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {backgroundAudioAvailable,listBackgroundAudio,queueNarration,getBackgroundAudio} from "@/lib/ek/ai/narration.functions";
@@ -47,6 +49,7 @@ export function BackgroundNarration({projectId,chapterId,text,speaker,profile,av
  <SparkButton type="button" actions={["write"]} disabled={busy||!available||!text.trim()} onClick={start}>Queue selected segment</SparkButton>
  {q.isError&&<p role="alert" className="text-xs text-destructive">Audio queue could not be refreshed.</p>}
  <Button type="button" variant="outline" size="sm" disabled={busy||q.isFetching} onClick={()=>void q.refetch()}>Refresh audio jobs</Button>
- {jobs.map(j=><div key={j.id} className="rounded border p-2 space-y-1"><p className="text-sm">{j.label} · {j.status}</p><p className="text-xs text-muted-foreground">{new Date(j.createdAt).toLocaleString()}</p>{j.error&&<p className="text-xs text-destructive">{j.error}</p>}{j.status==="ready"&&<Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>listen(j.id)}>Load recording</Button>}{recording?.id===j.id&&<><audio controls src={recording.url} className="w-full"/><a className="text-xs text-primary underline" href={recording.url} download="background-narration.mp3">Download MP3</a></>}</div>)}
+ <BackgroundSceneCollection key={owner+":"+projectId+":"+chapterId} projectId={projectId} jobs={jobs}/>
+ {jobs.filter(j=>!j.sceneId).map(j=><div key={j.id} className="rounded border p-2 space-y-1"><p className="text-sm">{j.label} · {j.status}</p><p className="text-xs text-muted-foreground">{new Date(j.createdAt).toLocaleString()}</p>{j.error&&<p className="text-xs text-destructive">{j.error}</p>}{j.status==="ready"&&<Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>listen(j.id)}>Load recording</Button>}{recording?.id===j.id&&<><audio controls src={recording.url} className="w-full"/><a className="text-xs text-primary underline" href={recording.url} download="background-narration.mp3">Download MP3</a><SaveWorldAudio key={recording.url} projectId={projectId} url={recording.url} label={j.label} role="dialogue"/></>}</div>)}
  {notice&&<p role="status" className="text-xs">{notice}</p>}</div>;
 }

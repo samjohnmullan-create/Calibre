@@ -38,3 +38,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-fixture.sql
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-proposal.sql
           psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-checks.sql
+          psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-scene-upgrade.sql
+          psql -v ON_ERROR_STOP=1 -f docs/spark-audio-queue-scene-checks.sql

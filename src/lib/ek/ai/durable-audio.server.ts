@@ -1,4 +1,5 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
+import type {BackgroundAudioJob} from "@/lib/ek/background-scene";
 import type {PreparedSpeech} from "./speech.server";
 import {executeDurableAudio,reconcileAudio,type DurableAudioRef,type AudioWorkerDeps} from "./durable-audio-worker.server";
 import {sparkModeOf,refundCoins} from "./coins.server";
@@ -17,9 +18,9 @@ function worker():AudioWorkerDeps{
  remove:async path=>{const {error}=await (await admin()).storage.from(BUCKET).remove([path]);if(error)throw new Error("Audio cleanup failed.");}};
 }
 export async function runAudioJob(ref:DurableAudioRef){await executeDurableAudio(ref,worker());}
-export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech){
+export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech,label="Narration segment"){
  if(!durableAudioEnabled())return {ok:false as const,error:"Background narration is not enabled."};
- const started=await rpc("start",{...input,payload,label:"Narration segment"}) as {status:string;id?:string;attempt?:string};
+ const started=await rpc("start",{...input,payload,label}) as {status:string;id?:string;attempt?:string};
  if(!["created","existing"].includes(started.status)||!started.attempt||started.id!==input.id)return {ok:false as const,error:started.status==="busy"?"Three audio jobs are already active.":started.status==="full"?"Your temporary audio queue is full.":"Audio job could not be queued."};
  if(started.status==="created"){
   const job={...input,attempt:started.attempt};
@@ -28,7 +29,7 @@ export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payloa
  }
  return {ok:true as const,id:input.id};
 }
-export type AudioJobSummary={id:string;chapterId:string;label:string;status:"queued"|"running"|"ready"|"failed";createdAt:string;error:string|null};
+export type AudioJobSummary=BackgroundAudioJob;
 export async function listAudioJobs(owner:string,projectId:string):Promise<AudioJobSummary[]>{
  if(!durableAudioEnabled())return [];
  const jobs=await rpc("list",{owner,projectId}) as AudioJobSummary[];
@@ -44,4 +45,18 @@ export async function readAudioJob(input:Omit<DurableAudioRef,"attempt">){
  const current=await rpc("preview",input) as {path?:string}|null;
  if(current?.path!==result.path)return {ok:false as const,error:"Recording access changed."};
  return {ok:true as const,audio:Buffer.from(await data.arrayBuffer()).toString("base64"),mime:"audio/mpeg" as const};
+}
+
+export function durableSceneEnabled(){return durableAudioEnabled()&&process.env.CALIBRE_DURABLE_SCENES==="1";}
+export async function startAudioScene(input:{owner:string;projectId:string;chapterId:string;sceneId:string;label:string},parts:{speaker:string;payload:PreparedSpeech}[]){
+ if(!durableSceneEnabled())return {ok:false as const,error:"Background scenes are not enabled."};
+ const result=await rpc("start_scene",{...input,parts}) as {status:string;sceneId?:string;refs?:{id:string;attempt:string}[]};
+ if(result.sceneId!==input.sceneId||!["created","existing"].includes(result.status))return {ok:false as const,error:result.status==="busy"?"Finish existing audio jobs before queuing a complete scene.":result.status==="full"?"Audio queue is full.":"Scene could not be queued."};
+ if(result.status==="created"){
+  const refs=result.refs?.map(r=>({owner:input.owner,projectId:input.projectId,chapterId:input.chapterId,...r}));
+  if(!refs||refs.length!==parts.length)throw new Error("Scene acceptance not confirmed.");
+  try{const [{start},{sparkAudioSceneWorkflow}]=await Promise.all([import("workflow/api"),import("@/workflows/spark-audio")]);await start(sparkAudioSceneWorkflow,[refs]);}
+  catch{console.warn("Spark scene dispatch not confirmed",input.sceneId);}
+ }
+ return {ok:true as const,id:input.sceneId};
 }

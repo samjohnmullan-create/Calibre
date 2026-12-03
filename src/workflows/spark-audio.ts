@@ -10,3 +10,8 @@ async function performAudio(ref:DurableAudioRef){
 }
 // Never replay a potentially accepted paid provider request.
 performAudio.maxRetries=0;
+
+export async function sparkAudioSceneWorkflow(refs:DurableAudioRef[]){
+ "use workflow";
+ for(const ref of refs)await performAudio(ref);
+}
