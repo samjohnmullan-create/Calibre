@@ -4,11 +4,11 @@ import {BLUEPRINTS} from "./blueprints";
 import {CULTURE_SECTIONS} from "./culture";
 import {cultureSectionIds,traitGroupsFor} from "./traits";
 import {SPECIES_QUESTIONNAIRE} from "./species-questionnaire";
-import {allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,anatomyTraitIrrelevant} from "./species-races";
+import {allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,anatomyTraitIrrelevant,characterSpeciesRule} from "./species-races";
 import {CHARACTER_FIELDS,inheritedSpeciesFacts,isSpeciesTraitExcluded,loreFact,loreProperties,withSpeciesDefaults,type VisualLoreEntry} from "./visual-lore";
 import {isVisualDNALocked} from "./visual-dna";
 
-export type ReviewField={key:string;hint:string;section?:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[]};
+export type ReviewField={key:string;hint:string;section?:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[];range?:{min:number;max:number;unit:string}};
 const norm=(value:string)=>value.trim().toLowerCase();
 /** Use the same property names and available questions as the actual lore editors. */
 export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null):ReviewField[]{
@@ -26,8 +26,12 @@ export function reviewFields(entry:EntryShape,species?:VisualLoreEntry|null,incl
  for(const f of extra)add(f);
  return [...fields.values()].flatMap(f=>{
   if((!includeAuthored&&loreFact(props,f.key).trim())||loreFact(inherited,f.key).trim()||isVisualDNALocked(props,f.key)||isSpeciesTraitExcluded(props,f.key)||speciesTraitHidden(f.key,species?.properties,props)||anatomyTraitIrrelevant(f.key,key=>loreFact(effective.properties,key)))return [];
+  const rule=species?characterSpeciesRule(f.key,species.properties,props):undefined;
+  // Unmatched conditions and adult-only measurements are not a licence to invent facts.
+  if(rule&&(!rule.applies||rule.rule.mode==="conditional"))return [];
   const options=allowedSpeciesOptions(f.key,species?.properties,props);
-  return [{...f,...(options?{options,restricted:true}:{}),...(speciesChoiceIsSingle(f.key,species?.properties,props)?{multi:false}:{})}];
+  const range=rule?.rule.mode==="range"?{min:rule.rule.min,max:rule.rule.max,unit:rule.rule.unit}:undefined;
+  return [{...f,...(options?{options,restricted:true}:{}),...(speciesChoiceIsSingle(f.key,species?.properties,props)?{multi:false}:{}),...(range?{range,hint:f.hint+"; permitted range "+range.min+"–"+range.max+" "+range.unit}:{})}];
  });
 }
 export function normaliseReviewValue(field:ReviewField,value:string):string{
