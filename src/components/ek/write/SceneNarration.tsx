@@ -4,33 +4,48 @@ import {useServerFn} from "@tanstack/react-start";
 import {Button} from "@/components/ui/button";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {narratePassage} from "@/lib/ek/ai/narration.functions";
-import {buildSceneScript,sceneAudioPlan,UNASSIGNED,type ScriptLine,type ScriptSpeaker} from "@/lib/ek/scene-narration";
+import {buildSceneScript,sceneAudioPlan,missingSceneParts,completeScenePlaylist,UNASSIGNED,type ScriptLine,type ScriptSpeaker} from "@/lib/ek/scene-narration";
 import type {VoiceProfile,SpeechCatalogItem} from "@/lib/ek/character-voice";
 
 export function SceneNarration({projectId,chapterId,text,narrator,speakers,catalog,beforeGenerate}:{projectId:string;chapterId:string;text:string;narrator:VoiceProfile;speakers:ScriptSpeaker[];catalog:SpeechCatalogItem[];beforeGenerate:()=>Promise<boolean>}){
  const [lines,setLines]=useState<ScriptLine[]>([]),[approved,setApproved]=useState(false),[clips,setClips]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [progress,setProgress]=useState<{done:number;total:number}|null>(null),[playing,setPlaying]=useState(false),[playIndex,setPlayIndex]=useState(0),[playError,setPlayError]=useState("");
+ const stopRequested=useRef(false),player=useRef<HTMLAudioElement>(null);
  const urls=useRef<Record<string,string>>({}),running=useRef(false),active=useRef(true),request=useServerFn(narratePassage),qc=useQueryClient();
  const version=JSON.stringify([text,narrator,speakers.map(s=>[s.id,s.name,s.voice])]);
- function clear(){Object.values(urls.current).forEach(u=>URL.revokeObjectURL(u));urls.current={};setClips({});setApproved(false);}
- useEffect(()=>{active.current=true;return()=>{active.current=false;Object.values(urls.current).forEach(u=>URL.revokeObjectURL(u));urls.current={};};},[]);
+ function clear(){stopRequested.current=true;player.current?.pause();setPlaying(false);setPlayIndex(0);setPlayError("");Object.values(urls.current).forEach(u=>URL.revokeObjectURL(u));urls.current={};setClips({});setApproved(false);}
+ useEffect(()=>{active.current=true;return()=>{active.current=false;stopRequested.current=true;player.current?.pause();Object.values(urls.current).forEach(u=>URL.revokeObjectURL(u));urls.current={};};},[]);
  function prepare(){try{clear();setLines(buildSceneScript(text,speakers));setError("");}catch(e){setError((e as Error).message);}}
  let plan:ReturnType<typeof sceneAudioPlan>=[],validation="";
  if(lines.length){try{plan=sceneAudioPlan(lines,narrator,speakers);}catch(e){validation=(e as Error).message;}}
  const currentVersion=useRef(version);
  useEffect(()=>{currentVersion.current=version;clear();setLines([]);setError("");},[version]);
  const ready=!!plan.length&&plan.every(p=>catalog.some(m=>m.id===p.profile.model&&m.voices.includes(p.profile.voice)));
- async function generate(part:typeof plan[number]){
-  if(running.current||!approved||!ready||urls.current[part.id])return;
-  running.current=true;setBusy(true);setError("");const snapshot=version;
+ const pending=missingSceneParts(plan,clips),playlist=completeScenePlaylist(plan,clips);
+ async function generateParts(parts:typeof plan){
+  if(running.current||!approved||!ready||!parts.length)return;
+  running.current=true;stopRequested.current=false;setBusy(true);setError("");setProgress({done:0,total:parts.length});const snapshot=version;
   try{
    if(!await beforeGenerate())throw new Error("Save the chapter before generating audio.");
-   const result=await request({data:{projectId,chapterId,text:part.text,speaker:part.speaker==="narrator"?{kind:"narrator",profile:part.profile}:{kind:"character",entryId:part.speaker}}});
-   if(!active.current||currentVersion.current!==snapshot)return;
-   if(!result.ok){setError(result.error);return;}
-   const bytes=Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:result.mime}));
-   urls.current={...urls.current,[part.id]:url};setClips(urls.current);
-  }catch(e){if(active.current)setError(e instanceof Error?e.message:"Audio generation failed.");}
-  finally{running.current=false;if(active.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
+   let done=0;
+   for(const part of parts){
+    if(stopRequested.current||!active.current||currentVersion.current!==snapshot)break;
+    if(urls.current[part.id]){done++;setProgress({done,total:parts.length});continue;}
+    const result=await request({data:{projectId,chapterId,text:part.text,speaker:part.speaker==="narrator"?{kind:"narrator",profile:part.profile}:{kind:"character",entryId:part.speaker}}});
+    if(!active.current||currentVersion.current!==snapshot)break;
+    if(!result.ok){setError(result.error+" — queue paused; generated clips are retained.");break;}
+    const bytes=Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:result.mime}));
+    urls.current={...urls.current,[part.id]:url};setClips(urls.current);
+    done++;setProgress({done,total:parts.length});
+   }
+  }catch(e){if(active.current&&currentVersion.current===snapshot)setError(e instanceof Error?e.message:"Audio generation failed.");}
+  finally{running.current=false;if(active.current){setBusy(false);setProgress(null);}void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
+ }
+ function playPart(index:number){
+  const audio=player.current,part=playlist[index];
+  if(!audio||!part){setPlaying(false);return;}
+  setPlayIndex(index);setPlayError("");audio.src=part.url;setPlaying(true);
+  void audio.play().catch(()=>{setPlaying(false);setPlayError("Playback was blocked or unavailable. Press Play to resume.");});
  }
  return <div className="min-w-0 space-y-3 rounded-lg border p-3">
  <h4 className="font-medium">Scene script & cast</h4>
@@ -41,7 +56,10 @@ export function SceneNarration({projectId,chapterId,text,narrator,speakers,catal
  {validation&&<p role="alert" className="text-xs text-destructive">{validation}</p>}
  {!validation&&!ready&&<p className="text-xs text-muted-foreground">Some assigned voices are not currently available.</p>}
  <Button type="button" variant="outline" disabled={busy||!ready||approved} onClick={()=>setApproved(true)}>{approved?"Script approved":"Approve speaker assignments"}</Button>
- {approved&&<><p className="text-xs text-muted-foreground">{plan.length} audio segments. Generate each separately at the displayed Spark price. Replay generated clips for free during this session.</p><div className="space-y-2">{plan.map((part,i)=><div key={part.id} className="rounded border p-2 space-y-2"><p className="text-xs font-medium">Part {i+1} · {part.speaker==="narrator"?"Narrator":speakers.find(s=>s.id===part.speaker)?.name}</p><p className="text-xs whitespace-pre-wrap break-words">{part.text}</p>{clips[part.id]?<><audio controls src={clips[part.id]} className="w-full" aria-label={"Scene audio part "+(i+1)}/><a href={clips[part.id]} download={"scene-part-"+String(i+1).padStart(2,"0")+".mp3"} className="text-xs text-primary underline">Download MP3</a></>:<SparkButton type="button" actions={["write"]} disabled={busy||!ready} onClick={()=>generate(part)}>Generate part {i+1}</SparkButton>}</div>)}</div></>}
+ {approved&&<><p className="text-xs text-muted-foreground">{Object.keys(clips).length} of {plan.length} segments generated. Generate up to 12 missing segments per batch; the displayed total is the cost of that batch. Completed clips are retained if you stop or a request fails. Keep this page open: this is not a background job.</p>
+ <div className="flex flex-wrap items-center gap-2">{pending.length>0&&<SparkButton type="button" actions={pending.map(()=>"write" as const)} disabled={busy||!ready} onClick={()=>generateParts(pending)}>Generate next {pending.length} {pending.length===1?"segment":"segments"}</SparkButton>}{busy&&<Button type="button" variant="outline" onClick={()=>{stopRequested.current=true;}}>Stop after current clip</Button>}</div>
+ {progress&&<div role="status" className="space-y-1 text-xs"><p>{progress.done} of {progress.total} completed in this batch</p><progress className="w-full" value={progress.done} max={progress.total}/></div>}
+ {playlist.length>0&&<div className="space-y-2 rounded border p-3"><p className="text-sm font-medium">Play complete scene</p><p className="text-xs text-muted-foreground">Clip {playIndex+1} of {playlist.length} · continuous playback in script order</p><audio ref={player} controls className="w-full" aria-label="Complete scene playback" onEnded={()=>{if(playIndex+1<playlist.length)playPart(playIndex+1);else setPlaying(false);}} onPause={()=>setPlaying(false)} onPlay={()=>setPlaying(true)}/><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={()=>playPart(0)}>Play from beginning</Button><Button type="button" variant="outline" onClick={()=>{if(player.current?.src&&player.current.paused){void player.current.play().catch(()=>setPlayError("Playback unavailable."));}else if(!player.current?.src)playPart(playIndex);else player.current?.pause();}}>{playing?"Pause":"Resume"}</Button></div>{playError&&<p role="alert" className="text-xs text-destructive">{playError}</p>}<p className="text-xs text-muted-foreground">No additional coins for playback. Clips are played sequentially, not merged into a single audiobook file.</p></div>}<div className="space-y-2">{plan.map((part,i)=><div key={part.id} className="rounded border p-2 space-y-2"><p className="text-xs font-medium">Part {i+1} · {part.speaker==="narrator"?"Narrator":speakers.find(s=>s.id===part.speaker)?.name}</p><p className="text-xs whitespace-pre-wrap break-words">{part.text}</p>{clips[part.id]?<><audio controls src={clips[part.id]} className="w-full" aria-label={"Scene audio part "+(i+1)}/><a href={clips[part.id]} download={"scene-part-"+String(i+1).padStart(2,"0")+".mp3"} className="text-xs text-primary underline">Download MP3</a></>:<SparkButton type="button" actions={["write"]} disabled={busy||!ready} onClick={()=>generateParts([part])}>Generate part {i+1}</SparkButton>}</div>)}</div></>}
  </>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  </div>;

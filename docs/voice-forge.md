@@ -16,3 +16,6 @@ Narration Studio: selected manuscript text (mentions rendered as names) or paste
 
 
 Scene script: deterministic double-quote detection, explicit speech attribution suggestions, author-approved assignments, narrator and saved character voices, ordered per-segment audio generation. No automatic AI speaker guesses, no manuscript changes. Clips remain session-local and separate MP3s; full audiobook assembly and durable queue pending.
+
+
+Scene queue: bounded sequential batches of 12 missing clips, total Spark charge shown by existing SparkButton, stop between calls, retain completed clips, resume from remaining parts. Complete scene playback uses a single audio element in script order. Browser-session only; no durable background processing or merged file export yet.
