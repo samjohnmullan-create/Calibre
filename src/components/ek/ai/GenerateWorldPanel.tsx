@@ -7,7 +7,7 @@ import { planWorld } from "@/lib/ek/ai/world-plan.functions";
 import { worldPlanWarnings, type WorldPlan } from "@/lib/ek/world-plan";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { useRef, useState } from "react";
-import { RefreshCw, Check } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useLoreIndex } from "@/lib/ek/api";
 import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
 import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap } from "@/lib/ek/ai/map-gen-client";
@@ -137,15 +137,14 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         <div className="flex flex-wrap gap-2">
           {img && final ? <>
             <SparkButton actions={mapCoinActions(size, true)} variant="outline" disabled={busy} onClick={go}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
-            <Button variant="outline" className="min-h-11" disabled={busy} onClick={()=>void useMap(false)}>Use artwork only</Button>
-            <Button className="min-h-11 flex-1" disabled={busy||!reviewed} onClick={()=>void useMap(true)}><Check className="mr-1.5 h-4 w-4" />Use map & world data</Button>
+            {mode==="sketch"&&<Button variant="outline" disabled={busy} onClick={()=>{setImg(null);setPlan(null);setReviewed(false);}}>Back to sketch</Button>}
           </> : <SparkButton actions={mapCoinActions(size, true)} variant="spark" className="w-full" disabled={busy} onClick={go}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? stage : "Ignite with Spark"}</SparkButton>}
         </div>
         {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p><ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<WorldArtworkReview key={generation} src={img} plan={plan} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed}/>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      {img&&final&&plan?<WorldArtworkReview key={generation} src={img} plan={plan} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
         {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />
