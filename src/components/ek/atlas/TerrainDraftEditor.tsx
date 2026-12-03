@@ -2,14 +2,13 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
 import type { Pt } from "@/lib/ek/geometry";
 import type { ElevationModel } from "@/lib/ek/elevation";
-import { addTerrainFeature, moveTerrainFeature, removeTerrainFeature, terrainFeature, terrainSelections, updateTerrainFeature, type TerrainAction, type TerrainKind, type TerrainSelection } from "@/lib/ek/terrain-edit";
+import { removeTerrainFeature, terrainFeature, terrainSelections, updateTerrainFeature, type TerrainAction, type TerrainKind, type TerrainSelection } from "@/lib/ek/terrain-edit";
 
 const keyOf=(s:TerrainSelection)=>s.kind+":"+s.index;
 const kindLabel={peak:"Peak",ridge:"Mountain range",plateau:"Plateau"};
-const same=(a:TerrainSelection|null,b:TerrainSelection)=>a?.kind===b.kind&&a.index===b.index;
+const same=(a:TerrainSelection|null,b:TerrainSelection)=>!!a&&a.kind===b.kind&&a.index===b.index;
 type Props={draft:ElevationModel; selection:TerrainSelection|null; onSelection:(s:TerrainSelection|null)=>void; action:TerrainAction|null; points:Pt[]; onAction:(a:TerrainAction|null)=>void; onFinish:()=>void; onUndoPoint:()=>void; onCommit:(next:ElevationModel,s?:TerrainSelection|null)=>void; onUndo:()=>void; onRedo:()=>void; canUndo:boolean;canRedo:boolean;busy:boolean;warnings:string[]; reviewed:boolean; onReviewed:(v:boolean)=>void;relief:boolean;onRelief:(v:boolean)=>void;error:string;onError:(e:string)=>void};
 function NumberEdit({label,value,min,max,step=1,onCommit,disabled}:{label:string;value:number;min:number;max:number;step?:number;onCommit:(v:number)=>void;disabled:boolean}){
   return <label className="block min-w-0">{label}<Input key={value} type="number" min={min} max={max} step={step} defaultValue={value} disabled={disabled} className="mt-1 h-10" onBlur={e=>{
@@ -41,8 +40,8 @@ export function TerrainDraftControls(p:Props){
     </Select>
     {current&&selection&&<div className="space-y-2 rounded border p-2">
       {selection.kind==="peak"&&<label className="block">Name<Input key={selectedKey+":"+current.name} defaultValue={draft.peaks[selection.index].name} maxLength={60} disabled={disabled} className="mt-1 h-10" onBlur={e=>{if(e.currentTarget.value!==draft.peaks[selection.index].name)edit({name:e.currentTarget.value});}}/></label>}
-      <NumberEdit label="Altitude (m)" min={0} max={selection.kind==="plateau"?6000:9000} value={current.height} disabled={disabled} onCommit={v=>edit({height:v})}/>
-      {current.width!==undefined&&<NumberEdit label={selection.kind==="peak"?"Influence radius (% of map height)":"Range half-width (% of map height)"} min={.5} max={selection.kind==="peak"?50:30} step={.5} value={Math.round(current.width*1000)/10} disabled={disabled} onCommit={v=>edit({width:v/100})}/>}
+      <NumberEdit key={selectedKey+":height"} label="Altitude (m)" min={0} max={selection.kind==="plateau"?6000:9000} value={current.height} disabled={disabled} onCommit={v=>edit({height:v})}/>
+      {current.width!==undefined&&<NumberEdit key={selectedKey+":width"} label={selection.kind==="peak"?"Influence radius (% of map height)":"Range half-width (% of map height)"} min={.5} max={selection.kind==="peak"?50:30} step={.5} value={Math.round(current.width*1000)/10} disabled={disabled} onCommit={v=>edit({width:v/100})}/>}
       {current.points.length>1&&<Select value={vertex==="whole"||Number(vertex)<current.points.length?vertex:"whole"} disabled={disabled} onValueChange={setVertex}><SelectTrigger aria-label="Move shape or point" className="h-10"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="whole">Move whole shape (first point)</SelectItem>{current.points.map((_,i)=><SelectItem key={i} value={String(i)}>Move point {i+1}</SelectItem>)}</SelectContent></Select>}
       <div className="flex flex-wrap gap-1"><Button size="sm" variant="outline" disabled={disabled} onClick={()=>p.onAction({type:"move",selection,...(vertex!=="whole"&&current.points.length>1&&Number(vertex)<current.points.length?{vertex:Number(vertex)}:{})})}>Move on map</Button><Button size="sm" variant="outline" disabled={disabled} onClick={()=>p.onCommit(removeTerrainFeature(draft,selection),null)}>Remove feature</Button></div>
     </div>}
