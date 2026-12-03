@@ -83,3 +83,14 @@ export function resolveSpeciesRule(rule:TraitRule,individual:Property[]):string{
  // Most recently defined matching condition wins. Unmatched conditions provide no default.
  return matches.at(-1)?.value??"";
 }
+
+
+/** Adult measurement rules describe adults, never an explicitly juvenile individual. */
+export function speciesRuleTarget(key:string):string {
+ return key==="Typical adult height"?"Height":key==="Typical adult weight"?"Weight":key;
+}
+export function speciesRuleAppliesToIndividual(key:string,individual:unknown):boolean {
+ if(!["Typical adult height","Typical adult weight"].includes(key))return true;
+ const stage=Array.isArray(individual)?norm(String(individual.find(p=>p&&typeof p.key==="string"&&norm(p.key)==="life stage")?.value??"")):"";
+ return !stage||["adult","middle-aged","elderly","elder","ancient","ageless"].includes(stage);
+}
