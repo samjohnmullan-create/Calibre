@@ -8,7 +8,7 @@ import { Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, S
 import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
 import { splitPolygon } from "@/lib/ek/landmass";
 import { GenericTokenSvg } from "@/components/ek/LoreToken";
-import { LENSES, canSlice, archetype, inLens, isRevealed, layerForTool, lensOf, symbolOf, toolAllowed, type DrawTool } from "@/lib/ek/lenses";
+import { canSlice, archetype, inLens, isRevealed, layerForTool, lensOf, symbolOf, toolAllowed, type DrawTool } from "@/lib/ek/lenses";
 import { resourcesOf } from "@/lib/ek/economy";
 import { AUTO_FOUND_NOTE, MULTI_PLACE_TYPES, PLACE_PRESETS, anchorOf, enclosingEntries, foundInChanges, nearestMarker, presetOf } from "@/lib/ek/placement";
 import { isRealm, realmColor } from "@/lib/ek/realm";
@@ -36,6 +36,8 @@ import { newLandOutlines } from "@/lib/ek/lore-drafts";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
 import { GlobePreview, type GlobePlace } from "@/components/ek/atlas/GlobePreview";
+import { AtlasViewBar, GlobeViewShortcuts } from "@/components/ek/atlas/AtlasViewBar";
+import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
 import { ViewOptions, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
@@ -502,6 +504,18 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   /** Roads belong on a routes layer (with route styles), not on borders. */
   const roadLayer = () => layers.find((l) => !l.locked && l.category === "infrastructure")?.id ?? layers.find((l) => !l.locked && archetype(l.category).routes)?.id ?? layerForTool(layers, "line", layerId, lens);
+  const currentAtlasView=atlasViewFor(lensId,elev.view);
+  function switchAtlasView(next:AtlasView){
+    if(markerSaving.current||placing||markerPreview){toast.info("Finish the current marker edit first.");return;}
+    if(draft.length||editGeom){toast.info("Finish or cancel the current shape before switching views.");return;}
+    if(claim||detail||sugg.drafts.length||sugg.busy){toast.info("Finish or close the current map review first.");return;}
+    const target=atlasViewTarget(next);
+    setGlobeOpen(false);
+    setLensId(target.lens);
+    if(target.terrain)elev.setView(target.terrain);
+    setGroup(target.group);setCommandsOpen(target.open);
+    setToolRaw("select");setRegionParentId(null);setNewLoreType(null);setSelected(null);setNewId(null);setPicker(null);setChildHint(null);setInspectorCollapsed(false);setPresetId(null);setLibraryId(null);setHoverPoint(null);previousContext.current=null;
+  }
   function chooseGroup(g: Group) {
     if (g === group && commandsOpen && !inspectorVisible) { setCommandsOpen(false); return; }
     setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
@@ -795,7 +809,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {/* top bar */}
         <div className={cn("absolute inset-x-0 top-0 z-30 grid items-start gap-1 p-2 md:gap-2 md:p-3", isWorldMap ? "grid-cols-[minmax(0,1fr)_repeat(5,auto)]" : "grid-cols-[minmax(0,1fr)_repeat(4,auto)]")}>
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-lg border bg-popover/95 px-2 py-1.5 text-sm shadow-panel backdrop-blur">
-            <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-8 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span className={isWorldMap ? "hidden sm:inline" : undefined}>Atlas</span></Link>
+            <Link to="/p/$projectId/atlas" params={{ projectId }} aria-label="All maps" className="flex h-9 shrink-0 items-center gap-2 rounded px-2 text-primary hover:bg-accent"><MapIcon className="h-4 w-4" /><span className={isWorldMap ? "hidden sm:inline" : undefined}>Atlas</span></Link>
             {chain.map((m, i) => (
               <span key={m.id} className="flex shrink-0 items-center gap-1">
                 {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
@@ -813,13 +827,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <div className="pr-12">
                   <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
                   <DialogDescription className="mt-1">Drag to turn the globe. Select a place to open its map or lore.</DialogDescription>
-                  <Button variant="outline" size="sm" onClick={() => setGlobeOpen(false)}>Open flat map</Button>
+                  <GlobeViewShortcuts onOpen={switchAtlasView}/>
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
                   : <GlobePreview key={map.image_path} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
                       terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
-                      onOpenTerrain={() => { setGlobeOpen(false); chooseGroup("terrain"); setCommandsOpen(true); }} />}
+                      onOpenTerrain={() => switchAtlasView("elevation")} />}
               </DialogContent>
             </Dialog>
           )}
@@ -836,12 +850,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Layers" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[70dvh] w-80 overflow-y-auto"><LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} /></PopoverContent>
+            <PopoverContent align="end" className="max-h-[70dvh] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto"><LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} /></PopoverContent>
           </Popover>
           <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="h-11 w-11 shrink-0 shadow-panel" />
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[75dvh] w-72 space-y-1 overflow-y-auto p-2">
+            <PopoverContent align="end" className="max-h-[75dvh] w-72 max-w-[calc(100vw-1rem)] space-y-1 overflow-y-auto p-2">
               <div className="grid grid-cols-3 gap-1 border-b pb-2" aria-label="Jump to">
                 <Link to="/p/$projectId" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Overview</Link>
                 <Link to="/p/$projectId/lore" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Lore</Link>
@@ -862,10 +876,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
-          <div role="group" aria-label="Map lens" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border bg-popover p-1 shadow-panel backdrop-blur">
-            {LENSES.map((l) => <Button variant="ghost" key={l.id} aria-pressed={lensId === l.id} onClick={() => { setLensId(l.id); setSelected(null); setCommandsOpen(l.id === "physical"); if (l.id === "physical") setGroup("terrain"); if (tool !== "select") { setTool("select"); setDraft([]); } }}
-              className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition", lensId === l.id ? "bg-primary text-primary-foreground" : "hover:bg-accent")}><l.icon className="h-3.5 w-3.5" />{l.label}</Button>)}
-          </div>
+          <AtlasViewBar current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
         </div>
         {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
           <div className="absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1.5 text-xs shadow-panel">No fog layer yet — add a “Fog of war” layer from the Layers menu, then draw areas to reveal them.</span></div>
@@ -920,7 +931,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>}
         <div className="command-utilities absolute left-2 top-32 z-20 flex flex-col gap-1 rounded-lg border bg-popover/95 p-1 shadow-panel md:left-3">
-          <Button variant="ghost" size="icon" disabled={myRole === "viewer"} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
+          <Button variant="ghost" size="icon" disabled={!canReadSecrets} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
@@ -950,7 +961,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               </>}
               {group === "route" && <>
                 {ROUTE_TYPES.map((r) => <SubTool key={r.id} on={tool === "line" && routeKind === r.id} onClick={() => { setRouteKind(r.id); setTool("line"); setLayerId(roadLayer()); }}>{r.label}</SubTool>)}
-                <SubTool on={tool === "line" && routeKind === "none"} onClick={() => { setRouteKind("none"); setTool("line"); }}>River / plain line</SubTool>
+                <SubTool on={tool === "line" && routeKind === "none"} onClick={() => { setRouteKind("none"); setTool("line"); }}>Plain map line</SubTool>
+                <Button type="button" size="sm" variant="outline" className="h-11" onClick={()=>switchAtlasView("water")}>Rivers &amp; lakes editor</Button>
                 <p className="w-full px-1 text-[11px] leading-tight text-muted-foreground">Start and end on towns to connect them. Select a town to link a road from it.</p>
               </>}
               {group === "terrain" && elev.panel}
