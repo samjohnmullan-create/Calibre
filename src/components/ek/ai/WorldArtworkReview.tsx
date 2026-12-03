@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type Layer = "terrain" | "water" | "biomes";
-export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed }: {
-  src: string; plan: WorldPlan; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void;
+export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan }: {
+  src: string; plan: WorldPlan; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void;
 }) {
   const [result,setResult]=useState<ArtworkPlanReview|null>(null);
   const [error,setError]=useState("");
@@ -64,8 +64,9 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed }: {
       </details>
     </div>}
     <label className={cn("flex items-start gap-2 rounded-md border p-3 text-sm",reviewed&&"border-primary")}>
-      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed} onChange={e=>onReviewed(e.target.checked)} />
+      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed} disabled={busy} onChange={e=>onReviewed(e.target.checked)} />
       <span>I have inspected the proposed positions and want to keep the world data with this artwork.</span>
     </label>
+    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onAcceptArtwork}>Use artwork only</Button><Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
   </section>;
 }
