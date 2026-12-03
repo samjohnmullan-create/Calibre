@@ -19,3 +19,6 @@ Scene script: deterministic double-quote detection, explicit speech attribution 
 
 
 Scene queue: bounded sequential batches of 12 missing clips, total Spark charge shown by existing SparkButton, stop between calls, retain completed clips, resume from remaining parts. Complete scene playback uses a single audio element in script order. Browser-session only; no durable background processing or merged file export yet.
+
+
+Audio Director: per-line supported Voxtral emotional variants. Server resolves delivery against the saved speaker profile; unsupported delivery is rejected before synthesis/charging. No generic acting prompts, whispers, shouting, or arbitrary pitch controls until provider support is verified. Scene edits invalidate local clips; download before editing.

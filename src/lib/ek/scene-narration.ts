@@ -1,7 +1,8 @@
 import {narrationSegments,MAX_NARRATION_CHARS} from "./narration";
+import {directedVoice,type Delivery} from "./audio-director";
 import type {VoiceProfile} from "./character-voice";
 export type ScriptSpeaker={id:string;name:string;voice:VoiceProfile};
-export type ScriptLine={id:number;kind:"narration"|"dialogue";text:string;speaker:string;reason:string};
+export type ScriptLine={id:number;kind:"narration"|"dialogue";text:string;speaker:string;reason:string;delivery?:Delivery};
 export const UNASSIGNED="unassigned";
 const speechVerbs="said|asked|replied|whispered|shouted|murmured|answered|called|cried|muttered|growled|yelled|added|exclaimed";
 function escaped(value:string){return value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&");}
@@ -42,7 +43,8 @@ export function sceneAudioPlan(lines:readonly ScriptLine[],narrator:VoiceProfile
   if(!line.text.trim())return [];
   const profile=line.speaker==="narrator"?narrator:speakers.find(s=>s.id===line.speaker)?.voice;
   if(!profile)throw new Error("Assign a voice to every spoken line first.");
-  return narrationSegments(line.text,profile).map((text,index)=>({id:line.id+":"+index,speaker:line.speaker,text,profile}));
+  const delivery=line.delivery??"saved",resolved=directedVoice(profile,delivery);
+  return narrationSegments(line.text,resolved).map((text,index)=>({id:line.id+":"+index,speaker:line.speaker,text,profile:resolved,baseProfile:profile,delivery}));
  });
 }
 

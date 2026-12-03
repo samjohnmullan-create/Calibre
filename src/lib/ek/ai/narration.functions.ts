@@ -1,6 +1,7 @@
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {narrationRequest} from "@/lib/ek/narration";
+import {directedVoice} from "@/lib/ek/audio-director";
 import {readVoiceProfile} from "@/lib/ek/character-voice";
 export const narratePassage=createServerFn({method:"POST"})
  .middleware([requireSupabaseAuth])
@@ -19,5 +20,6 @@ export const narratePassage=createServerFn({method:"POST"})
    profile=readVoiceProfile(result.data.properties);
   }
   if(!profile)return {ok:false as const,error:"This character does not have a saved voice."};
+  try{profile=directedVoice(profile,data.delivery);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid delivery."};}
   return (await import("./speech.server")).synthesizeSpeech(context.userId,profile,data.text);
  });
