@@ -24,6 +24,7 @@ import { useFieldGuide } from "@/components/ek/FieldGuide";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ek/write/WritingFields";
 import { WritingLore, Textarea } from "@/components/ek/write/WritingFields";
+import { readableWriting } from "@/lib/ek/writing-links";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
@@ -136,9 +137,9 @@ function Studio() {
     <nav aria-label="Books and chapters" className="border-b p-4 lg:border-b-0 lg:border-r">
         <Select value={book.id} onValueChange={(v) => v === "__new" ? void newBook() : go(v)}>
           <SelectTrigger aria-label="Book"><SelectValue /></SelectTrigger>
-          <SelectContent>{books.map((b) => <SelectItem key={b.id} value={b.id}>{b.title}</SelectItem>)}<SelectItem value="__new">+ New book</SelectItem></SelectContent>
+          <SelectContent>{books.map((b) => <SelectItem key={b.id} value={b.id}>{readableWriting(b.title)}</SelectItem>)}<SelectItem value="__new">+ New book</SelectItem></SelectContent>
         </Select>
-        <Input aria-label="Book title" className="mt-3 font-display text-lg" value={book.title} onChange={(e) => patchBook({ title: e.target.value })} />
+        <Input aria-label="Book title" className="mt-3 font-display text-lg" value={book.title} onValueChange={value => patchBook({ title: value })} />
         <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
           <span>{total.toLocaleString()} words</span><span>·</span>
           <label className="inline-flex items-center gap-1">goal <input aria-label="Word goal" inputMode="numeric" className="w-20 rounded border bg-transparent px-1 py-0.5" value={book.target_word_count ?? ""} placeholder="—" onChange={(e) => patchBook({ target_word_count: e.target.value ? Number(e.target.value.replace(/\D/g, "")) || null : null })} /></label>
@@ -148,20 +149,20 @@ function Studio() {
           {chapters.map((c, i) => (
             <li key={c.id} className={cn("group flex items-center gap-1 rounded-md pr-1", c.id === chapter?.id ? "bg-accent" : "hover:bg-accent/60")}>
               <Button variant="ghost" onClick={() => { setMode("write"); void go(book.id, c.id); setChapterSheet(false); }} className="block h-auto min-w-0 flex-1 px-2 py-2 text-left">
-                <span className="block truncate text-sm">{c.title || "Untitled"}</span>
+                <span className="block truncate text-sm">{readableWriting(c.title) || "Untitled"}</span>
                 <span className="text-xs text-muted-foreground">{statusLabel(c.status)} · {c.word_count.toLocaleString()} words</span>
                 <ChapterTokens projectId={projectId} chapterId={c.id} povId={c.pov_character_id} lore={lore} />
               </Button>
               <div className="flex flex-col">
-                <Button variant="ghost" size="icon" aria-label={`Move ${c.title} up`} disabled={i === 0} onClick={() => move(c.id, -1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronUp className="h-3.5 w-3.5" /></Button>
-                <Button variant="ghost" size="icon" aria-label={`Move ${c.title} down`} disabled={i === chapters.length - 1} onClick={() => move(c.id, 1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronDown className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" aria-label={`Move ${readableWriting(c.title)} up`} disabled={i === 0} onClick={() => move(c.id, -1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronUp className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" aria-label={`Move ${readableWriting(c.title)} down`} disabled={i === chapters.length - 1} onClick={() => move(c.id, 1)} className="text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronDown className="h-3.5 w-3.5" /></Button>
               </div>
             </li>))}
         </ol>
         <Button variant="outline" size="sm" className="mt-3 w-full" onClick={newChapter}><Plus />New chapter</Button>
         <AlertDialog>
           <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="mt-6 text-destructive"><Trash2 />Delete book</Button></AlertDialogTrigger>
-          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{book.title}”?</AlertDialogTitle><AlertDialogDescription>All {chapters.length} chapters are removed. Your lore is not affected. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{readableWriting(book.title)}”?</AlertDialogTitle><AlertDialogDescription>All {chapters.length} chapters are removed. Your lore is not affected. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={deleteBook}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
     </nav>
@@ -170,7 +171,7 @@ function Studio() {
     <div className="flex items-center gap-2 border-b px-4 py-2">
       <Button variant="ghost" size="icon" className="hidden lg:inline-flex" title={panels.chapters ? "Collapse chapters" : "Open chapters"} aria-label={panels.chapters ? "Collapse chapters" : "Open chapters"} onClick={() => setPanels({ chapters: !panels.chapters })}>{panels.chapters ? <PanelLeftClose /> : <PanelLeftOpen />}</Button>
       <Button variant="outline" size="sm" className="lg:hidden" onClick={() => setChapterSheet(true)}><BookOpen />Chapters</Button>
-      <span className="min-w-0 flex-1 truncate font-display text-lg">{book.title}</span>
+      <span className="min-w-0 flex-1 truncate font-display text-lg">{readableWriting(book.title)}</span>
       <Button variant="ghost" size="icon" title={docket ? "Hide desk" : "Open desk"} aria-label={docket ? "Hide desk" : "Open desk"} onClick={() => setPanels({ dock: !docket })}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>
       <Button variant="ghost" size="icon" title={zen ? "Leave focus mode" : "Focus mode"} aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={() => setZen(!zen)}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
     </div>
@@ -392,20 +393,20 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
           <Button size="icon" variant="ghost" aria-label={zen ? "Leave focus mode" : "Focus mode"} onClick={onZen}>{zen ? <Minimize2 /> : <Maximize2 />}</Button>
         </div>
       </div>
-      <Input aria-label="Chapter title" value={draft.title} onChange={(e) => update({ title: e.target.value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-4 w-full rounded-sm bg-transparent font-display text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       {!zen && <section>
         <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />
           <LorePick label="Setting" value={draft.location_id} options={places} onChange={(v) => update({ location_id: v })} />
-          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onChange={(e) => update({ year: e.target.value === "" || e.target.value === "-" ? null : Number(e.target.value) || 0 })} /></label>
+          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onValueChange={value => update({ year: value === "" || value === "-" ? null : Number(value) || 0 })} /></label>
           <label className="text-xs text-muted-foreground">Status
             <Select value={draft.status} onValueChange={(v) => update({ status: v })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
               <SelectContent>{WRITING_STATUSES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent></Select></label>
         </div>
         <ChapterCast projectId={projectId} chapterId={meta.id} povId={draft.pov_character_id} lore={lore} /></>}
         <Button variant="ghost" size="sm" className="mt-3" aria-expanded={panels.beats} onClick={() => setPanels({ beats: !panels.beats })}>{panels.beats ? <ChevronUp /> : <ChevronDown />}Outline & beats</Button>
-        {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onChange={(e) => update({ summary: e.target.value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
+        {panels.beats && <div className="space-y-3"><Textarea aria-label="Chapter premise" placeholder="Chapter premise or existing outline…" rows={2} value={draft.summary ?? ""} onValueChange={value => update({ summary: value || null })} className="mt-3 text-sm" /><ChapterBeats projectId={projectId} chapterId={meta.id} /></div>}
       </section>}
       <div className="manuscript mt-6 font-serif text-lg leading-relaxed">
         <LoreEditor onIllustrate={()=>{const p=selectedPassage(editorRef.current); if(p)setPassage(p);}} projectId={projectId} onEditorReady={(editor) => { editorRef.current = editor; }} content={draft.content} onChange={(content) => update({ content })} entries={lore} placeholder="Begin the chapter… type @ to bring in a character or place"
@@ -413,7 +414,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
       </div>
       {!zen && <AlertDialog>
         <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="mt-10 text-destructive"><Trash2 />Delete chapter</Button></AlertDialogTrigger>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{draft.title}”?</AlertDialogTitle><AlertDialogDescription>This chapter's text is removed. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete “{readableWriting(draft.title)}”?</AlertDialogTitle><AlertDialogDescription>This chapter's text is removed. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
       </AlertDialog>}
     </StoryWorkbench>
