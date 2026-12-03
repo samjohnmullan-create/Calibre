@@ -13,3 +13,6 @@ Model comparison release: exact chat model selection with provider-reported mode
 
 
 Narration Studio: selected manuscript text (mentions rendered as names) or pasted passage, up to 2,000 characters. Dedicated narrator preset or saved character voice, per-segment billing and playback, downloadable MP3. Common server-only synthesis path. No manuscript edits or cloud storage; full chapter jobs and multi-speaker automatic assignment remain pending.
+
+
+Scene script: deterministic double-quote detection, explicit speech attribution suggestions, author-approved assignments, narrator and saved character voices, ordered per-segment audio generation. No automatic AI speaker guesses, no manuscript changes. Clips remain session-local and separate MP3s; full audiobook assembly and durable queue pending.
