@@ -1,4 +1,6 @@
 import { useSurvey } from "./ClimateSurvey";
+import { TerrainDraftControls, TerrainDraftOverlay } from "./TerrainDraftEditor";
+import { addTerrainFeature, moveTerrainFeature, manualTerrainDraft, terrainDraftWarnings, type TerrainAction, type TerrainSelection } from "@/lib/ek/terrain-edit";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,7 +40,7 @@ async function landGrid(url: string, gw: number, gh: number) {
 }
 
 /** Elevation lens: token-colored heat relief and crisp vector survey contours. */
-export function useElevation({ map, url, spanKm, active, readForGlobe = false, canEdit, fertile = [] }: { map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
+export function useElevation({ map, url, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [] }: { map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
   const path = elevationPath(map.project_id, map.id);
   const qc = useQueryClient();
   const readData = active || readForGlobe;
@@ -48,7 +50,45 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   const analyze = useServerFn(analyzeElevation);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<ElevationModel | null>(null);
-  const preview = draft?.sourceImagePath === map.image_path ? draft : null;
+  const preview = draft && draft.sourceImagePath === map.image_path ? draft : null;
+  const draftBasis=useRef<string|null>(null);
+  const [manual,setManual]=useState(false);
+  const [selection,setSelection]=useState<TerrainSelection|null>(null);
+  const [action,setAction]=useState<TerrainAction|null>(null);
+  const [points,setPoints]=useState<Pt[]>([]);
+  const [past,setPast]=useState<ElevationModel[]>([]);
+  const [future,setFuture]=useState<ElevationModel[]>([]);
+  const [reviewed,setReviewed]=useState(false);
+  const [previewRelief,setPreviewRelief]=useState(false);
+  const [editError,setEditError]=useState("");
+  function resetDraft(){
+    setDraft(null);draftBasis.current=null;setManual(false);setSelection(null);setAction(null);setPoints([]);setPast([]);setFuture([]);setReviewed(false);setPreviewRelief(false);setEditError("");
+  }
+  function beginDraft(next:ElevationModel,manually=false){
+    resetDraft();draftBasis.current=JSON.stringify(savedModel??null);setDraft(next);setManual(manually);setProbe(null);
+  }
+  function commitTerrain(next:ElevationModel,nextSelection?:TerrainSelection|null){
+    if(!preview||busy||!canEdit)return;
+    setPast(old=>[...old.slice(-39),preview]);setFuture([]);setDraft(next);
+    if(nextSelection!==undefined)setSelection(nextSelection);
+    setReviewed(false);setEditError("");setProbe(null);
+  }
+  function undoTerrain(){
+    if(!preview||!past.length||busy||!canEdit)return;
+    setFuture(old=>[preview,...old].slice(0,40));setDraft(past.at(-1)!);setPast(old=>old.slice(0,-1));setSelection(null);setReviewed(false);setEditError("");
+  }
+  function redoTerrain(){
+    if(!preview||!future.length||busy||!canEdit)return;
+    setPast(old=>[...old.slice(-39),preview]);setDraft(future[0]);setFuture(old=>old.slice(1));setSelection(null);setReviewed(false);setEditError("");
+  }
+  function arm(next:TerrainAction|null){
+    setAction(next);setPoints([]);setEditError("");
+  }
+  useEffect(()=>{
+    if(!draft)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};
+    window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);
+  },[draft]);
   const [showRelief, setShowRelief] = useState(true);
   const [showContours, setShowContours] = useState(true);
   const [strength, setStrength] = useState(100);
@@ -92,18 +132,49 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && active, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
   const mask = maskQuery.data;
 
-  const hf = useMemo(() => (mask ? (model ? heightfield(model, mask, gw, gh) : new Float32Array(gw * gh)) : null), [model, mask, gw, gh]);
+  const editActive=!!preview&&manual&&active&&interactive&&view==="elevation"&&canEdit&&!terrainReadError&&!terrainLoading;
+  const manualWarnings=useMemo(()=>preview&&manual?terrainDraftWarnings(preview,mask,gw,gh):[],[preview,manual,mask,gw,gh]);
+  function beginManual(){
+    if(!map.image_path||!mask||!canEdit||busy||terrainReadError||terrainLoading)return;
+    if(preview){setManual(true);setEditError("");return;}
+    beginDraft(manualTerrainDraft(model,map.image_path),true);
+  }
+  function finishTerrain(){
+    if(!preview||!editActive||busy||action?.type!=="add"||action.kind==="peak")return;
+    try{
+      const next=addTerrainFeature(preview,action.kind,points);
+      commitTerrain(next.model,next.selection);arm(null);
+    }catch(e){setEditError((e as Error).message);}
+  }
+  function editTap(point:Pt){
+    if(!editActive||!preview)return false;
+    if(busy||!action)return true;
+    if(point.some(n=>!Number.isFinite(n)||n<0||n>1)){setEditError("Tap inside the map artwork.");return true;}
+    try{
+      if(action.type==="move"){
+        commitTerrain(moveTerrainFeature(preview,action.selection,point,action.vertex),action.selection);arm(null);
+      }else if(action.kind==="peak"){
+        const next=addTerrainFeature(preview,"peak",[point]);commitTerrain(next.model,next.selection);arm(null);
+      }else if(points.length>=40){setEditError("A terrain shape can have up to 40 points. Finish it or undo a point.");}
+      else if(points.some(p=>Math.hypot(p[0]-point[0],p[1]-point[1])<.000001)){setEditError("Choose a different point.");}
+      else {setPoints(old=>[...old,point]);setEditError("");}
+    }catch(e){setEditError((e as Error).message);}
+    return true;
+  }
+  const editHint=editActive?(action?.type==="move"?"Tap the new position":action?.type==="add"?action.kind==="peak"?"Tap to place a peak":"Tap to trace · "+points.length+" points":"Terrain draft · unsaved"):null;
+  const displayModel=view==="elevation"&&preview&&manual&&previewRelief?preview:model;
+  const hf = useMemo(() => (mask ? (displayModel ? heightfield(displayModel, mask, gw, gh) : new Float32Array(gw * gh)) : null), [displayModel, mask, gw, gh]);
   const cellKm = (spanKm ?? 3000) / gw;
   const fertileField = useMemo(() => markFertile(mask?.green, fertile, gw, gh), [mask, gw, gh, JSON.stringify(fertile)]); // eslint-disable-line react-hooks/exhaustive-deps
   const wrapLongitude = map.scale === "world" && Math.abs(W / H - 2) < 0.05 && lat.north === 90 && lat.south === -90;
   const climate = useMemo(() => (active && view !== "elevation" && latKnown && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError]); // eslint-disable-line react-hooks/exhaustive-deps
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
-  const [raster, setRaster] = useState<{source: string | null; view: View; image: string} | null>(null);
-  const img = raster && raster.source === map.image_path && raster.view === view ? raster.image : null;
+  const [raster, setRaster] = useState<{source: string | null; view: View; model: ElevationModel | null | undefined; image: string} | null>(null);
+  const img = raster && raster.source === map.image_path && raster.view === view && raster.model===displayModel ? raster.image : null;
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
   const requestedStep = contourInterval === "auto" ? automaticContourInterval(maximum) : Number(contourInterval);
   const step = Math.max(requestedStep, Math.ceil(maximum / 100 / requestedStep) * requestedStep);
-  const contours = useMemo(() => active && !terrainReadError && !terrainLoading && view === "elevation" && model && showContours && !preview && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, terrainReadError, terrainLoading, view, model, showContours, preview, hf, mask, gw, gh, step]);
+  const contours = useMemo(() => active && !terrainReadError && !terrainLoading && view === "elevation" && displayModel && showContours && (!preview || (manual&&previewRelief)) && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, terrainReadError, terrainLoading, view, displayModel, showContours, preview, manual, previewRelief, hf, mask, gw, gh, step]);
   useEffect(() => {
     if (!hf || !mask || !active || terrainReadError || terrainLoading) { setRaster(null); return; }
     if (view !== "elevation") {
@@ -117,9 +188,9 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
       const cv = document.createElement("canvas"); cv.width = gw; cv.height = gh;
       const ctx = cv.getContext("2d"); if (!ctx) return;
       ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-      setRaster({source:map.image_path,view,image:cv.toDataURL("image/png")}); return;
+      setRaster({source:map.image_path,view,model:displayModel,image:cv.toDataURL("image/png")}); return;
     }
-    if (!model) { setRaster(null); return; }
+    if (!displayModel) { setRaster(null); return; }
     const cellM = ((spanKm ?? 3000) * 1000) / gw;
     const tokens = getComputedStyle(document.documentElement);
     const heights = [0, 300, 900, 1800, 3000, 6000];
@@ -139,14 +210,16 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-    setRaster({source:map.image_path,view,image:cv.toDataURL("image/png")});
-  }, [hf, mask, active, terrainReadError, terrainLoading, spanKm, gw, gh, view, climate, model, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
+    setRaster({source:map.image_path,view,model:displayModel,image:cv.toDataURL("image/png")});
+  }, [hf, mask, active, terrainReadError, terrainLoading, spanKm, gw, gh, view, climate, displayModel, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveModel(next: ElevationModel) {
     const { data: current, error } = await supabase.from("maps").select("image_path").eq("id", map.id).eq("project_id", map.project_id).single();
     if (error || !current || current.image_path !== next.sourceImagePath) {
       throw new Error("Atlas could not confirm this artwork is current. Reload before saving elevation.");
     }
+    const latest=await loadElevation(path);
+    if(draftBasis.current===null||JSON.stringify(latest)!==draftBasis.current)throw new Error("Saved elevation changed while this draft was open. Discard the draft and reload before editing.");
     const saved = await supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(next)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
     if (saved.error) throw new Error("Couldn't save the elevation.");
     qc.setQueryData(["elevation", path], next);
@@ -158,7 +231,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     try {
       const planned=cleanModel({ ...worldPlan.elevation, sourceImagePath: map.image_path ?? undefined });
       const checked=validateElevationLand(planned,mask,gw,gh);
-      setDraft(checked);setProbe(null);
+      beginDraft(checked);
       toast.info("Review the planned terrain against this artwork before saving.");
     } catch (error) {
       toast.error((error as Error).message);
@@ -180,16 +253,16 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
         toast.error("Spark found no clear terrain features on this artwork.");
         return;
       }
-      setDraft(next);
+      beginDraft(next);
     } catch (error) { toast.error((error as Error).message || "Spark couldn't read the terrain."); } finally { setBusy(false); }
   }
 
   async function acceptDraft() {
-    if (!preview || !canEdit || terrainReadError) return;
+    if (!preview || !canEdit || busy || terrainReadError || terrainLoading || action || (manual&&manualWarnings.length&&!reviewed)) return;
     setBusy(true);
     try {
       await saveModel(preview);
-      setDraft(null); setProbe(null);
+      resetDraft(); setProbe(null);
       toast.success("Elevation saved for this map");
     } catch (error) {
       toast.error((error as Error).message);
@@ -217,13 +290,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
   }
 
   const eq = equatorY(lat);
-  const under: ReactNode = active && !terrainReadError && !terrainLoading && view === "elevation" && preview ? (
-    <svg aria-label="Proposed elevation on the current map artwork" viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-      {preview.ridges.map(({ pts }, i) => <polyline key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="none" stroke="#f5b54a" strokeWidth={3} vectorEffect="non-scaling-stroke" />)}
-      {preview.plateaus.map(({ pts }, i) => <polygon key={i} points={pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(" ")} fill="#e38b3233" stroke="#f5b54a" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
-      {preview.peaks.map(({ x, y }, i) => <circle key={i} cx={x * 1000} cy={y * 1000} r={3} fill="#f5b54a" stroke="#392615" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />)}
-    </svg>
-  ) : active && !terrainReadError && !terrainLoading && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
+  const terrainRaster: ReactNode = active && !terrainReadError && !terrainLoading && (img || contours || view !== "elevation") ? <div className="pointer-events-none absolute inset-0 select-none" data-terrain-overlay>
     {view !== "elevation" && latKnown && !terrainReadError && !terrainLoading && <svg aria-label="Latitude lines" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
       {[-60, -30, 30, 60].filter((v) => v < lat.north && v > lat.south).map((v) => { const y = ((lat.north - v) / (lat.north - lat.south)) * 100; return <line key={v} x1="0" x2="100" y1={y} y2={y} stroke="white" strokeOpacity="0.45" strokeDasharray="1 1.5" strokeWidth="1" vectorEffect="non-scaling-stroke" />; })}
       {eq !== null && <line x1="0" x2="100" y1={eq * 100} y2={eq * 100} stroke="#f5b54a" strokeWidth="2" vectorEffect="non-scaling-stroke" data-equator />}
@@ -237,6 +304,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
 
     </svg>}
   </div> : null;
+  const under:ReactNode=active&&!terrainReadError&&!terrainLoading&&view==="elevation"&&preview?<>{manual&&previewRelief&&terrainRaster}<TerrainDraftOverlay draft={preview} selection={selection} action={action} points={points} aspect={W/H}/></>:terrainRaster;
   const highest = model?.peaks.reduce((a, b) => (b.m > (a?.m ?? -1) ? b : a), null as ElevationModel["peaks"][number] | null);
 
   const panel: ReactNode = active ? (
@@ -275,9 +343,10 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
       </div> : preview ? <div className="space-y-2 text-xs">
         <p>Review proposed terrain marks on the current artwork before replacing the saved elevation.</p>
         <p className="text-muted-foreground">{preview.peaks.length} peaks · {preview.ridges.length} ranges · {preview.plateaus.length} plateaus</p>
+        {manual&&canEdit?<TerrainDraftControls draft={preview} selection={selection} onSelection={setSelection} action={action} points={points} onAction={arm} onFinish={finishTerrain} onUndoPoint={()=>{setPoints(old=>old.slice(0,-1));setEditError("");}} onCommit={commitTerrain} onUndo={undoTerrain} onRedo={redoTerrain} canUndo={!!past.length} canRedo={!!future.length} busy={busy||terrainReadError||terrainLoading||!interactive} warnings={manualWarnings} reviewed={reviewed} onReviewed={setReviewed} relief={previewRelief} onRelief={setPreviewRelief} error={editError} onError={setEditError}/>:canEdit&&<Button size="sm" variant="outline" disabled={busy||terrainReadError||terrainLoading} onClick={beginManual}>Edit proposed terrain</Button>}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy||terrainReadError||terrainLoading||!canEdit} onClick={() => void acceptDraft()}>Use this terrain</Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setDraft(null)}>Discard draft</Button>
+          <Button size="sm" disabled={busy||terrainReadError||terrainLoading||!canEdit||!!action||(manual&&!!manualWarnings.length&&!reviewed)} onClick={() => void acceptDraft()}>Save terrain</Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={resetDraft}>Discard draft</Button>
         </div>
       </div> : model ? <>
         <p className="hidden line-clamp-3 text-xs text-muted-foreground md:block">{model.notes || "Relief read from the map art."}</p>
@@ -300,6 +369,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
         ? "The accepted world plan has elevation data. Restore it or ask Spark to read the artwork again."
         : "No elevation yet. Spark can read the mountains on this map and estimate their heights."}</p>}
       {canEdit && view === "elevation" && !preview && <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" className="w-full min-h-10" disabled={busy||!mask||terrainReadError||terrainLoading} onClick={beginManual}>{model?"Edit terrain manually":"Create terrain manually"} · Free</Button>
         {!modelPending && !model && worldPlan && <Button size="sm" variant="outline" disabled={busy||!mask||terrainReadError||terrainLoading} onClick={() => void restorePlannedElevation()}>Review planned elevation</Button>}
         <SparkButton actions={["text"]} size="sm" variant="spark" className="flex-1" disabled={busy || !url || !mask || terrainReadError || terrainLoading} onClick={() => void runSpark()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <SparkIcon className="h-4 w-4" />}{model ? "Re-read" : "Read terrain"}</SparkButton>
         {model && <Button size="sm" variant="ghost" aria-label="Remove elevation" disabled={busy||terrainReadError} onClick={() => void clear()}><Trash2 className="h-4 w-4" /></Button>}
@@ -307,6 +377,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, c
     </div>
   ) : null;
 
-  return { under, panel, tap, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && !terrainReadError && !terrainLoading && !(preview && view === "elevation") && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, tap, editTap, editActive, editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }
