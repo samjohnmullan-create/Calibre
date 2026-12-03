@@ -75,11 +75,12 @@ export function removeTerrainFeature(model:ElevationModel,s:TerrainSelection):El
   return {...model,plateaus:model.plateaus.filter((_,i)=>i!==s.index)};
 }
 export function terrainDraftWarnings(model:ElevationModel,mask:Uint8Array|null|undefined,width:number,height:number){
-  if(!mask||mask.length!==width*height)return ["Land/water could not be checked. Inspect the artwork manually."];
-  const land=mask.reduce((n,v)=>n+Number(!!v),0)/mask.length;
-  if(land<.01||land>.98)return ["Land/water detection is inconclusive. Inspect the artwork manually."];
-  const checked=validateElevationLand(model,mask,width,height);
   const warnings:string[]=[];
+  if([...model.peaks,...model.ridges,...model.plateaus].some(p=>p.m<model.lowlandM))warnings.push("Some feature heights are below the lowland elevation. The relief model cannot draw depressions; review those heights.");
+  if(!mask||mask.length!==width*height)return [...warnings,"Land/water could not be checked. Inspect the artwork manually."];
+  const land=mask.reduce((n,v)=>n+Number(!!v),0)/mask.length;
+  if(land<.01||land>.98)return [...warnings,"Land/water detection is inconclusive. Inspect the artwork manually."];
+  const checked=validateElevationLand(model,mask,width,height);
   for(const [name,total,valid] of [["peaks",model.peaks.length,checked.peaks.length],["ranges",model.ridges.length,checked.ridges.length],["plateaus",model.plateaus.length,checked.plateaus.length]] as const){
     if(total>valid)warnings.push((total-valid)+" "+name+" may overlap water. Review the artwork; colour detection is approximate.");
   }
