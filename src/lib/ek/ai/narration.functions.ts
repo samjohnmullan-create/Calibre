@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {backgroundSceneRequest} from "@/lib/ek/background-scene";
+import {backgroundSceneRequest,chapterAudioPreviewRequest,chapterAudioQueueRequest} from "@/lib/ek/background-scene";
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {narrationRequest} from "@/lib/ek/narration";
@@ -88,4 +88,37 @@ export const queueBackgroundScene=createServerFn({method:"POST"}).middleware([re
 export const getBackgroundAudioLink=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(audioJobScope).handler(async({data,context})=>{
  const allowed=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(allowed.error||!allowed.data)return {ok:false as const,error:"Audio unavailable."};
  return (await import("./durable-audio.server")).signAudioJob({owner:context.userId,...data});
+});
+
+export const chapterAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>({enabled:process.env.CALIBRE_CHAPTER_AUDIO==="1"&&(await import("./durable-audio.server")).durableSceneEnabled()}));
+export const prepareChapterAudio=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(chapterAudioPreviewRequest).handler(async({data,context})=>{
+ if(process.env.CALIBRE_CHAPTER_AUDIO!=="1"||!(await import("./durable-audio.server")).durableSceneEnabled())return {ok:false as const,error:"Chapter narration is not enabled."};
+ const db=context.supabase,allowed=await db.rpc("can_edit_project",{_project:data.projectId});
+ if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can prepare narration."};
+ const ch=await db.from("chapters").select("id,title,content_text").eq("id",data.chapterId).eq("project_id",data.projectId).maybeSingle();
+ if(ch.error||!ch.data)return {ok:false as const,error:"Chapter unavailable."};
+ let profile;
+ if(data.speaker.kind==="narrator")profile=data.speaker.profile;
+ else{const e=await db.from("lore_entries").select("type,properties").eq("project_id",data.projectId).eq("id",data.speaker.entryId).maybeSingle();if(e.error||!e.data||!["character","ruler"].includes(e.data.type))return {ok:false as const,error:"Character unavailable."};profile=readVoiceProfile(e.data.properties);}
+ if(!profile)return {ok:false as const,error:"Saved voice unavailable."};
+ try{const result=(await import("./chapter-audio.server")).chapterAudioManifest(ch.data.content_text??"",profile,data.speaker);return {ok:true as const,title:ch.data.title,...result};}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not prepare chapter."};}
+});
+export const queueChapterAudio=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(chapterAudioQueueRequest).handler(async({data,context})=>{
+ const adapter=await import("./durable-audio.server");
+ if(process.env.CALIBRE_CHAPTER_AUDIO!=="1"||!adapter.durableSceneEnabled()||!process.env.OPENROUTER_API_KEY?.trim())return {ok:false as const,error:"Chapter narration unavailable."};
+ const db=context.supabase,allowed=await db.rpc("can_edit_project",{_project:data.projectId});
+ if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can generate narration."};
+ const ch=await db.from("chapters").select("id,title,content_text").eq("id",data.chapterId).eq("project_id",data.projectId).maybeSingle();
+ if(ch.error||!ch.data)return {ok:false as const,error:"Chapter unavailable."};
+ let profile,name="Narrator";
+ if(data.speaker.kind==="narrator")profile=data.speaker.profile;
+ else{const e=await db.from("lore_entries").select("type,name,properties").eq("project_id",data.projectId).eq("id",data.speaker.entryId).maybeSingle();if(e.error||!e.data||!["character","ruler"].includes(e.data.type))return {ok:false as const,error:"Character unavailable."};profile=readVoiceProfile(e.data.properties);name=e.data.name;}
+ if(!profile)return {ok:false as const,error:"Saved voice unavailable."};
+ let manifest;
+ try{manifest=(await import("./chapter-audio.server")).chapterAudioManifest(ch.data.content_text??"",profile,data.speaker);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Chapter unavailable."};}
+ if(manifest.snapshot!==data.snapshot)return {ok:false as const,error:"Chapter or voice changed. Review the chapter again before submitting."};
+ const {prepareSpeech}=await import("./speech.server");
+ const parts:{speaker:string;payload:import("./speech.server").PreparedSpeech}[]=[];
+ for(const text of manifest.parts){const p=await prepareSpeech(profile,text);if(!p.ok)return p;parts.push({speaker:name.slice(0,60),payload:p.payload});}
+ return adapter.startAudioScene({owner:context.userId,projectId:data.projectId,chapterId:data.chapterId,sceneId:data.sceneId,label:("Chapter: "+ch.data.title).slice(0,60),chapterBatch:true},parts);
 });

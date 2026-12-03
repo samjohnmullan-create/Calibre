@@ -3,6 +3,8 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useServerFn} from "@tanstack/react-start";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
+import {ChapterNarration} from "./ChapterNarration";
+import {WorldAudioLibrary,SaveWorldAudio} from "@/components/ek/WorldAudioLibrary";
 import {BackgroundNarration} from "./BackgroundNarration";
 import {SceneNarration} from "./SceneNarration";
 import {SparkButton} from "@/components/ek/SparkButton";
@@ -55,12 +57,14 @@ export function NarrationStudio({projectId,chapterId,lore,selection,openRequest,
  {!!parts.length&&<div className="space-y-2 rounded border p-2">
  <label className="block text-xs">Audio segment<select className="min-h-10 w-full rounded border bg-background p-2" value={index} disabled={busy} onChange={e=>setIndex(Number(e.target.value))}>{parts.map((_,i)=><option key={i} value={i}>Part {i+1} of {parts.length}{clips[i]?" · Generated":""}</option>)}</select></label>
  <p className="text-sm whitespace-pre-wrap break-words">{parts[index]}</p>
- {clips[index]?<><audio controls src={clips[index]} className="w-full" aria-label="Narrated passage"/><a href={clips[index]} download={"narration-part-"+(index+1)+".mp3"} className="text-xs text-primary underline">Download MP3</a></>:<SparkButton type="button" actions={["write"]} disabled={busy||!available} onClick={play}>{busy?"Generating narration…":"Generate this segment"}</SparkButton>}
+ {clips[index]?<><audio controls src={clips[index]} className="w-full" aria-label="Narrated passage"/><a href={clips[index]} download={"narration-part-"+(index+1)+".mp3"} className="text-xs text-primary underline">Download MP3</a><SaveWorldAudio key={clips[index]} projectId={projectId} url={clips[index]!} label="Narrated passage" role="dialogue"/></>:<SparkButton type="button" actions={["write"]} disabled={busy||!available} onClick={play}>{busy?"Generating narration…":"Generate this segment"}</SparkButton>}
  </div>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
+ <ChapterNarration projectId={projectId} chapterId={chapterId} speaker={speaker==="narrator"?{kind:"narrator",profile}:{kind:"character",entryId:speaker}} available={available&&!busy} beforeGenerate={beforeGenerate}/>
+ <WorldAudioLibrary projectId={projectId}/>
  <BackgroundNarration key={projectId+":"+chapterId} projectId={projectId} chapterId={chapterId} text={parts[index]??""} speaker={speaker} profile={profile} available={available&&!busy} beforeGenerate={beforeGenerate}/>
  <SceneNarration projectId={projectId} chapterId={chapterId} text={text} narrator={profile} speakers={speakers} catalog={items} beforeGenerate={beforeGenerate}/>
- <p className="text-xs text-muted-foreground">AI-generated speech. This is a short-passage preview, not a full audiobook export. Download clips to retain them; cloud storage is not enabled.</p>
+ <p className="text-xs text-muted-foreground">AI-generated speech. Save or download recordings you want to retain. Temporary background results expire after seven days; the private library is available when enabled.</p>
  </div>}
  </section>;
 }

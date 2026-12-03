@@ -22,9 +22,10 @@ export function SaveWorldAudio({projectId,url,label,role}:{projectId:string;url:
   running.current=true;setBusy(true);setNotice("");
   try{
    if(!url.startsWith("blob:"))throw new Error("Only a local recording can be saved.");
-   const folder=worldAudioFolder(await account(),projectId),r=await fetch(url);if(!r.ok)throw new Error("Recording unavailable.");
+   const user=await account(),folder=worldAudioFolder(user,projectId),r=await fetch(url);if(!r.ok)throw new Error("Recording unavailable.");
    const blob=await r.blob();if(blob.size<4||blob.size>WORLD_AUDIO_LIMIT)throw new Error("Recording exceeds the 32 MB library limit.");
    const name=worldAudioName(role,title,crypto.randomUUID(),blob.type);
+   if(await account()!==user)throw new Error("Account changed.");
    const {error}=await supabase.storage.from(WORLD_AUDIO_BUCKET).upload(worldAudioPath(folder,name),blob,{contentType:blob.type,upsert:false});
    if(error)throw new Error("Private audio storage unavailable or quota reached. Download the file instead.");
    setSaved(true);setNotice("Saved to your private world audio library.");void qc.invalidateQueries({queryKey:["world-audio-list",projectId]});
@@ -69,7 +70,7 @@ export function WorldAudioLibrary({projectId,onSelect,role,maxBytes=WORLD_AUDIO_
  if(!enabled)return null;
  const files=(q.data??[]).flatMap(f=>{const m=parseWorldAudioName(f.name);return m&&(filter==="all"||filter===m.role)?[{name:f.name,...m}]:[];});
  return <div className="space-y-2 border-t pt-2 min-w-0"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={toggle} aria-expanded={open}>{open?"Hide library":onSelect?"Choose from audio library":"Open private world audio library"}</Button>
- {open&&<><p className="text-xs text-muted-foreground">Your account-owned recordings from this world, across all Forge tools. Filtering applies to this page of results.</p><select aria-label="Filter audio library" className="min-h-10 w-full rounded border bg-background p-2" value={filter} onChange={e=>setFilter(e.target.value as AudioRole|"all")}><option value="all">All audio</option>{AUDIO_ROLES.map(r=><option key={r}>{r}</option>)}</select>
+ {open&&<><p className="text-xs text-muted-foreground">Your account-owned recordings from this world, across all Forge tools. Save files explicitly; temporary Spark results expire. Each file is limited to 32 MB. Filtering applies to this page of results.</p><select aria-label="Filter audio library" className="min-h-10 w-full rounded border bg-background p-2" value={filter} onChange={e=>setFilter(e.target.value as AudioRole|"all")}><option value="all">All audio</option>{AUDIO_ROLES.map(r=><option key={r}>{r}</option>)}</select>
  {q.isPending?<p className="text-xs">Loading…</p>:q.isError?<p role="alert" className="text-xs text-destructive">Private audio library unavailable.</p>:files.length?files.map(f=><div key={f.name} className="rounded border p-2 space-y-1"><p className="text-sm break-words">{f.title} · {f.role}</p><div className="flex flex-wrap gap-1">{onSelect&&<Button type="button" size="sm" disabled={busy} onClick={()=>action(f.name,"select")}>Use in mix</Button>}<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>action(f.name,"play")}>Listen</Button><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>action(f.name,"delete")}>Delete</Button></div>{playing?.name===f.name&&<><audio controls src={playing.url} className="w-full"/><a className="text-xs text-primary underline" href={playing.url} download={f.name}>Download</a></>}</div>):<p className="text-xs text-muted-foreground">No matching recordings.</p>}
  <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={busy||page===0} onClick={()=>setPage(n=>n-1)}>Previous</Button><Button type="button" size="sm" variant="outline" disabled={busy||(q.data?.length??0)<50} onClick={()=>setPage(n=>n+1)}>Next</Button></div></>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;

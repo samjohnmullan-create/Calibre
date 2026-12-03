@@ -89,9 +89,9 @@ export function speechRequest(profile:VoiceProfile,text:string){const p=voicePro
 
 // Keep requests explicit and bounded; each segment is a separate audition charge.
 // Preserve original text exactly across segment boundaries.
-export function splitSpeech(text:string,profile:VoiceProfile):string[]{
+export function splitSpeech(text:string,profile:VoiceProfile,maxChars=2000):string[]{
  const p=voiceProfileSchema.parse(profile);
- const original=z.string().trim().min(1).max(2000).parse(text);
+ const original=z.string().trim().min(1).max(Math.min(maxChars,15000)).parse(text);
  const rules=parsePronunciationRules(p.pronunciationRules??"");
  const tokens=original.match(/\s+|[\p{L}\p{M}\p{N}'’-]+|[^\s\p{L}\p{M}\p{N}'’-]+/gu)??[];
  const out:string[]=[];let part="",size=0;

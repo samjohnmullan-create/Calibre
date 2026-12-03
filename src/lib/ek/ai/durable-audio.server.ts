@@ -52,7 +52,7 @@ export async function readAudioJob(input:Omit<DurableAudioRef,"attempt">){
 }
 
 export function durableSceneEnabled(){return durableAudioEnabled()&&process.env.CALIBRE_DURABLE_SCENES==="1";}
-export async function startAudioScene(input:{owner:string;projectId:string;chapterId:string;sceneId:string;label:string},parts:{speaker:string;payload:PreparedSpeech}[]){
+export async function startAudioScene(input:{owner:string;projectId:string;chapterId:string;sceneId:string;label:string;chapterBatch?:boolean},parts:{speaker:string;payload:PreparedSpeech}[]){
  if(!durableSceneEnabled())return {ok:false as const,error:"Background scenes are not enabled."};
  const result=await rpc("start_scene",{...input,parts}) as {status:string;sceneId?:string;refs?:{id:string;attempt:string}[]};
  if(result.sceneId!==input.sceneId||!["created","existing"].includes(result.status))return {ok:false as const,error:result.status==="busy"?"Finish existing audio jobs before queuing a complete scene.":result.status==="full"?"Audio queue is full.":"Scene could not be queued."};
