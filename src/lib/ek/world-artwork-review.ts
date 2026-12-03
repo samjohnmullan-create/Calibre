@@ -37,6 +37,10 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
   const reliableMask=landFraction>.01&&landFraction<.98;
   const issues:PlanIssue[]=[];
   const warnings=worldPlanWarnings(plan,width/height);
+  for(const river of plan.rivers){
+    const message=(river.name||"A river")+" crosses rising terrain; review its course.";
+    if(riverClimb(river.pts,plan,width/height)>50&&!warnings.includes(message))warnings.push(message);
+  }
   if(!reliableMask)warnings.push("The colour-based land/water detector found almost entirely land or water. Compare the overlay manually; mask checks are inconclusive.");
   if(globe&&Math.abs(width/height-2)>.06)warnings.push("Artwork is not a 2:1 rectangle. It may require fitting to the globe.");
   if(reliableMask&&centralLandFraction<.12&&cornerLandShare>.45)warnings.push("Most detected land is outside the map centre and concentrated near the corners. Check whether this is the geography you intended.");
