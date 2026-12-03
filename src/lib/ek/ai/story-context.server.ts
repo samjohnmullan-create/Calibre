@@ -1,3 +1,4 @@
+import { resolveWorldContext } from "../world-context";
 import { writingLinks } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -18,8 +19,8 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
     input.context.ideas ? read(db.from("story_ideas").select("chapter_id,text").eq("manuscript_id", chapter.manuscript_id).eq("used", false).or(`chapter_id.eq.${chapter.id},chapter_id.is.null`).order("sort_order").limit(100)) : [],
     read<{title:string;synopsis:string|null}>(db.from("manuscripts").select("title,synopsis").eq("id", chapter.manuscript_id).single()),
     input.context.previous ? read(db.from("chapters").select("id,title,summary,recap,content_text,sort_order").eq("manuscript_id", chapter.manuscript_id).lt("sort_order", chapter.sort_order).order("sort_order", { ascending: false }).limit(12)) : [],
-    readAllPages(async (offset, size) => (await read(db.from("lore_entries").select("id,name,type,summary,body_text,properties,start_year,end_year").eq("project_id", chapter.project_id).order("id").range(offset, offset + size - 1))) ?? []),
-    input.context.lore || input.context.cast ? read(db.from("entity_relationships").select("source_id,target_id,rel_type,valid_from,valid_to,notes").eq("project_id", chapter.project_id).order("id").limit(500)) : [],
+    readAllPages(async (offset, size) => (await read(db.from("lore_entries").select("id,project_id,is_secret,mentions,name,type,summary,body_text,properties,start_year,end_year").eq("project_id", chapter.project_id).order("id").range(offset, offset + size - 1))) ?? []),
+    input.context.lore || input.context.cast ? read(db.from("entity_relationships").select("project_id,source_id,target_id,rel_type,valid_from,valid_to,notes").eq("project_id", chapter.project_id).order("id").limit(500)) : [],
     read(db.from("story_ideas").select("id,text").eq("manuscript_id",chapter.manuscript_id).eq("sort_order",-2147483648).in("id",[chapter.manuscript_id,chapter.id])),
     input.action==="continuity" ? read(db.from("chapters").select("title,summary,recap,content_text").eq("manuscript_id",chapter.manuscript_id).gt("sort_order",chapter.sort_order).order("sort_order").limit(12)) : [],
   ]);
@@ -34,6 +35,20 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
   const matching = lore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && terms.includes(l.name.toLowerCase())));
   matching.sort((a,b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
+  // Expand only when the author enabled lore context. Existing explicit selections
+  // retain their original semantics; automatic discovery excludes secret entries.
+  if (input.context.lore) {
+    const discovered = resolveWorldContext(lore, relationships ?? [], {
+      projectId: chapter.project_id,
+      seedIds: [...ids].filter((id): id is string => typeof id === "string"),
+      year: chapter.year ?? undefined,
+      query: terms, limit: 30, maxDepth: 2,
+    });
+    const included = new Set(matching.map(l => l.id));
+    for (const { entry } of discovered) if (!included.has(entry.id)) {
+      matching.push(entry); included.add(entry.id);
+    }
+  }
   const cleanProps = (v: unknown) => Array.isArray(v) ? v.filter((p: { key?: string; value?: string }) => p.value && !p.value.includes("/") && !/image|figure|token|banner|path|secret/i.test(p.key ?? "")).slice(0,40) : v;
   return { chapter, names: lore.map(l => l.name), sources: matching.map(l => ({ id: l.id, name: l.name })), payload: {
     book, profile, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
