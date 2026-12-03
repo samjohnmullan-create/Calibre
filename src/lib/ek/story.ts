@@ -5,6 +5,7 @@ export const STORY_ACTIONS = ["draft", "continue", "outline", "beats", "rewrite"
 export type StoryAction = typeof STORY_ACTIONS[number];
 export const storyInput = z.object({
   chapterId: z.string().uuid(), action: z.enum(STORY_ACTIONS),
+  excludedLoreIds: z.array(z.string().uuid()).max(100).optional(),
   expectedMode: z.enum(["lite", "thinking"]).optional(),
   direction: z.string().max(4000).default(""), selection: z.string().max(6000).default(""),
   words: z.number().int().min(100).max(4000).default(800), freedom: z.number().min(0).max(100).default(50),
