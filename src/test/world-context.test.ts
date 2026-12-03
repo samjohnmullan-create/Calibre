@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { resolveWorldContext } from "../lib/ek/world-context";
+const entry = (id:string, extra = {}) => ({id,name:id,project_id:"world",is_secret:false,...extra});
+const edge = (source_id:string,target_id:string,extra = {}) => ({source_id,target_id,project_id:"world",...extra});
+const ids = (result: ReturnType<typeof resolveWorldContext>) => result.map(r=>r.entry.id);
+describe("world context",()=>{
+  it("traverses both directions without cycles, prioritizing seeds",()=>{
+    expect(ids(resolveWorldContext([entry("a"),entry("b"),entry("c")],[edge("b","a"),edge("b","c"),edge("c","a")],{projectId:"world",seedIds:["a","a"]}))).toEqual(["a","b","c"]);
+  });
+  it("blocks secret and foreign entries and traversal through them",()=>{
+    expect(ids(resolveWorldContext([entry("a"),entry("b",{is_secret:true}),entry("c"),entry("d",{project_id:"other"})],[edge("a","b"),edge("b","c"),edge("a","d")],{projectId:"world",seedIds:["a","d"]}))).toEqual(["a"]);
+  });
+  it("filters future entries and inactive edges",()=>{
+    expect(ids(resolveWorldContext([entry("a"),entry("b",{start_year:20}),entry("c"),entry("d")],[edge("a","b"),edge("a","c",{valid_to:5}),edge("a","d",{valid_from:20})],{projectId:"world",seedIds:["a"],year:10}))).toEqual(["a"]);
+  });
+  it("bounds depth and result count",()=>{
+    const entries=[entry("a"),entry("b"),entry("c")],edges=[edge("a","b"),edge("b","c")];
+    expect(ids(resolveWorldContext(entries,edges,{projectId:"world",seedIds:["a"],maxDepth:1}))).toEqual(["a","b"]);
+    expect(ids(resolveWorldContext(entries,edges,{projectId:"world",seedIds:["a"],limit:1}))).toEqual(["a"]);
+  });
+});
