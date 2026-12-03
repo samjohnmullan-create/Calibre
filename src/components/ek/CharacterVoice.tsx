@@ -1,0 +1,43 @@
+import {useEffect,useRef,useState} from "react";
+import {useServerFn} from "@tanstack/react-start";
+import {useQueryClient} from "@tanstack/react-query";
+import type {Property} from "@/lib/ek/api";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Textarea} from "@/components/ui/textarea";
+import {SparkButton} from "./SparkButton";
+import {generateVoiceSample} from "@/lib/ek/ai/character-voice.functions";
+import {DEFAULT_AUDITION,DEFAULT_VOICE,VOICE_MODELS,readVoiceProfile,writeVoiceProfile,type VoiceProfile,type VoiceModel} from "@/lib/ek/character-voice";
+export function CharacterVoice({projectId,entryId,properties,readOnly,onChange}:{projectId:string;entryId:string;properties:Property[];readOnly:boolean;onChange:(p:Property[])=>void}){
+ const saved=readVoiceProfile(properties);
+ const [profile,setProfile]=useState<VoiceProfile>(()=>saved??{...DEFAULT_VOICE}),[text,setText]=useState(DEFAULT_AUDITION),[sample,setSample]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const request=useServerFn(generateVoiceSample),qc=useQueryClient(),running=useRef(false);
+ const previousUrl=useRef<string|null>(null),mounted=useRef(true);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(previousUrl.current)URL.revokeObjectURL(previousUrl.current);};},[]);
+ function change(next:VoiceProfile){setProfile(next);setSample(null);if(previousUrl.current){URL.revokeObjectURL(previousUrl.current);previousUrl.current=null;}}
+ async function audition(){
+  if(readOnly||running.current||!text.trim())return;running.current=true;setBusy(true);setError("");
+  try{
+   const r=await request({data:{projectId,entryId,profile,text}});
+   if(!mounted.current)return;
+   if(!r.ok){setError(r.error);return;}
+   const bytes=Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0));
+   if(previousUrl.current)URL.revokeObjectURL(previousUrl.current);
+   const url=URL.createObjectURL(new Blob([bytes],{type:r.mime}));previousUrl.current=url;setSample(url);
+  }catch{if(mounted.current)setError("Unable to generate the voice sample. Check the connection.");}
+  finally{running.current=false;if(mounted.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
+ }
+ const locked=readOnly||busy;
+ return <div className="min-w-0 space-y-3">
+ <p className="text-xs text-muted-foreground">Choose and audition a reusable synthetic voice for this character. Voice design notes are saved for later custom voice generation; the first sampler uses the provider's preset voice and supplied text only.</p>
+ <div className="grid gap-2 sm:grid-cols-2">
+ <label className="block text-xs">Speech model<select className="w-full min-h-10 rounded border bg-background p-2" disabled={locked} value={profile.model} onChange={e=>{const model=e.target.value as VoiceModel;change({...profile,model,voice:VOICE_MODELS[model][0]});}}>{Object.keys(VOICE_MODELS).map(m=><option key={m}>{m}</option>)}</select></label>
+ <label className="block text-xs">Voice<select className="w-full min-h-10 rounded border bg-background p-2" disabled={locked} value={profile.voice} onChange={e=>change({...profile,voice:e.target.value})}>{VOICE_MODELS[profile.model].map(v=><option key={v}>{v}</option>)}</select></label></div>
+ <label className="block text-xs">Voice description<Textarea rows={3} maxLength={1000} value={profile.description} readOnly={locked} onChange={e=>change({...profile,description:e.target.value})} placeholder="Deep, weathered, warm, youthful, resonant…"/></label>
+ <label className="block text-xs">Accent & language notes<Input maxLength={160} readOnly={locked} value={profile.accent} onChange={e=>change({...profile,accent:e.target.value})}/></label>
+ <label className="block text-xs">Pronunciation notes<Textarea rows={2} maxLength={1000} readOnly={locked} value={profile.pronunciation} onChange={e=>change({...profile,pronunciation:e.target.value})} placeholder="Invented names, dialects and unusual sounds"/></label>
+ {!readOnly&&<><Button type="button" variant="outline" disabled={busy} onClick={()=>{onChange(writeVoiceProfile(properties,profile));setError("");}}>Save voice profile</Button><p className="text-xs text-muted-foreground">{saved?"A voice profile is recorded.":"No voice profile saved yet."} Check the entry save status after changes.</p>
+ <div className="space-y-2 border-t pt-3"><label className="block text-xs">Audition text<Textarea rows={3} maxLength={300} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/></label><SparkButton type="button" actions={["write"]} disabled={busy||!text.trim()} onClick={audition}>{busy?"Generating sample…":"Generate voice sample"}</SparkButton>{sample&&<div className="space-y-2"><audio controls src={sample} className="w-full" aria-label="AI-generated voice sample"/><a href={sample} download="character-voice-sample.mp3" className="text-xs text-primary underline">Save MP3 sample</a></div>}<p className="text-xs text-muted-foreground">AI-generated audio. Samples are not stored in the cloud. Each audition is a separate paid Spark request.</p></div></>}
+ {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
+ </div>;
+}
