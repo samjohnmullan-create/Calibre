@@ -3,6 +3,7 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useServerFn} from "@tanstack/react-start";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
+import {BackgroundNarration} from "./BackgroundNarration";
 import {SceneNarration} from "./SceneNarration";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {listCharacterSpeechModels} from "@/lib/ek/ai/character-voice.functions";
@@ -57,6 +58,7 @@ export function NarrationStudio({projectId,chapterId,lore,selection,openRequest,
  {clips[index]?<><audio controls src={clips[index]} className="w-full" aria-label="Narrated passage"/><a href={clips[index]} download={"narration-part-"+(index+1)+".mp3"} className="text-xs text-primary underline">Download MP3</a></>:<SparkButton type="button" actions={["write"]} disabled={busy||!available} onClick={play}>{busy?"Generating narration…":"Generate this segment"}</SparkButton>}
  </div>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
+ <BackgroundNarration key={projectId+":"+chapterId} projectId={projectId} chapterId={chapterId} text={parts[index]??""} speaker={speaker} profile={profile} available={available&&!busy} beforeGenerate={beforeGenerate}/>
  <SceneNarration projectId={projectId} chapterId={chapterId} text={text} narrator={profile} speakers={speakers} catalog={items} beforeGenerate={beforeGenerate}/>
  <p className="text-xs text-muted-foreground">AI-generated speech. This is a short-passage preview, not a full audiobook export. Download clips to retain them; cloud storage is not enabled.</p>
  </div>}

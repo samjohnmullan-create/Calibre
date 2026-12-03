@@ -1,3 +1,4 @@
+import {z} from "zod";
 import {createServerFn} from "@tanstack/react-start";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {narrationRequest} from "@/lib/ek/narration";
@@ -23,3 +24,37 @@ export const narratePassage=createServerFn({method:"POST"})
   try{profile=directedVoice(profile,data.delivery);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid delivery."};}
   return (await import("./speech.server")).synthesizeSpeech(context.userId,profile,data.text);
  });
+
+const audioScope=z.object({projectId:z.string().uuid()});
+const audioJobScope=audioScope.extend({chapterId:z.string().uuid(),id:z.string().uuid()});
+export const backgroundAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>({enabled:(await import("./durable-audio.server")).durableAudioEnabled()}));
+export const queueNarration=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>narrationRequest.extend({id:z.string().uuid()}).parse(input)).handler(async({data,context})=>{
+ const adapter=await import("./durable-audio.server");
+ if(!adapter.durableAudioEnabled()||!process.env.OPENROUTER_API_KEY?.trim())return {ok:false as const,error:"Background narration is not available."};
+  const db=context.supabase;
+  const {data:allowed,error:denied}=await db.rpc("can_edit_project",{_project:data.projectId});
+  if(denied||!allowed)return {ok:false as const,error:"Only world editors can generate narration."};
+  const {data:chapter,error}=await db.from("chapters").select("id").eq("project_id",data.projectId).eq("id",data.chapterId).maybeSingle();
+  if(error||!chapter)return {ok:false as const,error:"Chapter unavailable."};
+  let profile;
+  if(data.speaker.kind==="narrator")profile=data.speaker.profile;
+  else{
+   const result=await db.from("lore_entries").select("type,properties").eq("project_id",data.projectId).eq("id",data.speaker.entryId).maybeSingle();
+   if(result.error||!result.data||!["character","ruler"].includes(result.data.type))return {ok:false as const,error:"Character unavailable."};
+   profile=readVoiceProfile(result.data.properties);
+  }
+  if(!profile)return {ok:false as const,error:"This character does not have a saved voice."};
+  try{profile=directedVoice(profile,data.delivery);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid delivery."};}
+
+ const prepared=await (await import("./speech.server")).prepareSpeech(profile,data.text);
+ if(!prepared.ok)return prepared;
+ return adapter.startAudioJob({owner:context.userId,projectId:data.projectId,chapterId:data.chapterId,id:data.id},prepared.payload);
+});
+export const listBackgroundAudio=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(audioScope).handler(async({data,context})=>{
+ const allowed=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(allowed.error)throw new Error("Audio activity unavailable.");if(!allowed.data)return [];
+ return (await import("./durable-audio.server")).listAudioJobs(context.userId,data.projectId);
+});
+export const getBackgroundAudio=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(audioJobScope).handler(async({data,context})=>{
+ const allowed=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(allowed.error||!allowed.data)return {ok:false as const,error:"Audio unavailable."};
+ return (await import("./durable-audio.server")).readAudioJob({owner:context.userId,...data});
+});
