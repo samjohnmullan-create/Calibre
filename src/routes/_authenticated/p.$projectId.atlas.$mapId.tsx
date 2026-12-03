@@ -258,12 +258,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return (f.kind === "area" || f.kind === "marker") && (resourcesOf(ps).some((r) => ["grain", "vineyard", "timber"].includes(r))
       || /forest|rainforest|taiga|grassland|savanna|scrub/.test(kind) || /farm|field|forest|wood|orchard|meadow|pasture|vineyard/i.test(`${e?.name ?? ""} ${f.label ?? ""}`));
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
-  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, canEdit: mode === "edit", fertile });
+  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
-    latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south },
+    latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
     spanKm: spanKm ?? spanForScale(map.scale),
-  }), [elev.model, elev.lat.north, elev.lat.south, spanKm, map.scale]);
+  }), [elev.model, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale]);
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
@@ -818,7 +818,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
                   : <GlobePreview key={map.image_path} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
-                      terrain={globeTerrain} terrainLoading={elev.terrainLoading}
+                      terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
                       onOpenTerrain={() => { setGlobeOpen(false); chooseGroup("terrain"); setCommandsOpen(true); }} />}
               </DialogContent>
             </Dialog>
