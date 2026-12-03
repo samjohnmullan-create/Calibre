@@ -1,4 +1,4 @@
-import { namedInPassage } from "../writing-links";
+import { manuscriptSceneEntries } from "../writing-links";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {emptyScene,readScene,sceneSchema,sceneReferenceError,sceneEntry,scenePrompt,sceneSize,SCENE_LOCATIONS,readStoryboard,resolveContinuity,continuityDirection,type ScenePlan,type CastContext} from "@/lib/ek/scene-studio";
@@ -92,7 +92,7 @@ export async function generateManuscriptScene(request:Request,db:SupabaseClient<
  const lore=ids.length?await db.from("lore_entries").select("id,name,type,summary,body_text,properties,cover_path").eq("project_id",projectId).eq("is_secret",false).in("id",ids):{data:[],error:null};
  if(lore.error)return new Response("Could not load the linked lore.",{status:503});
  const entries=lore.data??[];
- const selected=ids.flatMap(id=>entries.filter(e=>e.id===id && (passageIds.includes(id)||id===pov_character_id||id===location_id||namedInPassage(e.name,brief+" "+context))));
+ const selected=manuscriptSceneEntries(entries,ids,passageIds,[pov_character_id,location_id],brief+" "+context);
  const refs:LoadedReference[]=[];
  const profiles=[];
  try {

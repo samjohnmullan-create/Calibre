@@ -23,3 +23,29 @@ describe("writing lore", () => {
     expect(namedInPassage("A. Grey", "Ax Grey")).toBe(false);
   });
 });
+
+import { manuscriptSceneEntries } from "@/lib/ek/writing-links";
+import { selectedPassage } from "@/components/ek/write/selected-passage";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Mention from "@tiptap/extension-mention";
+
+it("gives an explicit link priority over another character with the same name", () => {
+  const cast = [{ id: "a", name: "Callum" }, { id: "b", name: "Callum" }];
+  const resolve = (links: string[], defaults: string[] = []) => manuscriptSceneEntries(cast, ["b","a"], links, defaults, "Callum winds the watch.");
+  expect(resolve(["b"], ["a"])).toEqual([cast[1]]);
+  expect(resolve([])).toEqual([]);
+  expect(resolve(["a", "b"])).toEqual([cast[1], cast[0]]);
+});
+it("keeps a highlighted mention and its action together, with neighbouring prose as context", () => {
+  const editor = new Editor({ extensions:[StarterKit,Mention], content:proseDocument("Before. "+writingToken({id,name:"Callum"})+" winds the watch. After.") });
+  try {
+    editor.commands.setTextSelection({from:9,to:27});
+    const result=selectedPassage(editor);
+    expect(readableWriting(result!.text)).toBe("Callum winds the watch.");
+    expect(writingLinks(result!.text)[0].id).toBe(id);
+    expect(result!.context).toBe("Before. \n[Selected passage]\n After.");
+    editor.commands.setTextSelection(1);
+    expect(selectedPassage(editor)).toBeNull();
+  } finally { editor.destroy(); }
+});
