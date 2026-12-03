@@ -61,3 +61,12 @@ describe("Atlas hydrology",()=>{
   expect(result.outlet).toBe("Unconfirmed inland outlet");
  });
 });
+
+it("does not confuse rivers sharing a detected water outlet with a drainage loop",()=>{
+ const first=addWaterFeature(empty(),"river",[[.5,.2],[.91,.5]]);
+ const second=addWaterFeature(first.model,"river",[[.5,.8],[.91,.5]]);
+ const reports=assessRivers(second.model,null,raster,2,true);
+ expect(reports.map(r=>r.outlet)).toEqual(["Detected water (sea or lake)","Detected water (sea or lake)"]);
+ expect(reports.every(r=>r.connectedRiver===null)).toBe(true);
+ expect(reports.every(r=>!r.warnings.some(w=>w.includes("loop")))).toBe(true);
+});
