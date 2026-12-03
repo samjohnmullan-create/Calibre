@@ -154,9 +154,9 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
   ];
   return (
     <div className="min-w-0">
-      {!readOnly && <TooltipProvider><div className="sticky top-0 z-10 mb-5 flex gap-1 overflow-x-auto border-y bg-background py-2" role="toolbar" aria-label="Text formatting">
-        {onIllustrate && selected?.hasSelection && <Button type="button" variant="spark" onMouseDown={e=>e.preventDefault()} onClick={onIllustrate}>Illustrate selection</Button>}
-        {tools.map(t => <Tooltip key={t.label}><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={t.label} aria-pressed={t.active ?? false} className={cn("h-10 w-10 shrink-0", t.active ? "bg-accent text-accent-foreground" : "text-muted-foreground")} onClick={t.run}><t.icon /></Button></TooltipTrigger><TooltipContent>{t.label}</TooltipContent></Tooltip>)}
+      {!readOnly && <TooltipProvider><div className="sticky top-0 z-10 mb-3 flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain border-y bg-background py-1 sm:mb-5" role="toolbar" aria-label="Text formatting">
+        {onIllustrate && selected?.hasSelection && <Button type="button" variant="spark" className="min-h-11 shrink-0" onMouseDown={e=>e.preventDefault()} onClick={onIllustrate}>Illustrate selection</Button>}
+        {tools.map(t => <Tooltip key={t.label}><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={t.label} aria-pressed={t.active ?? false} className={cn("h-11 w-11 shrink-0 md:h-10 md:w-10", t.active ? "bg-accent text-accent-foreground" : "text-muted-foreground")} onClick={t.run}><t.icon /></Button></TooltipTrigger><TooltipContent>{t.label}</TooltipContent></Tooltip>)}
       </div></TooltipProvider>}
       <div onMouseOver={(e) => { const m = (e.target as HTMLElement).closest?.(".mention") as HTMLElement | null; if (m?.dataset.id) { clearTimeout(hideTimer.current); setHover({ id: m.dataset.id, rect: m.getBoundingClientRect() }); } }}
         onMouseOut={(e) => { if ((e.target as HTMLElement).closest?.(".mention")) { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setHover(null), 250); } }}>
