@@ -64,14 +64,14 @@ const IDEAS: Record<string, string> = {
 };
 
 /** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
-export function ArtworkCreator({ launchRequest = 0, launchJobId, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number; launchJobId?: string;
+export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number; launchJobId?: string; queueOwner?: string | null;
   projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
 }) {
   const qc = useQueryClient();
   const spec = artworkSpec(entry);
   const [open, setOpen] = useState(false);
   const [requestedJobId,setRequestedJobId]=useState<string>();
-  const autoPreview=useRef<string>();
+  const autoPreview=useRef<string | undefined>(undefined);
   useEffect(()=>{
     if(launchRequest>0){setRequestedJobId(launchJobId);autoPreview.current=undefined;setOpen(true);}
   },[launchRequest,launchJobId]);
@@ -172,13 +172,13 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, projectId, entr
   useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
 
   const queueKey = ["spark-image-jobs", projectId, entryId];
-  const jobQueryKey = [...queueKey, requestedJobId ?? "recent"];
+  const jobQueryKey = [...queueKey, queueOwner ?? null, requestedJobId ?? "recent"];
   const queue = useQuery({
-    queryKey: jobQueryKey, enabled: open && !spec.transparent,
+    queryKey: jobQueryKey, enabled: open && !spec.transparent && queueOwner !== null,
     refetchInterval: query => query.state.data?.jobs?.some(j=>isActiveImageJob(j.status)) ? 8000 : false, staleTime:15000, refetchOnWindowFocus: true,
     queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean;library?:{id:string;strength:number}[]}> => {
       const { data } = await supabase.auth.getSession();
-      if (!data.session) throw new Error("Sign in again.");
+      if (!data.session || (queueOwner && data.session.user.id !== queueOwner)) throw new Error("Sign in again.");
       const response = await fetch("/api/generate-artwork?" + new URLSearchParams({project_id:projectId,entry_id:entryId,...(requestedJobId?{job_id:requestedJobId}:{})}), {headers:{Authorization:"Bearer " + data.session.access_token},cache:"no-store"});
       if (!response.ok) throw new Error("Queue could not be loaded.");
       return await response.json();
@@ -190,9 +190,10 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, projectId, entr
     setBusy(true); setError(""); setDraftStage(undefined);
     try {
       const options = { cache: "no-store" as const, headers: new Headers() };
+      const { data } = await supabase.auth.getSession();
+      if (!data.session || (queueOwner !== undefined && data.session.user.id !== queueOwner)) throw new Error("Sign in again to open this preview.");
       if (job.authenticatedPreview) {
-        const { data } = await supabase.auth.getSession();
-        if (!data.session || !job.imageUrl.startsWith("/api/generate-artwork?")) throw new Error("Sign in again to open this preview.");
+        if (!job.imageUrl.startsWith("/api/generate-artwork?")) throw new Error("Sign in again to open this preview.");
         options.headers.set("Authorization", "Bearer " + data.session.access_token);
       }
       if (!job.authenticatedPreview && new URL(job.imageUrl).protocol !== "https:") throw new Error("Invalid private artwork link.");
@@ -203,12 +204,12 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, projectId, entr
       finally { URL.revokeObjectURL(source); }
       setFrame(undefined);
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  },[requestedJobId,spec.transparent]);
+  },[requestedJobId,spec.transparent,queueOwner]);
   const selectedJob=queue.data?.jobs.find(job=>job.id===requestedJobId);
   useEffect(()=>{
-    if(!open||!requestedJobId||autoPreview.current===requestedJobId||busy||gen||reviewing||draft||queue.isFetching||!queue.isSuccess)return;
+    if(!open||!queueOwner||!requestedJobId||autoPreview.current===requestedJobId||busy||gen||reviewing||draft||queue.isFetching||!queue.isSuccess)return;
     if(selectedJob?.status==="completed"&&selectedJob.imageUrl){autoPreview.current=requestedJobId;void viewJob(selectedJob);}
-  },[open,requestedJobId,selectedJob,busy,gen,reviewing,draft,queue.isFetching,queue.isSuccess,viewJob]);
+  },[open,queueOwner,requestedJobId,selectedJob,busy,gen,reviewing,draft,queue.isFetching,queue.isSuccess,viewJob]);
   function artworkPayload() {
     const seed = tencentSeed ? Number(tencentSeed) : undefined;
     if (tencent && seed !== undefined && (!Number.isInteger(seed) || seed < 1 || seed > 4294967295)) {
