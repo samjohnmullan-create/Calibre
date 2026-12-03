@@ -25,7 +25,7 @@ import { signedUrl, type MapRow } from "@/lib/ek/api";
 import { plannedBiomeAt, worldPlanPath } from "@/lib/ek/world-plan";
 import { loadElevation, loadLatitudes, loadWorldPlan } from "@/lib/ek/map-files";
 
-type View = "elevation" | "temperature" | "biomes" | "water";
+import type { TerrainView as View } from "@/lib/ek/atlas-view";
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
 const TEMP_RAMP: [number, [number, number, number]][] = [[-25, [70, 90, 170]], [-5, [120, 170, 220]], [5, [150, 210, 190]], [15, [230, 220, 120]], [22, [240, 150, 60]], [30, [200, 50, 40]]];
 const fmtLat = (v: number) => `${Math.abs(Math.round(v))}°${v > 0 ? "N" : v < 0 ? "S" : ""}`;
@@ -313,10 +313,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const panel: ReactNode = active ? (
     <div className="w-full min-w-0 text-sm">
       <p className="eyebrow mb-2 inline-flex items-center gap-1.5"><Mountain className="h-3.5 w-3.5" />Climate & land</p>
-      <Select value={view} onValueChange={(v) => setView(v as View)}>
-        <SelectTrigger aria-label="Climate view" className="mb-2 h-8 text-xs"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="elevation">Elevation</SelectItem><SelectItem value="temperature">Temperature</SelectItem><SelectItem value="biomes">Natural biomes</SelectItem><SelectItem value="water">Rivers &amp; lakes</SelectItem></SelectContent>
-      </Select>
+      <p className="mb-2 text-xs text-muted-foreground">{view==="elevation"?"Elevation · relief and contours":view==="temperature"?"Climate · estimated temperatures":view==="biomes"?"Natural biome zones":"Rivers & lakes · drainage review"}</p>
       {terrainReadError && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-xs"><p>Saved terrain could not be read. No saved data has been replaced.</p><Button size="sm" variant="outline" onClick={()=>{void modelQuery.refetch();void latQuery.refetch();void planQuery.refetch();if(readParent)void parentLatQuery.refetch();}}>Retry terrain reads</Button></div>}
       {staleTerrain && <p role="status" className="mb-2 rounded border p-2 text-xs">Older terrain belongs to different artwork and is not displayed. Re-read the current map to create matching elevation.</p>}
       {maskQuery.isError && <div role="alert" className="mb-2 text-xs">Map image could not be prepared. <button className="underline" onClick={()=>void maskQuery.refetch()}>Retry image</button></div>}
@@ -380,6 +377,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, tap, editTap:(point:Pt)=>water.tap(point)||editTap(point), editActive:editActive||water.editActive, editHint:water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && view!=="water" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>water.tap(point)||editTap(point), editActive:editActive||water.editActive, editHint:water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, colorsActive: active && view!=="water" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }
