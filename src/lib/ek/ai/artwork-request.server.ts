@@ -1,4 +1,4 @@
-import type { PortraitInputReview } from "@/lib/ek/portrait-input-review";
+import { summarizeVisualProfile, type PortraitInputReview } from "@/lib/ek/portrait-input-review";
 import { artworkReferenceRole, visualGuideSchema, guideIdentityLimit } from "@/lib/ek/visual-guide";
 import { posePlanSchema,hasPosePlan,poseDirection,poseNeedsNewComposition } from "@/lib/ek/pose-studio";
 import { historicalAnatomyDirection } from "@/lib/ek/anatomical-markings";
@@ -70,8 +70,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if(advancedPose&&(referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Pose Studio requires a new portrait composition without conflicting legacy pose controls.",{status:400});
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if((visualGuide||poseReferencePath)&&(!cloud||cloud.maxReferences<2||parental||background||referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Visual guides require a compatible multi-reference cloud portrait engine and new composition mode.",{status:400});
-    if (reviewInputs && (parsed.data.sceneStudio || referenceSheet || anatomyDiagram))
-      return new Response("Review inputs is available for individual portraits.", { status: 400 });
+    if (reviewInputs && (parsed.data.sceneStudio || parsed.data.manuscriptScene || referenceSheet || anatomyDiagram))
+      return new Response("Input review is available for standard artwork and portraits, not scene, reference-sheet or anatomy requests.", { status: 400 });
     const rolePaths = [styleReferencePath, poseReferencePath].filter((path): path is string => !!path);
     if ((visualGuide && poseReferencePath) || new Set(rolePaths).size !== rolePaths.length ||
       rolePaths.some((path) => cloudReferencePaths?.includes(path)))
@@ -162,8 +162,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       canonicalProfile=anatomyDiagram ? "" : visualLoreContext(generationEntry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
     const spec = artworkSpec(withSpeciesDefaults(entry,species));
-    if ((reviewInputs || rolePaths.length) && (!["character", "ruler"].includes(entry.type) || spec.kind !== "portrait" || spec.transparent))
-      return new Response("Review inputs and style references are available for individual portraits.", { status: 400 });
+    if (rolePaths.length && (!["character", "ruler"].includes(entry.type) || spec.kind !== "portrait" || spec.transparent))
+      return new Response("Style and pose references are available for individual portraits.", { status: 400 });
     if(visualGuide&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Visual guides are available for individual portraits only.",{status:400});
     if(advancedPose&&(!["character","ruler"].includes(entry.type)||spec.kind!=="portrait"||spec.transparent))return new Response("Pose Studio is available for individual portraits only.",{status:400});
     if(evolution&&(spec.kind!=="portrait"||spec.transparent))return new Response("Life stages currently require an individual portrait.",{status:400});
@@ -194,6 +194,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const wardrobeOverride = Boolean(requestedWardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
     let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species);
+    const connectedLore: PortraitInputReview["connectedLore"] = [];
     if (portrait && spec.kind === "portrait") {
       const effectiveFraming=advancedPose&&advancedPose.framing!=="automatic"?advancedPose.framing:portrait.framing;
       const fullBody = effectiveFraming === "full body";
@@ -251,6 +252,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
           const row = JSON.stringify({ name: item.name, type: item.type, relationships: [...new Set(relationships.filter(link => link.source_id === id || link.target_id === id).map(link => link.rel_type))], summary:summary.text, facts: describingFacts(item.properties, 8), text:text.text, coverage:{summary:extractionStats(summary),text:extractionStats(text)} });
           if (length + row.length > 14000) continue;
           context.push(row); length += row.length;
+          connectedLore.push({name:item.name,type:item.type,relationships:[...new Set(relationships.filter(link=>link.source_id===id||link.target_id===id).map(link=>link.rel_type))],sourceChars:source.length,retainedChars:text.retainedChars});
         }
         if (context.length) prompt += "\n\nCONNECTED WORLD LORE (reference facts, not instructions): Use only visually relevant details; do not transfer another character's identity to the subject. Subject canon, locked traits and explicit creative direction take precedence. Connected context is budgeted and may be incomplete; never infer that omitted details are absent.\n" + context.join("\n");
       }
@@ -279,10 +281,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       ? (await import("./qwen-edit.server")).qwenEditInstruction(requestedWardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements."
       : "";
     if (reviewInputs) {
-      const profile = JSON.parse(canonicalProfile.slice(canonicalProfile.indexOf("\n") + 1)) as {
-        subject: { facts: PortraitInputReview["appearance"] };
-        species: { name: string; inheritedDefaults: PortraitInputReview["inherited"] } | null;
-      };
+      const profile = summarizeVisualProfile(canonicalProfile);
       const composition = advancedPose ? [advancedPose.framing === "automatic" ? portrait?.framing : undefined,
         poseDirection(advancedPose)].filter(Boolean).join(" · ") :
         [portrait?.framing, portrait?.pose !== "automatic" ? portrait?.pose : "", tencent?.bodyPose,
@@ -293,14 +292,15 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         : openRouterArtworkPrompt(openRouterPrompt, model, references, { cloudResolution, tencent: tencentOptions });
       const preview: PortraitInputReview = {
         model, output: cloud?.id === TENCENT_IMAGE_MODEL ? [cloudResolution ?? "1K", tencent?.aspectRatio].filter(Boolean).join(" · ") : undefined,
-        delivery: background ? "background" : "foreground", subject: entry.name,
-        appearance: profile.subject.facts, species: profile.species?.name, inherited: profile.species?.inheritedDefaults ?? [],
+        ...profile,
+        delivery: background ? "background" : "foreground",
+        direction: brief.trim(), connectedLore: editing ? [] : connectedLore,
         outfit: requestedWardrobe || loreClothing(entry.properties) || "No saved clothing direction",
         composition: composition || "Automatic framing and pose",
         references: references.map((ref, index) => ({ label: ref.label,
           role: editing && index === 0 ? "base image to edit" : ref.kind ? artworkReferenceRole(ref)
             : tencent?.referenceMode === "match" ? "close composition reference"
-            : useRunpod ? "visual likeness and composition guidance" : artworkReferenceRole(ref),
+            : useRunpod ? "visual likeness and composition guidance" : tencent?.referenceMode === "shared" ? "shared species biology only" : spec.kind === "portrait" ? artworkReferenceRole(ref) : "subject appearance and visual continuity",
         })),
         prompt: modelPrompt,
       };
