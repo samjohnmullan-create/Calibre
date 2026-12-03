@@ -103,6 +103,9 @@ export function assessRivers(model:Hydrology,elevation:ElevationModel|null|undef
    for(let other=0;other<model.rivers.length;other++){
     if(other===index)continue;
     const pts=model.rivers[other].pts;
+    const otherMouth=pts.at(-1)!;
+    // Separate rivers arriving at the same detected body of water are not automatically tributaries of each other.
+    if(waterNear(end)&&Math.hypot((end[0]-otherMouth[0])*aspect,end[1]-otherMouth[1])<=tol)continue;
     for(let i=1;i<pts.length;i++){
      const d=nearestSegment(end,pts[i-1],pts[i],aspect);
      if(d<=best){best=d;connectedRiver=other;}
