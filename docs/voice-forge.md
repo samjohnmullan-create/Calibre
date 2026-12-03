@@ -34,3 +34,6 @@ Sound Forge foundation: reusable saved sound briefs on non-character lore entrie
 
 
 Instrument Forge: registered a built-in musical instrument lore type (Objects), guided canonical instrument fields, and a reviewed sound audition prompt built from selected acoustic properties, excluding raw lore/secret fields. Existing Sound Forge effects adapter can audition timbre when configured. OpenRouter Lyria 3 Clip ($0.04/30s) is a candidate for full motifs, but streamed audio decoding and payload limits must be verified before enabling paid music requests.
+
+
+Music Forge: fixed required instrument deep-dive packs. Added saved genre/mood/tempo and selected instrument references, reviewable prompt and experimental Lyria 3 Clip streaming MP3 adapter via OpenRouter. Output capped below server response limit. Provider MP3 and no-voice request compatibility unverified; no paid requests performed. Long tracks, audio references and cloud storage remain pending.

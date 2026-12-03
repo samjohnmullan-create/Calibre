@@ -515,6 +515,16 @@ export const DEEP_PACKS: DeepPack[] = [
     f("tests", "Tests & ranks", "Trials, titles, who confers them"),
     f("famous", "Famous practitioners", "Founders, prodigies, cautionary tales"),
   ] },
+  { id: "instrument-acoustics", label: "Acoustics in depth", types: ["instrument"], core: ["instrument"], fields: [
+    f("resonance", "Resonance & harmonics", "Overtones, resonator shape and how sound carries"),
+    f("articulation", "Articulation & expression", "Attack, sustain, vibrato and expressive techniques"),
+    f("maintenance", "Maintenance & tuning", "How humidity, wear and temperature affect the instrument"),
+  ] },
+  { id: "instrument-traditions", label: "Musical traditions", types: ["instrument"], fields: [
+    f("repertoire", "Repertoire", "Songs, dances, ritual forms and recognised compositions"),
+    f("ensembles", "Ensemble traditions", "What other instruments accompany it and how"),
+    f("training", "Training & transmission", "Apprenticeship, notation and oral tradition"),
+  ] },
   { id: "form", label: "Physical form", types: ["artefact"], core: ["artefact"], fields: [
     f("size", "Dimensions", "A hand's length, a doorway's height", one),
     f("weight", "Weight & balance", "Lighter than it looks, pulls to the left, hums when swung", one),
