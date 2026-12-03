@@ -28,7 +28,7 @@ export function ReviewQueueProvider({ children, projectId }: { children: ReactNo
       if (previous && previous !== next) {
         queryClient.removeQueries({ queryKey: ["spark-lore-reviews", previous] });
         queryClient.removeQueries({ queryKey: sparkActivityImagesKey(previous) });
-        queryClient.removeQueries({ predicate: ({ queryKey }) => (queryKey[0] === "character-draft-jobs" && queryKey[2] === previous) || (queryKey[0] === "character-draft" && queryKey[1] === previous) });
+        queryClient.removeQueries({ predicate: ({ queryKey }) => (queryKey[0] === "character-draft-jobs" && queryKey[2] === previous) || (queryKey[0] === "character-draft" && queryKey[1] === previous) || (queryKey[0] === "spark-image-jobs" && queryKey[3] === previous) });
       }
       previous = next;
       setOwner(next);
