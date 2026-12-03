@@ -10,6 +10,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
+import { serializeChapterWrite, waitForChapterWrites } from "@/lib/ek/chapter-save";
 import { selectedPassage, type ScenePassage } from "@/components/ek/write/selected-passage";
 import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEditor";
 import { BookWorkshop } from "@/components/ek/write/BookWorkshop";
@@ -52,10 +53,10 @@ function Studio() {
   const navigate = useNavigate({ from: Route.fullPath });
   const qc = useQueryClient();
   const { data: lore = [] } = useLoreIndex(projectId);
-  const { data: books = [], isLoading } = useQuery({ queryKey: msKey(projectId), queryFn: async () => {
+  const { data: books = [], isLoading, isError: booksError, refetch: reloadBooks } = useQuery({ queryKey: msKey(projectId), queryFn: async () => {
     const { data, error } = await supabase.from("manuscripts").select("*").eq("project_id", projectId).order("sort_order").order("created_at"); if (error) throw error; return data; } });
   const book = books.find((b) => b.id === search.book) ?? books[0] ?? null;
-  const { data: chapters = [] } = useQuery({ queryKey: chKey(book?.id ?? "none"), enabled: !!book, queryFn: async () => {
+  const { data: chapters = [], isLoading: chaptersLoading, isError: chaptersError, refetch: reloadChapters } = useQuery({ queryKey: chKey(book?.id ?? "none"), enabled: !!book, queryFn: async () => {
     if (!book) return [];
     const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
   const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
@@ -100,7 +101,20 @@ function Studio() {
   const total = chapters.reduce((n, c) => n + c.word_count, 0);
   const prog = goalProgress(total, book?.target_word_count);
 
-  if (isLoading) return <div className="p-10 text-sm text-muted-foreground">Loading…</div>;
+  if (isLoading) return <div role="status" className="p-10 text-sm text-muted-foreground">Loading books…</div>;
+  if (booksError && !books.length) return (
+    <div role="alert" className="mx-auto max-w-lg space-y-3 p-6">
+      <h1 className="font-display text-2xl">Could not load your books</h1>
+      <p className="text-sm text-muted-foreground">Your manuscripts may still be saved. Check your connection and try again.</p>
+      <Button variant="outline" onClick={() => void reloadBooks()}>Retry</Button>
+    </div>
+  );
+  if (book && (chaptersLoading || chaptersError)) return (
+    <div className="mx-auto max-w-lg space-y-3 p-6" role={chaptersError ? "alert" : "status"}>
+      <h1 className="font-display text-2xl">{chaptersError ? "Could not load chapters" : "Loading chapters…"}</h1>
+      {chaptersError && <><p className="text-sm text-muted-foreground">Your chapters may still be saved. Try again before creating or editing chapters.</p><Button variant="outline" onClick={() => void reloadChapters()}>Retry</Button></>}
+    </div>
+  );
   if (!book) return (
     <div className="mx-auto max-w-xl px-5 py-20 text-center">
       <BookOpen className="mx-auto h-10 w-10 text-primary" />
@@ -192,30 +206,93 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const navigate = useNavigate();
   const [passage,setPassage] = useState<ScenePassage | null>(null);
   const editorRef = useRef<Editor | null>(null);
-  const { data: full, error: loadError, refetch } = useQuery({ queryKey: ["chapterBody", meta.id], staleTime: 0, queryFn: async () => {
-    const { data, error } = await supabase.from("chapters").select("content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
+  const { data: full, error: loadError, isFetching: loadingBody, refetch } = useQuery({ queryKey: ["chapterBody", meta.id], staleTime: 0, queryFn: async () => {
+    // Reopening a chapter must not hydrate from a snapshot older than a pending write.
+    await waitForChapterWrites(meta.id);
+    const { data, error } = await supabase.from("chapters").select("title,summary,status,pov_character_id,location_id,year,content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
   const [draft, setDraft] = useState<Draft | null>(null);
-  useEffect(() => { if (full && !draft) setDraft({ title: meta.title, summary: meta.summary, status: meta.status, pov_character_id: meta.pov_character_id, location_id: meta.location_id, year: meta.year, content: (full.content as JSONContent) ?? null }); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
-  const latest = useRef(draft); latest.current = draft;
+  const latest = useRef<Draft | null>(null);
+  const lastSaved = useRef<Draft | null>(null);
+  const pending = useRef<{ snapshot: Draft; result: Promise<boolean> } | null>(null);
+  const mounted = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const words = useMemo(() => wordCount(extractText(draft?.content, Number.MAX_SAFE_INTEGER)), [draft?.content]);
 
-  function update(p: Partial<Draft>) { setDraft((d) => d && { ...d, ...p }); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 800); }
-  async function save() {
-    const d = latest.current; if (!d) return false;
-    timer.current = undefined; setStatus("saving");
-    const text = extractText(d.content, Number.MAX_SAFE_INTEGER);
-    const row = { title: d.title, summary: d.summary, status: d.status, pov_character_id: d.pov_character_id, location_id: d.location_id, year: d.year, content: d.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(d.content) };
-    const { error } = await supabase.from("chapters").update(row).eq("id", meta.id);
-    if (error) { setStatus("error"); toast.error(error.message); return false; }
-    setStatus(latest.current === d ? "saved" : "dirty");
-    qc.setQueryData<ChapterMeta[]>(chKey(meta.manuscript_id), (l) => l?.map((c) => c.id === meta.id ? { ...c, ...row, content: undefined, content_text: undefined } as ChapterMeta : c));
-    qc.setQueryData(["chapterBody", meta.id], { content: row.content, content_text: text });
-    return true;
+  useEffect(() => {
+    if (!full || loadingBody || latest.current) return;
+    const initial: Draft = { title: full.title, summary: full.summary, status: full.status, pov_character_id: full.pov_character_id, location_id: full.location_id, year: full.year, content: (full.content as JSONContent) ?? null };
+    latest.current = initial;
+    lastSaved.current = initial;
+    setDraft(initial);
+  }, [full, loadingBody]);
+
+  function update(p: Partial<Draft>) {
+    if (!latest.current) return;
+    // Capture edits synchronously so a same-tick navigation or generation
+    // request cannot save the previous React render's draft.
+    const next = { ...latest.current, ...p };
+    latest.current = next;
+    setDraft(next);
+    setStatus("dirty");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { void save(); }, 800);
   }
-  useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); void save(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function save(): Promise<boolean> {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    const snapshot = latest.current;
+    if (!snapshot) return Promise.resolve(false);
+    if (pending.current?.snapshot === snapshot) return pending.current.result;
+    if (lastSaved.current === snapshot) return Promise.resolve(true);
+    if (mounted.current) setStatus("saving");
+
+    const result = serializeChapterWrite(meta.id, async () => {
+      const text = extractText(snapshot.content, Number.MAX_SAFE_INTEGER);
+      const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
+      try {
+        const { error } = await supabase.from("chapters").update(row).eq("id", meta.id);
+        if (error) throw new Error(error.message);
+        lastSaved.current = snapshot;
+        qc.setQueryData<ChapterMeta[]>(chKey(meta.manuscript_id), (l) => l?.map((c) => c.id === meta.id ? { ...c, ...row, content: undefined, content_text: undefined } as ChapterMeta : c));
+        qc.setQueryData(["chapterBody", meta.id], { title: row.title, summary: row.summary, status: row.status, pov_character_id: row.pov_character_id, location_id: row.location_id, year: row.year, content: row.content, content_text: text });
+        if (mounted.current && latest.current === snapshot) setStatus("saved");
+        return true;
+      } catch (error) {
+        if (latest.current === snapshot) {
+          if (mounted.current) setStatus("error");
+          toast.error(error instanceof Error ? error.message : "Chapter could not be saved. Please try again.");
+        }
+        return false;
+      }
+    });
+    pending.current = { snapshot, result };
+    void result.then(() => {
+      if (pending.current?.result === result) pending.current = null;
+    });
+    return result;
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (timer.current) void save();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Best-effort warning for reload/tab close; normal in-app navigation flushes
+  // the debounce above. Persistent offline recovery is a separate feature.
+  useEffect(() => {
+    if (status === "saved") return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [status]);
   async function remove() {
+    clearTimeout(timer.current); timer.current = undefined;
+    await waitForChapterWrites(meta.id);
     const { error } = await supabase.from("chapters").delete().eq("id", meta.id); if (error) return toast.error(error.message);
     await qc.invalidateQueries({ queryKey: chKey(meta.manuscript_id) }); onDeleted();
   }
@@ -227,9 +304,9 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
   const [SIcon, sLabel] = Status as [typeof Check, string];
   return (
-    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={async () => { clearTimeout(timer.current); return await save(); }} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
+    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{status === "error" && <button className="underline" onClick={save}>Retry</button>}</span>
+        <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{(status === "error" || status === "dirty") && <button type="button" className="underline" onClick={() => void save()}>{status === "error" ? "Retry" : "Save now"}</button>}</span>
         <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
         <div className="flex gap-1">
           {!zen && <Button size="icon" variant="ghost" aria-label={docket ? "Hide lore docket" : "Show lore docket"} onClick={onDocket}>{docket ? <PanelRightClose /> : <PanelRightOpen />}</Button>}
