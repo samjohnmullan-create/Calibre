@@ -1,6 +1,6 @@
 import { PortraitInputReview } from "./PortraitInputReview";
 import type { PortraitInputReview as Review } from "@/lib/ek/portrait-input-review";
-import { sparkActivityImagesKey } from "@/lib/ek/spark-activity";
+import { imageActivityStatus, isActiveImageJob, sparkActivityImagesKey } from "@/lib/ek/spark-activity";
 import { useSparkPreferences } from "./useSparkPreferences";
 import { sparkPreferenceKey } from "@/lib/ek/spark-preferences";
 import { VisualPoseGuide } from "./VisualPoseGuide";
@@ -13,7 +13,7 @@ import { getCloudArtworkModel } from "@/lib/ek/ai/cloud-artwork-models";
 import { SparkCloudModelPicker, SparkAspectRatioPicker, SparkSelect } from "./SparkGenerationControls";
 import { portraitFamilies, modelsForFamily, getPortraitModel, type PortraitFamily, type PortraitModelId, type PortraitMode } from "@/lib/ek/ai/portrait-models";
 import { portraitLoras, lorasForFamily, type PortraitLoraSelection, MAX_PORTRAIT_LORAS } from "@/lib/ek/ai/portrait-loras";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ImageIcon, Loader2, Save } from "lucide-react";
 import { SparkButton } from "@/components/ek/SparkButton";
@@ -64,13 +64,17 @@ const IDEAS: Record<string, string> = {
 };
 
 /** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
-export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number;
+export function ArtworkCreator({ launchRequest = 0, launchJobId, projectId, entryId, entry, onBeforeGenerate, onSaved }: { launchRequest?: number; launchJobId?: string;
   projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
 }) {
   const qc = useQueryClient();
   const spec = artworkSpec(entry);
   const [open, setOpen] = useState(false);
-  useEffect(()=>{if(launchRequest>0)setOpen(true);},[launchRequest]);
+  const [requestedJobId,setRequestedJobId]=useState<string>();
+  const autoPreview=useRef<string>();
+  useEffect(()=>{
+    if(launchRequest>0){setRequestedJobId(launchJobId);autoPreview.current=undefined;setOpen(true);}
+  },[launchRequest,launchJobId]);
   const [brief, setBrief] = useState("");
   const preferences=useSparkPreferences(sparkPreferenceKey(projectId,spec.kind));
   const {photo,model:cloudModel,resolution:tencentResolution,ratio:tencentAspectRatio}=preferences.value;
@@ -168,19 +172,21 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   useEffect(() => () => { if (draft) URL.revokeObjectURL(draft); }, [draft]);
 
   const queueKey = ["spark-image-jobs", projectId, entryId];
+  const jobQueryKey = [...queueKey, requestedJobId ?? "recent"];
   const queue = useQuery({
-    queryKey: queueKey, enabled: open && !spec.transparent,
-    refetchInterval: query => query.state.data?.jobs?.some(j=>!["completed","failed"].includes(j.status)) ? 8000 : false, staleTime:15000, refetchOnWindowFocus: true,
+    queryKey: jobQueryKey, enabled: open && !spec.transparent,
+    refetchInterval: query => query.state.data?.jobs?.some(j=>isActiveImageJob(j.status)) ? 8000 : false, staleTime:15000, refetchOnWindowFocus: true,
     queryFn: async (): Promise<{jobs:ImageJob[];qwenReady?:boolean;library?:{id:string;strength:number}[]}> => {
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("Sign in again.");
-      const response = await fetch("/api/generate-artwork?" + new URLSearchParams({project_id:projectId,entry_id:entryId}), {headers:{Authorization:"Bearer " + data.session.access_token},cache:"no-store"});
+      const response = await fetch("/api/generate-artwork?" + new URLSearchParams({project_id:projectId,entry_id:entryId,...(requestedJobId?{job_id:requestedJobId}:{})}), {headers:{Authorization:"Bearer " + data.session.access_token},cache:"no-store"});
       if (!response.ok) throw new Error("Queue could not be loaded.");
       return await response.json();
     },
   });
-  async function viewJob(job: ImageJob) {
+  const viewJob = useCallback(async (job: ImageJob) => {
     if (!job.imageUrl) return;
+    autoPreview.current = requestedJobId;
     setBusy(true); setError(""); setDraftStage(undefined);
     try {
       const options = { cache: "no-store" as const, headers: new Headers() };
@@ -189,6 +195,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
         if (!data.session || !job.imageUrl.startsWith("/api/generate-artwork?")) throw new Error("Sign in again to open this preview.");
         options.headers.set("Authorization", "Bearer " + data.session.access_token);
       }
+      if (!job.authenticatedPreview && new URL(job.imageUrl).protocol !== "https:") throw new Error("Invalid private artwork link.");
       const response = await fetch(job.imageUrl, options);
       if (!response.ok) throw new Error("Preview expired. Refresh the queue and try again.");
       const source = URL.createObjectURL(await response.blob());
@@ -196,7 +203,12 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
       finally { URL.revokeObjectURL(source); }
       setFrame(undefined);
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }
+  },[requestedJobId,spec.transparent]);
+  const selectedJob=queue.data?.jobs.find(job=>job.id===requestedJobId);
+  useEffect(()=>{
+    if(!open||!requestedJobId||autoPreview.current===requestedJobId||busy||gen||reviewing||draft||queue.isFetching||!queue.isSuccess)return;
+    if(selectedJob?.status==="completed"&&selectedJob.imageUrl){autoPreview.current=requestedJobId;void viewJob(selectedJob);}
+  },[open,requestedJobId,selectedJob,busy,gen,reviewing,draft,queue.isFetching,queue.isSuccess,viewJob]);
   function artworkPayload() {
     const seed = tencentSeed ? Number(tencentSeed) : undefined;
     if (tencent && seed !== undefined && (!Number.isInteger(seed) || seed < 1 || seed > 4294967295)) {
@@ -295,6 +307,7 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   }
 
   async function generate() {
+    autoPreview.current=requestedJobId;
     setGen(true); setError(""); setFrame(undefined); setDraft(undefined); setDraftStage(undefined);
     try {
       const { payload, session } = await prepareArtworkRequest();
@@ -343,8 +356,8 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
   const preview = frame ?? draft;
   const [w, h] = spec.size.split("x").map(Number);
   return <>
-    <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" size="sm" onClick={() => { setError(""); setOpen(true); }}><Flame className="h-4 w-4" />{spec.label}</SparkButton>
-    <Dialog open={open} onOpenChange={(v) => { if (!gen && !busy && !reviewing) setOpen(v); }}>
+    <SparkButton actions={[spec.transparent ? "image" : "cover"]} variant="spark" size="sm" onClick={() => { setRequestedJobId(undefined);setError(""); setOpen(true); }}><Flame className="h-4 w-4" />{spec.label}</SparkButton>
+    <Dialog open={open} onOpenChange={(v) => { if (!gen && !busy && !reviewing) {setOpen(v);if(!v)setRequestedJobId(undefined);} }}>
       <DialogContent className="max-h-[94dvh] w-[calc(100%-1rem)] max-w-3xl overflow-auto p-3 sm:p-6">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">{spec.label} with Spark</DialogTitle>
@@ -361,7 +374,14 @@ export function ArtworkCreator({ launchRequest = 0, projectId, entryId, entry, o
               <p className="text-xs text-muted-foreground">Background jobs continue after you leave. Find finished artwork here or in Spark activity.</p>
               {queue.isError && <p className="text-xs text-destructive">Queue unavailable. Refresh to try again.</p>}
               {!queue.isError && !queue.data?.jobs?.length && <p className="text-xs text-muted-foreground">{queue.isPending ? "Loading…" : "No background jobs yet."}</p>}
-              <div className="max-h-56 space-y-2 overflow-y-auto">{queue.data?.jobs?.map(job => <div key={job.id} className="rounded border p-2 text-xs"><div className="flex items-center justify-between gap-2"><span className="capitalize">{job.model} · {job.status}</span>{job.status === "completed" && <Button size="sm" variant="outline" disabled={busy || gen || !job.imageUrl} onClick={() => void viewJob(job)}>View</Button>}</div><p className="text-muted-foreground">{new Date(job.createdAt).toLocaleString()}</p>{job.error && job.status !== "completed" && <p className="text-muted-foreground">{job.error}</p>}</div>)}</div>
+              {requestedJobId&&queue.isSuccess&&!selectedJob&&<p role="status" className="text-xs text-muted-foreground">The selected job is no longer available. Refresh or return to Activity.</p>}
+              <div className="max-h-56 space-y-2 overflow-y-auto">{[...(queue.data?.jobs??[])].sort((a,b)=>Number(b.id===requestedJobId)-Number(a.id===requestedJobId)).map(job => <div key={job.id} className={cn("rounded border p-2 text-xs",job.id===requestedJobId&&"border-primary")}>
+                {job.id===requestedJobId&&<p className="mb-1 font-medium text-primary">Selected from Spark Activity</p>}
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="break-all">{getCloudArtworkModel(job.model)?.label??getPortraitModel(job.model)?.label??job.model} · {imageActivityStatus(job.status)}</span>
+                  {job.status === "completed" && <Button size="sm" variant="outline" disabled={busy || gen || !job.imageUrl} onClick={() => void viewJob(job)}>View</Button>}</div>
+                <p className="text-muted-foreground">{new Date(job.createdAt).toLocaleString()}</p>{job.error && job.status !== "completed" && <p className="text-muted-foreground">{job.error}</p>}
+                {job.status==="completed"&&!job.imageUrl&&<p className="text-muted-foreground">Preview unavailable. Refresh the queue.</p>}
+              </div>)}</div>
             </section>}
             {open && !cloud && (!photo || spec.kind !== "portrait") && <ArtworkReferences projectId={projectId} entryId={entryId} />}
             {!spec.transparent && <fieldset disabled={gen || busy || reviewing} className="space-y-2 rounded-md border p-3">
