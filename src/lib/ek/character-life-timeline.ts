@@ -15,7 +15,7 @@ export function characterLifeTimeline(subject:Entry,entries:readonly Entry[],pro
  ...lifeStages(subject.properties).map(s=>({id:"stage:"+s.id,kind:"Life stage" as const,title:s.name,year:s.year,age:s.age,detail:s.notes,section:"character-evolution",eventId:event(s.eventId)?.id})),
  ...readMemories(subject.properties).map(m=>({id:"memory:"+m.id,kind:"Memory" as const,title:m.title,year:m.year,age:m.age,detail:[m.account,m.emotion,m.effect].filter(Boolean).join("\n"),section:"character-memories",eventId:event(m.eventId)?.id,excluded:m.private})),
  ...personalityHistory(subject.properties).map(p=>({id:"personality:"+p.id,kind:"Personality" as const,title:PERSONALITY_FIELDS.find(f=>f.key===p.field)?.label??p.field,year:p.year,detail:p.value,section:"character-personality"})),
- ...readKnowledge(subject.properties).map(k=>({id:"knowledge:"+k.id,kind:"Knowledge" as const,title:k.state,year:k.learnedYear,detail:k.statement,section:"character-memories"})),
+ ...readKnowledge(subject.properties).map(k=>({id:"knowledge:"+k.id,kind:"Knowledge" as const,title:k.state,year:k.learnedYear,detail:k.statement,section:"character-knowledge"})),
  ...readAttitudes(subject.properties).map(a=>({id:"attitude:"+a.id,kind:"Attitude" as const,title:"Towards "+(local.find(e=>e.id===a.targetId&&["character","ruler"].includes(e.type))?.name??"Unavailable character"),year:a.year,detail:"Trust "+a.trust+" · Affection "+a.affection+" · Respect "+a.respect+" · Fear "+a.fear+" · Resentment "+a.resentment+" · Loyalty "+a.loyalty+(a.reason?"\n"+a.reason:""),section:"connections",excluded:a.excludeFromSpark})),
  ];
  if(subject.start_year!=null)result.push({id:"start",kind:"Active period",title:"Recorded active period begins",year:subject.start_year,section:"active-period"});
