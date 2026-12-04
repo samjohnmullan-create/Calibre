@@ -1,3 +1,4 @@
+import {AtlasSurvey} from "@/components/ek/atlas/AtlasSurvey";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -147,6 +148,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { focus, seed, terrain } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
+  const [surveyOpen,setSurveyOpen]=useState(false);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
   const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
@@ -327,11 +329,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const reveals = features.filter((f) => f.kind === "area" && isFog(f) && fogLayers.some((l) => l.id === f.layer_id) && activeInYear(year, f.valid_from, f.valid_to)).map((f) => f.geometry);
   const fogOn = fogLayers.length > 0;
   const visible = features.filter((f) => {
+    if(f.is_secret&&!canReadSecrets)return false;
+    if(f.lore_entry_id&&!permittedLore.some(e=>e.id===f.lore_entry_id))return false;
     const l = f.layer_id ? layerById.get(f.layer_id) : undefined;
     if (l && (!l.visible || !inLens(lens, l.category))) return false;
     if (!activeInYear(year, f.valid_from, f.valid_to)) return false;
     // View mode with fog: readers only see what has been revealed, and never the reveal shapes themselves.
-    if (fogOn && mode === "view") return !isFog(f) && isRevealed(f.kind === "area" ? centroid(f.geometry) : f.geometry[0], reveals);
+    if (fogOn && mode === "view") return !isFog(f) && f.geometry.length>0 && isRevealed(f.kind === "area" ? centroid(f.geometry) : f.geometry[0], reveals);
     return true;
   });
   const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
@@ -899,6 +903,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
+          <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogTrigger asChild><Button variant="outline" size="sm" className="h-11 shrink-0 bg-popover/95" disabled={layersLoading||layersError||featsLoading||loreLoading||loreError||!!draft.length||!!editGeom||placing||markerBusy}>Survey</Button></DialogTrigger><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId} projectId={projectId} map={map} entries={permittedLore} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={relationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
           <AtlasViewBar current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
         </div>
         {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
