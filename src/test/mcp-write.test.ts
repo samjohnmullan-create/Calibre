@@ -8,6 +8,10 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { wardrobeSceneTools, editWardrobeDesign, saveWardrobeAsset, applyWardrobeAsset, setScene, reorderShots, removeShot, generateSceneDraft } from "@/lib/mcp/tools/wardrobe-scene";
+import { wardrobeOf, saveWardrobe } from "@/lib/ek/wardrobe";
+import { savedOutfits } from "@/lib/ek/clothing";
+import { emptyScene, newSceneMember, saveScene, writeStoryboard } from "@/lib/ek/scene-studio";
 import { characterWorkspaceTools, checkedCollection, setMemory, setAttitude, setBloodline, setSpecies, setVoice, removePersonalRecord } from "@/lib/mcp/tools/character-workspace";
 import { readMemories, MEMORY_KEY } from "@/lib/ek/character-memories";
 import { atlasWritingTools, setBeat, setIdea, setPlacement, setLayer, deleteWorkspaceRecord, replaceChapter, validatePlacement } from "@/lib/mcp/tools/atlas-writing";
@@ -90,7 +94,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 76 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 83 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
@@ -101,9 +105,10 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 76 : 23);
+    expect(names).toHaveLength(admin ? 83 : 23);
     expect(names).toContain("get_lore_entry");
-    for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools]) expect(names.includes(tool.name)).toBe(admin);
+    for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
+    expect(names.includes("generate_scene_draft")).toBe(false);
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
@@ -115,7 +120,8 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?81:23);
+      expect(names).toHaveLength(admin?89:23);
+      expect(names.includes("generate_scene_draft")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
   });
@@ -283,5 +289,68 @@ describe("character intelligence MCP access",()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
     await expect(removePersonalRecord.handler({...args,collection:"memory",record_id:entry,approval:"delete_one_character_record"},ctx)).rejects.toThrow("not found");
     expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Wardrobe and Scene Studio MCP access",()=>{
+  const version="2026-11-19T00:00:00Z";
+  const args={project_id:world,entry_id:entry,expected_updated_at:version};
+  const shotId=user;
+  const scene={...emptyScene(),cast:[{...newSceneMember(user,0),useIdentity:false}]};
+  const host={id:entry,project_id:world,type:"story",name:"Crossing",summary:"",properties:[],updated_at:version};
+  for(const tool of wardrobeSceneTools)it(tool.name+" rechecks the admin role",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("keeps unedited wardrobe slots and preserves a previously rendered outfit",()=>{
+    const design={slots:{torso:"Blue tunic",feet:"Boots"},occasion:"Everyday",material:"Linen",brief:""};
+    const p=saveWardrobe([{key:"Motto",value:"Hold fast"},{key:"Clothing image",value:world+"/outfit.png"},{key:"Clothing base figure",value:world+"/figure.png"}],design);
+    const next=editWardrobeDesign(p,{slots:{torso:"Red tunic"}});
+    expect(wardrobeOf(next).slots).toEqual({torso:"Red tunic",feet:"Boots"});
+    expect(next).toContainEqual({key:"Motto",value:"Hold fast"});
+    expect(next.some(x=>x.key==="Clothing image")).toBe(false);
+    expect(savedOutfits(next)).toEqual([expect.objectContaining({path:world+"/outfit.png",source:world+"/figure.png",design})]);
+  });
+  it("fails closed instead of losing a legacy outfit with no source",()=>{
+    expect(()=>editWardrobeDesign([{key:"Clothing image",value:world+"/outfit.png"}],{brief:"New"})).toThrow("no saved source");
+  });
+  it("does not silently convert ordinary lore into wardrobe assets",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,type:"artefact",properties:[],updated_at:version}));
+    await expect(saveWardrobeAsset.handler({...args,name:"Old artefact",summary:"",asset:{kind:"garment",slot:"torso",fields:{Material:"Linen"}}},ctx)).rejects.toThrow("not a wardrobe asset");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("does not apply missing or inaccessible wardrobe assets",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...host,type:"character"})).mockReturnValueOnce(query(null));
+    await expect(applyWardrobeAsset.handler({...args,asset_id:user,approval:"apply_saved_wardrobe_asset"},ctx)).rejects.toThrow("available in this world");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects scene cast members outside the verified world",async()=>{
+    const linked={select:vi.fn(),eq:vi.fn(),in:vi.fn(async()=>({data:[],error:null}))};
+    linked.select.mockReturnValue(linked);linked.eq.mockReturnValue(linked);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(host)).mockReturnValueOnce(linked);
+    await expect(setScene.handler({...args,plan:scene},ctx)).rejects.toThrow("missing or inaccessible");
+    expect(linked.eq).toHaveBeenCalledWith("project_id",world);
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects a storyboard reorder that would drop an existing shot",async()=>{
+    const properties=writeStoryboard([],[{id:shotId,name:"First",plan:scene}]);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...host,properties}));
+    await expect(reorderShots.handler({...args,shot_ids:[]},ctx)).rejects.toThrow("exact current set");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("preserves continuity references when removing a shot",async()=>{
+    const properties=saveScene(writeStoryboard([],[{id:shotId,name:"First",plan:scene}]),{...scene,continuity:{shotId,imageId:entry,mode:"next shot",notes:""}});
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...host,properties}));
+    await expect(removeShot.handler({...args,shot_id:shotId,approval:"delete_one_storyboard_shot"},ctx)).rejects.toThrow("active scene references");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("does not allow a scene render when paid generation is disabled",async()=>{
+    vi.stubEnv("CALIBRE_MCP_PAID_GENERATION","false");
+    try{
+      mock.db.from.mockReturnValueOnce(query({id:world}));
+      await expect(generateSceneDraft.handler({...args,approval:"one_generation"},ctx)).rejects.toThrow("paid generation is disabled");
+      expect(mock.db.from).toHaveBeenCalledTimes(1);
+    }finally{vi.unstubAllEnvs();}
   });
 });
