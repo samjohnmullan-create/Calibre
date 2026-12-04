@@ -1,0 +1,11 @@
+import {describe,it,expect} from "vitest";
+import {emptyIngredient,writeIngredientProfile,writeHarvestParts,readHarvestParts,fictionalBlend} from "@/lib/ek/ingredient-profile";
+import {emptyPreparation,withIngredientSelections,preparationSelections,writePreparation,readPreparation} from "@/lib/ek/natural-forge";
+const a="00000000-0000-4000-8000-000000000001",b="00000000-0000-4000-8000-000000000002",r="00000000-0000-4000-8000-000000000003",f="00000000-0000-4000-8000-000000000004";
+const root={id:r,name:"Root",description:"",season:"Winter",profile:{...emptyIngredient(),attributes:[{label:"Healing",value:30}]}},flower={...root,id:f,name:"Flower",profile:{...emptyIngredient(),attributes:[{label:"Healing",value:20}],modifiers:[{label:"Healing",kind:"enhance" as const,percent:20}]}};
+const plant={id:a,project_id:"p",name:"Moonleaf",type:"flora",is_secret:false,properties:writeHarvestParts(writeIngredientProfile([{key:"Habitat",value:"Forest"}],{...emptyIngredient(),attributes:[{label:"Healing",value:90}]}),[root,flower])};
+describe("harvestable fictional components",()=>{
+ it("uses separate part values without adding the whole plant and keeps legacy whole entry selections",()=>{const picks=[{entryId:a,partId:r},{entryId:a,partId:f}],prep=withIngredientSelections(emptyPreparation(),picks);expect(prep.ingredientIds).toEqual([a]);expect(preparationSelections(readPreparation(writePreparation([],prep,[a]))!)).toEqual(picks);expect(fictionalBlend([plant],"p",b,[a],picks).results[0]?.value).toBe(60);expect(fictionalBlend([plant],"p",b,[a]).results[0]?.value).toBe(90);});
+ it("retains stable part identities and reports removed parts as unavailable",()=>{const changed={...plant,properties:writeHarvestParts(plant.properties,[{...root,name:"Rootstock"}])};expect(readHarvestParts(changed.properties)[0]?.id).toBe(r);const blend=fictionalBlend([changed],"p",b,[a],[{entryId:a,partId:f}]);expect(blend.complete).toBe(false);expect(blend.results).toEqual([]);});
+ it("rejects duplicate identities, whole plus part and invalid selections",()=>{expect(()=>writeHarvestParts([],[root,{...flower,id:r}])).toThrow();expect(()=>writePreparation([],withIngredientSelections(emptyPreparation(),[{entryId:a,partId:null},{entryId:a,partId:r}]),[a])).toThrow();});
+});
