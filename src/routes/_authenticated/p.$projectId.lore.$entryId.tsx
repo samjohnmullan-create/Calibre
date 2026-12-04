@@ -1,3 +1,4 @@
+import {audioToolFor} from "@/lib/ek/studio-handoff";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
@@ -388,6 +389,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => {if(reading)setMode("edit");else void flush().then(()=>setMode("read")).catch(()=>{});}}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
       </>} />
+      {entry.project_id===projectId&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Continue in another studio">
+        {audioToolFor(draft.type)&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id}})).catch(()=>{});}}>{audioToolFor(draft.type)==="voices"?"Open Voice Forge":audioToolFor(draft.type)==="instruments"?"Open Instrument Designer":"Open Audio Studio"}</Button>}
+        <Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"scenes",subject:entry.id}})).catch(()=>{});}}>Find linked scenes</Button>
+      </div>}
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
         <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="min-h-11 w-auto gap-2" />
         <button aria-label="Favourite" aria-pressed={draft.is_favorite} onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-11 w-11 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
