@@ -8,6 +8,7 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { publicationTools, accessReport, editionReviewDigest, getPublication, previewPublication, publishEdition, unpublishEdition, rotateEditionLink } from "@/lib/mcp/tools/publication-access";
 import { mediaWorkspaceTools, assignArtwork, classifySpeciesArtwork, setGalleryCaption, unlinkGalleryImage, protectedCaption, ensureUnlinked, getOwnedArtwork } from "@/lib/mcp/tools/media-workspace";
 import { audioWorkspaceTools, queueLoreRecording, queueNarration, saveAudioBrief, saveCulturalDesign, validateAudioBytes, deleteAudio } from "@/lib/mcp/tools/audio-workspace";
 import { worldAudioName } from "@/lib/ek/world-audio";
@@ -21,6 +22,8 @@ import { atlasWritingTools, setBeat, setIdea, setPlacement, setLayer, deleteWork
 import { ownerWorkspaceTools, getOwnerLore, deleteOwnerLore, replaceDocumentText, indexLoreDocument, documentChunk, updateOwnerMetadata } from "@/lib/mcp/tools/owner-workspace";
 
 const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn() } }));
+const publicationMock=vi.hoisted(()=>({ownerPublication:vi.fn(),ownerView:vi.fn((current)=>current),preparePublication:vi.fn(),savePublication:vi.fn(),changePublication:vi.fn()}));
+vi.mock("@/lib/ek/open-worlds.server",()=>publicationMock);
 vi.mock("@/lib/mcp/supabase", () => ({ supabaseForUser: vi.fn(async () => mock.db) }));
 const user = "11111111-1111-4111-8111-111111111111";
 const world = "22222222-2222-4222-8222-222222222222";
@@ -97,7 +100,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 101 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 107 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
@@ -109,12 +112,13 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 101 : 23);
+    expect(names).toHaveLength(admin ? 107 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
-    for(const tool of mediaWorkspaceTools)expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of [...mediaWorkspaceTools,...publicationTools])expect(names.includes(tool.name)).toBe(admin);
+    expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
@@ -128,7 +132,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?109:23);
+      expect(names).toHaveLength(admin?115:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
@@ -461,5 +465,96 @@ describe("MCP media management",()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...ownerEntry,cover_path:path})).mockReturnValueOnce(query(image));
     await expect(unlinkGalleryImage.handler({...args,image_id:user,expected_caption:"Portrait",approval:"remove_one_gallery_listing"},ctx)).rejects.toThrow("linked");
     expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Open Worlds MCP publication and live permissions",()=>{
+  const stamp="2026-11-19T00:00:00Z";
+  const sourceDigest="a".repeat(64),rev=entry;
+  const draft={title:"Vale",introduction:"Welcome",theme:"hearth" as const,entries:[],maps:[]};
+  const reader={...draft};
+  const current={revision:rev,visibility:"link",updatedAt:stamp,code:"b".repeat(48),draft,reader};
+  const args={project_id:world,draft,visibility:"members" as const,expected_revision:rev,source_digest:sourceDigest,review_digest:editionReviewDigest(world,sourceDigest,"members",rev),approval:"publish_reviewed_edition" as const,reviewed_map_artwork:false};
+  function ownedPublication(value:unknown=current){
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    publicationMock.ownerPublication.mockResolvedValueOnce({db:mock.db,current:value});
+  }
+  for(const tool of publicationTools)it(tool.name+" rechecks administrator role before publication access",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+    expect(publicationMock.ownerPublication).not.toHaveBeenCalled();
+  });
+  it("reports live administrator and world ownership rather than cached catalogue role",async()=>{
+    mock.db.rpc.mockResolvedValueOnce({data:false,error:null}).mockResolvedValueOnce({data:true,error:null});
+    mock.db.from.mockReturnValueOnce(query({id:world,owner_id:user}));
+    const r=await accessReport.handler({project_id:world},ctx);
+    expect(r.structuredContent).toMatchObject({authenticated:true,administrator:false,world:{readable:true,owned:true,editable:true,owner_mcp_tools_available:false},paid_image_tools:false,paid_audio_tools:false});
+    expect(mock.db.rpc).toHaveBeenCalledWith("has_role",{_user_id:user,_role:"admin"});
+  });
+  it("does not confer owner access to a different world",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world,owner_id:entry}));
+    const r=await accessReport.handler({project_id:world},ctx);
+    expect(r.structuredContent).toMatchObject({administrator:true,world:{readable:true,owned:false,owner_mcp_tools_available:false}});
+  });
+  it("binds review digest to world, audience, content and edition revision",()=>{
+    const baseline=editionReviewDigest(world,sourceDigest,"members",rev);
+    expect(editionReviewDigest(world,sourceDigest,"public",rev)).not.toBe(baseline);
+    expect(editionReviewDigest(world,sourceDigest,"members",null)).not.toBe(baseline);
+    expect(editionReviewDigest(entry,sourceDigest,"members",rev)).not.toBe(baseline);
+    expect(editionReviewDigest(world,"c".repeat(64),"members",rev)).not.toBe(baseline);
+  });
+  it("never returns a link-only bearer path by default",async()=>{
+    ownedPublication();
+    const r=await getPublication.handler({project_id:world,section:"status",include_reader_path:false,char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({reader_path:null,publication:{visibility:"link",revision:rev}});
+    expect(JSON.stringify(r)).not.toContain(current.code);
+  });
+  it("returns a requested reader path only for a nonprivate edition",async()=>{
+    ownedPublication({...current,visibility:"private"});
+    const r=await getPublication.handler({project_id:world,section:"status",include_reader_path:true,char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({reader_path:null});
+    expect(JSON.stringify(r)).not.toContain(current.code);
+  });
+  it("previews exact reader content without publishing",async()=>{
+    ownedPublication();
+    publicationMock.preparePublication.mockResolvedValueOnce({digest:sourceDigest,reader});
+    const r=await previewPublication.handler({project_id:world,draft,visibility:"members",char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({expected_revision:rev,source_digest:sourceDigest,review_digest:args.review_digest,visibility:"members"});
+    expect(JSON.parse(r.structuredContent.json_chunk as string)).toEqual(reader);
+    expect(publicationMock.savePublication).not.toHaveBeenCalled();
+  });
+  it("refuses a changed audience even with an existing preview digest",async()=>{
+    ownedPublication();
+    await expect(publishEdition.handler({...args,visibility:"public"},ctx)).rejects.toThrow("audience");
+    expect(publicationMock.savePublication).not.toHaveBeenCalled();
+  });
+  it("refuses a stale publication revision",async()=>{
+    ownedPublication({...current,revision:user});
+    await expect(publishEdition.handler(args,ctx)).rejects.toThrow("Publication changed");
+    expect(publicationMock.savePublication).not.toHaveBeenCalled();
+  });
+  it("requires explicit artwork review for selected maps",async()=>{
+    ownedPublication();
+    await expect(publishEdition.handler({...args,draft:{...draft,maps:[{id:user,markers:false}]}},ctx)).rejects.toThrow("Review every selected map");
+    expect(publicationMock.savePublication).not.toHaveBeenCalled();
+  });
+  it("passes the approved source digest and revision to the existing publisher",async()=>{
+    ownedPublication();
+    publicationMock.savePublication.mockResolvedValueOnce({...current,visibility:"members",revision:user});
+    const r=await publishEdition.handler(args,ctx);
+    expect(publicationMock.savePublication).toHaveBeenCalledWith(mock.db,world,current,draft,"members",sourceDigest,rev);
+    expect(r.structuredContent).toMatchObject({published:true,publication:{visibility:"members",revision:user}});
+    expect(JSON.stringify(r)).not.toContain(current.code);
+  });
+  it("requires the current revision before unpublishing",async()=>{
+    ownedPublication();
+    await expect(unpublishEdition.handler({project_id:world,expected_revision:user,approval:"unpublish_reader_edition"},ctx)).rejects.toThrow("Publication changed");
+    expect(publicationMock.changePublication).not.toHaveBeenCalled();
+  });
+  it("does not rotate a private edition's code",async()=>{
+    ownedPublication({...current,visibility:"private"});
+    await expect(rotateEditionLink.handler({project_id:world,expected_revision:rev,approval:"rotate_reader_edition_link"},ctx)).rejects.toThrow("unavailable");
+    expect(publicationMock.changePublication).not.toHaveBeenCalled();
   });
 });
