@@ -123,12 +123,13 @@ function QuestionValue({question,value,onChange,readOnly}:{question:SpeciesQuest
  </div>;
 }
 
-export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage"}:{
+export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,sectionIds,groupKind="lineage"}:{
  properties:Property[];
  onChange:(properties:Property[])=>void;
  readOnly?:boolean;
  parent?:Property[];
  traitKeys?:ReadonlySet<string>;
+ sectionIds?:readonly string[];
  groupKind?:SpeciesGroupKind;
 }){
  const [expanded,setExpanded]=useState<string[]>([]);
@@ -196,12 +197,12 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
 
  return <section className={cn("space-y-3",!parent&&"rounded-xl border bg-card p-4")} aria-label={parent?"Group differences":"Species creator"}>
   {!parent&&<>
-   <h2 className="font-display text-2xl">Species creator</h2>
+   <h2 className="font-display text-2xl">Species traits</h2>
    {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies.</p>}
    <label className="flex min-h-10 w-fit items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>Show all fields</label>
-   <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}</div></details>
+   {(!sectionIds||sectionIds.includes("anatomy"))&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}</div></details>}
   </>}
-  {SPECIES_QUESTIONNAIRE.map(section=>{
+  {SPECIES_QUESTIONNAIRE.filter(section=>!sectionIds||sectionIds.includes(section.id)).map(section=>{
    const questions=section.questions.filter(q=>(parent||q!==SPECIES_BODY_PLAN)&&visible(q));
    if(!questions.length)return null;
    const filled=questions.filter(q=>isFilled(q.key)).length;
