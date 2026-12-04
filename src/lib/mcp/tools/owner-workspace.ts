@@ -137,7 +137,7 @@ export function replaceDocumentText(doc:Json|null,oldText:string,newText:string)
   return next;
 }
 /** Matches the editor's text indexing; preserves mention labels and paragraph boundaries. */
-export function indexLoreDocument(doc:Json):string{
+export function indexLoreDocument(doc:Json,limit=20000):string{
   const parts:string[]=[];
   function walk(n:Json){if(!n||typeof n!=="object"||Array.isArray(n))return;
     if(typeof n.text==="string")parts.push(n.text);
@@ -145,7 +145,7 @@ export function indexLoreDocument(doc:Json):string{
     if(Array.isArray(n.content))n.content.forEach(walk);
     if(n.type==="paragraph"||n.type==="heading")parts.push("\n");
   }
-  walk(doc);return parts.join("").slice(0,20000);
+  walk(doc);return parts.join("").slice(0,limit);
 }
 export const replaceOwnerLore=defineAppTool({
   name:"replace_owned_lore_text",title:"Correct a precise lore passage",description:"Administrator and owner only. Replace one exact text occurrence in a rich lore document, including secret content, without erasing marks, links, mentions or other paragraphs. Supply updated_at from get_owned_lore_document.",
