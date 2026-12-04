@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {mixScene} from "../lib/ek/scene-audio-mix";
+import {mixScene,mixSoundscape} from "../lib/ek/scene-audio-mix";
 describe("local audio mixing",()=>{
  it("places a track at its requested start without extending the scene",()=>{
   const out=mixScene(new Float32Array(8004),[{samples:new Float32Array([0.2,0.4]),volume:0.5,startSeconds:1,loop:false}],8000);
@@ -11,3 +11,5 @@ describe("local audio mixing",()=>{
  });
  it("rejects invalid settings",()=>{expect(()=>mixScene(new Float32Array([1]),[],8000,2)).toThrow();expect(()=>mixScene(new Float32Array([1]),[{samples:new Float32Array([1]),volume:2,startSeconds:0,loop:false}],8000)).toThrow();});
 });
+
+it("renders a narration-free soundscape of explicit duration",()=>{const r=mixSoundscape([{samples:new Float32Array([0.2,0.4]),volume:0.5,startSeconds:0,loop:true}],8000,2);expect(r.samples.length).toBe(16000);expect(r.samples[0]).toBeCloseTo(0.1);expect(r.samples[15999]).toBeCloseTo(0.2);expect(()=>mixSoundscape([],8000,2)).toThrow();expect(()=>mixSoundscape([{samples:new Float32Array([1]),volume:1,startSeconds:0,loop:true}],8000,601)).toThrow();});

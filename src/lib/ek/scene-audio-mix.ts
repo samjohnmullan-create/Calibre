@@ -17,3 +17,9 @@ export function mixScene(voice:Float32Array,layers:readonly MixLayer[],rate:numb
  if(scale!==1)for(let i=0;i<result.length;i++)result[i]*=scale;
  return {samples:result,peakReduction:scale};
 }
+
+/** Standalone soundscape has an explicit duration instead of a narration track. */
+export function mixSoundscape(layers:readonly MixLayer[],rate:number,durationSeconds:number){
+ if(!Number.isInteger(rate)||rate<8000||rate>48000||!Number.isInteger(durationSeconds)||durationSeconds<1||durationSeconds>MAX_EXPORT_SECONDS||!layers.length)throw new Error("Choose a valid soundscape duration and at least one layer.");
+ return mixScene(new Float32Array(rate*durationSeconds),layers,rate,0);
+}
