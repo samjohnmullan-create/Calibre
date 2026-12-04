@@ -100,7 +100,7 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
   ] },
   language: { title: "Language", fields: [
     { key: "Speakers", hint: "Who speaks it" }, { key: "Script", hint: "Alphabet or runes" }, { key: "Sounds", hint: "Phonology notes" },
-    { key: "Grammar notes", hint: "Word order, quirks", long: true }, { key: "Lexicon", hint: "word = meaning, one per line", long: true }, { key: "Naming conventions", hint: "Personal, family and place names; sound patterns", long: true }, { key: "Registers & dialects", hint: "Formal, everyday, regional or ritual speech", long: true },
+    { key: "Grammar notes", hint: "Word order, quirks", long: true }, { key: "Lexicon", hint: "word = meaning, one per line", long: true }, { key: "Registers & dialects", hint: "Formal, everyday, regional or ritual speech", long: true },
   ] },
   species: { title: "Species", fields: [
     { key: "Classification", hint: "Elder race, beast-folk, dragonkind, fey…" }, { key: "Homeland", hint: "Where they first arose or live now" },
