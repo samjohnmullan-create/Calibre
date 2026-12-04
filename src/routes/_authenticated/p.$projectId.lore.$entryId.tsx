@@ -31,6 +31,7 @@ import { CharacterKnowledge } from "@/components/ek/CharacterKnowledge";
 import { CharacterMemories } from "@/components/ek/CharacterMemories";
 import { SceneStudio } from "@/components/ek/SceneStudio";
 import { SpeciesCreator } from "@/components/ek/SpeciesCreator";
+import { SpeciesTabs, SPECIES_SECTION_TABS, speciesToolTab, type SpeciesTab } from "@/components/ek/SpeciesTabs";
 import { SpeciesScientificView } from "@/components/ek/SpeciesScientificView";
 import { setAnatomyCallouts } from "@/lib/ek/species-scientific-plate";
 import { AnatomicalMarkingEditor } from "@/components/ek/AnatomicalMarkingEditor";
@@ -164,7 +165,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [characterSparkOpen, setCharacterSparkOpen] = useState(false);
   const [characterDraftId, setCharacterDraftId] = useState<string>();
   const [sheetLaunch, setSheetLaunch] = useState<ReferenceSheetLaunch>();
-  const [speciesTool,setSpeciesTool]=useState<{section:"references"|"science";sequence:number}>();
+  const [speciesTab,setSpeciesTab]=useState<SpeciesTab>("overview");
   useEffect(() => {
     if (!canEdit || !activity) return;
     setMode("edit");
@@ -179,9 +180,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         consume: () => setSheetLaunch((current) => current === launch ? undefined : current),
       };
       setSheetLaunch(launch);
-      if (entry.type === "species") setSpeciesTool((current) => ({ section: "references", sequence: (current?.sequence ?? 0) + 1 }));
+      if (entry.type === "species") setSpeciesTab("visual");
     } else {
       setCharacterTab("art");
+      if (entry.type === "species") setSpeciesTab("visual");
       if (activity === "artwork") setArtworkLaunchJob(activityJob);
       setSparkLaunch((launch) => ({ ...launch, [activity]: launch[activity] + 1 }));
     }
@@ -333,15 +335,20 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const identityKeys = ["character","ruler"].includes(draft.type) ? ["Species",...CHARACTER_FIELDS.map(f=>f.key)] : draft.type==="species" ? SPECIES_QUESTION_KEYS : [];
   const humanoid = isHumanoid(shape);
   const characterWorkspace=["character","ruler"].includes(draft.type);
+  const speciesWorkspace=draft.type==="species";
+  const focusedWorkspace=characterWorkspace||speciesWorkspace;
+  const hiddenSpecies=(tab:SpeciesTab)=>speciesWorkspace&&speciesTab!==tab;
   const wardrobeAvailable=humanoid&&CULTURE_TYPES.includes(draft.type);
   const selectedTab=characterTab==="wardrobe"&&!wardrobeAvailable?"profile":characterTab;
-  const hiddenTab=(tab:CharacterTab)=>characterWorkspace&&selectedTab!==tab;
+  const sharedSpeciesTabs:Record<CharacterTab,SpeciesTab>={profile:"overview",mind:"connected",family:"connected",history:"connected",biology:"anatomy",art:"visual",wardrobe:"visual",gallery:"visual"};
+  const hiddenTab=(tab:CharacterTab)=>speciesWorkspace?hiddenSpecies(sharedSpeciesTabs[tab]):characterWorkspace&&selectedTab!==tab;
   useEffect(()=>{
-    if(!characterWorkspace)return;
-    function reveal(){const id=window.location.hash.slice(1),tab=CHARACTER_SECTION_TABS[id];if(!tab)return;setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>{revealEntrySection(id)?.scrollIntoView?.({block:"start"});}));}
+    if(!focusedWorkspace)return;
+    function reveal(){const id=window.location.hash.slice(1);if(speciesWorkspace){const tab=SPECIES_SECTION_TABS[id];if(!tab)return;setSpeciesTab(tab);}else{const tab=CHARACTER_SECTION_TABS[id];if(!tab)return;setCharacterTab(tab);}requestAnimationFrame(()=>requestAnimationFrame(()=>{revealEntrySection(id)?.scrollIntoView?.({block:"start"});}));}
     reveal();window.addEventListener("hashchange",reveal);return ()=>window.removeEventListener("hashchange",reveal);
-  },[characterWorkspace]);
-  function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("figure-wardrobe")?.scrollIntoView?.({block:"start"})));setOutfitRequest(n=>n+1);}
+  },[focusedWorkspace,speciesWorkspace]);
+  useEffect(()=>{if(speciesWorkspace){revealEntrySection("species-editor");if(speciesTab==="visual")revealEntrySection("species-references");}},[speciesWorkspace,speciesTab]);
+  function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");if(speciesWorkspace)setSpeciesTab("visual");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("figure-wardrobe")?.scrollIntoView?.({block:"start"})));setOutfitRequest(n=>n+1);}
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
   const dossier = dossierFor(shape, T.label);
@@ -390,10 +397,11 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   function openSparkTool(tool:SparkEntryTool){
     const tab=CHARACTER_SECTION_TABS[tool.section]??(tool.section==="entry-tags"?"profile":tool.section==="heraldry"?"art":undefined);
     if(characterWorkspace&&tab)setCharacterTab(tab);
-    if(tool.speciesSection){const section=tool.speciesSection;setSpeciesTool(old=>({section,sequence:(old?.sequence??0)+1}));}
+    if(speciesWorkspace){const next=tool.speciesSection?speciesToolTab(tool.speciesSection):SPECIES_SECTION_TABS[tool.section];if(next)setSpeciesTab(next);}
+    const speciesTarget=tool.speciesSection==="references"?"species-references":tool.speciesSection==="science"?"species-science":undefined;
     if(tool.launch==="outfit"){requestOutfit();return;}
     if(tool.launch){const launch=tool.launch;if(launch==="artwork")setArtworkLaunchJob(undefined);setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=revealEntrySection(tool.section);const nested=tool.nested?revealEntrySection(tool.nested):null;(nested??section)?.scrollIntoView?.({block:"start"});}));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=revealEntrySection(tool.section);const nested=speciesTarget?revealEntrySection(speciesTarget):tool.nested?revealEntrySection(tool.nested):null;(nested??section)?.scrollIntoView?.({block:"start"});}));
   }
   const preparation=readPreparation(draft.properties);
   const hasMusic=!!(loreFact(draft.properties,MUSIC_KEY)||loreFact(draft.properties,SONG_PLAN_KEY));
@@ -454,19 +462,19 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
        <DossierVitals entry={shape} label={T.label} years={years} />
       {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
-      {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
+      {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:speciesWorkspace?<SpeciesTabs value={speciesTab} onChange={setSpeciesTab}/>:<SectionNav items={nav} />}
 
       {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog key={characterDraftId ?? "new"} projectId={projectId} jobId={characterDraftId}
         existing={{ id: entry.id, coverPath, beforeDraft: flush, apply: applyCharacterDraft }}
         onClose={() => setCharacterSparkOpen(false)} />}
-      <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"xl:gap-6 xl:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
-        <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-1")}>
+      <div className={cn("mt-4 grid gap-2 lg:mt-6",focusedWorkspace?"grid-cols-1":"xl:gap-6 xl:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+        <div className={cn("min-w-0 space-y-2",!focusedWorkspace&&"xl:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
               artwork={!reading ? <ArtworkCreator launchRequest={sparkLaunch.artwork} historicalLaunch={historyPortrait} launchJobId={artworkLaunchJob} queueOwner={queueOwner} projectId={projectId} entryId={entry.id} entry={shape} onBeforeGenerate={flush} onSaved={setCoverPath} /> : null} />
           </EntrySection>}
           {!reading && ["character","ruler"].includes(draft.type) && <EntrySection id="species-lineage" hidden={hiddenTab("biology")} loadOn="visible" title="Species and lineage"><SpeciesIdentityPanel exceptions={speciesExceptions} onExceptionsChange={setSpeciesExceptions} projectId={projectId} properties={draft.properties} entries={lore} onChange={properties=>update({properties})} onCreated={invalidate} /></EntrySection>}
-          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator toolRequest={speciesTool} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading}
+          {draft.type === "species" && <EntrySection id="species-editor" title="Species editor"><SpeciesCreator tab={speciesTab} properties={draft.properties} onChange={(properties) => update({ properties })} readOnly={reading||!canEdit}
             references={<SpeciesVisualLibrary sheetLaunch={sheetLaunch} projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})} onBeforeGenerate={flush} />}
             scientificView={<SpeciesScientificView projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading ? undefined : flush}
               onCalloutsChange={reading ? undefined : (path, labels) => update({ properties: setAnatomyCallouts(latest.current.properties, path, labels) })} />} /></EntrySection>}
@@ -475,12 +483,12 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           </EntrySection>}
           {["story","event"].includes(draft.type)&&<EntrySection id="scene-studio" title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
           {draft.type==="language"&&<EntrySection id="language-forge" title="Language Forge"><LanguageForge projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeReview={flush}/></EntrySection>}
-          {["civilisation","kingdom","religion","species","biome"].includes(draft.type)&&<EntrySection id="cultural-dossier" title="Connected cultural & natural world"><CulturalDossier projectId={projectId} entry={entry} entries={lore}/></EntrySection>}
+          {["civilisation","kingdom","religion","species","biome"].includes(draft.type)&&<EntrySection id="cultural-dossier" hidden={hiddenSpecies("connected")} loadOn={speciesWorkspace?"visible":undefined} title="Connected cultural & natural world"><CulturalDossier projectId={projectId} entry={entry} entries={lore}/></EntrySection>}
           {draft.type==="flora"&&<EntrySection id="herbalist" title="Herbalist · botanical field guide"><HerbalistFieldGuide projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore}/></EntrySection>}
           {draft.type==="artefact"&&preparation&&!wardrobeAssetKind(draft.properties)&&<EntrySection id="alchemist" title="Fictional preparation"><p className="text-sm font-medium">{preparation.kind} · {preparationSelections(preparation).length} selected components</p>{preparation.effect&&<p className="mt-2 text-sm whitespace-pre-wrap">{preparation.effect}</p>}{preparation.limitations&&<p className="mt-2 text-xs text-muted-foreground">{preparation.limitations}</p>}<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio({id:"alchemist",label:"Open in Alchemist",studio:"alchemist"})}>Open preparation workbench</Button></EntrySection>}
           {["religion","deity"].includes(draft.type)&&<EntrySection id="faith-forge" title="Faith & mythology"><DomainForge key={entry.id+":faith"} domain="faith" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
-          {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
-          {["species","fauna"].includes(draft.type)&&<EntrySection id="specimen-catalogue" title="Cadaver & scientific specimen catalogue"><SpecimenCatalogue key={entry.id} projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/>{draft.type==="fauna"&&<div className="mt-4"><SpeciesScientificView subjectType="fauna" projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading||!canEdit?undefined:flush} onCalloutsChange={reading||!canEdit?undefined:(path,labels)=>update({properties:setAnatomyCallouts(latest.current.properties,path,labels)})}/></div>}</EntrySection>}
+          {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" hidden={hiddenSpecies("ecology")} loadOn={speciesWorkspace?"visible":undefined} title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
+          {["species","fauna"].includes(draft.type)&&<EntrySection id="specimen-catalogue" hidden={hiddenSpecies("anatomy")} loadOn={speciesWorkspace?"visible":undefined} title="Cadaver & scientific specimen catalogue"><SpecimenCatalogue key={entry.id} projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/>{draft.type==="fauna"&&<div className="mt-4"><SpeciesScientificView subjectType="fauna" projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading||!canEdit?undefined:flush} onCalloutsChange={reading||!canEdit?undefined:(path,labels)=>update({properties:setAnatomyCallouts(latest.current.properties,path,labels)})}/></div>}</EntrySection>}
           {["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)&&<EntrySection id="artisan-forge" title="Artisan & architecture"><DomainForge key={entry.id+":artisan"} domain="artisan" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
           {(commerceTypes as readonly string[]).includes(draft.type)&&<EntrySection id="commerce-forge" title="Commerce & economic systems"><CommerceForge key={entry.id} projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeSave={flush}/></EntrySection>}
           <EntrySection id="story" hidden={hiddenTab("profile")} title={characterWorkspace?"Biography":reading ? "Story" : "Writing"}>
@@ -491,7 +499,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                 onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />}
           </EntrySection>
           {["character","ruler"].includes(draft.type) && <EntrySection id="anatomical-markings" hidden={hiddenTab("biology")} title="Anatomical markings & injury history"><AnatomicalMarkingEditor projectId={projectId} entryId={entry.id} coverPath={coverPath} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
-          {draft.type==="species"&&<EntrySection title="Species inheritance"><BloodlineDesigner key={entry.id} properties={draft.properties} speciesMode readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
+          {draft.type==="species"&&<EntrySection id="species-inheritance" hidden={hiddenSpecies("biology")} loadOn="visible" title="Species inheritance"><BloodlineDesigner key={entry.id} properties={draft.properties} speciesMode readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="family-lineage" hidden={hiddenTab("family")} loadOn="visible" title="Family lineage, bloodlines & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {characterWorkspace&&canEdit&&<EntrySection id="character-conversation" hidden={hiddenTab("mind")} loadOn="visible" title="Speak with character"><CharacterConversation key={entry.id} historicalLaunch={historyInterview} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onBeforeSend={flush} onApproveDiscovery={discovery=>{if(!canEdit)throw new Error("Editing is unavailable.");update({properties:appendApprovedDiscovery(latest.current.properties,discovery)});}}/>{!reading&&<details className="mt-4 rounded border p-3"><summary className="cursor-pointer font-medium text-sm">Group conversation</summary><div className="mt-3"><GroupConversation projectId={projectId} entryId={entry.id} entries={lore} beforeSend={flush}/></div></details>}</EntrySection>}
           {characterWorkspace&&<EntrySection id="character-voice" hidden={hiddenTab("mind")} loadOn="open" title="Voice identity & audition"><CharacterVoice key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
@@ -520,7 +528,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           </>}
           <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><DeepDivePacks type={draft.type} properties={draft.properties} entries={lore} readOnly={reading} onChange={(properties) => update({ properties })} /></div>
         </div>
-        <aside className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-2 xl:row-start-1")}>
+        <aside className={cn("min-w-0 space-y-2",!focusedWorkspace&&"xl:col-start-2 xl:row-start-1")}>
           {!reading && <EntrySection id="generation-intelligence" hidden={hiddenTab("art")} loadOn="visible" title="Generation intelligence"><GenerationIntelligence projectId={projectId} entry={{name:draft.name,type:draft.type,summary:draft.summary,properties:draft.properties,body_text:extractText(draft.body)}} /></EntrySection>}
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
