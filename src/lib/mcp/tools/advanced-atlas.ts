@@ -13,7 +13,7 @@ import {ancestorLatitude} from "@/lib/ek/atlas-latitude";
 import {elevationPath,matchesMapArtwork,type ElevationModel} from "@/lib/ek/elevation";
 import {worldPlanPath,worldPlanInputSchema} from "@/lib/ek/world-plan";
 import {hydrologyPath,hydrologySchema} from "@/lib/ek/hydrology";
-import {addTerrainFeature,updateTerrainFeature,removeTerrainFeature,terrainFeature,manualTerrainDraft,terrainDraftWarnings,type TerrainSelection} from "@/lib/ek/terrain-edit";
+import {addTerrainFeature,updateTerrainFeature,removeTerrainFeature,terrainFeature,manualTerrainDraft,terrainDraftWarnings} from "@/lib/ek/terrain-edit";
 import {crossMapNetwork,crossMapJourney,MAX_NETWORK_MAPS} from "@/lib/ek/atlas-network";
 import {isWorldArtworkPath} from "@/lib/ek/artwork-reference";
 import type {MapRow,Feature,LoreEntry,Layer} from "@/lib/ek/api";
@@ -26,8 +26,9 @@ type Target={project_id:string;map_id:string;expected_updated_at:string};
 const pagination={char_offset:z.number().int().min(0).default(0),max_chars:z.number().int().min(500).max(24000).default(12000)};
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
 const hash=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const point=z.tuple([z.number().finite().min(0).max(1),z.number().finite().min(0).max(1)]);
-const rect=z.object({x0:point.items[0],y0:point.items[1],x1:point.items[0],y1:point.items[1]}).strict().refine(r=>r.x1>r.x0&&r.y1>r.y0,"Placement must have positive width and height.");
+const coordinate=z.number().finite().min(0).max(1);
+const point=z.tuple([coordinate,coordinate]);
+const rect=z.object({x0:coordinate,y0:coordinate,x1:coordinate,y1:coordinate}).strict().refine(r=>r.x1>r.x0&&r.y1>r.y0,"Placement must have positive width and height.");
 const anchorSchema=z.object({child:point,parent:point}).strict();
 const anchorList=z.array(anchorSchema).max(100);
 type AnchorRow=Database["public"]["Tables"]["map_anchors"]["Row"];
@@ -61,7 +62,7 @@ export const inspectAtlas=defineAppTool({
   const db=await openOwnedWorld(ctx,args.project_id),maps=await mapsInWorld(db,args.project_id),m=maps.find(v=>v.id===args.map_id);
   if(!m)fail("Map not found in your world.");
   const anchors=await anchorsFor(db,args.project_id,args.map_id),chain=mapChain(maps,m.id),related=new Set([...chain.map(x=>x.id),...maps.filter(x=>x.parent_map_id===m.id).map(x=>x.id)]);
-  return reply({map:mapSummary(m),ancestors:chain.slice(0,-1).map(mapSummary),children:maps.filter(v=>v.parent_map_id===m.id).map(mapSummary),anchors:anchors.map(a=>({id:a.id,label:a.label,child:[a.child_x,a.child_y],parent:[a.parent_x,a.parent_y]})),effective_span_km:spanOf(m.id,maps),issues:mapIntegrity(maps).filter(i=>related.has(i.mapId))});
+  return reply({map:mapSummary(m),ancestors:chain.slice(0,-1).map(mapSummary),children:maps.filter(v=>v.parent_map_id===m.id).map(mapSummary),anchors:anchors.map(a=>({id:a.id,label:a.label,child:[a.child_x,a.child_y],parent:[a.parent_x,a.parent_y]})),effective_span_km:spanOf(m.id,maps.map(x=>({...x,coverage:Array.isArray(x.coverage)&&x.coverage.every(p=>point.safeParse(p).success)?x.coverage:null}))),issues:mapIntegrity(maps).filter(i=>related.has(i.mapId))});
  }
 });
 type CalibrationInput=Target&{parent_map_id:string|null;placement?:Rect;proposed_anchors?:Anchor[]};
@@ -92,7 +93,7 @@ async function reviewCalibration(db:Db,args:CalibrationInput){
  }else if(anchors.length||args.placement)fail("A root map cannot use child-to-parent anchors or coverage.");
  const changesParent=m.parent_map_id!==args.parent_map_id;
  const canApply=args.proposed_anchors===undefined&&(!changesParent||!stored.length);
- const affected=maps.filter(v=>descendants(maps,m.id).has(v.id)&&v.id!==m.id).map(v=>v.id);
+ const nested=descendants(maps,m.id),affected=maps.filter(v=>nested.has(v.id)&&v.id!==m.id).map(v=>v.id);
  const binding=hash([args.project_id,m.id,m.updated_at,args.parent_map_id,stored.map(a=>[a.id,a.child_x,a.child_y,a.parent_x,a.parent_y,a.label]),args.proposed_anchors??null,args.placement??null,parent?mapChain(maps,parent.id).map(v=>[v.id,v.updated_at,v.image_path]):[],result,affected]);
  return {map:m,parent,result,anchors,stored,canApply,affected,binding};
 }
@@ -138,7 +139,7 @@ async function readGeo(db:Db,projectId:string,mapId:string,kind:GeoKind){
  return {path,raw,digest:hash(rawText)};
 }
 const latitudeSchema=z.object({version:z.literal(1),north:z.number().finite().min(-90).max(90),south:z.number().finite().min(-90).max(90),wind:z.enum(["auto","west","east"]).optional()}).strict().refine(v=>v.north>v.south,"North latitude must exceed south latitude.");
-const geoSchema=z.object({version:z.literal(1),sourceImagePath:z.string().optional(),lowlandM:z.number().finite().min(0).max(2000),peaks:z.array(z.object({x:point.items[0],y:point.items[1],m:z.number().finite().min(0).max(9000),r:z.number().finite().min(.005).max(.5),name:z.string().max(60)}).strict()).max(80),ridges:z.array(z.object({pts:z.array(point).min(2).max(40),m:z.number().finite().min(0).max(9000),w:z.number().finite().min(.005).max(.3)}).strict()).max(40),plateaus:z.array(z.object({pts:z.array(point).min(3).max(40),m:z.number().finite().min(0).max(6000)}).strict()).max(30),notes:z.string().max(500)}).strict();
+const geoSchema=z.object({version:z.literal(1),sourceImagePath:z.string().optional(),lowlandM:z.number().finite().min(0).max(2000),peaks:z.array(z.object({x:coordinate,y:coordinate,m:z.number().finite().min(0).max(9000),r:z.number().finite().min(.005).max(.5),name:z.string().max(60)}).strict()).max(80),ridges:z.array(z.object({pts:z.array(point).min(2).max(40),m:z.number().finite().min(0).max(9000),w:z.number().finite().min(.005).max(.3)}).strict()).max(40),plateaus:z.array(z.object({pts:z.array(point).min(3).max(40),m:z.number().finite().min(0).max(6000)}).strict()).max(30),notes:z.string().max(500)}).strict();
 function parseGeography(kind:GeoKind,raw:unknown){
  if(kind==="latitudes")return latitudeSchema.parse(raw);
  if(kind==="elevation")return geoSchema.parse(raw);
