@@ -5,7 +5,7 @@ import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AudioLines, Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
+import { AudioLines, Globe2, Home, Map, ScrollText, Dna, Clock, Network, PenLine, Clapperboard, Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useMyRole, useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
@@ -33,7 +33,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId")({
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false }, component: ProjectShell });
 
-const ICONS = { home: Home, atlas: Map, lore: ScrollText, species: Dna, timeline: Clock, relationships: Network, write: PenLine, scenes: Clapperboard, audio: AudioLines } as const;
+const ICONS = { explore:Globe2, home: Home, atlas: Map, lore: ScrollText, species: Dna, timeline: Clock, relationships: Network, write: PenLine, scenes: Clapperboard, audio: AudioLines } as const;
 
 function WorkspaceLink({ item, projectId, selected, mobile = false, onClick }: { item: WorkspaceItem; projectId: string; selected: boolean; mobile?: boolean; onClick?: () => void }) {
   const Icon = ICONS[item.id];

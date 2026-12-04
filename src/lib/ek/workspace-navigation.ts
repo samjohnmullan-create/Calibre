@@ -1,10 +1,11 @@
 import type { FeatureId } from "./theme";
 
-type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write";
+type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write" | "/p/$projectId/explore";
 export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling";
-export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes" | "audio";
+export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "explore";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
+  { id: "explore", to: "/p/$projectId/explore", label: "Open Worlds", group: "Overview" },
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
   { id: "lore", to: "/p/$projectId/lore", label: "Lore", group: "Worldbuilding", mobile: true },
   { id: "species", to: "/p/$projectId/species", label: "Species", group: "Worldbuilding" },
