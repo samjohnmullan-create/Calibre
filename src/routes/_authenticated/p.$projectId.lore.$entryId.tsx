@@ -1,3 +1,4 @@
+import { subjectAudioTool } from "@/lib/ek/studio-handoff";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
@@ -406,6 +407,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
          {reading||!canEdit?<span className="rounded border px-2 py-1">{CANON_LABELS[canonState(draft.properties)]}</span>:<select aria-label="Canon status" className="min-h-10 max-w-full rounded-md border bg-background px-2" value={canonState(draft.properties)} onChange={e=>{const next=e.target.value as CanonState;if(CANON_STATES.includes(next))update({properties:setCanonState(latest.current.properties,next)});}}>{CANON_STATES.map(state=><option key={state} value={state}>{CANON_LABELS[state]}</option>)}</select>}
          <span className="text-muted-foreground">Non-canon entries are excluded from Writing Studio's structured lore context. This is not a privacy setting.</span>
        </div>
+      {subjectAudioTool(draft.type)&&<Button type="button" variant="outline" size="sm" className="mt-3 min-h-11" disabled={status==="saving"} onClick={()=>{void (async()=>{if(canEdit)await flush();await navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id}});})().catch(()=>{});}}>Open in Audio Studio</Button>}
        <DossierVitals entry={shape} label={T.label} years={years} />
       {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 

@@ -391,6 +391,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
         {status !== "saved" && <span className={cn(!locallyProtected && "text-destructive")}>{locallyProtected ? "Recovery copy on this device" : "Local recovery unavailable"}</span>}
         <span>{words.toLocaleString()} words · {readingMinutes(words)} min read</span>
       </div>
+      {!zen&&<Button type="button" variant="outline" size="sm" className="mt-2 min-h-11" disabled={status==="saving"} onClick={()=>{void (async()=>{if(await save())await navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",audioTool:"narration",book:meta.manuscript_id,chapter:meta.id}});})().catch(e=>toast.error((e as Error).message));}}>Narrate this chapter in Audio Studio</Button>}
       <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-3 h-auto min-h-12 w-full rounded-sm bg-transparent py-2 font-display text-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-3xl md:text-4xl" />
       {!zen && <section>
         <Button variant="ghost" size="sm" className="mt-2 min-h-11" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
