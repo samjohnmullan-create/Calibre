@@ -34,6 +34,16 @@ export function preparationDependencyIssue(entries:readonly Entry[],projectId:st
 }
 export const PRODUCT_SNAPSHOT_KEY="_fictional_product_snapshot";
 const productSnapshotSchema=z.object({version:z.literal(1),preparation:z.string().max(50000),sources:z.array(z.object({key:z.string(),profile:z.string().max(50000)})).max(8),attributes:z.array(stat).max(160)}).strict();
+/** A recorded approval owns the product attributes, even when stale. */
+export function productScoresDerived(properties:unknown){return !!loreFact(properties,PRODUCT_SNAPSHOT_KEY);}
+/** Profile and reaction editors have different responsibilities. Preserve the
+ * latest reactions, and never replace an approved product’s calculated scores. */
+export function applyIngredientProfileEdit(properties:Property[],draft:IngredientProfile){
+ const current=readIngredientProfile(properties);
+ if(productScoresDerived(properties)&&!current)throw Error("The approved profile is unavailable. Reapprove the preparation first.");
+ const {reactions:ignored,...editable}=draft;
+ return writeIngredientProfile(properties,{...editable,attributes:productScoresDerived(properties)?current!.attributes:editable.attributes,...(current?.reactions!==undefined?{reactions:current.reactions}:{})});
+}
 export function readProductSnapshot(properties:unknown){try{const p=productSnapshotSchema.safeParse(JSON.parse(loreFact(properties,PRODUCT_SNAPSHOT_KEY)||"null"));return p.success?p.data:null;}catch{return null;}}
 function productInputs(entries:readonly Entry[],projectId:string,subjectId:string,selections:readonly IngredientSelection[]){const candidates=ingredientCandidates(entries,projectId,subjectId);return selections.map(s=>{const e=candidates.find(e=>e.id===s.entryId);const p=e?ingredientSelectionProfile(e.properties,s.partId):null;return {key:selectionKey(s),profile:p?JSON.stringify(p):""};}).sort((a,b)=>a.key.localeCompare(b.key));}
 export function productSnapshotStatus(properties:unknown,entries:readonly Entry[],projectId:string,subjectId:string):"none"|"stale"|"current"{
@@ -50,7 +60,7 @@ export function productSnapshotStatus(properties:unknown,entries:readonly Entry[
  }
  return check(properties,subjectId,0);
 }
-export function approveProductProfile(properties:Property[],entries:readonly Entry[],projectId:string,subjectId:string){const p=readPreparation(properties);if(!p||!p.ingredientIds.length)throw Error("Save a preparation with ingredients first.");const selections=preparationSelections(p),blend=fictionalBlend(entries,projectId,subjectId,p.ingredientIds,selections);if(!blend.complete||!blend.results.length)throw Error("Resolve incomplete ingredients and dependencies before approving the product.");const attributes=blend.results.map(r=>({label:r.label,value:r.value}));if(attributes.length>20)throw Error("A reusable product supports up to 20 attributes. Simplify the preparation.");const snapshot=productSnapshotSchema.parse({version:1,preparation:JSON.stringify(p),sources:productInputs(entries,projectId,subjectId,selections),attributes});return setLoreFact(writeIngredientProfile(properties,{version:1,attributes,modifiers:[]}),PRODUCT_SNAPSHOT_KEY,JSON.stringify(snapshot));}
+export function approveProductProfile(properties:Property[],entries:readonly Entry[],projectId:string,subjectId:string){const p=readPreparation(properties);if(!p||!p.ingredientIds.length)throw Error("Save a preparation with ingredients first.");const selections=preparationSelections(p),blend=fictionalBlend(entries,projectId,subjectId,p.ingredientIds,selections);if(!blend.complete||!blend.results.length)throw Error("Resolve incomplete ingredients and dependencies before approving the product.");const attributes=blend.results.map(r=>({label:r.label,value:r.value}));if(attributes.length>20)throw Error("A reusable product supports up to 20 attributes. Simplify the preparation.");const snapshot=productSnapshotSchema.parse({version:1,preparation:JSON.stringify(p),sources:productInputs(entries,projectId,subjectId,selections),attributes});const existing=readIngredientProfile(properties)??emptyIngredient();return setLoreFact(writeIngredientProfile(properties,{...existing,attributes}),PRODUCT_SNAPSHOT_KEY,JSON.stringify(snapshot));}
 export function fictionalBlend(entries:readonly Entry[],projectId:string,subjectId:string,ingredientIds:readonly string[],selections?:readonly IngredientSelection[]){
  const allowed=ingredientCandidates(entries,projectId,subjectId),values=new Map<string,{label:string;base:number;adjustment:number;contributors:{name:string;value:number}[];modifiers:{name:string;percent:number}[]}>();
  const missing:string[]=[],unavailable:string[]=[],staleProducts:string[]=[];
