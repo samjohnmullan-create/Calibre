@@ -1,3 +1,4 @@
+import {PersonalityHistory} from "./PersonalityHistory";
 import type {Property} from "@/lib/ek/api";
 import {Textarea} from "@/components/ui/textarea";
 import {loreFact} from "@/lib/ek/visual-lore";
@@ -10,5 +11,5 @@ export function CharacterPersonality({properties,type,readOnly,onChange}:{proper
  <div className="grid gap-3 md:grid-cols-2">{PERSONALITY_FIELDS.map(f=>{
  const value=loreFact(properties,f.key);
  return <label key={f.key} className="block min-w-0 space-y-1 text-sm"><span className="font-medium">{f.label}</span>{readOnly?<p className="whitespace-pre-wrap break-words text-muted-foreground">{value||"Not specified"}</p>:<Textarea value={value} rows={3} maxLength={1200} placeholder={f.hint} onChange={e=>onChange(writePersonality(properties,f.key,e.target.value,type))}/>}</label>;
- })}</div></div>;
+ })}</div><PersonalityHistory properties={properties} readOnly={readOnly} onChange={onChange}/></div>;
 }

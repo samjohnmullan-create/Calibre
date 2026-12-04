@@ -51,3 +51,9 @@ export function stageDirection(stage:LifeStage,eventName?:string):string{
  ].join("\n");
 }
 export function evolutionCaption(stage:Pick<LifeStage,"id"|"name"|"age">):string{return "Life stage · "+stage.name+" · age "+stage.age+" · "+stage.id;}
+
+/** A recorded historical appearance, not an inferred exact age. */
+export function recordedStageAtYear(properties:unknown,year:number|undefined):LifeStage|undefined{
+ if(year===undefined||!Number.isSafeInteger(year))return undefined;
+ return lifeStages(properties).filter(s=>s.year!==undefined&&s.year<=year).sort((a,b)=>b.year!-a.year!||b.age-a.age||a.id.localeCompare(b.id))[0];
+}

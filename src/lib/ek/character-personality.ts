@@ -1,3 +1,4 @@
+import {z} from "zod";
 import type {Property} from "./api";
 import {loreFact,setLoreFact} from "./visual-lore";
 import {deepKey,enablePack} from "./deep-dive";
@@ -27,6 +28,23 @@ export function writePersonality(properties:Property[],key:string,value:string,t
  return value.trim()&&key.startsWith("Deep dive · psychology · ")?enablePack(next,"psychology",true,type):next;
 }
 
+export const PERSONALITY_HISTORY_KEY="_character_personality_history";
+export const personalitySnapshotSchema=z.object({id:z.string().uuid(),year:z.number().int().min(-1000000000).max(1000000000),field:z.string().refine(k=>PERSONALITY_FIELDS.some(f=>f.key===k)),value:z.string().trim().min(1).max(1200)}).strict();
+export type PersonalitySnapshot=z.infer<typeof personalitySnapshotSchema>;
+export function personalityHistory(properties:unknown):PersonalitySnapshot[]{
+ try{const raw=JSON.parse(loreFact(properties,PERSONALITY_HISTORY_KEY)||"[]");if(!Array.isArray(raw))return [];const ids=new Set<string>(),keys=new Set<string>();return raw.flatMap(v=>{const r=personalitySnapshotSchema.safeParse(v);if(!r.success||ids.has(r.data.id)||keys.has(r.data.field+":"+r.data.year))return [];ids.add(r.data.id);keys.add(r.data.field+":"+r.data.year);return [r.data];}).slice(0,80);}catch{return [];}
+}
+export function writePersonalityHistory(properties:Property[],records:PersonalitySnapshot[]):Property[]{
+ if(records.length>80||new Set(records.map(r=>r.id)).size!==records.length||new Set(records.map(r=>r.field+":"+r.year)).size!==records.length)throw new Error("Use one snapshot per trait per year (up to 80).");
+ return setLoreFact(properties,PERSONALITY_HISTORY_KEY,records.length?JSON.stringify(records.map(r=>personalitySnapshotSchema.parse(r))):"");
+}
+export function personalityAtYear(properties:unknown,year?:number){
+ if(year===undefined)return readPersonality(properties);
+ if(!Number.isSafeInteger(year))return [];
+ const records=personalityHistory(properties);
+ return PERSONALITY_FIELDS.flatMap(f=>{const r=records.filter(r=>r.field===f.key&&r.year<=year).sort((a,b)=>b.year-a.year)[0];return r?[{key:f.key,label:f.label,value:r.value}]:[];});
+}
+
 export type ConversationSubject={id:string;project_id:string;type:string;name:string;properties:unknown;start_year?:number|null;end_year?:number|null};
 export type ConversationEvent=MemoryEvent&{properties:unknown};
 /** A conservative, personal-only context. Never supplies raw lore, relationships,
@@ -38,5 +56,5 @@ export function personalConversationContext(subject:ConversationSubject,events:r
  const safeEvents=events.filter(e=>e.project_id===projectId&&e.is_secret===false&&isCanonical(e.properties));
  const memories=readMemories(subject.properties).filter(m=>memoryAvailability(m,{year},safeEvents,projectId).ok).map(m=>({title:m.title,year:m.year,account:m.account,emotion:m.emotion,effect:m.effect}));
  const knowledge=knowledgeAtYear(readKnowledge(subject.properties),year).map(r=>({statement:r.statement,state:r.state,learnedYear:r.learnedYear,source:r.source}));
- return {name:subject.name,year:year??null,personality:year===undefined?budgetContext(readPersonality(subject.properties),4500):[],personalMemories:budgetContext(memories,4500),personalKnowledge:budgetContext(knowledge,4500)};
+ return {name:subject.name,year:year??null,personality:budgetContext(personalityAtYear(subject.properties,year),4500),personalMemories:budgetContext(memories,4500),personalKnowledge:budgetContext(knowledge,4500)};
 }

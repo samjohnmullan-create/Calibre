@@ -64,7 +64,7 @@ const IDEAS: Record<string, string> = {
 };
 
 /** Spark artwork tailored to what the entry is; the reviewed result becomes the entry's cover image. */
-export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, projectId, entryId, entry, onBeforeGenerate, onSaved, initialBrief="", galleryCaption }: { initialBrief?:string; galleryCaption?:string; launchRequest?: number; launchJobId?: string; queueOwner?: string | null;
+export function ArtworkCreator({ launchRequest = 0, launchJobId, historicalLaunch, queueOwner, projectId, entryId, entry, onBeforeGenerate, onSaved, initialBrief="", galleryCaption }: { initialBrief?:string; galleryCaption?:string; launchRequest?: number; launchJobId?: string; historicalLaunch?:{stageId:string;sequence:number}; queueOwner?: string | null;
   projectId: string; entryId: string; entry: EntryShape; onBeforeGenerate: () => Promise<void>; onSaved: (path: string) => void;
 }) {
   const qc = useQueryClient();
@@ -106,6 +106,8 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, queueOwner, pro
   const evolution=evolutionStages.find(s=>s.id===evolutionId);
   const evolutionError=evolutionId&&(!evolution||!cloud||parental)? "Life stages require a saved stage and cloud model, without family resemblance.":"";
   useEffect(()=>{setEvolutionId("");setDraftStage(undefined);setDraft(undefined);},[entryId]);
+  const historicalHandled=useRef<number>();
+  useEffect(()=>{if(!historicalLaunch||historicalHandled.current===historicalLaunch.sequence)return;historicalHandled.current=historicalLaunch.sequence;if(!lifeStages(entry.properties).some(s=>s.id===historicalLaunch.stageId))return;setEvolutionId(historicalLaunch.stageId);setRequestedJobId(undefined);setFamilyResemblance(false);setReferenceMode("identity");setFaceCrop(undefined);setCloudReferencePaths(undefined);if(!cloud)setCloudModel(TENCENT_IMAGE_MODEL);setOpen(true);},[historicalLaunch]);
   const outfits=wardrobeLibrary(familyLore.data??[],projectId).filter(e=>wardrobeAssetKind(e.properties)==="outfit");
   const selectedOutfit=outfits.find(e=>e.id===outfitId);
   let outfitText="",outfitError="";
