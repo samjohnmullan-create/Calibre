@@ -1,5 +1,6 @@
 import {IngredientPicker} from "./IngredientPicker";
 import {IngredientLoreSummary} from "./IngredientLoreSummary";
+import {IngredientPreparationUses} from "./IngredientPreparationUses";
 import {toggleIngredientSelection,ingredientEffectLabels} from "@/lib/ek/ingredient-picker";
 import {SpeciesAndValuePreview} from "./IngredientWorldContext";
 import {materialSummary} from "@/lib/ek/ingredient-catalogue";
@@ -12,11 +13,11 @@ import {Link} from "@tanstack/react-router";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
 import type {LoreEntry,Property} from "@/lib/ek/api";
-import {botanicalFacts,emptyPreparation,ingredientCandidates,preparationsUsing,readPreparation,writePreparation,PREPARATION_KEY,type Preparation} from "@/lib/ek/natural-forge";
+import {botanicalFacts,emptyPreparation,ingredientCandidates,readPreparation,writePreparation,PREPARATION_KEY,type Preparation} from "@/lib/ek/natural-forge";
 import {setLoreFact} from "@/lib/ek/visual-lore";
 export function HerbalistFieldGuide({projectId,entryId,properties,entries,showProperties=true}:{projectId:string;entryId:string;properties:Property[];entries:LoreEntry[];showProperties?:boolean}){
- const facts=botanicalFacts(properties),uses=preparationsUsing(entries,projectId,entryId);
- return <div className="space-y-3 min-w-0"><p className="text-xs text-muted-foreground">Fictional botanical field guide drawn from the existing plant lore. These notes are worldbuilding, not medical or real-world preparation advice. Edit botanical facts in the original lore record; use Herbalist for numerical properties, harvestable components and reactions.</p><dl className="grid gap-2 sm:grid-cols-2">{facts.map(f=><div key={f.label} className="rounded border p-2"><dt className="text-xs font-medium text-muted-foreground">{f.label}</dt><dd className="text-sm whitespace-pre-wrap break-words">{f.value}</dd></div>)}</dl>{!facts.length&&<p className="text-sm text-muted-foreground">Add botanical facts in the original lore record first.</p>}{showProperties&&<IngredientLoreSummary properties={properties}/>}<h3 className="font-medium text-sm">Used in fictional preparations · {uses.length}</h3>{uses.map(e=>{const prep=readPreparation(e.properties);const parts=readHarvestParts(properties);const selected=prep?preparationSelections(prep).filter(s=>s.entryId===entryId).map(s=>s.partId===null?"Whole ingredient":parts.find(p=>p.id===s.partId)?.name??"Unavailable component"):[];return <div key={e.id} className="rounded border p-2"><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}} className="block text-sm text-primary hover:underline">{e.name}</Link><p className="text-xs text-muted-foreground break-words">{selected.join(" · ")}</p></div>;})}{!uses.length&&<p className="text-xs text-muted-foreground">No linked preparations. Choose this plant or one of its components in Alchemist.</p>}</div>;
+ const facts=botanicalFacts(properties);
+ return <div className="space-y-3 min-w-0"><p className="text-xs text-muted-foreground">Fictional botanical field guide drawn from the existing plant lore. These notes are worldbuilding, not medical or real-world preparation advice. Edit botanical facts in the original lore record; use Herbalist for numerical properties, harvestable components and reactions.</p><dl className="grid gap-2 sm:grid-cols-2">{facts.map(f=><div key={f.label} className="rounded border p-2"><dt className="text-xs font-medium text-muted-foreground">{f.label}</dt><dd className="text-sm whitespace-pre-wrap break-words">{f.value}</dd></div>)}</dl>{!facts.length&&<p className="text-sm text-muted-foreground">Add botanical facts in the original lore record first.</p>}{showProperties&&<IngredientLoreSummary properties={properties}/>}<IngredientPreparationUses projectId={projectId} entryId={entryId} properties={properties} entries={entries}/></div>;
 }
 export function Alchemist({projectId,entryId,properties,entries,readOnly,onChange}:{projectId:string;entryId:string;properties:Property[];entries:LoreEntry[];readOnly:boolean;onChange:(p:Property[])=>void}){
  const saved=readPreparation(properties),[draft,setDraft]=useState<Preparation|null>(null),[error,setError]=useState("");
