@@ -106,7 +106,7 @@ export function ArtworkCreator({ launchRequest = 0, launchJobId, historicalLaunc
   const evolution=evolutionStages.find(s=>s.id===evolutionId);
   const evolutionError=evolutionId&&(!evolution||!cloud||parental)? "Life stages require a saved stage and cloud model, without family resemblance.":"";
   useEffect(()=>{setEvolutionId("");setDraftStage(undefined);setDraft(undefined);},[entryId]);
-  const historicalHandled=useRef<number>();
+  const historicalHandled=useRef<number|undefined>(undefined);
   useEffect(()=>{if(!historicalLaunch||historicalHandled.current===historicalLaunch.sequence)return;historicalHandled.current=historicalLaunch.sequence;if(!lifeStages(entry.properties).some(s=>s.id===historicalLaunch.stageId))return;setEvolutionId(historicalLaunch.stageId);setRequestedJobId(undefined);setFamilyResemblance(false);setReferenceMode("identity");setFaceCrop(undefined);setCloudReferencePaths(undefined);if(!cloud)setCloudModel(TENCENT_IMAGE_MODEL);setOpen(true);},[historicalLaunch]);
   const outfits=wardrobeLibrary(familyLore.data??[],projectId).filter(e=>wardrobeAssetKind(e.properties)==="outfit");
   const selectedOutfit=outfits.find(e=>e.id===outfitId);

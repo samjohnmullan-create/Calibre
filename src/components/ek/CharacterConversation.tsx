@@ -19,7 +19,7 @@ export function CharacterConversation({projectId,entryId,name,properties,onBefor
  const voice=readVoiceProfile(properties);
  const fileRef=useRef<HTMLInputElement>(null);
  const running=useRef(false),send=useServerFn(speakWithCharacter),qc=useQueryClient();
- const lastLaunch=useRef<number>();
+ const lastLaunch=useRef<number|undefined>(undefined);
  useEffect(()=>{if(!historicalLaunch||lastLaunch.current===historicalLaunch.sequence)return;lastLaunch.current=historicalLaunch.sequence;if(running.current){setNotice("A reply is in progress. Open the historical interview again after it finishes.");return;}if(history.length&&!window.confirm("Start a new interview at this year? Save the current transcript first if you want to keep it."))return;setHistory([]);setAlternative(null);setReview(null);setMessage("");setError("");setNotice("");setYear(String(historicalLaunch.year));setMode("interview");},[historicalLaunch]);
  function saveTranscript(){
   const result=conversationArchive.safeParse({version:1,projectId,entryId,model,mode,year:year.trim()?Number(year):undefined,history});

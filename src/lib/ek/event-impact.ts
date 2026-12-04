@@ -8,7 +8,7 @@ const score=z.number().int().min(0).max(100);
 export const impactSchema=z.object({
  memories:z.array(z.object({title:z.string().trim().min(1).max(100),kind:z.enum(MEMORY_KINDS),account:z.string().trim().min(1).max(1600),emotion:z.string().max(300),effect:z.string().max(500)}).strict()).max(3),
  knowledge:z.array(z.object({statement:z.string().trim().min(1).max(1000),state:z.enum(KNOWLEDGE_STATES),source:z.string().max(400)}).strict()).max(3),
- personality:z.array(z.object({field:z.string().refine(k=>PERSONALITY_FIELDS.some(f=>f.key===k)),value:z.string().trim().min(1).max(1200)}).strict()).max(2).optional(),
+ personality:z.array(z.object({field:z.enum(PERSONALITY_FIELDS.map(f=>f.key) as [string,...string[]]),value:z.string().trim().min(1).max(1200)}).strict()).max(2).optional(),
  attitudes:z.array(z.object({trust:score,affection:score,respect:score,fear:score,resentment:score,loyalty:score,reason:z.string().trim().min(1).max(500)}).strict()).max(1),
 }).strict();
 export type EventImpact=z.infer<typeof impactSchema>;

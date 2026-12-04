@@ -1,3 +1,4 @@
+import {PERSONALITY_FIELDS,personalityAtYear} from "@/lib/ek/character-personality";
 import {describe,it,expect} from "vitest";
 import {applyEventImpact,impactChoices,type ImpactReview} from "@/lib/ek/event-impact";
 import {readMemories} from "@/lib/ek/character-memories";
@@ -11,3 +12,5 @@ describe("event impact approval",()=>{
  it("keeps knowledge subjective and attitudes directional",()=>{const p=applyEventImpact([],review,["k0","a0"],makeId);expect(readKnowledge(p)[0]).toMatchObject({state:"Believes",learnedYear:10});expect(readAttitudes(p)[0]).toMatchObject({targetId:other,year:10,trust:0});});
  it("rejects duplicate dated snapshots and invalid selections",()=>{const p=applyEventImpact([],review,["a0"],makeId);expect(()=>applyEventImpact(p,review,["a0"],makeId)).toThrow();expect(()=>applyEventImpact([],review,["bad"],makeId)).toThrow();expect(impactChoices(review.suggestions)).toHaveLength(3);});
 });
+
+it("applies approved personality only to the recorded year",()=>{const dated={...review,suggestions:{...review.suggestions,personality:[{field:PERSONALITY_FIELDS[1].key,value:"Distrustful"}]}};const p=applyEventImpact([],dated,["p0"],makeId);expect(personalityAtYear(p,9)).toEqual([]);expect(personalityAtYear(p,10)[0]?.value).toBe("Distrustful");expect(personalityAtYear(p)).toEqual([]);expect(()=>applyEventImpact(p,dated,["p0"],makeId)).toThrow();});
