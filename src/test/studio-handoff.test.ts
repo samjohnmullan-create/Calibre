@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {audioToolFor,handoffId,handoffSubject,sceneUsesSubject,seedSceneFromContext,initialScenePlan,readSceneSeed} from "@/lib/ek/studio-handoff";
+import {audioToolFor,requestedAudioTool,handoffId,handoffSubject,sceneUsesSubject,seedSceneFromContext,initialScenePlan,readSceneSeed} from "@/lib/ek/studio-handoff";
 const id="12345678-1234-4234-8234-123456789012";
 describe("studio handoff",()=>{
  it("accepts only UUID identifiers",()=>{expect(handoffId(id)).toBe(id);expect(handoffId("other")).toBeUndefined();expect(handoffId([id])).toBeUndefined();});
@@ -16,3 +16,5 @@ describe("scene context bridge",()=>{
  it("does not add secret or cross-project entries and rechecks access when opening",()=>{const props=seedSceneFromContext([person,place],"world",{castIds:[id],locationId:place.id});const plan=initialScenePlan(props,[{...person,is_secret:true},{...place,project_id:"other"}],"world");expect(plan.cast).toEqual([]);expect(plan.locationId).toBeUndefined();});
  it("rejects oversized directions instead of silently truncating",()=>{expect(()=>seedSceneFromContext([],"world",{passage:"a".repeat(1801)})).toThrow();});
 });
+
+it("supports explicit sound handoffs without changing the existing default tools",()=>{expect(requestedAudioTool("settlement","sounds")).toBe("sounds");expect(requestedAudioTool("settlement",undefined)).toBe("music");expect(requestedAudioTool("character","sounds")).toBe("voices");expect(requestedAudioTool(undefined,"sounds")).toBe("sounds");expect(requestedAudioTool("unknown","sounds")).toBeUndefined();});

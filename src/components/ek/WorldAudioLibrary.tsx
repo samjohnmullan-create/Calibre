@@ -5,7 +5,7 @@ import {supabase} from "@/integrations/supabase/client";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {worldAudioAvailability} from "@/lib/ek/ai/world-audio.functions";
-import {WORLD_AUDIO_BUCKET,WORLD_AUDIO_LIMIT,AUDIO_ROLES,worldAudioFolder,worldAudioName,worldAudioPath,parseWorldAudioName,type AudioRole} from "@/lib/ek/world-audio";
+import {WORLD_AUDIO_BUCKET,WORLD_AUDIO_LIMIT,AUDIO_ROLES,worldAudioFolder,worldAudioName,worldAudioPath,parseWorldAudioName,findWorldAudio,type AudioRole} from "@/lib/ek/world-audio";
 function useWorldAudioEnabled(){
  const check=useServerFn(worldAudioAvailability);
  return useQuery({queryKey:["world-audio-enabled"],queryFn:()=>check(),staleTime:60000,retry:false}).data?.enabled===true;
@@ -37,18 +37,18 @@ export function SaveWorldAudio({projectId,url,label,role}:{projectId:string;url:
 }
 export function WorldAudioLibrary({projectId,onSelect,role,maxBytes=WORLD_AUDIO_LIMIT}:{projectId:string;onSelect?:(file:File)=>void;role?:AudioRole;maxBytes?:number}){
  const enabled=useWorldAudioEnabled(),qc=useQueryClient();
- const [open,setOpen]=useState(false),[user,setUser]=useState<string|null>(null),[filter,setFilter]=useState<AudioRole|"all">(role??"all"),[page,setPage]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(""),[playing,setPlaying]=useState<{name:string;url:string}|null>(null);
+ const [open,setOpen]=useState(false),[user,setUser]=useState<string|null>(null),[filter,setFilter]=useState<AudioRole|"all">(role??"all"),[page,setPage]=useState(0),[query,setQuery]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[playing,setPlaying]=useState<{name:string;url:string}|null>(null);
  const url=useRef<string|null>(null),running=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(url.current)URL.revokeObjectURL(url.current);};},[]);
  const lastAccount=useRef<string|null>(null);
- useEffect(()=>{const {data}=supabase.auth.onAuthStateChange((_event,session)=>{const next=session?.user.id??null;if(next===lastAccount.current)return;lastAccount.current=next;setUser(next);setOpen(false);setPlaying(null);if(url.current)URL.revokeObjectURL(url.current);url.current=null;});return()=>data.subscription.unsubscribe();},[]);
+ useEffect(()=>{const {data}=supabase.auth.onAuthStateChange((_event,session)=>{const next=session?.user.id??null;if(next===lastAccount.current)return;lastAccount.current=next;setUser(next);setOpen(false);setPlaying(null);setQuery("");setPage(0);if(url.current)URL.revokeObjectURL(url.current);url.current=null;});return()=>data.subscription.unsubscribe();},[]);
  async function toggle(){
   if(open){setOpen(false);return;}
   try{setUser(await account());setPage(0);setOpen(true);setError("");}catch(e){setError((e as Error).message);}
  }
- const q=useQuery({queryKey:["world-audio-list",projectId,user,page],enabled:enabled&&open&&!!user,retry:false,gcTime:0,staleTime:0,queryFn:async()=>{
+ const q=useQuery({queryKey:["world-audio-list",projectId,user],enabled:enabled&&open&&!!user,retry:false,gcTime:0,staleTime:0,queryFn:async()=>{
   const current=await account();if(current!==user)throw new Error("Account changed.");
-  const {data,error}=await supabase.storage.from(WORLD_AUDIO_BUCKET).list(worldAudioFolder(current,projectId),{limit:50,offset:page*50,sortBy:{column:"created_at",order:"desc"}});
+  const {data,error}=await supabase.storage.from(WORLD_AUDIO_BUCKET).list(worldAudioFolder(current,projectId),{limit:100,sortBy:{column:"created_at",order:"desc"}});
   if(error)throw error;return data??[];
  }});
  async function action(name:string,mode:"play"|"select"|"delete"){
@@ -69,10 +69,10 @@ export function WorldAudioLibrary({projectId,onSelect,role,maxBytes=WORLD_AUDIO_
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
  if(!enabled)return null;
- const files=(q.data??[]).flatMap(f=>{const m=parseWorldAudioName(f.name);return m&&(filter==="all"||filter===m.role)?[{name:f.name,...m}]:[];});
+ const matched=findWorldAudio(q.data??[],filter,query),currentPage=Math.min(page,Math.max(0,Math.ceil(matched.length/20)-1)),files=matched.slice(currentPage*20,currentPage*20+20);
  return <div className="space-y-2 border-t pt-2 min-w-0"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={toggle} aria-expanded={open}>{open?"Hide library":onSelect?"Choose from audio library":"Open private world audio library"}</Button>
- {open&&<><p className="text-xs text-muted-foreground">Your account-owned recordings from this world, across all Forge tools. Save files explicitly; temporary Spark results expire. Each file is limited to 32 MB. The library has a 64-recording account cap and reserves room for a maximum-size upload within a 256 MiB storage budget. Filtering applies to this page of results.</p><select aria-label="Filter audio library" className="min-h-10 w-full rounded border bg-background p-2" value={filter} onChange={e=>setFilter(e.target.value as AudioRole|"all")}><option value="all">All audio</option>{AUDIO_ROLES.map(r=><option key={r}>{r}</option>)}</select>
+ {open&&<><p className="text-xs text-muted-foreground">Your account-owned recordings from this world, across all Forge tools. Save files explicitly; temporary Spark results expire. Each file is limited to 32 MB. The library has a 64-recording account cap and reserves room for a maximum-size upload within a 256 MiB storage budget. Search and filters cover the loaded library (up to 100 newest objects, above the standard 64-recording cap).</p><select aria-label="Filter audio library" className="min-h-10 w-full rounded border bg-background p-2" value={filter} onChange={e=>{setFilter(e.target.value as AudioRole|"all");setPage(0);}}><option value="all">All audio</option>{AUDIO_ROLES.map(r=><option key={r}>{r}</option>)}</select><Input aria-label="Search recordings" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search recording titles or categories"/>{!q.isPending&&!q.isError&&<p className="text-xs text-muted-foreground">{matched.length} matching recordings</p>}
  {q.isPending?<p className="text-xs">Loading…</p>:q.isError?<p role="alert" className="text-xs text-destructive">Private audio library unavailable.</p>:files.length?files.map(f=><div key={f.name} className="rounded border p-2 space-y-1"><p className="text-sm break-words">{f.title} · {f.role}</p><div className="flex flex-wrap gap-1">{onSelect&&<Button type="button" size="sm" disabled={busy} onClick={()=>action(f.name,"select")}>Use in mix</Button>}<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>action(f.name,"play")}>Listen</Button><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>action(f.name,"delete")}>Delete</Button></div>{playing?.name===f.name&&<><audio controls src={playing.url} className="w-full"/><a className="text-xs text-primary underline" href={playing.url} download={f.name}>Download</a></>}</div>):<p className="text-xs text-muted-foreground">No matching recordings.</p>}
- <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={busy||page===0} onClick={()=>setPage(n=>n-1)}>Previous</Button><Button type="button" size="sm" variant="outline" disabled={busy||(q.data?.length??0)<50} onClick={()=>setPage(n=>n+1)}>Next</Button></div></>}
+ <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={busy||currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</Button><Button type="button" size="sm" variant="outline" disabled={busy||(currentPage+1)*20>=matched.length} onClick={()=>setPage(currentPage+1)}>Next</Button></div></>}
  {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }

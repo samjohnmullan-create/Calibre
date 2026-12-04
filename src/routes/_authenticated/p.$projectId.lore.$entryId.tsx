@@ -427,6 +427,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
       </>} />
       {entry.project_id===projectId&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Continue in another studio">
         {audioToolFor(draft.type)&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id}})).catch(()=>{});}}>{audioToolFor(draft.type)==="voices"?"Open Voice Forge":audioToolFor(draft.type)==="instruments"?"Open Instrument Designer":"Open Audio Studio"}</Button>}
+        {supportsSoundForge(draft.type)&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id,audioTool:"sounds"}})).catch(()=>{});}}>Open Sound Forge</Button>}
         <Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"scenes",subject:entry.id}})).catch(()=>{});}}>Find linked scenes</Button>
       </div>}
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
