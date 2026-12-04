@@ -223,6 +223,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   /** Spark reads the saved entry, so pending edits are written first. */
   async function flush() { clearTimeout(timer.current); await save(true); }
   useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); void save(); } }, []); // flush on leave
+  useEffect(()=>{if(status==="saved")return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[status]);
 
   async function remove() {
     const { error } = await supabase.from("lore_entries").delete().eq("id", entry.id);
@@ -383,8 +384,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     <div className="workspace-page lore-editor-page">
       <WorkspaceEditorHeader breadcrumbs={<EntryBreadcrumbs projectId={projectId} entryId={entry.id} type={draft.type} name={draft.name} />} actions={<>
           {canEdit && <SaveStatus status={status} />}
-          {status === "error" && canEdit && <Button variant="outline" size="sm" onClick={() => save()}>Retry save</Button>}
-          {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => { if (!reading) void save(); setMode(reading ? "edit" : "read"); }}>
+          {canEdit&&status!=="saved"&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void flush().catch(()=>{});}}>{status==="error"?"Retry save":status==="saving"?"Saving…":"Save now"}</Button>}
+          {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => {if(reading)setMode("edit");else void flush().then(()=>setMode("read")).catch(()=>{});}}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
       </>} />
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">

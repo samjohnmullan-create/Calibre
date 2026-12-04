@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { Component, useEffect, type ReactNode } from "react";
+import { Component, useEffect, useState,type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** A broken optional tool must not take down the entire lore editor. */
@@ -42,6 +42,7 @@ export function revealEntrySection(id: string): HTMLElement | null {
 }
 
 export function SectionNav({ items }: { items: { id: string; label: string }[] }) {
+  const [active,setActive]=useState("");
   useEffect(() => {
     function revealHash() {
       const id = window.location.hash.slice(1);
@@ -53,9 +54,9 @@ export function SectionNav({ items }: { items: { id: string; label: string }[] }
     window.addEventListener("hashchange", revealHash);
     return () => window.removeEventListener("hashchange", revealHash);
   }, []);
-  return <nav aria-label="On this page" className="mt-4 flex min-w-0 gap-1.5 overflow-x-auto pb-2">
+  return <nav aria-label="On this page" className="mt-3 space-y-2"><div className="flex min-w-0 items-center justify-between gap-2"><label className="text-xs font-medium text-muted-foreground" htmlFor="entry-section-jump">Jump to section</label><select id="entry-section-jump" aria-label="Jump to section" className="min-h-10 max-w-[70%] rounded border bg-background px-2 text-xs" value={active} onChange={e=>{setActive(e.target.value);if(e.target.value)revealEntrySection(e.target.value)?.scrollIntoView?.({block:"start"});}}><option value="">Select section…</option>{items.map(i=><option key={i.id} value={i.id}>{i.label}</option>)}</select></div><div className="flex min-w-0 gap-1.5 overflow-x-auto pb-2">
     {items.map(item => <a key={item.id} href={`#${item.id}`} onClick={event => {
-      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) revealEntrySection(item.id)?.scrollIntoView?.({ block: "start" });
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {setActive(item.id);revealEntrySection(item.id)?.scrollIntoView?.({ block: "start" });}
     }} className="inline-flex min-h-11 shrink-0 items-center rounded-md border px-3 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{item.label}</a>)}
-  </nav>;
+  </div></nav>;
 }

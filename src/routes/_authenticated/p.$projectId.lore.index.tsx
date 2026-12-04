@@ -1,9 +1,9 @@
 import { AudioStudio } from "@/components/ek/AudioStudio";
 import { SceneLibrary } from "@/components/ek/SceneLibrary";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState,useEffect } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { ChevronRight, LayoutGrid, ListTree, Plus, ScrollText, Star, Upload } from "lucide-react";
+import { ChevronRight, LayoutGrid, ListTree, List, Plus, ScrollText, Star, Upload, SlidersHorizontal, EyeOff, ChevronLeft } from "lucide-react";
 import { loreIndexQuery, useMyRole, useRelationships, type LoreEntry } from "@/lib/ek/api";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { containmentTree, type TreeNode } from "@/lib/ek/graph";
@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { EntryArtwork } from "@/components/ek/EntryArtwork";
 import { NewEntryDialog } from "@/components/ek/NewEntryDialog";
 import { cn } from "@/lib/utils";
+import {canonState,CANON_LABELS,CANON_STATES,type CanonState} from "@/lib/ek/canon-status";
+import {filterLoreLibrary,pageOf,DEFAULT_LORE_FILTERS,type LoreFilters} from "@/lib/ek/lore-library";
 import { worldTagCounts } from "@/lib/ek/tags";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
@@ -41,15 +43,20 @@ function LoreLibrary() {
   const setTag = (t: string | null) => navigate({ search: (prev) => ({ ...prev, tag: t ?? undefined }), replace: true });
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"cards" | "tree">("cards");
+  const [view, setView] = useState<"cards" | "list" | "tree">("cards");
+  const [filters,setFilters]=useState(DEFAULT_LORE_FILTERS),[page,setPage]=useState(0),[filterOpen,setFilterOpen]=useState(false);
+  useEffect(()=>{try{const saved=localStorage.getItem("calibre:lore-view");if(saved==="cards"||saved==="list"||saved==="tree")setView(saved);}catch{}},[]);
+  function changeView(v:typeof view){setView(v);setPage(0);try{localStorage.setItem("calibre:lore-view",v);}catch{}}
   const { data: rels = [] } = useRelationships(projectId);
   const { data: role } = useMyRole(projectId);
   const canEdit = role === "owner" || role === "editor";
   const tags = useMemo(() => worldTagCounts(lore), [lore]);
   const [allTags, setAllTags] = useState(false);
-  const list = lore.filter((e) =>
-    (!cat || typeDef(e.type).category === cat) && (!tag || e.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) &&
-    (!q || e.name.toLowerCase().includes(q.toLowerCase()) || (e.summary ?? "").toLowerCase().includes(q.toLowerCase())));
+  const list=useMemo(()=>filterLoreLibrary(lore,{...filters,query:q,category:cat,tag},t=>typeDef(t).category),[lore,filters,q,cat,tag]);
+  const paging=pageOf(list,page);
+  useEffect(()=>setPage(0),[projectId,cat,tag,q,filters]);
+  const types=[...new Set(lore.filter(e=>!cat||typeDef(e.type).category===cat).map(e=>e.type))].sort((a,b)=>typeDef(a).label.localeCompare(typeDef(b).label));
+  const filterCount=Number(!!filters.type)+Number(filters.canon!=="all")+Number(filters.favourite)+Number(filters.secret!=="all");
   const counts = (c: string) => lore.filter((e) => typeDef(e.type).category === c).length;
   if(search.studio==="audio")return <AudioStudio key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
   if(search.studio==="scenes")return <SceneLibrary key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
@@ -58,19 +65,20 @@ function LoreLibrary() {
     <div className="workspace-page">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><p className="eyebrow">Encyclopedia</p><h1 className="mt-1 text-4xl">Lore</h1></div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <div className="inline-flex rounded-md border p-0.5" role="group" aria-label="Lore view">
-            <Button size="sm" variant="ghost" aria-pressed={view === "cards"} onClick={() => setView("cards")} className={cn(view === "cards" && "bg-accent")}><LayoutGrid />Cards</Button>
-            <Button size="sm" variant="ghost" aria-pressed={view === "tree"} onClick={() => setView("tree")} className={cn(view === "tree" && "bg-accent")}><ListTree />Tree</Button>
+            <Button size="sm" variant="ghost" aria-pressed={view === "cards"} onClick={() => changeView("cards")} className={cn(view === "cards" && "bg-accent")}><LayoutGrid />Cards</Button>
+            <Button size="sm" variant="ghost" aria-pressed={view==="list"} onClick={()=>changeView("list")} className={cn(view==="list"&&"bg-accent")}><List/>List</Button><Button size="sm" variant="ghost" aria-pressed={view === "tree"} onClick={() => changeView("tree")} className={cn(view === "tree" && "bg-accent")}><ListTree />Tree</Button>
           </div>
-          <Button variant="outline" asChild><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes"}}>Scene Studio</Link></Button>
-          <Button onClick={() => setOpen(true)}><Plus className="mr-1 h-4 w-4" />New entry</Button>
+          
+          {canEdit&&<Button onClick={() => setOpen(true)}><Plus className="mr-1 h-4 w-4" />New entry</Button>}
         </div>
       </div>
-      <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter lore" placeholder="Filter by name or summary…" className="mt-6 h-11" />
-      <div className="-mx-5 mt-4 flex gap-1.5 overflow-x-auto px-5 pb-1">
-        <Chip on={!cat} onClick={() => setCat(null)}>All {lore.length}</Chip>
-        {LORE_CATEGORIES.filter((c) => counts(c) > 0).map((c) => <Chip key={c} on={cat === c} onClick={() => setCat(c)}>{c} {counts(c)}</Chip>)}
+      <div className="mt-4 flex gap-2"><Input value={q} onChange={e=>setQ(e.target.value)} aria-label="Filter lore" placeholder="Find people, places, tags…" className="min-w-0 flex-1 h-11"/><Button className="h-11" variant={filterOpen?"secondary":"outline"} aria-expanded={filterOpen} onClick={()=>setFilterOpen(v=>!v)}><SlidersHorizontal/>Filters{filterCount?" ("+filterCount+")":""}</Button></div>
+      {filterOpen&&<section aria-label="Advanced lore filters" className="mt-2 rounded-xl border bg-card p-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs"><label className="block">Entry type<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.type} onChange={e=>setFilters(f=>({...f,type:e.target.value}))}><option value="">Any type</option>{types.map(t=><option value={t} key={t}>{typeDef(t).label}</option>)}</select></label><label>Canon status<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.canon} onChange={e=>setFilters(f=>({...f,canon:e.target.value as LoreFilters["canon"]}))}><option value="all">All statuses</option>{CANON_STATES.map(t=><option key={t} value={t}>{CANON_LABELS[t]}</option>)}</select></label><label>Sort by<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.sort} onChange={e=>setFilters(f=>({...f,sort:e.target.value as LoreFilters["sort"]}))}><option value="recent">Recently edited</option><option value="name">Name A–Z</option><option value="type">Entry type</option><option value="oldest">Oldest created</option></select></label>{canEdit&&<label>Visibility<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.secret} onChange={e=>setFilters(f=>({...f,secret:e.target.value as LoreFilters["secret"]}))}><option value="all">All entries</option><option value="visible">Visible to viewers</option><option value="secret">Secret only</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={filters.favourite} onChange={e=>setFilters(f=>({...f,favourite:e.target.checked}))}/>Favourites only</label><Button variant="outline" size="sm" onClick={()=>{setFilters(DEFAULT_LORE_FILTERS);setQ("");void navigate({search:{},replace:true});}}>Clear filters</Button></section>}
+      <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+        <Chip on={!cat} onClick={() => {setCat(null);setFilters(f=>({...f,type:""}));}}>All {lore.length}</Chip>
+        {LORE_CATEGORIES.filter((c) => counts(c) > 0).map((c) => <Chip key={c} on={cat === c} onClick={() => {setCat(c);setFilters(f=>({...f,type:""}));}}>{c} {counts(c)}</Chip>)}
       </div>
       {tags.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {(allTags ? tags : tags.slice(0, 18)).map((t) => { const on = tag?.toLowerCase() === t.tag.toLowerCase(); return <Chip key={t.tag} small on={on} onClick={() => setTag(on ? null : t.tag)}>#{t.tag} <span className="ml-1 text-muted-foreground">{t.count}</span></Chip>; })}
@@ -88,17 +96,20 @@ function LoreLibrary() {
         </EmptyPrimer>
       )}
       {lore.length > 0 && view === "tree" && <LoreTree projectId={projectId} list={list} rels={rels} />}
-      {lore.length > 0 && view === "cards" && <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {lore.length>0&&<div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{list.length} matching entries{view!=="tree"&&list.length>0?" · "+paging.start+"–"+paging.end:""}</span>{view!=="tree"&&paging.count>1&&<div className="flex items-center gap-1"><Button variant="outline" size="icon" aria-label="Previous page" disabled={paging.page===0} onClick={()=>setPage(paging.page-1)}><ChevronLeft/></Button><span className="px-2">Page {paging.page+1} of {paging.count}</span><Button variant="outline" size="icon" aria-label="Next page" disabled={paging.page+1>=paging.count} onClick={()=>setPage(paging.page+1)}><ChevronRight/></Button></div>}</div>}
+      {lore.length > 0 && view === "cards" && <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {list.length === 0 && <p className="text-sm text-muted-foreground">No entries match.</p>}
-        {list.map((e) => { const T = typeDef(e.type); return (
-          <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="group min-w-0 rounded-lg border bg-card p-5 transition hover:border-primary/60">
-            <EntryArtwork entry={e} /><div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><T.icon className="h-3.5 w-3.5" />{T.label}{e.is_favorite && <Star className="ml-auto h-3.5 w-3.5 fill-primary text-primary" />}</div>
+        {paging.items.map((e) => { const T = typeDef(e.type); return (
+          <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="group min-w-0 rounded-lg border bg-card p-3 transition hover:border-primary/60">
+            <EntryArtwork entry={e} /><div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><T.icon className="h-3.5 w-3.5" />{T.label}{e.is_secret&&<EyeOff className="size-3.5" aria-label="Secret"/>}{e.is_favorite && <Star className="ml-auto h-3.5 w-3.5 fill-primary text-primary" />}</div>
             <div className="mt-2 break-words font-display text-2xl leading-snug group-hover:text-primary">{e.name}</div>
-            {e.summary && <p className="mt-3 line-clamp-3 text-sm text-muted-foreground">{e.summary}</p>}
+            {canonState(e.properties)!=="canon"&&<p className="mt-1 text-xs text-muted-foreground">{CANON_LABELS[canonState(e.properties)]}</p>}{e.summary && <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{e.summary}</p>}
             {e.tags.length > 0 && <p className="mt-3 truncate text-xs text-muted-foreground">{e.tags.slice(0, 4).map((t) => `#${t}`).join("  ")}{e.tags.length > 4 ? `  +${e.tags.length - 4}` : ""}</p>}
           </Link>); })}
       </div>}
-      <NewEntryDialog projectId={projectId} open={open} onOpenChange={setOpen} />
+      {view==="list"&&<div className="mt-2 divide-y rounded-xl border bg-card">{paging.items.map(e=>{const T=typeDef(e.type);return <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}} className="flex min-h-14 min-w-0 items-center gap-3 p-3 hover:bg-accent/40"><T.icon className="size-5 shrink-0 text-primary"/><span className="min-w-0 flex-1"><span className="block font-medium break-words">{e.name}</span><span className="block text-xs text-muted-foreground">{T.label}{canonState(e.properties)!=="canon"?" · "+CANON_LABELS[canonState(e.properties)]:""}{e.is_secret?" · Secret":""}</span>{e.summary&&<span className="block truncate text-xs text-muted-foreground">{e.summary}</span>}</span>{e.is_favorite&&<Star className="size-4 shrink-0 fill-primary text-primary"/>}<ChevronRight className="size-4 shrink-0"/></Link>})}{!list.length&&<p className="p-3 text-sm text-muted-foreground">No entries match.</p>}</div>}
+      {view!=="tree"&&paging.count>1&&<div className="mt-4 flex justify-end gap-2"><Button variant="outline" disabled={paging.page===0} onClick={()=>setPage(paging.page-1)}>Previous</Button><Button variant="outline" disabled={paging.page+1>=paging.count} onClick={()=>setPage(paging.page+1)}>Next page</Button></div>}
+      {canEdit&&open&&<NewEntryDialog projectId={projectId} open={open} onOpenChange={setOpen} />}
     </div>
   );
 }
