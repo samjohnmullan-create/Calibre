@@ -31,6 +31,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], visible 
   const effective = [...properties,...inherited];
   function updateField(key:string,next:Property[]){onChange(setSpeciesTraitOverride(properties,key,traitValues(next,key).join(", ")));}
   const shown = CULTURE_SECTIONS.filter((s) => (!sections || sections.includes(s.id))&&s.fields.some(f=>visible(f.key)));
+  const shownKeys=new Set(shown.flatMap(s=>s.fields.filter(f=>visible(f.key)).map(f=>f.key)));
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState<Record<string, string>>({});
   async function roll() {
@@ -39,7 +40,7 @@ export function CultureBlueprint({ entryId, properties, inherited = [], visible 
       await onBeforeGenerate?.();
       const r = await suggestCulture({ data: { entryId } });
       if (!r.ok) throw new Error(r.error);
-      onChange(mergeSuggested(properties, r.traits.filter(t=>visible(t.key)&&!traitValues(effective,t.key).length&&(!allowedOptions(t.key)||t.value.split(",").every(v=>allowedOptions(t.key)!.some(o=>o.toLowerCase()===v.trim().toLowerCase()))))));
+      onChange(mergeSuggested(properties, r.traits.filter(t=>shownKeys.has(t.key)&&!traitValues(effective,t.key).length&&(!allowedOptions(t.key)||t.value.split(",").every(v=>allowedOptions(t.key)!.some(o=>o.toLowerCase()===v.trim().toLowerCase()))))));
       toast.success("Spark filled the empty traits — your choices were kept.");
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }

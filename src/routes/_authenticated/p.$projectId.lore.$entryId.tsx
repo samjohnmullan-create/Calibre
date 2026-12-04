@@ -67,7 +67,7 @@ import { BiomePicker } from "@/components/ek/BiomePicker";
 import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
 import { applyCharacterSuggestions, type CharacterSuggestion } from "@/lib/ek/character-draft";
 import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
-import { CULTURE_TYPES, FIGURE_KEY, isCultureProperty } from "@/lib/ek/culture";
+import { CULTURE_TYPES, CULTURE_SECTIONS, FIGURE_KEY, isCultureProperty } from "@/lib/ek/culture";
 import { isClothingProperty, outfitPath } from "@/lib/ek/clothing";
 import { RelationshipsPanel } from "@/components/ek/RelationshipsPanel";
 import { TypeSelect } from "@/components/ek/TypeSelect";
@@ -75,7 +75,7 @@ import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
 import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 import { templateFields } from "@/lib/ek/blueprints";
-import { specialistEditorKeys, genericEditorFields } from "@/lib/ek/lore-editor-fields";
+import { specialistEditorKeys, genericEditorFields, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
 import { TraitChecklist } from "@/components/ek/TraitChecklist";
 import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
@@ -345,6 +345,11 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("figure-wardrobe")?.scrollIntoView?.({block:"start"})));setOutfitRequest(n=>n+1);}
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
+  const attributeVisible = (key:string) => speciesVisible(key) && !speciesQuestionOwnsField(draft.type,key);
+  const editableTraitGroups = traitGroups.filter(g=>attributeVisible(g.key));
+  const editableCultureSections = sections.filter(id=>CULTURE_SECTIONS.some(s=>s.id===id&&s.fields.some(f=>attributeVisible(f.key))));
+  const characterCulture = splitCharacterCultureSections(editableCultureSections);
+  const overviewCulture = characterWorkspace ? characterCulture.society : editableCultureSections;
   const dossier = dossierFor(shape, T.label);
   const { data: savedTemplate = [] } = useTemplate(projectId, draft.type);
   async function applyCharacterDraft(mode: "fill" | "revise", suggestions: CharacterSuggestion[], updatedAt: string) {
@@ -386,7 +391,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const hasDetails = reading
     ? (Array.isArray(shape.properties) ? shape.properties as Property[] : draft.properties).some(p => p.value?.trim() && p.key !== FIGURE_KEY && !isBannerProperty(p.key) && !isTokenProperty(p.key) && !isClothingProperty(p.key) && !p.key.startsWith("_"))
     : genericTemplateKeys.length > 0 || looseKeys.length > 0;
-  const hasAttributes = !reading && Boolean(traitGroups.length || sections.length || draft.type === "biome");
+  const hasAttributes = !reading && Boolean((!characterWorkspace && editableTraitGroups.length) || overviewCulture.length || draft.type === "biome");
+  const hasPhysicalAttributes = !reading && characterWorkspace && Boolean(editableTraitGroups.length || characterCulture.biology.length);
   const hasDeepDive = reading
     ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length > 0
     : packsFor(draft.type).length > 0;
@@ -514,10 +520,14 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
           {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
             {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
-            {hasAttributes && <EntrySection id="attributes" hidden={hiddenTab("profile")} title="Attributes"><div className="space-y-4">
-              <TraitChecklist visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
-              {sections.length > 0 && <CultureBlueprint onBeforeGenerate={flush} visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={!characterWorkspace}
-                sections={sections} humanoid={humanoid} title={humanoid ? (draft.type === "character" ? "Appearance & culture" : "Culture blueprint") : "Society & culture"} />}
+            {hasPhysicalAttributes && <EntrySection id="physical-attributes" hidden={hiddenTab("biology")} title="Physical appearance & natural traits"><div className="space-y-4">
+              <TraitChecklist visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={editableTraitGroups} title="Body & abilities" properties={draft.properties} onChange={(properties) => update({ properties })} />
+              {characterCulture.biology.length > 0 && <CultureBlueprint onBeforeGenerate={flush} visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={false} sections={characterCulture.biology} humanoid={humanoid} title="Appearance & diet" />}
+            </div></EntrySection>}
+            {hasAttributes && <EntrySection id="attributes" hidden={hiddenTab("profile")} title={characterWorkspace?"Society & culture":"Attributes"}><div className="space-y-4">
+              {!characterWorkspace && <TraitChecklist visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={editableTraitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />}
+              {overviewCulture.length > 0 && <CultureBlueprint onBeforeGenerate={flush} visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={!characterWorkspace}
+                sections={overviewCulture} humanoid={humanoid} title={characterWorkspace?"Society & culture":humanoid?"Culture blueprint":"Society & culture"} />}
               {draft.type === "biome" && <BiomePicker entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} onChange={(properties) => update({ properties })} onBeforeSpark={flush} />}
             </div></EntrySection>}
           </>}

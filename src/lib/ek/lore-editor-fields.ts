@@ -1,5 +1,6 @@
 import { PERSONALITY_FIELDS } from "./character-personality";
 import { CULTURE_SECTIONS } from "./culture";
+import { SPECIES_QUESTION_KEYS } from "./species-questionnaire";
 
 /** Exact canonical keys only. The specialist owns the editing control, not a
  * second copy of the value. Do not change saved templates or property keys. */
@@ -20,4 +21,15 @@ export function specialistEditorKeys(
 export function genericEditorFields(fields: readonly string[], ownedKeys: readonly string[]): string[] {
   const owned = new Set(ownedKeys);
   return fields.filter(key => !owned.has(key));
+}
+
+/** Species questionnaire fields have one editing home. Retain all older
+ * options and saved values in the same property store. */
+export function speciesQuestionOwnsField(type: string, key: string): boolean {
+  return type === "species" && SPECIES_QUESTION_KEYS.includes(key);
+}
+export const PHYSICAL_CULTURE_SECTIONS = ["appearance","hair","eyes","body","skin","diet"] as const;
+export function splitCharacterCultureSections(sections: readonly string[]) {
+  const physical = new Set<string>(PHYSICAL_CULTURE_SECTIONS);
+  return { biology: sections.filter(s => physical.has(s)), society: sections.filter(s => !physical.has(s)) };
 }

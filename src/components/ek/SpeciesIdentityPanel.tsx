@@ -1,4 +1,6 @@
 import { GenerateIndividual } from "./GenerateIndividual";
+import { legacyMeasurementKey, legacyCharacterMeasurement } from "@/lib/ek/character-measurements";
+import { DEEP_PACKS, resolveDeepField } from "@/lib/ek/deep-dive";
 import { SpeciesGroupOptions } from "./SpeciesGroupOptions";
 import { readRaces, speciesGroupLabel, selectedRaceId, selectedRace, setRace, raceResolvedProperties, speciesTraitHidden, allowedSpeciesOptions, speciesGroupAccess, characterSpeciesRule } from "@/lib/ek/species-races";
 import { readSpeciesRules, speciesRuleSummary } from "@/lib/ek/species-questionnaire";
@@ -37,7 +39,7 @@ export function SpeciesIdentityPanel({projectId,properties,entries,onChange,onCr
     ...(race?.properties??[]).filter(fact=>!fact.key.startsWith("_")&&groupAccess.allows(fact.key,race?.kind)).map(fact=>fact.key),
   ].map(key=>key.toLowerCase()));
   const source=(key:string)=>race&&groupSources.has(key.toLowerCase())?race.name:"Species";
-  const visible=(key:string)=>exceptions||!!loreFact(properties,key)||!speciesTraitHidden(key,species?.properties,properties);
+  const visible=(key:string)=>exceptions||!!loreFact(properties,key)||!!legacyCharacterMeasurement(properties,key)||!speciesTraitHidden(key,species?.properties,properties);
   function set(key:string,value:string){onChange(setLoreFact(latest.current,key,value));}
   function setIdentity(key:string,value:string){onChange(value.trim()?setSpeciesTraitOverride(latest.current,key,value):resetSpeciesTrait(latest.current,key));}
   async function create(){
@@ -96,6 +98,11 @@ export function SpeciesIdentityPanel({projectId,properties,entries,onChange,onCr
       if(!visible(field.key))return null;
       const value=loreFact(properties,field.key);
       const inheritedValue=loreFact(inherited,field.key);
+      const legacyKey=legacyMeasurementKey(field.key);
+      const legacy=legacyCharacterMeasurement(properties,field.key);
+      const vitals=DEEP_PACKS.find(p=>p.id==="vitals");
+      const oldField=vitals?.fields.find(f=>legacyKey==="Deep dive · vitals · "+f.id);
+      const oldBaseline=vitals&&oldField?resolveDeepField(properties,vitals,oldField,list,true):null;
       const excluded=isSpeciesTraitExcluded(properties,field.key);
       const effective=value||inheritedValue;
       const restricted=allowedSpeciesOptions(field.key,species?.properties,properties);
@@ -108,6 +115,8 @@ export function SpeciesIdentityPanel({projectId,properties,entries,onChange,onCr
         <label className="block text-sm font-medium" htmlFor={"character-"+field.key}>{field.key}{incompatible&&<span className="ml-1 text-xs text-muted-foreground"> · existing exception</span>}</label>
         {inheritedValue&&<p className="mt-1 text-xs text-muted-foreground">Inherited from {source(field.key)} · {inheritedValue}</p>}
         {excluded&&<p className="mt-1 text-xs text-muted-foreground">Excluded from inheritance.</p>}
+        {legacyKey&&legacy&&<div className="mt-2 space-y-1 rounded border p-2 text-xs text-muted-foreground"><p>{legacy===value?"Matching value from the older editor":"Saved value from the older measurements editor"}: {legacy}</p>{!readOnly&&<div className="flex flex-wrap gap-1"><Button type="button" size="sm" variant="outline" onClick={()=>onChange(setLoreFact(setSpeciesTraitOverride(latest.current,field.key,legacy),legacyKey,""))}>Use saved measurement</Button>{(value||inheritedValue||excluded)&&<Button type="button" size="sm" variant="ghost" onClick={()=>onChange(setLoreFact(latest.current,legacyKey,""))}>Keep current measurement</Button>}</div>}</div>}
+        {!legacy&&!value&&!inheritedValue&&oldBaseline?.inherited&&<p className="mt-1 text-xs text-muted-foreground">Species reference ({oldBaseline.source}): {oldBaseline.value}</p>}
         {range&&<p className="mt-1 text-xs text-muted-foreground">Species range: {range.min}–{range.max} {range.unit}. Individual exceptions remain editable.</p>}
         {!readOnly&&species&&(value||excluded)&&!!loreFact(defaults,field.key)&&<Button type="button" size="sm" variant="ghost" className="min-h-10" onClick={()=>setIdentity(field.key,"")}>Use inherited default</Button>}
         {options.length?<><div role="group" aria-label={field.key} className="mt-1 flex flex-wrap gap-1.5">{options.map(option=><Button key={option} type="button" variant="outline" size="sm" aria-pressed={option===effective} disabled={readOnly} className={cn("h-auto min-h-10 px-2 py-1 text-xs",effective===option&&"border-primary bg-primary/15")} onClick={()=>setIdentity(field.key,value===option?"":option)}>{option}</Button>)}</div>
