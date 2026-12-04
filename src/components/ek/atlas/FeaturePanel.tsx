@@ -1,3 +1,4 @@
+import {validFeatureYears} from "@/lib/ek/atlas-display";
 import {supportsSoundForge} from "@/lib/ek/sound-forge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {economicFacts} from "@/lib/ek/commerce-forge";
@@ -42,7 +43,8 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
   const [browse, setBrowse] = useState<string[]>([]);
   const entry = lore.find((e) => e.id === feature.lore_entry_id);
   const layer = layers.find((l) => l.id === feature.layer_id);
-  const [tracing, setTracing] = useState(false);
+  const [tracing, setTracing] = useState(false),[tab,setTab]=useState<"lore"|"geometry">("lore"),[fromYear,setFromYear]=useState(String(feature.valid_from??"")),[toYear,setToYear]=useState(String(feature.valid_to??""));
+  const years=validFeatureYears(fromYear,toYear);
   const shown = browse.length ? browse[browse.length - 1] : entry?.id;
 
   const update = async (after: Partial<Feature>) => {
@@ -61,8 +63,8 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
   return (
     <div role="region" aria-label="Object inspector" className="map-inspector absolute inset-x-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 flex max-h-[55dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-popover shadow-panel md:inset-x-auto md:bottom-24 md:right-3 md:top-32 md:max-h-none md:w-80">
       <div className="flex items-center gap-2 border-b px-4 py-3">
-        {browse.length > 0 && <button aria-label="Back" onClick={() => setBrowse(browse.slice(0, -1))} className="-ml-1 grid h-8 w-8 place-items-center rounded hover:bg-accent"><ChevronLeft className="h-4 w-4" /></button>}
-        <span className="eyebrow flex-1 truncate">{layer?.name ?? "Feature"} · {feature.kind}</span>
+        {browse.length > 0 && <button aria-label="Back" onClick={() => {setBrowse(browse.slice(0,-1));setTab("lore");}} className="-ml-1 grid h-8 w-8 place-items-center rounded hover:bg-accent"><ChevronLeft className="h-4 w-4" /></button>}
+        <div className="min-w-0 flex-1"><p className="font-medium text-sm truncate">{entry?.name??feature.label??"Map feature"}</p><p className="text-[10px] text-muted-foreground truncate">{layer?.name??"Feature"} · {feature.kind}{readOnly?" · Read-only":""}</p></div>
         {!readOnly && !browse.length && <button aria-label={feature.is_secret ? "Secret — hidden from viewers" : "Hide from viewers"} aria-pressed={feature.is_secret} title={feature.is_secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={() => upd({ is_secret: !feature.is_secret })}
           className={cn("inline-flex h-8 items-center gap-1 rounded px-2 text-xs hover:bg-accent", feature.is_secret ? "text-primary" : "text-muted-foreground")}><EyeOff className="h-3.5 w-3.5" />{feature.is_secret ? "Secret" : "Hide"}</button>}
         {onCollapse && <Button variant="ghost" size="icon" aria-label="Collapse inspector" onClick={onCollapse} className="h-11 w-11 shrink-0"><PanelRightClose /></Button>}
@@ -72,8 +74,9 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
         <Grid3x3 aria-hidden className="h-3.5 w-3.5" /><span className="min-w-0 truncate">Grid <b className="font-semibold text-foreground">{gridRef}</b></span>
         <button type="button" aria-label="Copy grid reference" onClick={() => { void navigator.clipboard?.writeText(gridRef).then(() => toast.success("Grid reference copied"), () => toast.error("Couldn't copy the grid reference.")); }} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><Copy className="h-3.5 w-3.5" /></button>
       </div>}
-      <div className="flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        {shown ? (
+      {!browse.length&&<div role="group" aria-label="Inspector sections" className="flex gap-1 border-b px-2 py-1"><Button size="sm" className="flex-1 min-h-10" variant={tab==="lore"?"secondary":"ghost"} aria-pressed={tab==="lore"} onClick={()=>setTab("lore")}>Lore & details</Button>{!readOnly&&<Button size="sm" className="flex-1 min-h-10" variant={tab==="geometry"?"secondary":"ghost"} aria-pressed={tab==="geometry"} onClick={()=>setTab("geometry")}>Map properties</Button>}</div>}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        {(tab==="lore"||readOnly||browse.length>0)&&<>{shown ? (
           <EntryCard projectId={projectId} entryId={shown} onOpen={(id) => setBrowse([...browse, id])} mapId={map.id} />
         ) : readOnly ? (
           <p className="font-display text-xl">{feature.label || "Untitled place"}{feature.note && <span className="mt-2 block font-sans text-sm text-muted-foreground">{feature.note}</span>}</p>
@@ -84,9 +87,9 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
         {!browse.length && feature.kind === "line" && spanKm && feature.geometry.length > 1 && (
           <div className="mt-4"><RouteDistance km={lengthKm(feature.geometry, spanKm, aspect)} water={routeTypeWater(feature.style.route)} /></div>
         )}
-        {!browse.length && feature.kind === "line" && feature.geometry.length > 1 && <RoadStops projectId={projectId} map={map} feature={feature} spanKm={spanKm ?? null} aspect={aspect} readOnly={!!readOnly} onOpen={(id) => setBrowse([...browse, id])} />}
-        {!browse.length && !readOnly && (
-          <div className="mt-6 space-y-5 border-t pt-5">
+        {!browse.length && feature.kind === "line" && feature.geometry.length > 1 && <RoadStops projectId={projectId} map={map} feature={feature} spanKm={spanKm ?? null} aspect={aspect} readOnly={!!readOnly} onOpen={(id) => setBrowse([...browse, id])} />}</>}
+        {!browse.length && !readOnly && tab==="geometry" && (
+          <div className="space-y-5">
             {feature.kind === "area" && ["political", "landmass"].includes(layer?.category ?? "") && <div>
               <p className="eyebrow mb-1">Region</p>
               <Select value={entry?.type === "region" ? entry.id : "none"} onValueChange={(id) => { if (id !== "none") upd({ lore_entry_id: id, label: null }); }}>
@@ -146,16 +149,17 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
             )}
             <div><p className="eyebrow mb-1">Exists from / until (year)</p>
               <div className="flex gap-2">
-                <Input inputMode="numeric" placeholder="Always" defaultValue={feature.valid_from ?? ""} onBlur={(e) => upd({ valid_from: e.target.value === "" ? null : Number(e.target.value) })} />
-                <Input inputMode="numeric" placeholder="Still" defaultValue={feature.valid_to ?? ""} onBlur={(e) => upd({ valid_to: e.target.value === "" ? null : Number(e.target.value) })} />
+                <Input inputMode="numeric" aria-label="Exists from year" placeholder="Always" value={fromYear} onChange={e=>setFromYear(e.target.value)} />
+                <Input inputMode="numeric" aria-label="Exists until year" placeholder="Still" value={toYear} onChange={e=>setToYear(e.target.value)} />
               </div>
+              {!years&&<p className="text-xs text-destructive mt-1">Use whole years; start must not follow end.</p>}<Button size="sm" variant="outline" className="mt-2" disabled={!years||years.valid_from===feature.valid_from&&years.valid_to===feature.valid_to} onClick={()=>{if(years)upd(years);}}>Save dates</Button>
             </div>
             <div className="flex flex-wrap gap-2">
               {feature.kind === "area" && layer?.category === "landmass" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Add state / region</Button>}
               {feature.kind === "area" && onSplitRegions && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={splitting} onClick={onSplitRegions}><Sparkles className="mr-1.5 h-3.5 w-3.5" />{splitting ? "Spark is drawing…" : "Split into states with Spark"}</SparkButton>}
               <Button variant="outline" size="sm" onClick={onEditShape}><PenTool className="mr-1.5 h-3.5 w-3.5" />Edit shape</Button>
               {onDetail && (feature.kind === "area" || feature.kind === "marker") && <Button variant="spark" size="sm" onClick={onDetail}><Sparkles className="mr-1.5 h-3.5 w-3.5" />Detail with Spark</Button>}
-              <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { run({ t: "delete", f: feature }).catch((e) => toast.error(e.message)); onClose(); }}><Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete</Button>
+              <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { if(window.confirm("Delete this map feature? Linked lore is retained."))void run({t:"delete",f:feature}).then(onClose,e=>toast.error(e.message)); }}><Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete</Button>
             </div>
           </div>
         )}
