@@ -15,7 +15,7 @@ export function specialistEditorKeys(
   const traits = traitGroups.map(g => g.key).filter(visible);
   const culture = CULTURE_SECTIONS.filter(s => cultureSections.includes(s.id))
     .flatMap(s => s.fields.map(f => f.key)).filter(visible);
-  return [...new Set([...identityKeys, ...personality, ...traits, ...culture])];
+  return [...new Set([...identityKeys, ...personality, ...traits, ...culture, ...specialistOnlyKeys(type)])];
 }
 
 export function genericEditorFields(fields: readonly string[], ownedKeys: readonly string[]): string[] {
@@ -32,4 +32,15 @@ export const PHYSICAL_CULTURE_SECTIONS = ["appearance","hair","eyes","body","ski
 export function splitCharacterCultureSections(sections: readonly string[]) {
   const physical = new Set<string>(PHYSICAL_CULTURE_SECTIONS);
   return { biology: sections.filter(s => physical.has(s)), society: sections.filter(s => !physical.has(s)) };
+}
+
+/** Specialist text tools retain the same canonical keys. */
+export function specialistOnlyKeys(type:string):string[]{
+ return type==="language"?["Lexicon"]:[];
+}
+/** A reader view should display each canonical field once, even if old
+ * templates, traits and cultural editors describe that same property. */
+export function claimReaderField(seen:Set<string>,key:string):boolean{
+ if(seen.has(key))return false;
+ seen.add(key);return true;
 }

@@ -12,6 +12,7 @@ import { RESOURCES, resourcesOf } from "@/lib/ek/economy";
 import { ancestry } from "@/lib/ek/graph";
 import { typeDef } from "@/lib/ek/lore-types";
 import { cn } from "@/lib/utils";
+import {claimReaderField} from "@/lib/ek/lore-editor-fields";
 
 /** Lore › Category › containing places… › this entry. Containers come from live "located within" relationships. */
 export function EntryBreadcrumbs({ projectId, entryId, type, name }: { projectId: string; entryId: string; type: string; name: string }) {
@@ -68,23 +69,25 @@ export function BodyFormPicker({ entry, properties, onChange }: { entry: EntrySh
 }
 
 /** Every filled-in fact, grouped the way the edit page groups them — for reader mode. */
-export function ReaderFacts({ entry, properties, templateKeys, looseKeys }: { entry: EntryShape; properties: Property[]; templateKeys: string[]; looseKeys: string[] }) {
+export function ReaderFacts({ entry, properties, templateKeys, looseKeys, excludedKeys=[] }: { entry: EntryShape; properties: Property[]; templateKeys: string[]; looseKeys: string[]; excludedKeys?:readonly string[] }) {
   const shape = { ...entry, properties };
   const groups: { title: string; rows: [string, string][] }[] = [];
-  const bp = templateKeys.map((k) => [k, propValue(properties, k)] as [string, string]).filter(([, v]) => v);
+  const seen=new Set(excludedKeys);
+  const claim=(key:string)=>claimReaderField(seen,key);
+  const bp = templateKeys.filter(claim).map((k) => [k, propValue(properties, k)] as [string, string]).filter(([, v]) => v);
   if (bp.length) groups.push({ title: BLUEPRINTS[entry.type]?.title ?? typeDef(entry.type).label, rows: bp });
-  const traits = traitGroupsFor(shape).map((g) => [g.label, selected(properties, g.key).join(", ")] as [string, string]).filter(([, v]) => v);
+  const traits = traitGroupsFor(shape).filter(g=>claim(g.key)).map((g) => [g.label, selected(properties, g.key).join(", ")] as [string, string]).filter(([, v]) => v);
   if (traits.length) groups.push({ title: "Attributes", rows: traits });
   const sections = cultureSectionIds(shape);
   for (const s of CULTURE_SECTIONS.filter((x) => sections.includes(x.id))) {
-    const rows = s.fields.map((f) => [f.label, traitValues(properties, f.key).join(", ")] as [string, string]).filter(([, v]) => v);
+    const rows = s.fields.filter(f=>claim(f.key)).map((f) => [f.label, traitValues(properties, f.key).join(", ")] as [string, string]).filter(([, v]) => v);
     if (rows.length) groups.push({ title: s.label, rows });
   }
   // The map colour is a drawing instruction, not a fact for readers.
-  if (entry.type === "biome") { const rows = Object.values(BIOME_KEYS).filter((k) => k !== BIOME_KEYS.color).map((k) => [k, propValue(properties, k)] as [string, string]).filter(([, v]) => v); if (rows.length) groups.push({ title: "Biome", rows }); }
+  if (entry.type === "biome") { const rows = Object.values(BIOME_KEYS).filter((k) => k !== BIOME_KEYS.color&&claim(k)).map((k) => [k, propValue(properties, k)] as [string, string]).filter(([, v]) => v); if (rows.length) groups.push({ title: "Biome", rows }); }
   const res = resourcesOf(properties).map((id) => RESOURCES.find((r) => r.id === id)?.label ?? id);
   if (res.length) groups.push({ title: "Trade & resources", rows: [["Goods", res.join(", ")]] });
-  const own = looseKeys.map((k) => [k, propValue(properties, k)] as [string, string]).filter(([k, v]) => k && v);
+  const own = looseKeys.filter(claim).map((k) => [k, propValue(properties, k)] as [string, string]).filter(([k, v]) => k && v);
   if (own.length) groups.push({ title: "Other details", rows: own });
   if (!groups.length) return null;
   return (

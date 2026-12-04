@@ -11,6 +11,10 @@ export function readCurrency(properties:unknown):CurrencyProfile|null{try{const 
 export function writeCurrency(properties:Property[],value:CurrencyProfile){return setLoreFact(properties,CURRENCY_KEY,JSON.stringify(currencySchema.parse(value)));}
 export function convertDenominations(profile:CurrencyProfile,amount:number,from:string,to:string){const p=currencySchema.parse(profile),a=p.denominations.find(d=>d.name===from),b=p.denominations.find(d=>d.name===to);if(!a||!b||!Number.isFinite(amount)||amount<0)throw new Error("Enter a valid amount and denominations.");const result=amount*a.multiplier/b.multiplier;if(!Number.isFinite(result))throw new Error("Amount is too large.");return result;}
 export const economicFields=["Exports","Imports","Natural resources","Economy","Currency & taxes","Wealth","Guilds & trade","Trade & exchange","Trade monopoly","Traffic & cargo","Tolls & checkpoints"] as const;
+export function economicEditorKeys(templateKeys:readonly string[],properties:readonly Property[]){
+ const present=new Set([...templateKeys,...properties.map(p=>p.key),"Exports","Imports"]);
+ return economicFields.filter(key=>present.has(key));
+}
 export function economicFacts(properties:unknown){return economicFields.flatMap(label=>{const value=loreFact(properties,label);return value.trim()?[{label,value}]:[];});}
 const goods=(properties:unknown,key:string)=>[...new Map(loreFact(properties,key).split(/[,;\n]/).map(x=>x.trim()).filter(Boolean).map(x=>[x.normalize("NFKC").toLowerCase(),x])).entries()];
 type Entry={id:string;project_id:string;name:string;type:string;is_secret:boolean;properties:unknown;start_year?:number|null};
