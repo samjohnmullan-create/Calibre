@@ -1,0 +1,11 @@
+import {describe,it,expect} from "vitest";
+import {manuscriptOverview,manuscriptExcerpts,verifyManuscriptFindings,manuscriptReviewInput,type ManuscriptChapter,type ManuscriptFinding} from "@/lib/ek/manuscript-intelligence";
+import {blankThread} from "@/lib/ek/story-tracker";
+const a="00000000-0000-4000-8000-000000000001",b="00000000-0000-4000-8000-000000000002",c="00000000-0000-4000-8000-000000000003";
+const ch=(id:string,sort_order:number,word_count:number,year:number):ManuscriptChapter=>({id,title:id,summary:null,word_count,status:"drafting",sort_order,year,pov_character_id:null,location_id:null});
+describe("manuscript intelligence",()=>{
+ it("computes length comparisons from drafted chapters only",()=>{const r=manuscriptOverview([ch(a,0,100,1),ch(b,1,1000,2),ch(c,2,2000,3),ch("empty",3,0,3)],[]);expect(r.total).toBe(3100);expect(r.median).toBe(1000);expect(r.written).toBe(3);expect(r.chapters.map(c=>c.lengthSignal)).toEqual(["short",null,"long",null]);});
+ it("detects reversed chapter plans, unresolved final payoffs and timeline reversals",()=>{const r=manuscriptOverview([ch(a,0,100,5),{...ch(b,1,100,3),status:"complete"}],[{id:"t",value:{...blankThread,title:"Plot",setupChapter:b,payoffChapter:a}},{id:"u",value:{...blankThread,title:"Clue",setupChapter:a,payoffChapter:b}}]);expect(r.flags.map(f=>f.kind)).toEqual(expect.arrayContaining(["invalid-order","unresolved-final"]));expect(r.timeline[0]?.chapterId).toBe(b);});
+ it("validates exact quotation evidence against supplied excerpts, not omitted middles or summaries",()=>{const sources=manuscriptExcerpts([{id:a,title:"First",content_text:"A silver gate was locked. "+"x".repeat(4000)+" The lantern went dark.",summary:"Not a prose quote"}]);const base:ManuscriptFinding={kind:"continuity",title:"Gate",observation:"Review",suggestion:"Check",evidence:[{chapterId:a,quote:"A silver gate was locked."}]};expect(sources[0]?.partial).toBe(true);expect(verifyManuscriptFindings([base,{...base,evidence:[{chapterId:a,quote:"Not a prose quote"}]},{...base,evidence:[{chapterId:b,quote:"A silver gate was locked."}]}],sources)).toEqual([base]);});
+ it("rejects duplicate selected chapters",()=>expect(manuscriptReviewInput.safeParse({projectId:a,bookId:b,chapterIds:[c,c],focus:"pacing",direction:""}).success).toBe(false));
+});

@@ -61,7 +61,7 @@ function Studio() {
   const book = books.find((b) => b.id === search.book) ?? books[0] ?? null;
   const { data: chapters = [], isLoading: chaptersLoading, isError: chaptersError, refetch: reloadChapters } = useQuery({ queryKey: chKey(book?.id ?? "none"), enabled: !!book, queryFn: async () => {
     if (!book) return [];
-    const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
+    const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).eq("project_id",projectId).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
   const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
   const guide = useFieldGuide();
   const [mode, setMode] = useState<"write" | "outline" | "dump" | "style" | "development">("write");
