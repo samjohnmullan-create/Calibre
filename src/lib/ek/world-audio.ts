@@ -22,3 +22,9 @@ export function worldAudioPath(folder:string,name:string){
  if(parts.length!==2||worldAudioFolder(parts[0]!,parts[1]!)!==folder||!parseWorldAudioName(name))throw new Error("Invalid audio path.");
  return folder+"/"+name;
 }
+
+/** Filter filenames after validating the existing private-library format. */
+export function findWorldAudio(files:readonly {name:string}[],role:AudioRole|"all",query:string){
+ const terms=query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ return files.flatMap(f=>{const m=parseWorldAudioName(f.name);return m&&(role==="all"||m.role===role)&&terms.every(t=>(m.title+" "+m.role).includes(t))?[{name:f.name,...m}]:[];});
+}

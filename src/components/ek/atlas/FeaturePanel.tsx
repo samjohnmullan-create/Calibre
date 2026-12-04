@@ -1,3 +1,4 @@
+import {supportsSoundForge} from "@/lib/ek/sound-forge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {economicFacts} from "@/lib/ek/commerce-forge";
 import {audioToolFor} from "@/lib/ek/studio-handoff";
@@ -240,7 +241,7 @@ function EntryCard({ projectId, entryId, onOpen, mapId }: { projectId: string; e
           </ul>
         </div>
       )}
-      <div className="mt-5 flex flex-wrap gap-2"><Button asChild variant="secondary" size="sm"><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }}><ExternalLink className="mr-1.5 h-3.5 w-3.5" />Open full entry</Link></Button>{e.project_id===projectId&&!e.is_secret&&<><Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes",subject:e.id}}>Open scenes here</Link></Button>{audioToolFor(e.type)&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"audio",subject:e.id}}>Open audio</Link></Button>}</>}</div>
+      <div className="mt-5 flex flex-wrap gap-2"><Button asChild variant="secondary" size="sm"><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }}><ExternalLink className="mr-1.5 h-3.5 w-3.5" />Open full entry</Link></Button>{e.project_id===projectId&&!e.is_secret&&<><Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes",subject:e.id}}>Open scenes here</Link></Button>{audioToolFor(e.type)&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"audio",subject:e.id}}>Open audio</Link></Button>}{supportsSoundForge(e.type)&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"audio",subject:e.id,audioTool:"sounds"}}>Open soundscape</Link></Button>}</>}</div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import {supportsSoundForge} from "./sound-forge";
 import {supportsMusicForge} from "./music-forge";
 import {emptyScene,newSceneMember,readScene,readStoryboard,SCENE_LOCATIONS,SCENE_KEY,type ScenePlan} from "./scene-studio";
 import {loreFact,setLoreFact} from "./visual-lore";
@@ -10,6 +11,11 @@ export function audioToolFor(type:string):"voices"|"instruments"|"music"|undefin
   if(type==="character"||type==="ruler")return "voices";
   if(type==="instrument")return "instruments";
   if(supportsMusicForge(type))return "music";
+}
+export type SubjectAudioTool="voices"|"instruments"|"music"|"sounds";
+export function requestedAudioTool(type:string|undefined,requested:unknown):SubjectAudioTool|undefined{
+ if(requested==="sounds"&&(!type||supportsSoundForge(type)))return "sounds";
+ return type?audioToolFor(type):undefined;
 }
 type Subject={id:string;project_id:string;type:string};
 export function handoffSubject<T extends Subject>(entries:readonly T[],projectId:string,id?:string):T|undefined {
