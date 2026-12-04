@@ -8,6 +8,10 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { speciesAnatomyTools, saveSpeciesGroup, setSpeciesTrait, setSpeciesVisibility, saveMarking, changeMarking, saveCallouts } from "@/lib/mcp/tools/species-anatomy";
+import { readRaces, saveRace } from "@/lib/ek/species-races";
+import { readSpeciesRules } from "@/lib/ek/species-questionnaire";
+import { emptyMarking, writeMarkings } from "@/lib/ek/anatomical-markings";
 import { publicationTools, accessReport, editionReviewDigest, getPublication, previewPublication, publishEdition, unpublishEdition, rotateEditionLink } from "@/lib/mcp/tools/publication-access";
 import { mediaWorkspaceTools, assignArtwork, classifySpeciesArtwork, setGalleryCaption, unlinkGalleryImage, protectedCaption, ensureUnlinked, getOwnedArtwork } from "@/lib/mcp/tools/media-workspace";
 import { audioWorkspaceTools, queueLoreRecording, queueNarration, saveAudioBrief, saveCulturalDesign, validateAudioBytes, deleteAudio } from "@/lib/mcp/tools/audio-workspace";
@@ -100,7 +104,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 107 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 115 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
@@ -112,12 +116,12 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 107 : 24);
+    expect(names).toHaveLength(admin ? 115 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
-    for(const tool of [...mediaWorkspaceTools,...publicationTools])expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools])expect(names.includes(tool.name)).toBe(admin);
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -132,7 +136,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?115:24);
+      expect(names).toHaveLength(admin?123:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
@@ -561,5 +565,90 @@ describe("Open Worlds MCP publication and live permissions",()=>{
     ownedPublication({...current,visibility:"private"});
     await expect(rotateEditionLink.handler({project_id:world,expected_revision:rev,approval:"rotate_reader_edition_link"},ctx)).rejects.toThrow("unavailable");
     expect(publicationMock.changePublication).not.toHaveBeenCalled();
+  });
+});
+
+describe("Structured species and anatomical editing through MCP",()=>{
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world,entry_id:entry,expected_updated_at:stamp};
+  const species={id:entry,name:"Elf",type:"species",properties:[],updated_at:stamp};
+  const character={...species,type:"character"};
+  const group={id:user,name:"Wood elf",kind:"race" as const,description:"Forest lineage",properties:[]};
+  const marking={...emptyMarking(user),locked:true};
+  const markingInput={...args,marking_id:user,type:"Scar" as const,region:"Face" as const,side:"Left" as const,location:"Cheek",shape:"Linear",dimensions:"Small",orientation:"Vertical",colour:"Pale",texture:"Smooth",notes:""};
+  function saved(){
+    const q={...query({id:entry,name:"Elf",type:"species",updated_at:stamp}),update:vi.fn()};
+    q.update.mockReturnValue(q);q.eq.mockReturnValue(q);q.select.mockReturnValue(q);return q;
+  }
+  for(const tool of speciesAnatomyTools)it(tool.name+" rechecks the verified administrator role",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("preserves a group's recorded trait differences when editing its metadata",async()=>{
+    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"Motto",value:"Stay true"}],{...group,properties:[{key:"Eye colour",value:"Green"}]});
+    const q=saved();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p})).mockReturnValueOnce(q);
+    await saveSpeciesGroup.handler({...args,group_id:user,name:"Forest elf",kind:"race",description:"Updated",approval:"save_species_group"},ctx);
+    const next=q.update.mock.calls[0][0].properties;
+    expect(next).toContainEqual({key:"Motto",value:"Stay true"});
+    expect(readRaces(next)).toEqual([{...group,name:"Forest elf",description:"Updated",properties:[{key:"Eye colour",value:"Green"}]}]);
+    expect(q.eq).toHaveBeenCalledWith("updated_at",stamp);
+  });
+  it("refuses duplicate species group names",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:saveRace([],group)}));
+    await expect(saveSpeciesGroup.handler({...args,group_id:entry,name:"WOOD ELF",kind:"race",description:"",approval:"save_species_group"},ctx)).rejects.toThrow("already uses");
+  });
+  it("requires a defined baseline before adding a group difference",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:saveRace([],group)}));
+    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",value:"Green"},ctx)).rejects.toThrow("Define this trait");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("respects species-only trait scopes",async()=>{
+    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eye colour":"species"})}],group);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p}));
+    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",value:"Green"},ctx)).rejects.toThrow("restricted");
+  });
+  it("keeps other species traits when recording a group variation rule",async()=>{
+    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"Hair colour",value:"Brown"}],group);
+    const q=saved();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p})).mockReturnValueOnce(q);
+    const rule={mode:"choice" as const,options:["Green","Amber"],defaultValue:"Green"};
+    await setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",rule},ctx);
+    const next=q.update.mock.calls[0][0].properties;
+    expect(next).toContainEqual({key:"Hair colour",value:"Brown"});
+    expect(readSpeciesRules(readRaces(next)[0].properties)["Eye colour"]).toEqual(rule);
+  });
+  it("fails closed if a stored species group has unknown data that a reader would drop",async()=>{
+    const p=[{key:"_species_races",value:JSON.stringify([{...group,futureMetadata:"retain"}])}];
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p}));
+    await expect(saveSpeciesGroup.handler({...args,group_id:user,name:"New",kind:"race",description:"",approval:"save_species_group"},ctx)).rejects.toThrow("needs review");
+  });
+  it("cannot hide a species-only question in a group",async()=>{
+    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eye colour":"species"})}],group);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p}));
+    await expect(setSpeciesVisibility.handler({...args,group_id:user,field:"Eye colour",hidden:true},ctx)).rejects.toThrow("restricted");
+  });
+  it("rejects edits or removal of locked anatomical markings",async()=>{
+    const p=writeMarkings([], [marking]);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...character,properties:p}));
+    await expect(saveMarking.handler(markingInput,ctx)).rejects.toThrow("Unlock");
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...character,properties:p}));
+    await expect(changeMarking.handler({...args,marking_id:user,operation:"delete",approval:"change_one_marking_state"},ctx)).rejects.toThrow("Unlock");
+  });
+  it("rejects reversed age intervals before reading any artwork",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
+    await expect(saveMarking.handler({...markingInput,from_age:30,until_age:20,reference_image_id:user},ctx)).rejects.toThrow("End age");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("does not attach artwork from a different entry",async()=>{
+    const lookup=query(null);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character)).mockReturnValueOnce(lookup);
+    await expect(saveMarking.handler({...markingInput,reference_image_id:user},ctx)).rejects.toThrow("entry's gallery");
+    expect(lookup.eq).toHaveBeenCalledWith("project_id",world);
+    expect(lookup.eq).toHaveBeenCalledWith("lore_entry_id",entry);
+  });
+  it("requires a registered scientific diagram rather than an arbitrary gallery image",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(species)).mockReturnValueOnce(query({id:user,storage_path:world+"/gallery/"+entry+"/portrait.png"}));
+    await expect(saveCallouts.handler({...args,image_id:user,callouts:[{x:0.2,y:0.3,label:"Eye"}],approval:"replace_reviewed_diagram_callouts"},ctx)).rejects.toThrow("registered scientific anatomy diagram");
   });
 });
