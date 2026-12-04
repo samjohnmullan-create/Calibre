@@ -800,7 +800,7 @@ describe("advanced Atlas MCP calibration and terrain review",()=>{
   });
   it("never applies terrain saved against earlier artwork",async()=>{
     const model=manualTerrainDraft(null,world+"/maps/"+entry+"/v0.png");
-    const raw=JSON.stringify(model),bucket={list:vi.fn(async()=>({data:[{name:entry+".json",metadata:{size:raw.length}}],error:null})),download:vi.fn(async()=>({data:new Blob([raw]),error:null})),upload:vi.fn()};
+    const raw=JSON.stringify(model),bucket={list:vi.fn(async()=>({data:[{name:entry+".json",metadata:{size:raw.length}}],error:null})),download:vi.fn(async()=>({data:{size:raw.length,text:async()=>raw},error:null})),upload:vi.fn()};
     mock.db.storage.from.mockReturnValue(bucket);
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(child));
     const r=await readGeography.handler({project_id:world,map_id:entry,kind:"elevation",char_offset:0,max_chars:12000},ctx);
