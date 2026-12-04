@@ -12,3 +12,19 @@ export function worldBible(title:string,entries:readonly LoreEntry[],projectId:s
  for(const e of visible){lines.push("### "+e.name+" ("+e.type+")",e.summary??"");const props=Array.isArray(e.properties)?e.properties:[];for(const p of props){if(p&&typeof p==="object"&&!Array.isArray(p)&&typeof p.key==="string"&&typeof p.value==="string"&&!p.key.startsWith("_")&&!/secret|private|memory|spoiler/i.test(p.key))lines.push("- "+p.key+": "+p.value.slice(0,1500));}lines.push("");}
  return lines.join("\n");
 }
+
+/** Author plan, not canon. For ordinary prose only disclose planted setups and the current chapter's intended payoff. */
+export function chapterStoryThreads(rows:readonly {text:string}[],chapters:readonly {id:string;title:string;sort_order:number}[],currentId:string,excluded:readonly string[],allowedCharacters:readonly string[],continuity=false){
+ const current=chapters.find(c=>c.id===currentId);if(!current)return [];
+ const denied=new Set(excluded),allowed=new Set(allowedCharacters);
+ const result=[];
+ for(const row of rows){const t=readStoryThread(row.text);if(!t||t.characterId&&(denied.has(t.characterId)||!allowed.has(t.characterId)))continue;
+ const setup=chapters.find(c=>c.id===t.setupChapter),payoff=chapters.find(c=>c.id===t.payoffChapter);
+ if((t.setupChapter&&!setup)||(t.payoffChapter&&!payoff))continue;
+ const currentPayoff=payoff?.id===currentId,visibleSetup=setup&&setup.sort_order<=current.sort_order;
+ if(!continuity&&!visibleSetup&&!currentPayoff)continue;
+ if(!continuity&&payoff&&payoff.sort_order<current.sort_order&&t.status==="resolved")continue;
+ result.push({kind:t.kind,title:t.title,characterId:t.characterId,status:t.status,setupChapter:setup?.title,setup:visibleSetup||continuity?t.setup.slice(0,500):undefined,development:currentPayoff||continuity?t.development.slice(0,500):undefined,payoffChapter:currentPayoff||continuity?payoff?.title:undefined,payoff:currentPayoff||continuity?t.payoff.slice(0,500):undefined,currentPayoff});
+ }
+ return result.sort((a,b)=>Number(b.currentPayoff)-Number(a.currentPayoff)).slice(0,20);
+}

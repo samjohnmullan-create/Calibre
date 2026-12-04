@@ -1,3 +1,4 @@
+import {chapterStoryThreads,STORY_TRACKER_ORDER} from "../story-tracker";
 import {PERSONALITY_FIELDS} from "../character-personality";
 import {stageProperties,recordedStageAtYear} from "../character-evolution";
 import {writingCharacterContext} from "../character-intelligence";
@@ -17,7 +18,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const { data: edit, error: denied } = await db.rpc("can_edit_project", { _project: chapter.project_id });
   if (denied || !edit) throw new Error("Only world editors can ask Spark to write.");
   const read = async <T>(promise: PromiseLike<{ data: T | null; error: unknown }>) => { const result = await promise; if (result.error) throw new Error("The story context could not be loaded. No coins were charged."); return result.data; };
-  const [cast, beats, ideas, book, previous, lore, relationships, profiles, later] = await Promise.all([
+  const [cast, beats, ideas, book, previous, lore, relationships, profiles, later, tracker, chapterOrder] = await Promise.all([
     input.context.cast ? read(db.from("chapter_cast").select("lore_entry_id").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
     input.context.beats ? read(db.from("chapter_beats").select("text,note,done").eq("chapter_id", chapter.id).order("sort_order").limit(100)) : [],
     input.context.ideas ? read(db.from("story_ideas").select("chapter_id,text").eq("manuscript_id", chapter.manuscript_id).eq("used", false).or(`chapter_id.eq.${chapter.id},chapter_id.is.null`).order("sort_order").limit(100)) : [],
@@ -26,7 +27,9 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
     readAllPages(async (offset, size) => (await read(db.from("lore_entries").select("id,project_id,is_secret,mentions,name,type,summary,body_text,properties,start_year,end_year").eq("project_id", chapter.project_id).order("id").range(offset, offset + size - 1))) ?? []),
     input.context.lore || input.context.cast ? read(db.from("entity_relationships").select("project_id,source_id,target_id,rel_type,valid_from,valid_to,notes").eq("project_id", chapter.project_id).order("id").limit(500)) : [],
     read(db.from("story_ideas").select("id,text").eq("manuscript_id",chapter.manuscript_id).eq("sort_order",-2147483648).in("id",[chapter.manuscript_id,chapter.id])),
-    input.action==="continuity" ? read(db.from("chapters").select("title,summary,recap,content_text").eq("manuscript_id",chapter.manuscript_id).gt("sort_order",chapter.sort_order).order("sort_order").limit(12)) : [],
+    input.action==="continuity" ? read(db.from("chapters").select("title,summary,recap,content_text").eq("manuscript_id",chapter.manuscript_id).eq("project_id",chapter.project_id).gt("sort_order",chapter.sort_order).order("sort_order").limit(12)) : [],
+    input.context.threads!==false?read(db.from("story_ideas").select("text").eq("project_id",chapter.project_id).eq("manuscript_id",chapter.manuscript_id).eq("sort_order",STORY_TRACKER_ORDER).order("created_at").limit(100)):[],
+    input.context.threads!==false?readAllPages(async(offset,size)=>(await read(db.from("chapters").select("id,title,sort_order").eq("project_id",chapter.project_id).eq("manuscript_id",chapter.manuscript_id).order("sort_order").order("id").range(offset,offset+size-1)))??[]):[],
   ]);
   const profile=readProfile(profiles?.find(p=>p.id===chapter.manuscript_id)?.text);
   const chapterVoice=profiles?.find(p=>p.id===chapter.id)?.text;
@@ -68,8 +71,9 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(historicalProps(l).filter(p => !isDeepProperty(p.key) && !p.key.trim().startsWith("_"))), deepDive: historicalPerson(l)?[]:boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
   const personalContext=input.context.cast?writingCharacterContext(lore,lore.filter(l=>l.type==="event"),{projectId:chapter.project_id,year:chapter.year??undefined,povId:chapter.pov_character_id,castIds:(cast??[]).map(c=>c.lore_entry_id),excludedIds:[...excluded],maxBytes:input.action==="draft"||input.action==="continue"?3000:1500}):[];
   const personalSources=personalContext.map(c=>({id:c.id,name:c.name,role:c.role,personality:c.personality.length,memories:c.personalMemories.length,knowledge:c.personalKnowledge.length,attitudes:c.personalAttitudes.length}));
+  const storyThreads=budgetContext(chapterStoryThreads(tracker??[],chapterOrder??[],chapter.id,[...excluded],lore.filter(l=>["character","ruler"].includes(l.type)&&automaticContextAllowed(l,chapter.project_id,chapter.year)).map(l=>l.id),input.action==="continuity"),input.action==="draft"||input.action==="continue"?1800:900);
   return { chapter, personalSources, names: visibleLore.map(l => l.name), sources: records.map(l => ({ id: l.id, name: l.name, reason: reasons.get(l.id) ?? "Connected lore" })), payload: {
-    personalContext, book, profile: {...profile, lore: profile.lore.filter(id => visibleIds.has(id))}, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
+    personalContext, storyThreads, book, profile: {...profile, lore: profile.lore.filter(id => visibleIds.has(id))}, chapterVoice, laterEvidence:(later??[]).map(c=>({title:c.title,summary:c.recap||c.summary,passage:c.content_text.slice(0,1500)})), chapter: { title: chapter.title, premise: chapter.summary, year: chapter.year, prose: chapter.content_text.slice(-8000) },
     lore: records,
     worldIndex: input.context.lore ? visibleLore.map(l => ({ id:l.id, name:l.name, type:l.type, summary:l.summary?.slice(0,160) })).slice(0,250) : [],
     relationships: (relationships ?? []).filter(r => visibleIds.has(r.source_id) && visibleIds.has(r.target_id)).filter(r => ids.has(r.source_id) || ids.has(r.target_id)).filter(r => active(r.valid_from, r.valid_to)).slice(0,80),

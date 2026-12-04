@@ -9,7 +9,7 @@ export const storyInput = z.object({
   expectedMode: z.enum(["lite", "thinking"]).optional(),
   direction: z.string().max(4000).default(""), selection: z.string().max(6000).default(""),
   words: z.number().int().min(100).max(4000).default(800), freedom: z.number().min(0).max(100).default(50),
-  context: z.object({ cast: z.boolean(), setting: z.boolean(), lore: z.boolean(), events: z.boolean(), beats: z.boolean(), ideas: z.boolean(), previous: z.boolean() }).default({ cast: true, setting: true, lore: true, events: true, beats: true, ideas: true, previous: true }),
+  context: z.object({ cast: z.boolean(), setting: z.boolean(), lore: z.boolean(), events: z.boolean(), beats: z.boolean(), ideas: z.boolean(), previous: z.boolean(), threads: z.boolean().optional() }).default({ cast: true, setting: true, lore: true, events: true, beats: true, ideas: true, previous: true }),
 });
 export type StoryInput = z.infer<typeof storyInput>;
 export const isLongStory = (action: StoryAction) => action === "draft" || action === "continue";
