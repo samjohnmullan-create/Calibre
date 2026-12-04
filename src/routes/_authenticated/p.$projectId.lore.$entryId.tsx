@@ -55,6 +55,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useRelationships, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { typeDef } from "@/lib/ek/lore-types";
+import { loreDeleteAction } from "@/lib/ek/lore-delete-action";
 import { RESOURCES, resourcesOf, toggleResource } from "@/lib/ek/economy";
 import { BannerCreator } from "@/components/ek/BannerCreator";
 import { TokenCreator } from "@/components/ek/TokenCreator";
@@ -162,6 +163,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     body: (entry.body as JSONContent) ?? null,
   }));
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  const deleteAction = loreDeleteAction(entry);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deleteInFlight = useRef(false);
@@ -273,10 +275,14 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     }
     setDeleteOpen(false);
     setStatus("saved");
+    qc.setQueryData<LoreEntry[]>(qk.lore(projectId), old => old?.filter(item => item.id !== entry.id));
     invalidate();
+    void qc.invalidateQueries({ queryKey: ["features"] });
+    void qc.invalidateQueries({ queryKey: ["backlinks"] });
     toast.success("Entry deleted");
     if (entry.type === "species") await navigate({ to: "/p/$projectId/species", params: { projectId }, search: {}, replace: true });
-    else await navigate({ to: "/p/$projectId/lore", params: { projectId }, search: {}, replace: true });
+    else await navigate({ to: "/p/$projectId/lore", params: { projectId }, search: { collection: deleteAction.collection }, replace: true });
+    qc.removeQueries({ queryKey: qk.entry(entry.id), exact: true });
   }
 
   async function commitBanner(properties: Property[]) {
@@ -484,9 +490,9 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => {if(reading)setMode("edit");else void flush().then(()=>setMode("read")).catch(()=>{});}}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
           {canEdit && entry.project_id === projectId && <AlertDialog open={deleteOpen} onOpenChange={open => { if (!deleteInFlight.current) setDeleteOpen(open); }}>
-            <AlertDialogTrigger asChild><Button type="button" variant="outline" size="sm" className="min-h-11 text-destructive hover:text-destructive" disabled={status === "saving" || deleting}><Trash2 />{["character", "ruler"].includes(entry.type) ? "Delete character" : "Delete entry"}</Button></AlertDialogTrigger>
+            <AlertDialogTrigger asChild><Button type="button" variant="outline" size="sm" className="min-h-11 text-destructive hover:text-destructive" disabled={status === "saving" || deleting}><Trash2 />{deleteAction.label}</Button></AlertDialogTrigger>
             <AlertDialogContent>
-              <AlertDialogHeader><AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>Its relationships are removed and map markers become unlinked notes. Any unsaved changes to this entry will be discarded. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+              <AlertDialogHeader><AlertDialogTitle>{deleteAction.label}: “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>This permanently deletes the full lore record, not just the current tab or studio. Its relationships are removed and map markers become unlinked notes. Any unsaved changes to this entry will be discarded. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
               <AlertDialogFooter><AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deleting || status === "saving"} onClick={event => { event.preventDefault(); void remove(); }}>{deleting ? "Deleting…" : "Permanently delete"}</AlertDialogAction></AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>}
