@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Property } from "@/lib/ek/api";
 import { setSpeciesTraitOverride } from "@/lib/ek/visual-lore";
 import { BLUEPRINTS, propValue, setProp, templateFields } from "@/lib/ek/blueprints";
+import { genericEditorFields } from "@/lib/ek/lore-editor-fields";
 import { typeDef } from "@/lib/ek/lore-types";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,7 +24,7 @@ export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys
 }) {
   const qc = useQueryClient();
   const { data: saved = [] } = useTemplate(projectId, type);
-  const fields = templateFields(type, saved).filter(k=>!excludedKeys.includes(k)&&visible(k));
+  const fields = genericEditorFields(templateFields(type, saved), excludedKeys).filter(visible);
   const hints = Object.fromEntries((BLUEPRINTS[type]?.fields ?? []).map((f) => [f.key, f]));
   const T = typeDef(type);
   async function saveTemplate() {

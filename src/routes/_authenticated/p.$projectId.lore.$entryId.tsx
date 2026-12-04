@@ -75,6 +75,7 @@ import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
 import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 import { templateFields } from "@/lib/ek/blueprints";
+import { specialistEditorKeys, genericEditorFields } from "@/lib/ek/lore-editor-fields";
 import { TraitChecklist } from "@/components/ek/TraitChecklist";
 import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
@@ -375,14 +376,16 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     toast.success("Selected event consequences saved");
   }
   const templateKeys = templateFields(draft.type, savedTemplate);
+  const editorOwnedKeys = specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible);
+  const genericTemplateKeys = genericEditorFields(templateKeys, editorOwnedKeys).filter(speciesVisible);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
-  const isOwnField = (k: string) => (reading || !identityKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
+  const isOwnField = (k: string) => (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
   const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
   const years = yearsLabel(draft.start_year, draft.end_year);
   const hasBody = extractText(draft.body).trim().length > 0;
   const hasDetails = reading
     ? (Array.isArray(shape.properties) ? shape.properties as Property[] : draft.properties).some(p => p.value?.trim() && p.key !== FIGURE_KEY && !isBannerProperty(p.key) && !isTokenProperty(p.key) && !isClothingProperty(p.key) && !p.key.startsWith("_"))
-    : templateKeys.length > 0 || looseKeys.length > 0;
+    : genericTemplateKeys.length > 0 || looseKeys.length > 0;
   const hasAttributes = !reading && Boolean(traitGroups.length || sections.length || draft.type === "biome");
   const hasDeepDive = reading
     ? resolvedDeepProperties({ id: entry.id, type: draft.type, name: draft.name, properties: draft.properties }, lore).length > 0
@@ -510,7 +513,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}
           <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
           {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
-            {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={identityKeys} inherited={inheritedTraits} /></EntrySection>}
+            {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
             {hasAttributes && <EntrySection id="attributes" hidden={hiddenTab("profile")} title="Attributes"><div className="space-y-4">
               <TraitChecklist visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={traitGroups} title={draft.type === "species" && !humanoid ? "Creature at a glance" : hasBodyForm(draft.type) && !humanoid && draft.type !== "fauna" ? "Body & abilities" : undefined} properties={draft.properties} onChange={(properties) => update({ properties })} />
               {sections.length > 0 && <CultureBlueprint onBeforeGenerate={flush} visible={speciesVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={!characterWorkspace}
