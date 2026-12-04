@@ -2,9 +2,9 @@ import {z} from "zod";
 import {defineAppTool,openOwnedWorld} from "../access";
 import {fail,reply,READ,worldIdArg,type Db} from "../common";
 import {recordId,expectedVersion,checkVersion,EDIT,WRITE} from "../world-write";
-import {MAX_IMAGE_BYTES,validateImage,encodeImage,decodeImage} from "../images";
+import {MAX_IMAGE_BYTES,validateImage,encodeImage} from "../images";
 import {isWorldArtworkPath} from "@/lib/ek/artwork-reference";
-import {identitySlots,setIdentityValue} from "@/lib/ek/character-identity";
+import {setIdentityValue} from "@/lib/ek/character-identity";
 import {SPECIES_VISUAL_KEY,VISUAL_CATEGORIES,readSpeciesVisuals,setSpeciesVisuals} from "@/lib/ek/species-visual-library";
 import {readRaces} from "@/lib/ek/species-races";
 import {checkedCollection} from "./character-workspace";
@@ -60,7 +60,7 @@ async function imageResponse(response:Response,signal?:AbortSignal){
 async function imageFromPath(db:Db,projectId:string,path:string,signal?:AbortSignal){
   return imageResponse(await fetch(await verifyObject(db,projectId,path),{signal,redirect:"error"}),signal);
 }
-function preview(image:Awaited<ReturnType<typeof imageResponse>>,metadata:Record<string,unknown>){
+function preview(image:{bytes:Uint8Array;width:number;height:number;mime:string},metadata:Record<string,unknown>){
   return {content:[{type:"text" as const,text:JSON.stringify({...metadata,width:image.width,height:image.height,mime:image.mime})},{type:"image" as const,data:encodeImage(image.bytes),mimeType:image.mime}]};
 }
 export const inspectArtwork=defineAppTool({
