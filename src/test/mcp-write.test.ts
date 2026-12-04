@@ -8,6 +8,9 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { advancedWritingTools, getWritingPlan, saveBookProfile, saveChapterVoice, saveThread, removeThread, saveRecap, readWritingDraft, generateWriting } from "@/lib/mcp/tools/advanced-writing";
+import getManuscriptContent from "@/lib/mcp/tools/get-manuscript-content";
+import { blankProfile } from "@/lib/ek/manuscript-style";
 import { advancedAtlasTools, calculateCalibration, changeTerrain, previewCalibration, applyCalibration, previewTerrain, readGeography } from "@/lib/mcp/tools/advanced-atlas";
 import { manualTerrainDraft } from "@/lib/ek/terrain-edit";
 import { naturalForgeParityTools, editReaction, previewPreparation, approvePreparation, editSpeciesResponse, editVariant, editLexeme } from "@/lib/mcp/tools/natural-forge-parity";
@@ -110,9 +113,10 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 129 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 137 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
+    vi.stubEnv("CALIBRE_MCP_PAID_WRITING", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
     const names = await withMcpClient({ endpoint: "https://app.invalid/mcp", handler: request => handler({ request }) }, async client => {
@@ -122,12 +126,14 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 129 : 24);
+    expect(names).toHaveLength(admin ? 137 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
     for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools,...naturalForgeParityTools,...advancedAtlasTools])expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of advancedWritingTools.filter(t=>t!==generateWriting))expect(names.includes(tool.name)).toBe(admin);
+    expect(names).not.toContain("generate_reviewed_spark_writing");
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -139,11 +145,13 @@ describe("actual tools/list discovery", () => {
   it("advertises paid tools only for administrators when enabled", async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION","true");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","true");
+    vi.stubEnv("CALIBRE_MCP_PAID_WRITING","true");
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?137:24);
+      expect(names).toHaveLength(admin?146:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
+      expect(names.includes("generate_reviewed_spark_writing")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
@@ -808,5 +816,73 @@ describe("advanced Atlas MCP calibration and terrain review",()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(child));
     await expect(previewTerrain.handler({...args,expected_file_digest:r.structuredContent.file_digest as string,change:{operation:"settings",lowland_m:80,notes:"Updated"},char_offset:0,max_chars:12000},ctx)).rejects.toThrow("different artwork");
     expect(bucket.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("advanced Writing Studio MCP planning and review",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();});
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world,manuscript_id:entry};
+  const book={id:entry,title:"Moonrise",synopsis:"",status:"outline",target_word_count:50000,updated_at:stamp};
+  const thread={kind:"thread" as const,title:"Lost crown",setup:"A clue",development:"A search",payoff:"A revelation",status:"planned" as const};
+  const idea={id:user,project_id:world,manuscript_id:entry,chapter_id:null,sort_order:-2147483647,used:true,text:JSON.stringify(thread),updated_at:stamp};
+  function selectedRows(rows:unknown[]){
+    const q={select:vi.fn(),eq:vi.fn(),in:vi.fn(async()=>({data:rows,error:null})),order:vi.fn(),limit:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.order.mockReturnValue(q);return q;
+  }
+  for(const tool of advancedWritingTools)it(tool.name+" requires fresh administrator rights",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("does not replace ordinary story notes with reserved writing profiles",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(query({...idea,id:entry,sort_order:0,used:false}));
+    await expect(saveBookProfile.handler({...args,expected_profile_updated_at:null,profile:blankProfile},ctx)).rejects.toThrow("different writing record");
+  });
+  it("requires approval before adding secret lore to the writing profile",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(query(null)).mockReturnValueOnce(selectedRows([{id:user,properties:[],is_secret:true}]));
+    await expect(saveBookProfile.handler({...args,expected_profile_updated_at:null,profile:{...blankProfile,lore:[user]}},ctx)).rejects.toThrow("Explicitly approve");
+    expect(mock.db.from).toHaveBeenCalledTimes(4);
+  });
+  it("prevents a chapter voice from replacing a book profile",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book));
+    await expect(saveChapterVoice.handler({...args,chapter_id:entry,expected_direction_updated_at:null,direction:"First person"},ctx)).rejects.toThrow("cannot replace");
+  });
+  it("checks chapter references against the same manuscript before saving a thread",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(query(idea)).mockReturnValueOnce(query(null));
+    await expect(saveThread.handler({...args,thread_id:user,expected_updated_at:stamp,thread:{...thread,setupChapter:world}},ctx)).rejects.toThrow("selected world and manuscript");
+  });
+  it("does not delete a different story record or stale title",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(query(idea));
+    await expect(removeThread.handler({...args,thread_id:user,expected_updated_at:stamp,expected_title:"Another story",approval:"delete_one_story_thread"},ctx)).rejects.toThrow("title changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("returns the saved structured story records with their versions",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(selectedRows([idea]));
+    const r=await getWritingPlan.handler({...args,section:"threads",char_offset:0,max_chars:12000},ctx);
+    expect(JSON.parse(r.structuredContent.json_chunk as string)).toEqual([{id:user,updated_at:stamp,value:thread}]);
+    expect(r.structuredContent.review_digest).toMatch(/^[a-f0-9]{64}$/);
+  });
+  it("does not update a newer chapter recap",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:user,updated_at:"2026-11-20T00:00:00Z"}));
+    await expect(saveRecap.handler({...args,chapter_id:user,expected_updated_at:stamp,recap:"Reviewed summary",approval:"save_reviewed_chapter_recap"},ctx)).rejects.toThrow("changed");
+  });
+  it("returns only a completed draft from the existing NDJSON stream",async()=>{
+    const response=new Response(JSON.stringify({type:"delta",text:"Draft"})+"\n"+JSON.stringify({type:"done",text:"Draft for review",words:3,stopped:false,actual:2})+"\n");
+    expect(await readWritingDraft(response)).toMatchObject({text:"Draft for review",words:3,stopped:false,actual:2});
+    await expect(readWritingDraft(new Response('{"type":"delta","text":"Partial"}\n'))).rejects.toThrow("No complete draft");
+  });
+  it("refuses a paid writing request when the separate feature gate is off",async()=>{
+    vi.stubEnv("CALIBRE_MCP_PAID_WRITING","false");
+    try{
+      mock.db.from.mockReturnValueOnce(query({id:world}));
+      await expect(generateWriting.handler({project_id:world} as never,ctx)).rejects.toThrow("Paid MCP writing is disabled");
+      expect(mock.db.from).toHaveBeenCalledTimes(1);
+    }finally{vi.unstubAllEnvs();}
+  });
+  it("does not fall back to unfiltered prose for a hidden-only chapter",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world,name:"World",description:"",template:"world"})).mockReturnValueOnce(query({id:user,manuscript_id:entry,title:"Hidden",content:{type:"doc",content:[{type:"secret",text:"Hidden prose"}]},content_text:"Hidden prose",word_count:2,updated_at:stamp}));
+    const r=await getManuscriptContent.handler({project_id:world,chapter_id:user,offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({text:"",section:{total_chars:0}});
+    expect(JSON.stringify(r)).not.toContain("Hidden prose");
   });
 });
