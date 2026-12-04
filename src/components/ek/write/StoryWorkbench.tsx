@@ -1,6 +1,6 @@
 import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
 import {useNavigate} from "@tanstack/react-router";
-import {seedSceneFromContext} from "@/lib/ek/studio-handoff";
+import {seedSceneFromContext,scenesForChapter} from "@/lib/ek/studio-handoff";
 import {qk} from "@/lib/ek/api";
 import { useState,useRef,useEffect,type ReactNode } from "react";
 import type { Editor } from "@tiptap/react";
@@ -34,7 +34,9 @@ import { cn } from "@/lib/utils";
 
 export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povId,locationId,year,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{passage:ScenePassage|null;children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;year?:number|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
  const qc=useQueryClient(),navigate=useNavigate(),[mode]=useSparkMode(),{data:unlimited}=useCoinAccess();
- const [creatingScene,setCreatingScene]=useState(false),sceneLock=useRef(false);
+ const [creatingScene,setCreatingScene]=useState(false),sceneLock=useRef(false),[openingScene,setOpeningScene]=useState(false);
+ const linkedScenes=scenesForChapter(lore,projectId,bookId,chapterId);
+ async function openLinkedScene(id:string){if(sceneLock.current)return;sceneLock.current=true;setOpeningScene(true);try{if(!await beforeGenerate())throw new Error("Save the chapter first.");await navigate({to:"/p/$projectId/lore/$entryId",params:{projectId,entryId:id},hash:"scene-studio"});}catch(e){toast.error(e instanceof Error?e.message:"Unable to open scene.");}finally{sceneLock.current=false;setOpeningScene(false);}}
  const [tab,setTab]=useState("lore"),[mobile,setMobile]=useState(false),[words,setWords]=useState(800),[freedom,setFreedom]=useState(50),[direction,setDirection]=useState("");
  const [context,setContext]=useState<StoryInput["context"]>({cast:true,setting:true,lore:true,events:true,beats:true,ideas:true,previous:true});
  const [busy,setBusy]=useState(false),[hold,setHold]=useState<string|null>(null),[stopping,setStopping]=useState(false),[error,setError]=useState<string|null>(null);
@@ -150,6 +152,7 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
           <Button variant="outline" size="sm" className="min-h-11" onClick={()=>setNarrationRequest(n=>n+1)}>Narrate selection</Button>
           {result&&<Button variant="secondary" size="sm" className="min-h-11" onClick={()=>{setTab("spark");setMobile(true);}}>{busy?"Spark is writing…":"View draft"}</Button>}
         </nav>}
+        {!zen&&linkedScenes.length>0&&<details className="mb-3 rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Saved Scene Studio compositions · {linkedScenes.length}</summary><div className="mt-2 flex flex-wrap gap-2">{linkedScenes.map(scene=><Button key={scene.id} variant="outline" size="sm" className="h-auto min-h-11 whitespace-normal text-left" disabled={openingScene||creatingScene} onClick={()=>void openLinkedScene(scene.id)}>{scene.name}</Button>)}</div><p className="mt-2 text-xs text-muted-foreground">Reopen a linked composition without creating a duplicate.</p></details>}
         {!zen&&!mobile&&directorPanel}
         {children}
         {(!zen||passage)&&<ChapterScenes projectId={projectId} bookId={bookId} chapterId={chapterId} stage={s=>stage("draft",s)} passage={passage} lore={lore} beforeGenerate={beforeGenerate} openRequest={sceneRequest} selection={()=>selectedPassage(editor.current)}/>}
