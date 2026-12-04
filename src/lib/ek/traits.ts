@@ -22,7 +22,7 @@ export const TRAIT_GROUPS: Record<string, TraitGroup[]> = {
     { key: "Domestication", label: "Domestication & use", hint: "Its place among people", options: ["Wild", "Tamed", "Domesticated", "Livestock", "Mount", "Pack animal", "Companion", "War beast", "Hunted for sport"] },
     { key: "Magic", label: "Magic", hint: "Arcane nature", tags: true, plain: ["Mundane"], options: ["Mundane", "Magically attuned", "Magic-resistant", "Summoned", "Spirit-touched", "Shapeshifter"] },
     { key: "Rarity", label: "Rarity", hint: "How often it is seen", tags: true, plain: ["Common", "Uncommon"], options: ["Common", "Uncommon", "Rare", "Legendary", "Endangered", "Extinct"] },
-    { key: "Harvested resources", label: "Harvested resources", hint: "Shown on the map's Economy view where it lives", economy: true, options: ["Pelts", "Game meat", "Leather", "Scales", "Bone", "Ivory", "Feathers", "Venom", "Milk", "Wool", "Silk", "Fish"] },
+    { key: "Harvested resources", label: "Map resource categories", hint: "Trade categories shown on the map’s Economy view. Detailed component properties belong in Harvestable materials.", economy: true, options: ["Pelts", "Game meat", "Leather", "Scales", "Bone", "Ivory", "Feathers", "Venom", "Milk", "Wool", "Silk", "Fish"] },
     { key: "Habitat", label: "Habitat", hint: "Where it naturally lives — feeds map filters", options: ["Forest", "Mountains", "Wetlands", "River / lake", "Ocean", "Coastal", "Desert", "Tundra", "Plains", "Underground", "Caves", "Urban", "Farmland", "Sky"] },
   ],
   flora: [
