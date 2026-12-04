@@ -1,3 +1,5 @@
+import {Link,useNavigate} from "@tanstack/react-router";
+import {initialScenePlan,readSceneSeed} from "@/lib/ek/studio-handoff";
 import { SparkSelect } from "./SparkGenerationControls";
 import {SceneContinuity,StoryboardReview} from "./SceneContinuity";
 import {SceneMemoryPicker} from "./SceneMemoryPicker";
@@ -21,7 +23,9 @@ import {POSE_FIELDS,type PosePlan} from "@/lib/ek/pose-studio";
 import {readScene,saveScene,sceneSchema,newSceneMember,sceneReferenceError,sceneReferenceCount,SCENE_MODELS,SCENE_LOCATIONS,SCENE_POSITIONS,SCENE_WEATHER,SCENE_TIMES,SCENE_ATMOSPHERES,readStoryboard,writeStoryboard,sceneFingerprint,type ScenePlan,type SceneMember,type StoryboardShot} from "@/lib/ek/scene-studio";
 function Thumb({path}:{path?:string|null}){const {data:url}=useSignedUrl(path??null);return url?<img src={url} alt="" loading="lazy" className="h-16 w-12 rounded border object-contain"/>:null;}
 export function SceneStudio({projectId,entryId,properties,entries,readOnly,onChange,onBeforeGenerate}:{projectId:string;entryId:string;properties:Property[];entries:LoreEntry[];readOnly:boolean;onChange:(p:Property[])=>void;onBeforeGenerate:()=>Promise<void>}){
- const [plan,setPlan]=useState(()=>readScene(properties)),[year,setYear]=useState(()=>String(readScene(properties).year??""));
+ const [plan,setPlan]=useState(()=>initialScenePlan(properties,entries,projectId)),[year,setYear]=useState(()=>String(initialScenePlan(properties,entries,projectId).year??""));
+ const source=readSceneSeed(properties),navigate=useNavigate();
+ const [handoffBusy,setHandoffBusy]=useState(false);
  const [pick,setPick]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[preview,setPreview]=useState(""),[saving,setSaving]=useState(false);
  const [approvedPlan,setApprovedPlan]=useState("");
  const [propPick,setPropPick]=useState(""),[shotName,setShotName]=useState(""),[activeShot,setActiveShot]=useState("");
@@ -33,7 +37,7 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  const places=entries.filter(e=>e.project_id===projectId&&!e.is_secret&&(SCENE_LOCATIONS as readonly string[]).includes(e.type)).sort((a,b)=>a.name.localeCompare(b.name));
  const outfits=wardrobeLibrary(entries,projectId).filter(e=>wardrobeAssetKind(e.properties)==="outfit");
  const referenceError=sceneReferenceError(plan);
- const disabled=readOnly||busy||saving;
+ const disabled=readOnly||busy||saving||handoffBusy;
  const currentPlan=()=>sceneSchema.parse({...plan,year:year.trim()?Number(year):undefined});
  const candidate=sceneSchema.safeParse({...plan,year:year.trim()?Number(year):undefined});
  const saved=candidate.success&&JSON.stringify(readScene(properties))===JSON.stringify(candidate.data);
@@ -63,6 +67,7 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  const selectClass="mt-1 w-full min-h-10 rounded border bg-background p-2 text-sm";
  return <section className="space-y-3">
  <p className="text-xs text-muted-foreground">Compose a scene with up to four established characters. Save the plan first, then generate and review artwork. Only the story or event gallery receives the approved image; individual character dossiers stay unchanged.</p>
+ <details className="rounded-lg border bg-card p-3" open><summary className="cursor-pointer font-medium text-sm">Scene context & references</summary><div className="mt-2 space-y-2 text-xs"><p className="text-muted-foreground">Preview of selected inputs. Spark resolves current lore and validates reference images on the server at generation time.</p><p>World year: {year||"Unspecified"}</p><p>Location: {places.find(p=>p.id===plan.locationId)?.name??"Written direction"}{plan.locationReference?" · cover requested":""}</p>{plan.cast.map(m=>{const person=people.find(p=>p.id===m.entryId);return <p key={m.entryId}>{person?.name??"Unavailable cast member"} · {m.useIdentity?"identity image requested":"lore only"} · {m.lifeStageId?"historical life stage":"current appearance"} · {m.memoryIds.length} memories</p>;})}<p>Props: {plan.props.map(p=>artefacts.find(e=>e.id===p.entryId)?.name??"Unavailable").join(", ")||"None"}</p>{plan.continuity&&<p>Previous storyboard image requested.</p>}{source.bookId&&source.chapterId&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/write" params={{projectId}} search={{book:source.bookId,chapter:source.chapterId}}>Return to source chapter</Link></Button>}</div></details>
  <fieldset disabled={disabled} className="space-y-3">
  <SparkSelect label="Generation engine" value={plan.model} disabled={disabled} onChange={value=>edit({...plan,model:value as ScenePlan["model"]})} hint={getCloudArtworkModel(plan.model)?.price}>{SCENE_MODELS.map(id=><option key={id} value={id}>{getCloudArtworkModel(id)?.label}</option>)}</SparkSelect>
  <p className="text-xs text-muted-foreground">Reference slots: {sceneReferenceCount(plan)} / {getCloudArtworkModel(plan.model)?.maxReferences} · foreground generation</p>
@@ -92,6 +97,7 @@ export function SceneStudio({projectId,entryId,properties,entries,readOnly,onCha
  <StoryboardReview shots={shots} gallery={gallery} entries={entries.filter(e=>e.project_id===projectId&&!e.is_secret)} disabled={busy||saving||galleryLoading||!!galleryError}/>
  {referenceError&&<p role="alert" className="text-xs text-destructive">{referenceError}</p>}
  {!readOnly&&<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={disabled||saved||!plan.cast.length} onClick={save}>Save scene plan</Button><SparkButton actions={["cover"]} variant="spark" disabled={disabled||!saved||!plan.cast.length||!!referenceError} onClick={()=>void generate()}>{busy?"Generating scene…":"Generate scene"}</SparkButton></div>}
+ {!readOnly&&<Button type="button" variant="outline" size="sm" disabled={disabled||!saved} onClick={()=>{setHandoffBusy(true);void onBeforeGenerate().then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entryId}})).catch(()=>setError("Save the scene before opening audio.")).finally(()=>setHandoffBusy(false));}}>Compose scene soundtrack</Button>}
  {preview&&<div className="space-y-2"><img src={preview} alt="Generated scene for review" className="max-h-96 w-full rounded border object-contain"/><Button type="button" disabled={saving||busy||readOnly} onClick={()=>void saveImage()}>{saving?"Saving…":"Approve & save to scene gallery"}</Button></div>}
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  </section>;

@@ -1,3 +1,6 @@
+import {useNavigate} from "@tanstack/react-router";
+import {seedSceneFromContext} from "@/lib/ek/studio-handoff";
+import {qk} from "@/lib/ek/api";
 import { useState,useRef,useEffect,type ReactNode } from "react";
 import type { Editor } from "@tiptap/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -28,8 +31,9 @@ import { type StoryAction,type StoryInput,isLongStory,proseDocument } from "@/li
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povId,locationId,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{passage:ScenePassage|null;children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
- const qc=useQueryClient(),[mode]=useSparkMode(),{data:unlimited}=useCoinAccess();
+export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povId,locationId,year,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{passage:ScenePassage|null;children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;year?:number|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
+ const qc=useQueryClient(),navigate=useNavigate(),[mode]=useSparkMode(),{data:unlimited}=useCoinAccess();
+ const [creatingScene,setCreatingScene]=useState(false),sceneLock=useRef(false);
  const [tab,setTab]=useState("lore"),[mobile,setMobile]=useState(false),[words,setWords]=useState(800),[freedom,setFreedom]=useState(50),[direction,setDirection]=useState("");
  const [context,setContext]=useState<StoryInput["context"]>({cast:true,setting:true,lore:true,events:true,beats:true,ideas:true,previous:true});
  const [busy,setBusy]=useState(false),[hold,setHold]=useState<string|null>(null),[stopping,setStopping]=useState(false),[error,setError]=useState<string|null>(null);
@@ -47,6 +51,20 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
  const [sources,setSources]=useState<{id:string;name:string}[]>([]),[accepted,setAccepted]=useState(false),[applying,setApplying]=useState(false),[createName,setCreateName]=useState<string|null>(null);
  const {data:cast=[]}=useStoryCast(projectId),quote=writingQuote(words,mode),running=useRef(false),controller=useRef<AbortController|null>(null),savedSelection=useRef<{from:number;to:number;text:string}|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
+ async function createSceneFromPassage(){
+  if(sceneLock.current)return;
+  const selected=selectedPassage(editor.current)??passage;
+  if(!selected?.text.trim()){toast.info("Highlight the passage you want to turn into a scene.");return;}
+  sceneLock.current=true;setCreatingScene(true);
+  try{
+   const properties=seedSceneFromContext(lore,projectId,{passage:selected.text,castIds:[...(povId?[povId]:[]),...cast.filter(c=>c.chapter_id===chapterId).map(c=>c.lore_entry_id)],locationId,year,bookId,chapterId});
+   if(!await beforeGenerate())throw new Error("Save the chapter first.");
+   const row=await supabase.from("lore_entries").insert({project_id:projectId,type:"story",name:("Scene from "+(chapters.find(c=>c.id===chapterId)?.title||"chapter")).slice(0,120),is_secret:true,properties:properties as never}).select("id").single();
+   if(row.error||!row.data)throw new Error(row.error?.message??"Scene could not be created.");
+   await qc.invalidateQueries({queryKey:qk.lore(projectId)});
+   await navigate({to:"/p/$projectId/lore/$entryId",params:{projectId,entryId:row.data.id},hash:"scene-studio"});
+  }catch(e){toast.error(e instanceof Error?e.message:"Scene could not be created.");}finally{sceneLock.current=false;setCreatingScene(false);}
+ }
  useEffect(()=>{if(busy)reviewRef.current?.scrollIntoView?.({block:"start"});},[busy]);
  async function ask(action:StoryAction){
   if(running.current)return;
@@ -127,6 +145,7 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
             <Button variant="outline" size="sm" className="min-h-11" onClick={()=>{setTab("spark");setMobile(true);}}><SparkIcon/>Spark</Button>
           </div>
           <Button variant="outline" size="sm" className="min-h-11" onClick={()=>setSceneRequest(n=>n+1)}>Scenes</Button>
+          <Button variant="outline" size="sm" className="min-h-11" disabled={creatingScene} onClick={()=>void createSceneFromPassage()}>{creatingScene?"Creating…":"Create private scene from selection"}</Button>
           <Button variant="outline" size="sm" className="min-h-11" onClick={()=>setNarrationRequest(n=>n+1)}>Narrate selection</Button>
           {result&&<Button variant="secondary" size="sm" className="min-h-11" onClick={()=>{setTab("spark");setMobile(true);}}>{busy?"Spark is writing…":"View draft"}</Button>}
         </nav>}
