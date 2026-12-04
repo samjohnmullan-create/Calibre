@@ -1,3 +1,4 @@
+import {directoryQuery,DIRECTORY_PAGE_SIZE} from "./open-worlds-curation";
 import {randomBytes,randomUUID,createHash} from "node:crypto";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import {z} from "zod";
@@ -83,7 +84,7 @@ export async function handleReaderArt(request:Request){
   return new Response(bytes,{headers:{...publicHeaders,"Content-Type":map.mime,"Content-Disposition":"inline","Content-Length":String(bytes.length)}});
  }catch{return missing();}
 }
-export async function handleDirectory(){
- try{const a=await admin(),r=await a.from(TABLE).select("code,title,introduction,theme,updated_at").eq("visibility","public").order("updated_at",{ascending:false}).limit(60);if(r.error)return Response.json({worlds:[]},{status:503,headers:publicHeaders});
- return Response.json({worlds:(r.data??[]).map(v=>({code:v.code,title:v.title,introduction:v.introduction,theme:v.theme,updatedAt:v.updated_at}))},{headers:publicHeaders});}catch{return Response.json({worlds:[]},{status:503,headers:publicHeaders});}
+export async function handleDirectory(request?:Request){
+ try{const a=await admin(),{words,page,offset}=directoryQuery(request?new URL(request.url).searchParams:new URLSearchParams());let q=a.from(TABLE).select("code,title,introduction,theme,updated_at").eq("visibility","public");for(const word of words)q=q.or("title.ilike.%"+word+"%,introduction.ilike.%"+word+"%");const r=await q.order("updated_at",{ascending:false}).order("code").range(offset,offset+DIRECTORY_PAGE_SIZE);if(r.error)return Response.json({worlds:[]},{status:503,headers:publicHeaders});const rows=r.data??[];
+ return Response.json({worlds:rows.slice(0,DIRECTORY_PAGE_SIZE).map(v=>({code:v.code,title:v.title,introduction:v.introduction,theme:v.theme,updatedAt:v.updated_at})),page,hasMore:page<100&&rows.length>DIRECTORY_PAGE_SIZE},{headers:publicHeaders});}catch{return Response.json({worlds:[]},{status:503,headers:publicHeaders});}
 }
