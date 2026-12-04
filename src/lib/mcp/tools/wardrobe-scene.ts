@@ -6,7 +6,7 @@ import {checkedCollection} from "./character-workspace";
 import {generationRequest,imageDraft,requirePaidApproval} from "./spark-studio";
 import {WARDROBE_KEY,WARDROBE_SLOTS,WARDROBE_ASSET_KEY,wardrobeAssetKind,wardrobeOf,saveWardrobe,wardrobeDesignText,type WardrobeDesign} from "@/lib/ek/wardrobe";
 import {garmentFields,garmentProperties,garmentDirection,outfitProperties,applyGarmentTemplate,applyOutfitTemplate,detachRenderedOutfit,garmentSourceKey,WARDROBE_SOURCE_KEY,outfitDirectionForPortrait} from "@/lib/ek/smart-wardrobe";
-import {OUTFIT_LIBRARY_KEY,savedOutfits} from "@/lib/ek/clothing";
+import {OUTFIT_LIBRARY_KEY,OUTFIT_SOURCE_KEY,outfitPath,savedOutfits} from "@/lib/ek/clothing";
 import {sceneSchema,SCENE_KEY,SCENE_LOCATIONS,STORYBOARD_KEY,readStoryboard,saveScene,writeStoryboard,sceneReferenceError,sceneEntry,resolveContinuity,type ScenePlan} from "@/lib/ek/scene-studio";
 import {lifeStages} from "@/lib/ek/character-evolution";
 import {readMemories,selectedMemoryContext,type MemoryEvent} from "@/lib/ek/character-memories";
@@ -50,13 +50,18 @@ function existingWardrobe(p:Property[]){
   }
   return wardrobeOf(p);
 }
+function checkRenderedOutfit(p:Property[]){
+  checkedCollection(p,OUTFIT_LIBRARY_KEY,savedOutfits as (v:unknown)=>ReturnType<typeof savedOutfits>);
+  const path=outfitPath(p);
+  if(path&&!p.some(x=>x.key===OUTFIT_SOURCE_KEY&&x.value.trim())&&!savedOutfits(p).some(x=>x.path===path))fail("The current rendered outfit has no saved source figure. Review it in Wardrobe Studio before replacing its design.");
+}
 export function editWardrobeDesign(p:Property[],patch:{slots?:WardrobeDesign["slots"];occasion?:string;material?:string;brief?:string}){
   nonempty(patch);
   const previous=existingWardrobe(p);
   const next={...previous,...patch,slots:{...previous.slots,...patch.slots}};
   const validated=designSchema.parse(next);
   // Changing a design must not present an old rendered overlay as the new outfit.
-  checkedCollection(p,OUTFIT_LIBRARY_KEY,savedOutfits as (v:unknown)=>ReturnType<typeof savedOutfits>);
+  checkRenderedOutfit(p);
   const changedSlots=WARDROBE_SLOTS.filter(s=>patch.slots?.[s.id]!==undefined&&patch.slots[s.id]!==previous.slots[s.id]);
   const changed=changedSlots.length>0||validated.occasion!==previous.occasion||validated.material!==previous.material||validated.brief!==previous.brief;
   if(!changed)return p;
@@ -114,7 +119,7 @@ export const applyWardrobeAsset=defineAppTool({
     const {data:asset,error}=await db.from("lore_entries").select("id,project_id,type,name,summary,properties,is_secret").eq("project_id",args.project_id).eq("id",args.asset_id).maybeSingle();
     if(error||!asset||asset.is_secret||asset.type!=="artefact")fail("Wardrobe asset must be available in this world.");
     existingWardrobe(old.properties);
-    checkedCollection(old.properties,OUTFIT_LIBRARY_KEY,savedOutfits as (v:unknown)=>ReturnType<typeof savedOutfits>);
+    checkRenderedOutfit(old.properties);
     const kind=wardrobeAssetKind(asset.properties);
     if(kind==="outfit")existingWardrobe(propertyList(asset.properties));
     if(!kind)fail("Select a reusable garment or outfit.");
