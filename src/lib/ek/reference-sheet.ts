@@ -1,4 +1,5 @@
 import { identityFields, identityValue } from "./character-identity";
+import { anatomyAtAge } from "./anatomical-markings";
 export const sheetStyles = ["photorealistic","fantasy concept art","illustrated","technical character design"] as const;
 export type SheetStyle = typeof sheetStyles[number];
 export type SheetSubject = "character" | "species";
@@ -26,8 +27,13 @@ export function referenceSheetFacts(properties: unknown, subject: SheetSubject =
       return value ? [{label,value}] : [];
     });
   }
-  const known = ["Species","Race","Age","Height","Build","Hair","Eyes","Skin","Complexion","Clothing"];
-  return [...known.map(key=>({label:key,value:identityValue(properties,key)})),...identityFields.map(field=>({label:field.label,value:identityValue(properties,field.key)}))].filter(f=>f.value.trim()).map(f=>({...f,value:f.value.trim().slice(0,500)}));
+  const known = ["Species","Race","Age","Life stage","Apparent age","Height","Weight","Body form","Build","Face shape","Hair","Hair length","Hair style","Eyes","Eye shape","Skin","Skin tone","Skin texture","Complexion","Covering","Natural markings","Distinctive features","Clothing"];
+  const facts=[...known.map(key=>({label:key,value:identityValue(properties,key)})),...identityFields.map(field=>({label:field.label,value:identityValue(properties,field.key)}))].filter(f=>f.value.trim()).map(f=>({...f,value:f.value.trim().slice(0,500)}));
+  const {active}=anatomyAtAge(properties);
+  // A short factual summary, not private image references or future injuries.
+  const markings=active.map(m=>[m.type,[m.side,m.region,m.location].filter(Boolean).join(" / "),m.shape,m.dimensions,m.colour].filter(Boolean).join(" · ")).join("; ");
+  if(markings)facts.push({label:"Active anatomical markings",value:markings.slice(0,500)});
+  return facts;
 }
 export function isReferenceSheetLabel(label: string): boolean { return label.startsWith(REFERENCE_SHEET_PREFIX); }
 

@@ -1,7 +1,8 @@
 import { referenceSheetDirection,referenceSheetFacts } from "@/lib/ek/reference-sheet";
 // @vitest-environment node
 import { describe,it,expect } from "vitest";
-import { identityPaths,identityDescription,setIdentityValue,prioritizeIdentity,identityViewDirection } from "@/lib/ek/character-identity";
+import { identityPaths,identityDescription,setIdentityValue,prioritizeIdentity,identityViewDirection,markingEditorOwnsDeepField,supplementalAppearanceFields,LEGACY_SCAR_NOTES_KEY } from "@/lib/ek/character-identity";
+import {emptyMarking,upsertMarking} from "@/lib/ek/anatomical-markings";
 import { artworkPrompt } from "@/lib/ek/archetypes";
 import { remapBackup } from "@/lib/ek/transfer";
 
@@ -60,5 +61,33 @@ describe("reference sheet studio",()=>{
   });
   it("uses authored facts and skips blank fields",()=>{
     expect(referenceSheetFacts([{key:"Age",value:"38"},{key:"Eyes",value:""},{key:"_identity_marks",value:"Scar"}])).toEqual([{label:"Age",value:"38"},{label:"Scars, markings & distinctive features",value:"Scar"}]);
+  });
+});
+
+describe("single physical description and marking owner",()=>{
+  it("reserves the marking description for the marking editor, not the appearance notes",()=>{
+    expect(supplementalAppearanceFields.map(f=>f.key)).toEqual(["_identity_features","_identity_build","_identity_surface"]);
+    expect(markingEditorOwnsDeepField("character","vitals","scars")).toBe(true);
+    expect(markingEditorOwnsDeepField("ruler","vitals","scars")).toBe(true);
+    expect(markingEditorOwnsDeepField("species","vitals","scars")).toBe(false);
+    expect(markingEditorOwnsDeepField("character","vitals","voice")).toBe(false);
+  });
+  it("retains older injury notes without reinterpreting them as new markings",()=>{
+    const props=[{key:LEGACY_SCAR_NOTES_KEY,value:"Fell in battle"},{key:"_identity_marks",value:"A star-shaped birthmark"}];
+    expect(setIdentityValue(props,"_identity_features","Amber eyes")).toEqual([...props,{key:"_identity_features",value:"Amber eyes"}]);
+    expect(referenceSheetFacts(props)).toEqual([{label:"Scars, markings & distinctive features",value:"A star-shaped birthmark"}]);
+  });
+  it("reuses actual physical traits and only active anatomical details in artwork sheets",()=>{
+    let props=upsertMarking([{key:"Age",value:"25"},{key:"Skin tone",value:"Olive"},{key:"Weight",value:"75 kg"}],{...emptyMarking("active"),location:"Left cheek",fromAge:20,referencePath:"private/file.png"});
+    props=upsertMarking(props,{...emptyMarking("future"),location:"Future injury",fromAge:30});
+    const facts=referenceSheetFacts(props);
+    expect(facts).toContainEqual({label:"Skin tone",value:"Olive"});
+    expect(facts).toContainEqual({label:"Weight",value:"75 kg"});
+    expect(JSON.stringify(facts)).toContain("Left cheek");
+    expect(JSON.stringify(facts)).not.toMatch(/Future injury|private\/file\.png/);
+  });
+  it("does not treat dated changes with an unknown age as active artwork facts",()=>{
+    const props=upsertMarking([],{...emptyMarking("dated"),location:"Dated injury",fromAge:20});
+    expect(referenceSheetFacts(props)).toEqual([]);
   });
 });

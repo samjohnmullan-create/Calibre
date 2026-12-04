@@ -9,8 +9,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSignedUrl, type Property } from "@/lib/ek/api";
 import { galleryKey, useLoreGallery } from "@/lib/ek/lore-gallery";
 import { artworkSources, isWorldArtworkPath } from "@/lib/ek/artwork-reference";
-import { identitySlots, identityFields, identityValue, identityPaths, type IdentitySlot } from "@/lib/ek/character-identity";
-import { Textarea } from "@/components/ui/textarea";
+import { identitySlots, identityValue, identityPaths, type IdentitySlot } from "@/lib/ek/character-identity";
+import { referenceSheetFacts } from "@/lib/ek/reference-sheet";
+import { anatomyAtAge } from "@/lib/ek/anatomical-markings";
 
 function IdentityPicture({ path, label }: { path: string; label: string }) {
   const { data: url, isError } = useSignedUrl(path || null);
@@ -18,9 +19,9 @@ function IdentityPicture({ path, label }: { path: string; label: string }) {
     {url ? <img src={url} alt={label} className="h-full w-full object-contain" loading="lazy" /> : isError ? <span className="p-2 text-xs text-destructive">Image unavailable</span> : path ? <Loader2 className="h-5 w-5 animate-spin" /> : <ImageIcon className="h-7 w-7 text-muted-foreground" />}
   </div>;
 }
-export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, coverPath, properties, readOnly, canGenerate, onChange, onBeforePin, onApprove }: {
+export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, coverPath, properties, inherited = [], readOnly, canGenerate, onChange, onBeforePin, onApprove }: {
   sheetLaunch?: ReferenceSheetLaunch;
-  projectId: string; entryId: string; name:string; coverPath: string | null; properties: Property[]; readOnly: boolean; canGenerate: boolean;
+  projectId: string; entryId: string; name:string; coverPath: string | null; properties: Property[]; inherited?: Property[]; readOnly: boolean; canGenerate: boolean;
   onApprove: (key: IdentitySlot, value: string) => Promise<void>;
   onChange: (key: string, value: string) => void; onBeforePin: () => Promise<void>;
 }) {
@@ -30,6 +31,8 @@ export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, 
   const [expanded,setExpanded]=useState(false);
   const sources = artworkSources({ cover_path: coverPath, properties }, gallery).filter(s => isWorldArtworkPath(projectId,s.path));
   const paths = identityPaths(properties);
+  const facts = referenceSheetFacts([...properties,...inherited]);
+  const anatomy = anatomyAtAge(properties);
   async function pin(key: string, path: string) {
     if (readOnly || busy) return;
     if (!path) { onChange(key,""); return; }
@@ -68,7 +71,7 @@ export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, 
       {!readOnly && <ReferenceSheetStudio launch={sheetLaunch} projectId={projectId} entryId={entryId} name={name} properties={properties} sources={sources} onBeforeGenerate={onBeforePin} />}
     </div>
     {expanded && <>
-    <p className="text-sm text-muted-foreground">Save the character’s permanent appearance. Spark prioritises these pinned images in automatic portrait reference mode, rather than the latest cover or unrelated gallery art. Manual selection still overrides them.</p>
+    <p className="text-sm text-muted-foreground">Pin approved images of the character’s appearance. Spark prioritises these pinned images in automatic portrait reference mode, rather than the latest cover or unrelated gallery art. Manual selection still overrides them.</p>
     {error && <p role="alert" className="text-sm text-destructive">Gallery could not be loaded.</p>}
     {!readOnly && !isPending && !sources.length && <p className="text-sm text-muted-foreground">Upload images in Gallery or generate a cover to begin pinning views.</p>}
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -88,13 +91,14 @@ export function CharacterIdentitySheet({ sheetLaunch, projectId, entryId, name, 
         </div>;
       })}
     </div>
-    <div className="grid gap-3 sm:grid-cols-2">
-      {identityFields.map(field => <div key={field.key} className="space-y-1">
-        <label htmlFor={field.key} className="text-sm font-medium">{field.label}</label>
-        {readOnly ? <p className="text-sm text-muted-foreground whitespace-pre-wrap">{identityValue(properties,field.key) || "Not recorded"}</p> : <Textarea id={field.key} value={identityValue(properties,field.key)} maxLength={500} rows={2} placeholder="Optional canonical details" onChange={e=>onChange(field.key,e.target.value)} />}
-      </div>)}
+    <div className="space-y-3 rounded-md border p-3">
+      <h3 className="text-sm font-medium">Recorded appearance</h3>
+      <p className="text-xs text-muted-foreground">Automatically read from the character’s existing lore. These are reference facts, not another set of inputs.</p>
+      {facts.length ? <dl className="grid gap-3 sm:grid-cols-2">{facts.map(f=><div key={f.label} className="min-w-0"><dt className="text-xs text-muted-foreground">{f.label}</dt><dd className="whitespace-pre-wrap break-words text-sm">{f.value}</dd></div>)}</dl> : <p className="text-xs text-muted-foreground">No appearance facts recorded yet.</p>}
+      {!!anatomy.inactive.length && <p className="text-xs text-muted-foreground">{anatomy.inactive.length} dated anatomical {anatomy.inactive.length===1?"record is":"records are"} not active at the selected artwork age{anatomy.age===undefined?" (age not recorded)":""}. See the full history in Biology &amp; DNA.</p>}
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm"><a href="#appearance-notes" className="text-primary underline">Appearance notes</a><a href="#species-lineage" className="text-primary underline">Species &amp; measurements</a><a href="#anatomical-markings" className="text-primary underline">Anatomical markings</a></div>
     </div>
-    <p className="text-xs text-muted-foreground">These notes describe stable traits, not clothing or poses. Generating new artwork never changes the sheet automatically. Results still depend on the chosen image model.</p>
+    <p className="text-xs text-muted-foreground">Generating new artwork never changes canonical lore automatically. Results depend on the chosen image model.</p>
     </>}
   </section>;
 }
