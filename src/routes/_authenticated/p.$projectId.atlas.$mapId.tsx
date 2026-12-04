@@ -151,6 +151,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { focus, seed, terrain,year:routeYear } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
+  const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
@@ -893,9 +894,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <p className="mt-3 text-xs text-muted-foreground">The selected year follows you between nested maps. Feature and linked lore dates both limit visibility; undated records remain visible.</p>
             </PopoverContent>
           </Popover>
-          <Popover>
-            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Layers" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[70dvh] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto"><LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} /></PopoverContent>
+          <Popover open={displayOpen} onOpenChange={setDisplayOpen}>
+            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Display settings" title="Display settings" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Layers":t==="personal"?"My view":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} canEdit={canReadSecrets&&mode==="edit"&&!taskBlocked}/>:displayTab==="personal"?<ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
           </Popover>
           <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="hidden h-11 w-11 shrink-0 shadow-panel sm:inline-flex" />
           <Popover>
@@ -931,7 +932,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         )}
         {spanKm && view && <ScaleBar spanKm={spanKm} W={W} k={view.k} />}
 
-        {!commandsOpen && !inspectorVisible && !libraryPlacing && <MapLegend features={visible.filter((f) => !isFog(f))} layers={layers} fogOn={fogOn} />}
+        {!commandsOpen && !inspectorVisible && !libraryPlacing && <Button size="sm" variant="secondary" className="absolute right-2 bottom-24 z-20 h-9 shadow-panel" onClick={()=>{setDisplayTab("legend");setDisplayOpen(true);}}>Legend</Button>}
 
         {mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
 
@@ -983,7 +984,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
-          <ViewOptions view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm ? spanKm / grid.cols : null} parentName={parent?.name ?? null} reducedMotion={reducedMotion} indoors={indoors} />
+          <Button variant="ghost" size="icon" aria-label="Grid, sky and display preferences" onClick={()=>{setDisplayTab("personal");setDisplayOpen(true);}} className="h-11 w-11"><Layers/></Button>
           {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
         </div>
         {(mode === "edit" || lensId === "physical" || commandsOpen&&group==="select") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>

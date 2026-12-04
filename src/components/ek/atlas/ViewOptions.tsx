@@ -29,16 +29,13 @@ function Row({ id, label, hint, checked, disabled, onChange }: { id: string; lab
 }
 
 /** Grid and live-sky switches for the map viewer. These are personal viewing options, not map data. */
-export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedMotion, indoors }: {
-  view: MapViewPrefs; onChange: (patch: Partial<MapViewPrefs>) => void; grid: MapGrid; cellKm: number | null; parentName: string | null; reducedMotion: boolean; indoors: boolean;
+export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedMotion, indoors, embedded=false }: {
+  view: MapViewPrefs; onChange: (patch: Partial<MapViewPrefs>) => void; grid: MapGrid; cellKm: number | null; parentName: string | null; reducedMotion: boolean; indoors: boolean; embedded?:boolean;
 }) {
   const skyOff = reducedMotion || indoors;
   // The map toolbar runs along the top on phones, so the panel opens beneath it instead of beside it.
   const mobile = useIsMobile();
-  return (
-    <Popover>
-      <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Grid and sky" className={cn("h-11 w-11", view.grid && "bg-primary/15 ring-1 ring-primary")}><Grid3x3 /></Button></PopoverTrigger>
-      <PopoverContent side={mobile ? "bottom" : "right"} align="start" collisionPadding={8} className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-3">
+  const content=<div className="space-y-1">
         <p className="eyebrow">Reference grid</p>
         <Row id="view-grid" label="Show grid" checked={view.grid} onChange={(grid) => onChange({ grid })}
           hint={`Columns A–${colLabel(grid.cols - 1)}, rows 1–${grid.rows}${cellKm ? ` · each square about ${fmtDist(cellKm)} across` : ""}`} />
@@ -51,7 +48,7 @@ export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedM
         <p className="mt-2 text-xs text-muted-foreground">
           {reducedMotion ? "Your device asks for reduced motion, so the sky stays still." : indoors ? "This map is too close-up for sky effects." : "Only on your screen — nothing here is saved to the map, and it pauses while you draw."}
         </p>
-      </PopoverContent>
-    </Popover>
-  );
+  </div>;
+  if(embedded)return content;
+  return <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Grid and sky" className={cn("h-11 w-11",view.grid&&"bg-primary/15 ring-1 ring-primary")}><Grid3x3/></Button></PopoverTrigger><PopoverContent side={mobile?"bottom":"right"} align="start" collisionPadding={8} className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-3">{content}</PopoverContent></Popover>;
 }

@@ -718,3 +718,7 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
  .creative-workspace .workspace-page .eyebrow{letter-spacing:.12em;}
 }
 @media(prefers-reduced-motion:reduce){.creative-workspace *{scroll-behavior:auto!important;}}
+
+/* Atlas: keep the selected object usable on small screens and retain a map preview. */
+@media (max-width: 767px) { .command-centre .map-inspector { max-height: 50dvh; bottom: calc(4.25rem + env(safe-area-inset-bottom)); } .command-centre .map-inspector > div:first-child { padding: .375rem .625rem; } .command-centre .command-tools { max-height: 48dvh; } }
+@media (min-width: 768px) and (max-width: 1279px) { .command-centre .map-inspector { width: min(20rem,40vw); } }
