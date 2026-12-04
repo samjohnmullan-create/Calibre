@@ -722,3 +722,56 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
 /* Atlas: keep the selected object usable on small screens and retain a map preview. */
 @media (max-width: 767px) { .command-centre .map-inspector { max-height: 50dvh; bottom: calc(4.25rem + env(safe-area-inset-bottom)); } .command-centre .map-inspector > div:first-child { padding: .375rem .625rem; } .command-centre .command-tools { max-height: 48dvh; } }
 @media (min-width: 768px) and (max-width: 1279px) { .command-centre .map-inspector { width: min(20rem,40vw); } }
+
+/* Shared responsive defaults. Utility classes may opt into a denser or larger control. */
+@layer components {
+  .responsive-control { height: 2.25rem; }
+  .responsive-control-compact { height: 2rem; }
+  .responsive-control-icon { width: 2.25rem; height: 2.25rem; }
+  .responsive-field { height: 2.25rem; min-width: 0; }
+  .responsive-dialog { width: 100%; max-width: 32rem; padding: 1.5rem; }
+  .responsive-sheet { padding: 1.5rem; }
+  @media (max-width: 767px) {
+    .responsive-control, .responsive-field { height: 2.75rem; }
+    .responsive-control-compact { height: 2.25rem; }
+    .responsive-control-icon { width: 2.5rem; height: 2.5rem; }
+    .responsive-dialog {
+      width: calc(100% - 1.5rem);
+      max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)) - max(1rem, env(safe-area-inset-bottom)));
+      min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
+      padding: 1rem;
+      border-radius: var(--radius);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .responsive-sheet {
+      max-width: 100vw;
+      max-height: 100dvh;
+      padding-inline: 1rem;
+      padding-block-start: max(1rem, env(safe-area-inset-top));
+      padding-block-end: max(1rem, env(safe-area-inset-bottom));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
+}
+@media (max-width: 767px) {
+  .creative-workspace .workspace-page {
+    padding-inline: clamp(.625rem, 3.5vw, 1rem);
+  }
+  .creative-workspace .workspace-page :is(h1, h2, h3) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .creative-workspace .workspace-page h1.text-4xl {
+    font-size: clamp(1.75rem, 7vw, 2.25rem);
+  }
+  .creative-workspace .workspace-page :is(input, textarea, select) {
+    max-width: 100%;
+  }
+  .creative-workspace .workspace-toolbar {
+    padding-inline-start: max(.5rem, env(safe-area-inset-left));
+    padding-inline-end: max(.5rem, env(safe-area-inset-right));
+  }
+}
