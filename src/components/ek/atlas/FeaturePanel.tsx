@@ -1,3 +1,5 @@
+import {commerceTypes} from "@/lib/ek/domain-connections";
+import {economicFacts} from "@/lib/ek/commerce-forge";
 import {audioToolFor} from "@/lib/ek/studio-handoff";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -217,7 +219,7 @@ function EntryCard({ projectId, entryId, onOpen, mapId }: { projectId: string; e
   if (!e) return <p className="text-sm text-muted-foreground">This entry is hidden or still loading.</p>;
   const excerpt = publicText(full?.body).trim();
   const T = typeDef(e.type);
-  const props = (Array.isArray(e.properties) ? (e.properties as unknown as Property[]) : []).filter((p) => p.key && p.value && !isBannerProperty(p.key));
+  const props = (Array.isArray(e.properties) ? (e.properties as unknown as Property[]) : []).filter((p) => p.key && p.value && !p.key.startsWith("_") && !isBannerProperty(p.key));
   const elsewhere = [...new Set(feats.map((f) => f.map_id))].filter((id) => id !== mapId);
   const ownMap = maps.find((m) => m.lore_entry_id === e.id && m.id !== mapId);
   return (
@@ -228,6 +230,7 @@ function EntryCard({ projectId, entryId, onOpen, mapId }: { projectId: string; e
       <div className="mt-3 overflow-hidden rounded-lg empty:hidden [&_img]:max-h-48 [&_img]:w-full [&_img]:object-cover"><EntryArtwork entry={e} /></div>
       {excerpt && <p className="mt-3 line-clamp-6 whitespace-pre-line text-sm leading-relaxed">{excerpt}</p>}
       {props.length > 0 && <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">{props.map((p, i) => <div key={i} className="contents"><dt className="text-muted-foreground">{p.key}</dt><dd>{p.value}</dd></div>)}</dl>}
+      {(commerceTypes as readonly string[]).includes(e.type)&&!e.is_secret&&<details className="mt-4 rounded border p-2"><summary className="cursor-pointer font-medium text-sm">Commerce & trade</summary><dl className="mt-2 space-y-1">{economicFacts(e.properties).map(f=><div key={f.label} className="text-xs break-words"><dt className="text-muted-foreground">{f.label}</dt><dd>{f.value}</dd></div>)}</dl><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}} hash="commerce-forge" className="mt-2 block text-sm text-primary hover:underline">Open Commerce Forge</Link></details>}
       <div className="mt-5"><RelationshipsPanel projectId={projectId} entryId={e.id} onOpen={onOpen} /></div>
       {(elsewhere.length > 0 || ownMap) && (
         <div className="mt-5"><p className="eyebrow">Also on</p>

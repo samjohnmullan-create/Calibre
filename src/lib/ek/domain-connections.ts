@@ -1,10 +1,12 @@
 import {isCanonical} from "./canon-status";
 import {contextEdgeActive} from "./world-context";
-export type Domain="faith"|"ecology"|"artisan";
+export type Domain="faith"|"ecology"|"artisan"|"commerce";
 const living=["flora","fauna","species"] as const;
 const habitat=["biome","region","territory","landmark"] as const;
 const makers=["character","ruler","faction","civilisation"] as const;
 const works=["artefact","instrument","landmark","settlement"] as const;
+export const commerceTypes=["kingdom","settlement","region","territory","civilisation","faction","road"] as const;
+const markets=["kingdom","settlement","region","territory","civilisation","faction"] as const;
 type Rule={key:string;source:readonly string[];target:readonly string[]};
 export const DOMAIN_RULES:Record<Domain,readonly Rule[]>={
  faith:[
@@ -31,6 +33,11 @@ export const DOMAIN_RULES:Record<Domain,readonly Rule[]>={
  {key:"crafted_in",source:["artefact","instrument"],target:["settlement","landmark","region"]},
  {key:"located_within",source:["landmark","settlement"],target:["settlement","region","kingdom","territory"]},
  {key:"architectural_tradition_of",source:["settlement","landmark"],target:["civilisation","faction"]},
+ ],
+ commerce:[
+ {key:"trades_with",source:markets,target:markets},
+ {key:"supplies",source:markets,target:markets},
+ {key:"connects",source:["road"],target:["settlement","region","kingdom","territory","landmark"]},
  ],
 };
 type Entry={id:string;project_id:string;name:string;type:string;is_secret:boolean;properties:unknown;start_year?:number|null};

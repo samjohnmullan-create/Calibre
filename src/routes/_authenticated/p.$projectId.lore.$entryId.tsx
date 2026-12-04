@@ -1,3 +1,5 @@
+import {CommerceForge} from "@/components/ek/CommerceForge";
+import {commerceTypes} from "@/lib/ek/domain-connections";
 import {SpecimenCatalogue} from "@/components/ek/SpecimenCatalogue";
 import {DomainForge} from "@/components/ek/DomainForge";
 import {HerbalistFieldGuide,Alchemist} from "@/components/ek/NaturalForge";
@@ -404,6 +406,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     ...(["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)?[{id:"artisan-forge",label:"Artisan & architecture"}]:[]),
     ...(draft.type==="artefact"&&!wardrobeAssetKind(draft.properties)?[{id:"alchemist",label:"Alchemist"}]:[]),
     ...(["civilisation","kingdom","religion","species","biome"].includes(draft.type)?[{id:"cultural-dossier",label:"Connected world"}]:[]),
+    ...((commerceTypes as readonly string[]).includes(draft.type)?[{id:"commerce-forge",label:"Commerce"}]:[]),
     { id: "story", label: reading ? "Story" : "Writing" },
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
@@ -475,6 +478,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
           {["species","fauna"].includes(draft.type)&&<EntrySection id="specimen-catalogue" title="Cadaver & scientific specimen catalogue"><SpecimenCatalogue key={entry.id} projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/>{draft.type==="fauna"&&<div className="mt-4"><SpeciesScientificView subjectType="fauna" projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading||!canEdit?undefined:flush} onCalloutsChange={reading||!canEdit?undefined:(path,labels)=>update({properties:setAnatomyCallouts(latest.current.properties,path,labels)})}/></div>}</EntrySection>}
           {["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)&&<EntrySection id="artisan-forge" title="Artisan & architecture"><DomainForge key={entry.id+":artisan"} domain="artisan" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
+          {(commerceTypes as readonly string[]).includes(draft.type)&&<EntrySection id="commerce-forge" title="Commerce & economic systems"><CommerceForge key={entry.id} projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeSave={flush}/></EntrySection>}
           <EntrySection id="story" hidden={hiddenTab("profile")} title={reading ? "Story" : "Writing"}>
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
