@@ -1,3 +1,4 @@
+import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
 import { Button } from "@/components/ui/button";
 import type { PortraitInputReview as Review, VisualProfileReview } from "@/lib/ek/portrait-input-review";
 import { Lock, AlertTriangle } from "lucide-react";
@@ -41,15 +42,14 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
   review?: Review; stale: boolean; loading: boolean; error: string; disabled: boolean; onReview: () => void;
 }) {
   return <section aria-label="Artwork inputs" className="min-w-0 space-y-3 rounded-md border p-3">
-    <h3 className="text-sm font-medium">What will Spark use?</h3>
-    <p className="text-xs text-muted-foreground">Check the saved lore, references and current settings before generating. Reviewing inputs does not start a paid image job.</p>
+    <SparkContextInspector open scope={review?"resolved":"selected"} stale={!!review&&stale} description="Review the saved lore, reference images and generation settings. The server resolves the actual artwork inputs when you request a review." rows={review?[{label:"Subject",value:review.subject},{label:"Model",value:review.model+" · "+review.delivery},{label:"References",value:String(review.references.length)},{label:"Destination",value:"Review artwork before saving to lore"}]:[]}>
     <Button type="button" variant="outline" size="sm" className="min-h-11 w-full"
       disabled={disabled || loading} onClick={onReview}>
       {loading ? "Checking inputs…" : review ? "Refresh input review" : "Review inputs · Free"}
     </Button>
     {error && <p role="alert" className="break-words text-xs text-destructive">{error}</p>}
     {review && <>
-      {stale && <p role="status" className="rounded border p-2 text-xs text-muted-foreground">Settings changed. This is the previous review. Refresh to see the updated inputs.</p>}
+
       <dl className="space-y-2 break-words text-xs">
         <div><dt className="font-medium">Subject</dt><dd>{review.subject}</dd></div>
         <div><dt className="font-medium">Model</dt><dd>{review.model} · {review.delivery}{review.output && ` · ${review.output}`}</dd></div>
@@ -74,6 +74,7 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
       </details>
       <p className="text-xs text-muted-foreground">This is a preview of the resolved inputs at review time. Changes to lore, artwork or model availability can change a later generation. Image models may not follow every detail.</p>
     </>}
+    </SparkContextInspector>
   </section>;
 }
 
