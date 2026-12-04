@@ -2,6 +2,7 @@ import type { Property } from "./api";
 import { propValue, setProp } from "./blueprints";
 import { DEEP_PACKS, type DeepField, type DeepPack } from "./deep-dive-catalog";
 import { SPECIES_LINK_KEY, LEGACY_DEEP_SPECIES_KEY } from "./species-link-keys";
+import { characterMeasurementForDeepField } from "./character-measurements";
 
 export { DEEP_PACKS, type DeepField, type DeepPack };
 export const PACKS_KEY = "_deep_dive_packs";
@@ -59,7 +60,9 @@ export function baselineFor(props: Property[], entries: DeepEntry[], pack: DeepP
   return entries.find(e => e.id === id && e.type === type);
 }
 export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepField, entries: DeepEntry[], individual: boolean) {
-  const own = propValue(props, deepKey(pack.id, field.id));
+  const currentKey = individual ? characterMeasurementForDeepField("character",pack.id,field.id) : undefined;
+  // Keep an older conflicting value until its owner explicitly reconciles it.
+  const own = propValue(props, deepKey(pack.id, field.id)) || (currentKey ? propValue(props,currentKey) : "");
   if (own || !individual || field.personal || field.individual) return { value: own, inherited: false };
   const baseline = baselineFor(props, entries, pack);
   const value = baseline ? propValue(propertiesOf(baseline.properties), deepKey(pack.id, field.id)) : "";
@@ -73,7 +76,7 @@ export function sexCharacteristics(props: Property[], entries: DeepEntry[], type
 }
 /** Conservative: true only when Age or Apparent age clearly reads under 18. "18+", "300", "3 centuries" and "ancient" do not count. */
 export function readsUnderage(props: Property[]): boolean {
-  return [propValue(props, "Age"), propValue(props, deepKey("vitals", "apparent-age"))].some(text => {
+  return [propValue(props, "Age"), propValue(props, "Apparent age"), propValue(props, deepKey("vitals", "apparent-age"))].some(text => {
     if (/\b(child|children|kid|teens?|teenager|adolescent|minor|underage|infant|toddler|preteen|juvenile)\b/i.test(text)) return true;
     for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(\+|centur\w*|millenni\w*|thousand|hundred|k\b)?/gi)) {
       if (!m[2] && Number(m[1]) < 18) return true;

@@ -10,6 +10,7 @@ import type { Property } from "@/lib/ek/api";
 import { propValue, setProp } from "@/lib/ek/blueprints";
 import { selectedSpeciesId, setSpeciesLink } from "@/lib/ek/visual-lore";
 import { personalityEditorOwnsDeepField } from "@/lib/ek/character-personality";
+import { characterMeasurementForDeepField } from "@/lib/ek/character-measurements";
 import {
   activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, packProgress, packsFor,
   readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, type DeepEntry, type DeepPack,
@@ -23,7 +24,7 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
   const available = packsFor(type);
   const active = activePacks(properties, type);
   const individual = isIndividual(type);
-  const editableFields = (pack: DeepPack) => applicableFields(properties, pack, type, entries).filter(f => !personalityEditorOwnsDeepField(type, pack.id, f.id));
+  const editableFields = (pack: DeepPack) => applicableFields(properties, pack, type, entries).filter(f => !personalityEditorOwnsDeepField(type, pack.id, f.id) && !characterMeasurementForDeepField(type,pack.id,f.id));
   const progress = (pack: DeepPack) => {
     if (!individual) return packProgress(properties, pack, type, entries);
     const fields = editableFields(pack);
@@ -88,6 +89,7 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
           {open && <div id={`pack-${pack.id}`} className="grid gap-x-5 gap-y-5 border-t px-3 py-4 sm:grid-cols-2 sm:px-4">
             {!readOnly && fieldsFor(pack, type).some(f => f.adult) && <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type).length ? "Set Sex characteristics in Physiology & bonds to show these details." : ""}</p>}
             {individual && pack.id === "psychology" && <p className="text-xs text-muted-foreground sm:col-span-2">Temperament, values, empathy, moral compass, humour and character growth are edited once in <a href="#character-personality" className="text-primary underline">Personality &amp; knowledge</a>. The additional details below remain available.</p>}
+            {individual && pack.id === "vitals" && <p className="text-xs text-muted-foreground sm:col-span-2">Height, weight and apparent age are recorded in <a href="#species-lineage" className="text-primary underline">Biology &amp; DNA</a>. Other measurements and notes remain here.</p>}
             {editableFields(pack).map(field => {
               const key = deepKey(pack.id, field.id);
               const id = `deep-${pack.id}-${field.id}`;

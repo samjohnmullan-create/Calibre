@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  activePacks, boundDeepFacts, DEEP_PACKS, deepKey, enablePack, fieldsFor, isPackOpen, packProgress, packsFor,
+  activePacks, boundDeepFacts, DEEP_PACKS, deepKey, enablePack, fieldsFor, isPackOpen, packProgress, packsFor, readsUnderage,
   resolveDeepField, resolvedDeepProperties, savedInPack, SPECIES_KEY, CULTURE_KEY, PACKS_KEY,
 } from "@/lib/ek/deep-dive";
 import { visualLoreContext, SPECIES_LINK_KEY, setSpeciesLink } from "@/lib/ek/visual-lore";
+import { characterMeasurementForDeepField, legacyCharacterMeasurement } from "@/lib/ek/character-measurements";
 import { artworkPrompt, describingFacts } from "@/lib/ek/archetypes";
 import { CULTURE_FIELDS, CULTURE_TYPES, figurePrompt } from "@/lib/ek/culture";
 import { BLUEPRINTS, setProp } from "@/lib/ek/blueprints";
@@ -218,4 +219,25 @@ describe("shared species baseline", () => {
   const props=[{key:SPECIES_LINK_KEY,value:species.id},{key:SPECIES_KEY,value:"missing"}];
   expect(resolveDeepField(props,physiology,dimorphism,[species],true).value).toBe("");
  });
+});
+
+
+describe("single character measurement editor", () => {
+  it("uses the authoritative individual measurement when the old field is absent", () => {
+    expect(resolveDeepField([{key:"Height",value:"178 cm"}],pack("vitals"),field("vitals","height"),[],true).value).toBe("178 cm");
+    expect(resolveDeepField([{key:"Weight",value:"70 kg"}],pack("vitals"),field("vitals","weight"),[],true).value).toBe("70 kg");
+    expect(resolveDeepField([{key:"Apparent age",value:"35"}],pack("vitals"),field("vitals","apparent-age"),[],true).value).toBe("35");
+  });
+  it("retains unresolved legacy measurements and never treats a species value as an individual one", () => {
+    const props=[{key:"Height",value:"178 cm"},{key:deepKey("vitals","height"),value:"181 cm"}];
+    expect(resolveDeepField(props,pack("vitals"),field("vitals","height"),[],true).value).toBe("181 cm");
+    expect(resolveDeepField([{key:"Height",value:"178 cm"}],pack("vitals"),field("vitals","height"),[],false).value).toBe("");
+    expect(legacyCharacterMeasurement(props,"Height")).toBe("181 cm");
+    expect(characterMeasurementForDeepField("species","vitals","height")).toBeUndefined();
+    expect(characterMeasurementForDeepField("character","vitals","scars")).toBeUndefined();
+  });
+  it("recognises the canonical apparent age as well as the legacy age", () => {
+    expect(readsUnderage([{key:"Apparent age",value:"16"}])).toBe(true);
+    expect(readsUnderage([{key:"Apparent age",value:"35"}])).toBe(false);
+  });
 });

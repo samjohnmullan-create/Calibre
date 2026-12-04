@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { genericEditorFields, specialistEditorKeys } from "@/lib/ek/lore-editor-fields";
+import { genericEditorFields, specialistEditorKeys, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
 import { templateFields, propValue } from "@/lib/ek/blueprints";
 import { TRAIT_GROUPS } from "@/lib/ek/traits";
 import { CHARACTER_FIELDS } from "@/lib/ek/visual-lore";
@@ -46,5 +46,22 @@ describe("lore editing field ownership", () => {
   it("reserves culture fields only when the matching section is present", () => {
     expect(specialistEditorKeys("species", [], [], ["diet"])).toContain("Diet");
     expect(specialistEditorKeys("species", [], [], [])).not.toContain("Diet");
+  });
+});
+
+describe("species and physical field ownership", () => {
+  it("keeps questionnaire traits in the species editor without removing unrelated options", () => {
+    expect(speciesQuestionOwnsField("species","Diet")).toBe(true);
+    expect(speciesQuestionOwnsField("species","Covering")).toBe(true);
+    expect(speciesQuestionOwnsField("species","Eye shape")).toBe(true);
+    expect(speciesQuestionOwnsField("species","Breath & element")).toBe(false);
+    expect(speciesQuestionOwnsField("character","Diet")).toBe(false);
+  });
+  it("separates physical and societal sections with no duplicate sections", () => {
+    const sections=["appearance","hair","eyes","body","skin","diet","society","magic","advancement"];
+    const split=splitCharacterCultureSections(sections);
+    expect(split.biology).toEqual(sections.slice(0,6));
+    expect(split.society).toEqual(sections.slice(6));
+    expect([...split.biology,...split.society]).toEqual(sections);
   });
 });
