@@ -4,10 +4,12 @@ import { fail, reply, READ, worldIdArg, type Db, type J } from "../common";
 import { recordId, expectedVersion, year, EDIT, checkVersion, checkYears, nonempty } from "../world-write";
 import { validateType } from "../lore-write";
 import { CANON_STATES, setCanonState } from "@/lib/ek/canon-status";
-import { ingredientProfileSchema, applyIngredientProfileEdit, readHarvestParts, writeHarvestParts, preparationDependencyIssue } from "@/lib/ek/ingredient-profile";
-import { preparationSchema, preparationSelections, readPreparation, ingredientCandidates, writePreparation } from "@/lib/ek/natural-forge";
+import { INGREDIENT_PROFILE_KEY, HARVEST_PARTS_KEY, readIngredientProfile, ingredientProfileSchema, applyIngredientProfileEdit, readHarvestParts, writeHarvestParts, preparationDependencyIssue } from "@/lib/ek/ingredient-profile";
+import { PREPARATION_KEY, preparationSchema, preparationSelections, readPreparation, ingredientCandidates, writePreparation } from "@/lib/ek/natural-forge";
 import { writeCurrency } from "@/lib/ek/commerce-forge";
 import { appendLexicon, lexemeSchema } from "@/lib/ek/language-forge";
+import { loreFact } from "@/lib/ek/visual-lore";
+import { checkedCollection } from "./character-workspace";
 import type { Property } from "@/lib/ek/api";
 import type { Database, Json } from "@/integrations/supabase/types";
 
@@ -163,7 +165,10 @@ export const setIngredient=defineAppTool({
   handler:async(args,ctx)=>{
     const db=await openOwnedWorld(ctx,args.project_id);
     if(args.profile.reactions!==undefined)fail("Reaction edits require their dedicated workflow; omit reactions to preserve them.");
-    return editProperties(db,args,["flora","fauna","artefact"],p=>applyIngredientProfileEdit(p,args.profile));
+    return editProperties(db,args,["flora","fauna","artefact"],p=>{
+      if(loreFact(p,INGREDIENT_PROFILE_KEY)&&!readIngredientProfile(p))fail("Stored ingredient profile is invalid. Review it before editing.");
+      return applyIngredientProfileEdit(p,args.profile);
+    });
   }
 });
 const componentSchema=z.object({id:recordId,name:z.string().trim().min(1).max(80),description:z.string().max(1200),season:z.string().max(100),profile:ingredientProfileSchema}).strict();
@@ -174,7 +179,7 @@ export const upsertComponent=defineAppTool({
     const db=await openOwnedWorld(ctx,args.project_id);
     if(args.component.profile.reactions!==undefined)fail("Omit reactions to preserve existing reactions.");
     return editProperties(db,args,["flora","fauna"],p=>{
-      const parts=readHarvestParts(p),old=parts.find(x=>x.id===args.component.id);
+      const parts=checkedCollection(p,HARVEST_PARTS_KEY,readHarvestParts),old=parts.find(x=>x.id===args.component.id);
       const next={...args.component,profile:{...args.component.profile,...(old?.profile.reactions!==undefined?{reactions:old.profile.reactions}:{})}};
       return writeHarvestParts(p,old?parts.map(x=>x.id===next.id?next:x):[...parts,next]);
     });
@@ -187,6 +192,7 @@ export const setPreparation=defineAppTool({
     const db=await openOwnedWorld(ctx,args.project_id),old=await ownedLore(db,args.project_id,args.entry_id);
     checkVersion(old.updated_at,args.expected_updated_at);
     if(old.type!=="artefact")fail("Preparations belong to artefacts.");
+    if(loreFact(old.properties,PREPARATION_KEY)&&!readPreparation(old.properties))fail("Stored preparation is invalid. Review it before editing.");
     // Fetch only the reachable graph, not every entry in a large world.
     const entries:Awaited<ReturnType<typeof ownedLore>>[]=[];
     const seen=new Set<string>([args.entry_id]),pending=[...args.preparation.ingredientIds];
@@ -196,6 +202,7 @@ export const setPreparation=defineAppTool({
       if(seen.size>=501)fail("Preparation dependency exceeds the review limit.");
       seen.add(id);
       const row=await ownedLore(db,args.project_id,id);
+      if(loreFact(row.properties,PREPARATION_KEY)&&!readPreparation(row.properties))fail("A linked preparation is invalid. Review it before editing.");
       entries.push(row);
       pending.push(...(readPreparation(row.properties)?.ingredientIds??[]));
     }
