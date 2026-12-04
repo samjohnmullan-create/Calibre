@@ -6,11 +6,11 @@ export const CHARACTER_TABS=[
  {id:"family",label:"Family & relationships",description:"Lineage, offspring, bloodlines and connections",icon:Users},
  {id:"wardrobe",label:"Wardrobe Studio",description:"Clothing design, figures, outfits and fitting",icon:Shirt},
  {id:"art",label:"Art Studio",description:"Portraits, poses, identity sheets and map tokens",icon:Palette},
- {id:"gallery",label:"Gallery",description:"All saved artwork for this character",icon:Images},
+ {id:"gallery",label:"Media",description:"Saved artwork and audio references for this character",icon:Images},
  {id:"history",label:"History & lore",description:"Life timeline, past events, personal memories and revisions",icon:History}
 ] as const;
 export type CharacterTab=typeof CHARACTER_TABS[number]["id"];
-export const CHARACTER_SECTION_TABS:Record<string,CharacterTab>={"story":"profile","details":"profile","attributes":"profile","species-lineage":"profile","body-form":"biology","anatomical-markings":"biology","character-evolution":"biology","visual-dna":"biology","family-lineage":"family","connections":"family","wardrobe-design":"wardrobe","smart-wardrobe":"wardrobe","figure-wardrobe":"wardrobe","cover-artwork":"art","identity":"art","generation-intelligence":"art","map-token":"art","gallery":"gallery","character-conversation":"history","character-voice":"profile","character-personality":"profile","character-life-timeline":"history","character-memories":"history","appears":"history","deep-dive":"history","active-period":"history","revisions":"history"};
+export const CHARACTER_SECTION_TABS:Record<string,CharacterTab>={"story":"profile","details":"profile","attributes":"profile","species-lineage":"profile","body-form":"biology","anatomical-markings":"biology","character-evolution":"biology","visual-dna":"biology","family-lineage":"family","connections":"family","wardrobe-design":"wardrobe","smart-wardrobe":"wardrobe","figure-wardrobe":"wardrobe","cover-artwork":"art","identity":"art","generation-intelligence":"art","map-token":"art","gallery":"gallery","music-forge":"gallery","sound-forge":"gallery","character-conversation":"history","character-voice":"profile","character-personality":"profile","character-life-timeline":"history","character-memories":"history","appears":"history","deep-dive":"history","active-period":"history","revisions":"history"};
 export function CharacterTabs({value,onChange,wardrobeAvailable}:{value:CharacterTab;onChange:(tab:CharacterTab)=>void;wardrobeAvailable:boolean}){
  const tabs=CHARACTER_TABS.filter(t=>t.id!=="wardrobe"||wardrobeAvailable);
  const current=tabs.find(t=>t.id===value)??tabs[0];

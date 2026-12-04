@@ -18,3 +18,6 @@ describe("scene context bridge",()=>{
 });
 
 it("supports explicit sound handoffs without changing the existing default tools",()=>{expect(requestedAudioTool("settlement","sounds")).toBe("sounds");expect(requestedAudioTool("settlement",undefined)).toBe("music");expect(requestedAudioTool("character","sounds")).toBe("voices");expect(requestedAudioTool(undefined,"sounds")).toBe("sounds");expect(requestedAudioTool("unknown","sounds")).toBeUndefined();});
+
+import {entryStudioActions} from "@/lib/ek/studio-handoff";
+it("routes character themes explicitly into music while retaining default voice and preparation handoffs",()=>{expect(requestedAudioTool("character","music")).toBe("music");expect(requestedAudioTool("character",undefined)).toBe("voices");expect(entryStudioActions("character",[]).map(a=>a.id)).toEqual(["voice","music","scenes"]);expect(entryStudioActions("flora",[])[0]?.studio).toBe("herbalist");expect(entryStudioActions("artefact",[{key:"_wardrobe_asset_kind",value:"garment"}]).some(a=>a.studio==="alchemist")).toBe(false);});

@@ -1,5 +1,6 @@
 import {supportsSoundForge} from "./sound-forge";
 import {supportsMusicForge} from "./music-forge";
+import {wardrobeAssetKind} from "./wardrobe";
 import {emptyScene,newSceneMember,readScene,readStoryboard,SCENE_LOCATIONS,SCENE_KEY,type ScenePlan} from "./scene-studio";
 import {loreFact,setLoreFact} from "./visual-lore";
 import {readableWriting,writingLinks} from "./writing-links";
@@ -15,6 +16,7 @@ export function audioToolFor(type:string):"voices"|"instruments"|"music"|undefin
 export type SubjectAudioTool="voices"|"instruments"|"music"|"sounds";
 export function requestedAudioTool(type:string|undefined,requested:unknown):SubjectAudioTool|undefined{
  if(requested==="sounds"&&(!type||supportsSoundForge(type)))return "sounds";
+ if(requested==="music"&&(!type||supportsMusicForge(type)))return "music";
  return type?audioToolFor(type):undefined;
 }
 type Subject={id:string;project_id:string;type:string};
@@ -54,4 +56,17 @@ export function initialScenePlan(properties:unknown,entries:readonly SceneSubjec
   const cast=seed.castIds.flatMap(id=>{const e=allowed.find(e=>e.id===id&&["character","ruler"].includes(e.type));return e?[{...newSceneMember(id,0),useIdentity:!!(loreFact(e.properties,"_identity_face")||e.cover_path)}]:[];}).map((m,i)=>({...m,position:newSceneMember(m.entryId,i).position}));
   const location=allowed.find(e=>e.id===seed.locationId&&(SCENE_LOCATIONS as readonly string[]).includes(e.type));
   return {...emptyScene(),cast,locationId:location?.id,year:seed.year,direction:seed.direction??""};
+}
+
+export type EntryStudioAction={id:string;label:string;studio:"audio"|"scenes"|"herbalist"|"alchemist";audioTool?:"sounds"|"music"};
+export function entryStudioActions(type:string,properties:unknown):EntryStudioAction[]{
+ const actions:EntryStudioAction[]=[];
+ if(type==="character"||type==="ruler"){actions.push({id:"voice",label:"Open Voice Forge",studio:"audio"},{id:"music",label:"Compose character theme",studio:"audio",audioTool:"music"});}
+ else if(type==="instrument"){actions.push({id:"instrument",label:"Open Instrument Designer",studio:"audio"},{id:"music",label:"Compose or audition",studio:"audio",audioTool:"music"});}
+ else if(supportsMusicForge(type))actions.push({id:"music",label:"Compose associated music",studio:"audio",audioTool:"music"});
+ if(supportsSoundForge(type))actions.push({id:"sounds",label:"Open Sound Forge",studio:"audio",audioTool:"sounds"});
+ if(type==="flora")actions.unshift({id:"herbalist",label:"Open in Herbalist",studio:"herbalist"});
+ if(type==="artefact"&&!wardrobeAssetKind(properties))actions.unshift({id:"alchemist",label:"Open in Alchemist",studio:"alchemist"});
+ actions.push({id:"scenes",label:"Find linked scenes",studio:"scenes"});
+ return actions;
 }

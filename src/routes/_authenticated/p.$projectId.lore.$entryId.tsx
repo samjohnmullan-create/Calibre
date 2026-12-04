@@ -2,7 +2,9 @@ import {CommerceForge} from "@/components/ek/CommerceForge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {SpecimenCatalogue} from "@/components/ek/SpecimenCatalogue";
 import {DomainForge} from "@/components/ek/DomainForge";
-import {HerbalistFieldGuide,Alchemist} from "@/components/ek/NaturalForge";
+import {HerbalistFieldGuide} from "@/components/ek/NaturalForge";
+import {readPreparation,preparationSelections} from "@/lib/ek/natural-forge";
+import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem} from "@/components/ui/dropdown-menu";
 import {LanguageForge} from "@/components/ek/LanguageForge";
 import {CulturalDossier} from "@/components/ek/CulturalDossier";
 import {GroupConversation} from "@/components/ek/GroupConversation";
@@ -10,14 +12,12 @@ import {CharacterLifeTimeline} from "@/components/ek/CharacterLifeTimeline";
 import {EventImpactPanel} from "@/components/ek/EventImpactPanel";
 import {applyEventImpact,type ImpactReview} from "@/lib/ek/event-impact";
 import {CharacterAttitudes} from "@/components/ek/CharacterAttitudes";
-import {audioToolFor} from "@/lib/ek/studio-handoff";
+import {entryStudioActions,type EntryStudioAction} from "@/lib/ek/studio-handoff";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import { WorkspaceEditorHeader } from "@/components/ek/WorkspaceEditorHeader";
-import { supportsMusicForge } from "@/lib/ek/music-forge";
-import { MusicForge } from "@/components/ek/MusicForge";
-import { SoundForge } from "@/components/ek/SoundForge";
-import { supportsSoundForge } from "@/lib/ek/sound-forge";
+import { MUSIC_KEY, SONG_PLAN_KEY, readMusicBrief, readSongPlan } from "@/lib/ek/music-forge";
+import { SOUND_KEY, readSoundBrief, SOUND_LABELS } from "@/lib/ek/sound-forge";
 import { revealEntrySection } from "@/components/ek/WorkspaceSections";
 import { SparkEntryToolkit,type SparkEntryTool } from "@/components/ek/SparkEntryToolkit";
 import { CharacterTabs, CHARACTER_SECTION_TABS, type CharacterTab } from "@/components/ek/CharacterTabs";
@@ -61,7 +61,7 @@ import { LoreEditor, extractMentions, extractText } from "@/components/ek/LoreEd
 import { GenerationIntelligence } from "@/components/ek/GenerationIntelligence";
 import { SpeciesIdentityPanel } from "@/components/ek/SpeciesIdentityPanel";
 import { SPECIES_QUESTION_KEYS } from "@/lib/ek/species-questionnaire";
-import {loreProperties, CHARACTER_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
+import {loreFact,loreProperties, CHARACTER_FIELDS, selectedSpeciesId, withSpeciesDefaults, inheritedSpeciesFacts } from "@/lib/ek/visual-lore";
 import { CultureBlueprint, FigureCreator } from "@/components/ek/CultureBlueprint";
 import { BiomePicker } from "@/components/ek/BiomePicker";
 import { CharacterDraftDialog } from "@/components/ek/CharacterDraftDialog";
@@ -395,6 +395,11 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     if(tool.launch){const launch=tool.launch;if(launch==="artwork")setArtworkLaunchJob(undefined);setSparkLaunch(old=>({...old,[launch]:old[launch]+1}));}
     requestAnimationFrame(()=>requestAnimationFrame(()=>{const section=revealEntrySection(tool.section);const nested=tool.nested?revealEntrySection(tool.nested):null;(nested??section)?.scrollIntoView?.({block:"start"});}));
   }
+  const preparation=readPreparation(draft.properties);
+  const hasMusic=!!(loreFact(draft.properties,MUSIC_KEY)||loreFact(draft.properties,SONG_PLAN_KEY));
+  const hasSound=!!loreFact(draft.properties,SOUND_KEY);
+  const studioActions=entryStudioActions(draft.type,draft.properties);
+  function openStudio(action:EntryStudioAction){if(entry.project_id!==projectId)return;void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:action.studio,subject:entry.id,audioTool:action.audioTool}})).catch(()=>{});}
   const nav = [
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
     ...(["story","event"].includes(draft.type)?[{id:"scene-studio",label:"Scene Studio"}]:[]),
@@ -404,7 +409,9 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     ...(["species","fauna","flora","biome","region"].includes(draft.type)?[{id:"ecology-forge",label:"Bestiary & ecology"}]:[]),
     ...(["species","fauna"].includes(draft.type)?[{id:"specimen-catalogue",label:"Cadaver & specimens"}]:[]),
     ...(["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)?[{id:"artisan-forge",label:"Artisan & architecture"}]:[]),
-    ...(draft.type==="artefact"&&!wardrobeAssetKind(draft.properties)?[{id:"alchemist",label:"Alchemist"}]:[]),
+    ...(draft.type==="artefact"&&preparation&&!wardrobeAssetKind(draft.properties)?[{id:"alchemist",label:"Preparation"}]:[]),
+    ...(hasMusic?[{id:"music-forge",label:"Music brief"}]:[]),
+    ...(hasSound?[{id:"sound-forge",label:"Sound brief"}]:[]),
     ...(["civilisation","kingdom","religion","species","biome"].includes(draft.type)?[{id:"cultural-dossier",label:"Connected world"}]:[]),
     ...((commerceTypes as readonly string[]).includes(draft.type)?[{id:"commerce-forge",label:"Commerce"}]:[]),
     { id: "story", label: reading ? "Story" : "Writing" },
@@ -425,11 +432,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => {if(reading)setMode("edit");else void flush().then(()=>setMode("read")).catch(()=>{});}}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
       </>} />
-      {entry.project_id===projectId&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Continue in another studio">
-        {audioToolFor(draft.type)&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id}})).catch(()=>{});}}>{audioToolFor(draft.type)==="voices"?"Open Voice Forge":audioToolFor(draft.type)==="instruments"?"Open Instrument Designer":"Open Audio Studio"}</Button>}
-        {supportsSoundForge(draft.type)&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",subject:entry.id,audioTool:"sounds"}})).catch(()=>{});}}>Open Sound Forge</Button>}
-        <Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void (canEdit?flush():Promise.resolve()).then(()=>navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"scenes",subject:entry.id}})).catch(()=>{});}}>Find linked scenes</Button>
-      </div>}
+      {entry.project_id===projectId&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Continue in another studio"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={status==="saving"}>Open in studio ▾</Button></DropdownMenuTrigger><DropdownMenuContent align="start">{studioActions.map(action=><DropdownMenuItem key={action.id} onSelect={()=>openStudio(action)}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>}
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
         <TypeSelect value={draft.type} onChange={(v) => update({ type: v })} className="min-h-11 w-auto gap-2" />
         <button aria-label="Favourite" aria-pressed={draft.is_favorite} onClick={() => update({ is_favorite: !draft.is_favorite })} className="grid h-11 w-11 place-items-center rounded-md border hover:bg-accent"><Star className={cn("h-4 w-4", draft.is_favorite && "fill-primary text-primary")} /></button>
@@ -474,7 +477,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {draft.type==="language"&&<EntrySection id="language-forge" title="Language Forge"><LanguageForge projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeReview={flush}/></EntrySection>}
           {["civilisation","kingdom","religion","species","biome"].includes(draft.type)&&<EntrySection id="cultural-dossier" title="Connected cultural & natural world"><CulturalDossier projectId={projectId} entry={entry} entries={lore}/></EntrySection>}
           {draft.type==="flora"&&<EntrySection id="herbalist" title="Herbalist · botanical field guide"><HerbalistFieldGuide projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore}/></EntrySection>}
-          {draft.type==="artefact"&&!wardrobeAssetKind(draft.properties)&&<EntrySection id="alchemist" title="Alchemist · fictional preparations"><Alchemist projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
+          {draft.type==="artefact"&&preparation&&!wardrobeAssetKind(draft.properties)&&<EntrySection id="alchemist" title="Fictional preparation"><p className="text-sm font-medium">{preparation.kind} · {preparationSelections(preparation).length} selected components</p>{preparation.effect&&<p className="mt-2 text-sm whitespace-pre-wrap">{preparation.effect}</p>}{preparation.limitations&&<p className="mt-2 text-xs text-muted-foreground">{preparation.limitations}</p>}<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio({id:"alchemist",label:"Open in Alchemist",studio:"alchemist"})}>Open preparation workbench</Button></EntrySection>}
           {["religion","deity"].includes(draft.type)&&<EntrySection id="faith-forge" title="Faith & mythology"><DomainForge key={entry.id+":faith"} domain="faith" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
           {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
           {["species","fauna"].includes(draft.type)&&<EntrySection id="specimen-catalogue" title="Cadaver & scientific specimen catalogue"><SpecimenCatalogue key={entry.id} projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/>{draft.type==="fauna"&&<div className="mt-4"><SpeciesScientificView subjectType="fauna" projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading||!canEdit?undefined:flush} onCalloutsChange={reading||!canEdit?undefined:(path,labels)=>update({properties:setAnatomyCallouts(latest.current.properties,path,labels)})}/></div>}</EntrySection>}
@@ -492,8 +495,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {["character","ruler"].includes(draft.type) && <EntrySection id="family-lineage" hidden={hiddenTab("family")} title="Family lineage, bloodlines & offspring"><CharacterLineagePanel key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} entries={lore} readOnly={reading} secret={secret} onChange={properties=>update({properties})} onBeforeCreate={flush}/></EntrySection>}
           {characterWorkspace&&canEdit&&<EntrySection id="character-conversation" hidden={hiddenTab("history")} title="Speak with character"><CharacterConversation key={entry.id} historicalLaunch={historyInterview} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onBeforeSend={flush} onApproveDiscovery={discovery=>{if(!canEdit)throw new Error("Editing is unavailable.");update({properties:appendApprovedDiscovery(latest.current.properties,discovery)});}}/>{!reading&&<details className="mt-4 rounded border p-3"><summary className="cursor-pointer font-medium text-sm">Group conversation</summary><div className="mt-3"><GroupConversation projectId={projectId} entryId={entry.id} entries={lore} beforeSend={flush}/></div></details>}</EntrySection>}
           {characterWorkspace&&<EntrySection id="character-voice" hidden={hiddenTab("profile")} title="Voice Forge"><CharacterVoice key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {supportsSoundForge(draft.type)&&<EntrySection id="sound-forge" title="Sound Forge"><SoundForge key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} summary={draft.summary} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {supportsMusicForge(draft.type)&&<EntrySection id="music-forge" title="Music Forge"><MusicForge key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
+          {hasSound&&<EntrySection id="sound-forge" hidden={hiddenTab("gallery")} title="Saved sound brief"><p className="text-sm">{SOUND_LABELS[readSoundBrief(draft.properties,draft.type).kind]}</p><p className="text-xs text-muted-foreground mt-1">Edit the brief and create audio in Audio Studio.</p>{studioActions.some(a=>a.id==="sounds")&&<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio(studioActions.find(a=>a.id==="sounds")!)}>Open Sound Forge</Button>}</EntrySection>}
+          {hasMusic&&<EntrySection id="music-forge" hidden={hiddenTab("gallery")} title="Saved music brief"><p className="text-sm">{readMusicBrief(draft.properties).genre} · {readMusicBrief(draft.properties).mood}</p><p className="mt-1 text-xs text-muted-foreground capitalize">{readSongPlan(draft.properties).purpose.replace(/-/g," ")} · Compose and review music in Audio Studio.</p>{studioActions.some(a=>a.id==="music")&&<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio(studioActions.find(a=>a.id==="music")!)}>Open Music Studio</Button>}</EntrySection>}
           {characterWorkspace&&<EntrySection id="character-personality" hidden={hiddenTab("profile")} title="Personality & speaking style"><CharacterPersonality properties={draft.properties} type={draft.type} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {characterWorkspace&&canEdit&&<EntrySection id="character-life-timeline" hidden={hiddenTab("history")} title="Character Life Timeline"><CharacterLifeTimeline projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,start_year:draft.start_year,end_year:draft.end_year,is_secret:secret}} properties={draft.properties} entries={lore} onInterview={year=>{setHistoryInterview(old=>({year,sequence:(old?.sequence??0)+1}));setCharacterTab("history");requestAnimationFrame(()=>revealEntrySection("character-conversation")?.scrollIntoView?.({block:"start"}));}} onPortrait={reading?undefined:stageId=>{setHistoryPortrait(old=>({stageId,sequence:(old?.sequence??0)+1}));setCharacterTab("art");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("cover-artwork")?.scrollIntoView?.({block:"start"})));}} onOpenSection={id=>{const tab=CHARACTER_SECTION_TABS[id];if(tab)setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection(id)?.scrollIntoView?.({block:"start"})));}}/></EntrySection>}
           {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" hidden={hiddenTab("history")} title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/><div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Knowledge &amp; beliefs</h3><CharacterKnowledge key={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></div>{!reading&&canEdit&&<div className="mt-4"><EventImpactPanel projectId={projectId} entryId={entry.id} entries={lore} beforeReview={flush} onApply={applyImpact}/></div>}</EntrySection>}
