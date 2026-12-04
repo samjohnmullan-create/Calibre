@@ -20,12 +20,13 @@ async function downloadIllustration(path: string): Promise<Blob> {
   return data;
 }
 
-export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties, onBeforeGenerate, onCalloutsChange }: {
+export function SpeciesScientificView({ projectId, entryId, name, coverPath, properties, onBeforeGenerate, onCalloutsChange,subjectType="species" }: {
   projectId: string;
   entryId: string;
   name: string;
   coverPath: string | null;
   properties: Property[];
+  subjectType?:"species"|"fauna";
   onBeforeGenerate?: () => Promise<void>;
   onCalloutsChange?: (path: string, callouts: AnatomyCallout[]) => void;
 }) {
@@ -36,7 +37,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const gallery = useLoreGallery(projectId, entryId);
-  const lineages = readRaces(properties);
+  const lineages = subjectType==="species"?readRaces(properties):[];
   const lineage = lineages.find(item => item.id === lineageId);
   const approvals = readSpeciesVisuals(properties);
   const sources = artworkSources({ cover_path: coverPath, properties }, gallery.data ?? [])
@@ -52,13 +53,13 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
   const prepared = usePreparedArtwork(imagePath ?? undefined, downloadIllustration);
   const selectedProperties = lineage ? raceResolvedProperties(properties, setRace([], lineage)) : properties;
   const isDiagram = !!imagePath && anatomyDiagramScope(imagePath) !== undefined;
-  const draftSections = scientificSections(selectedProperties, false);
+  const draftSections = scientificSections(selectedProperties, false,subjectType);
   const plate: ScientificPlate = {
     name: name.trim() || "Unnamed species",
-    subject: lineage?.name ?? "Species overview",
+    subject: lineage?.name ?? (subjectType==="fauna"?"Creature overview":"Species overview"),
     illustrationLabel: isDiagram ? sources.find(source => source.path === imagePath)?.label : undefined,
     callouts: imagePath && isDiagram ? readAnatomyCallouts(properties, imagePath) : [],
-    sections: includeReproduction ? scientificSections(selectedProperties, true) : draftSections,
+    sections: includeReproduction&&subjectType==="species" ? scientificSections(selectedProperties, true,subjectType) : draftSections,
   };
   const canExport = !exporting && (!!plate.sections.length || !!imagePath) && (!imagePath || !!prepared?.value);
 
@@ -83,7 +84,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="species-scientific-title" className="font-display text-2xl">Scientific View</h2>
-          <p className="text-sm text-muted-foreground">Build an anatomy plate from the species’ recorded traits and a diagram or existing artwork.</p>
+          <p className="text-sm text-muted-foreground">Build a scientific anatomy plate from recorded traits and a diagram or existing artwork.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {onBeforeGenerate && <AnatomyDiagramGenerator projectId={projectId} entryId={entryId} lineageId={lineage?.id}
@@ -119,9 +120,9 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
             {sources.map((item, index) => <option key={item.path} value={item.path}>{index + 1}. {item.label}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+        {subjectType==="species"&&<label className="flex items-center gap-2 text-sm sm:col-span-2">
           <input type="checkbox" checked={includeReproduction} onChange={event => setIncludeReproduction(event.target.checked)} /> Include reproductive anatomy and development
-        </label>
+        </label>}
       </fieldset>
       {(exportError || prepared?.error || gallery.isError) && <p role="alert" className="text-sm text-destructive">
         {exportError || prepared?.error || "Gallery artwork could not be loaded."}
@@ -156,7 +157,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
               </dl>
             </EntrySection>)}
           </div>
-          : <p className="p-4 text-sm text-muted-foreground">Add anatomy or measurements in Species traits to fill this plate.</p>}
+          : <p className="p-4 text-sm text-muted-foreground">Add anatomy or measurements in the original lore record to fill this plate.</p>}
       </article>
     </section>
   );
