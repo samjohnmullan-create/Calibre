@@ -1,3 +1,5 @@
+import {EventImpactPanel} from "@/components/ek/EventImpactPanel";
+import {applyEventImpact,type ImpactReview} from "@/lib/ek/event-impact";
 import {CharacterAttitudes} from "@/components/ek/CharacterAttitudes";
 import {audioToolFor} from "@/lib/ek/studio-handoff";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
@@ -348,6 +350,19 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     await save(true, { value: next, updatedAt, unchangedBody });
     toast.success("Character draft applied");
   }
+  async function applyImpact(review:ImpactReview,selected:string[]){
+    if(!canEdit||reading)throw new Error("Editing is unavailable.");
+    if(latest.current!==savedDraft.current)throw new Error("Save pending changes and generate a fresh review.");
+    const before=latest.current;
+    const {data:rows,error:sourceError}=await supabase.from("lore_entries").select("id,type,is_secret,updated_at").eq("project_id",projectId).in("id",[review.eventId,...(review.targetId?[review.targetId]:[])]);
+    if(sourceError||!rows?.some(e=>e.id===review.eventId&&e.type==="event"&&!e.is_secret&&e.updated_at===review.eventUpdatedAt)||(review.targetId&&!rows?.some(e=>e.id===review.targetId&&!e.is_secret&&e.updated_at===review.targetUpdatedAt)))throw new Error("The event or relationship target changed. Generate a fresh review.");
+    const {data:row,error}=await supabase.from("lore_entries").select("name,type,summary,tags,is_favorite,start_year,end_year,properties,body,body_text,mentions").eq("project_id",projectId).eq("id",entry.id).eq("updated_at",review.subjectUpdatedAt).maybeSingle();
+    if(error||!row||latest.current!==before)throw new Error("The character changed. Generate a fresh review.");
+    const next={...row,body:row.body as JSONContent|null,properties:applyEventImpact(loreProperties(row.properties),review,selected,()=>crypto.randomUUID())};
+    clearTimeout(timer.current);
+    await save(true,{value:next,updatedAt:review.subjectUpdatedAt,unchangedBody:{body_text:row.body_text,mentions:row.mentions}});
+    toast.success("Selected event consequences saved");
+  }
   const templateKeys = templateFields(draft.type, savedTemplate);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
   const isOwnField = (k: string) => (reading || !identityKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
@@ -450,7 +465,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {supportsSoundForge(draft.type)&&<EntrySection id="sound-forge" title="Sound Forge"><SoundForge key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} summary={draft.summary} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {supportsMusicForge(draft.type)&&<EntrySection id="music-forge" title="Music Forge"><MusicForge key={entry.id} projectId={projectId} entryId={entry.id} name={draft.name} summary={draft.summary} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {characterWorkspace&&<EntrySection id="character-personality" hidden={hiddenTab("profile")} title="Personality & speaking style"><CharacterPersonality properties={draft.properties} type={draft.type} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" hidden={hiddenTab("history")} title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/><div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Knowledge &amp; beliefs</h3><CharacterKnowledge key={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></div></EntrySection>}
+          {["character","ruler"].includes(draft.type)&&<EntrySection id="character-memories" hidden={hiddenTab("history")} title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/><div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Knowledge &amp; beliefs</h3><CharacterKnowledge key={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></div>{!reading&&canEdit&&<div className="mt-4"><EventImpactPanel projectId={projectId} entryId={entry.id} entries={lore} beforeReview={flush} onApply={applyImpact}/></div>}</EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="character-evolution" hidden={hiddenTab("biology")} title="Character evolution"><CharacterEvolutionPanel key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="visual-dna" hidden={hiddenTab("biology")} title="Visual DNA"><VisualDNAPanel properties={draft.properties} inherited={inheritedTraits} readOnly={reading||!canEdit} onChange={properties=>update({properties})} /></EntrySection>}
           {["character","ruler"].includes(draft.type) && <EntrySection id="identity" hidden={hiddenTab("art")} title="Identity sheet & references"><CharacterIdentitySheet sheetLaunch={sheetLaunch} projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} readOnly={reading} canGenerate={artworkSpec(shape).kind === "portrait" && !artworkSpec(shape).transparent} onBeforePin={flush} onApprove={async (key,value) => { if (reading) throw new Error("Editing is unavailable."); if (latest.current.properties.some(p=>p.key===key && p.value)) throw new Error("This slot is already pinned."); clearTimeout(timer.current); const next={...latest.current,properties:setIdentityValue(latest.current.properties,key,value)}; latest.current=next; setDraft(next); await save(true); }} onChange={(key,value) => { if (!reading) update({properties:setIdentityValue(latest.current.properties,key,value)}); }} /></EntrySection>}
