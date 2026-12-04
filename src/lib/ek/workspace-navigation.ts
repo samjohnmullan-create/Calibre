@@ -2,12 +2,14 @@ import type { FeatureId } from "./theme";
 
 type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write" | "/p/$projectId/explore" | "/p/$projectId/universe";
 export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling" | "Publishing";
-export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "explore" | "universe";
+export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "herbalist" | "alchemist" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "explore" | "universe";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
   { id: "lore", to: "/p/$projectId/lore", label: "Lore", group: "Worldbuilding", mobile: true },
   { id: "species", to: "/p/$projectId/species", label: "Species", group: "Worldbuilding" },
+  { id: "herbalist", to: "/p/$projectId/lore", label: "Herbalist", group: "Worldbuilding" },
+  { id: "alchemist", to: "/p/$projectId/lore", label: "Alchemist", group: "Worldbuilding" },
   { id: "atlas", to: "/p/$projectId/atlas", label: "Atlas", group: "Worldbuilding", feature: "atlas", mobile: true },
   { id: "universe", to: "/p/$projectId/universe", label: "Living Universe", group: "Chronicle" },
   { id: "timeline", to: "/p/$projectId/timeline", label: "Timeline", group: "Chronicle", feature: "timeline" },
@@ -30,8 +32,10 @@ export function activeWorkspace(projectId: string, pathname: string, search = ""
   if (normalized === root) return "home";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "scenes") return "scenes";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "audio") return "audio";
+  if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "herbalist") return "herbalist";
+  if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "alchemist") return "alchemist";
   return WORKSPACE_NAV.find(n => {
-    if (n.id === "home" || n.id === "scenes" || n.id === "audio") return false;
+    if (n.id === "home" || n.id === "scenes" || n.id === "audio" || n.id === "herbalist" || n.id === "alchemist") return false;
     const path = n.to.replace("$projectId", projectId);
     return normalized === path || normalized.startsWith(path + "/");
   })?.id;
@@ -42,6 +46,8 @@ export const WORKSPACE_DESCRIPTIONS: Record<WorkspaceId,{description:string;keyw
  home:{description:"Continue work and capture new ideas",keywords:"dashboard recent project"},
  lore:{description:"People, places, factions, facts and reference material",keywords:"encyclopedia codex entries characters items magic"},
  species:{description:"Species, races, anatomy and inheritance",keywords:"creatures biology bestiary races"},
+ herbalist:{description:"Botanical catalogue, plant lore and linked preparations",keywords:"herb herbs flora botany plants medicinal fictional ingredients"},
+ alchemist:{description:"Fictional potions, elixirs, ingredients and magical effects",keywords:"alchemy potion brewing fantasy preparations reagent"},
  atlas:{description:"Explore maps, globe, terrain and geographical planning",keywords:"map geography climate rivers globe cartography"},
  timeline:{description:"Historical events, calendars and eras",keywords:"dates calendar chronicle history"},
  relationships:{description:"Connections, families and faction networks",keywords:"links lineage family tree network"},
@@ -58,5 +64,5 @@ export function workspaceMatches(item:WorkspaceItem,query:string){
 }
 export function workspaceTarget(id:WorkspaceId,projectId:string){
  const item=WORKSPACE_NAV.find(x=>x.id===id)!;
- return {pathname:item.to.replace("$projectId",projectId),search:id==="audio"?"?studio=audio":id==="scenes"?"?studio=scenes":""};
+ return {pathname:item.to.replace("$projectId",projectId),search:["audio","scenes","herbalist","alchemist"].includes(id)?"?studio="+id:""};
 }

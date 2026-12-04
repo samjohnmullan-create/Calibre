@@ -5,7 +5,7 @@ import {WORKSPACE_DESCRIPTIONS,type WorkspaceItem} from "@/lib/ek/workspace-navi
 import type {ReactNode} from "react";
 export function WorkspaceDestination({item,projectId,className,onClick,selected,children}:{item:WorkspaceItem;projectId:string;className?:string;onClick?:()=>void;selected?:boolean;children:ReactNode}){
  const common={params:{projectId},onClick,className,"aria-current":selected?"page" as const:undefined};
- if(item.id==="audio"||item.id==="scenes")return <Link {...common} to="/p/$projectId/lore" search={{studio:item.id}}>{children}</Link>;
+ if(item.id==="audio"||item.id==="scenes"||item.id==="herbalist"||item.id==="alchemist")return <Link {...common} to="/p/$projectId/lore" search={{studio:item.id}}>{children}</Link>;
  if(item.id==="lore")return <Link {...common} to="/p/$projectId/lore" search={{}}>{children}</Link>;
  return <Link {...common} to={item.to}>{children}</Link>;
 }

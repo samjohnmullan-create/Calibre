@@ -1,3 +1,4 @@
+import {NaturalForgeWorkspace} from "@/components/ek/NaturalForgeWorkspace";
 import {handoffId} from "@/lib/ek/studio-handoff";
 import { AudioStudio } from "@/components/ek/AudioStudio";
 import { SceneLibrary } from "@/components/ek/SceneLibrary";
@@ -24,9 +25,9 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
   loader: async ({ context, params }) => { await context.queryClient.ensureQueryData(loreIndexQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
-  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio"; subject?: string; book?: string; chapter?: string; audioTool?: "sounds" } => ({
+  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio" | "herbalist" | "alchemist"; subject?: string; book?: string; chapter?: string; audioTool?: "sounds" } => ({
     subject: handoffId(s.subject), book: handoffId(s.book), chapter: handoffId(s.chapter), audioTool:s.audioTool==="sounds"?"sounds":undefined,
-    ...(s.studio==="scenes"||s.studio==="audio"?{studio:s.studio}:{}),
+    ...(s.studio==="scenes"||s.studio==="audio"||s.studio==="herbalist"||s.studio==="alchemist"?{studio:s.studio}:{}),
     ...(typeof s.tag === "string" && s.tag ? { tag: s.tag } : {}),
     ...(typeof s.cat === "string" && s.cat ? { cat: s.cat } : {}),
   }),
@@ -61,6 +62,7 @@ function LoreLibrary() {
   const filterCount=Number(!!filters.type)+Number(filters.canon!=="all")+Number(filters.favourite)+Number(filters.secret!=="all");
   const counts = (c: string) => lore.filter((e) => typeDef(e.type).category === c).length;
   if(search.studio==="audio")return <AudioStudio key={[projectId,search.subject,search.book,search.chapter,search.audioTool].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject} bookId={search.book} chapterId={search.chapter} audioTool={search.audioTool}/>;
+  if(search.studio==="herbalist"||search.studio==="alchemist")return <NaturalForgeWorkspace key={projectId+":"+search.studio} projectId={projectId} mode={search.studio} entries={lore} canEdit={canEdit}/>;
   if(search.studio==="scenes")return <SceneLibrary key={[projectId,search.subject].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject}/>;
 
   return (
@@ -76,6 +78,7 @@ function LoreLibrary() {
           {canEdit&&<Button onClick={() => setOpen(true)}><Plus className="mr-1 h-4 w-4" />New entry</Button>}
         </div>
       </div>
+      <div className="mt-4 flex flex-wrap gap-2"><Button variant="outline" size="sm" asChild><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"herbalist"}}>Herbalist</Link></Button><Button variant="outline" size="sm" asChild><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"alchemist"}}>Alchemist</Link></Button></div>
       <div className="mt-4 flex gap-2"><Input value={q} onChange={e=>setQ(e.target.value)} aria-label="Filter lore" placeholder="Find people, places, tags…" className="min-w-0 flex-1 h-11"/><Button className="h-11" variant={filterOpen?"secondary":"outline"} aria-expanded={filterOpen} onClick={()=>setFilterOpen(v=>!v)}><SlidersHorizontal/>Filters{filterCount?" ("+filterCount+")":""}</Button></div>
       {filterOpen&&<section aria-label="Advanced lore filters" className="mt-2 rounded-xl border bg-card p-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs"><label className="block">Entry type<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.type} onChange={e=>setFilters(f=>({...f,type:e.target.value}))}><option value="">Any type</option>{types.map(t=><option value={t} key={t}>{typeDef(t).label}</option>)}</select></label><label>Canon status<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.canon} onChange={e=>setFilters(f=>({...f,canon:e.target.value as LoreFilters["canon"]}))}><option value="all">All statuses</option>{CANON_STATES.map(t=><option key={t} value={t}>{CANON_LABELS[t]}</option>)}</select></label><label>Sort by<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.sort} onChange={e=>setFilters(f=>({...f,sort:e.target.value as LoreFilters["sort"]}))}><option value="recent">Recently edited</option><option value="name">Name A–Z</option><option value="type">Entry type</option><option value="oldest">Oldest created</option></select></label>{canEdit&&<label>Visibility<select className="mt-1 block w-full min-h-11 rounded border bg-background px-2" value={filters.secret} onChange={e=>setFilters(f=>({...f,secret:e.target.value as LoreFilters["secret"]}))}><option value="all">All entries</option><option value="visible">Visible to viewers</option><option value="secret">Secret only</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={filters.favourite} onChange={e=>setFilters(f=>({...f,favourite:e.target.checked}))}/>Favourites only</label><Button variant="outline" size="sm" onClick={()=>{setFilters(DEFAULT_LORE_FILTERS);setQ("");void navigate({search:{},replace:true});}}>Clear filters</Button></section>}
       <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">

@@ -6,3 +6,5 @@ describe("workspace command launcher",()=>{
  it("sanitizes punctuation and bounds full text expressions",()=>{expect(prefixTsQuery("   !!! ")).toBe("");expect(prefixTsQuery("old & dragon!")).toBe("old:* & dragon:*");expect(prefixTsQuery(Array(20).fill("a").join(" ")).split(" & ")).toHaveLength(8);});
  it("searches task descriptions and resolves both studio destinations",()=>{expect(WORKSPACE_NAV.filter(w=>workspaceMatches(w,"audiobook")).map(w=>w.id)).toEqual(["audio"]);expect(workspaceTarget("audio","abc")).toEqual({pathname:"/p/abc/lore",search:"?studio=audio"});expect(workspaceTarget("universe","abc").pathname).toBe("/p/abc/universe");});
 });
+
+it("finds the dedicated herbalist and alchemist workspaces",()=>{expect(WORKSPACE_NAV.filter(w=>workspaceMatches(w,"alchemy")).map(w=>w.id)).toContain("alchemist");expect(workspaceTarget("herbalist","abc").search).toBe("?studio=herbalist");expect(workspaceTarget("alchemist","abc").search).toBe("?studio=alchemist");});
