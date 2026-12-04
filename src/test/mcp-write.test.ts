@@ -469,6 +469,11 @@ describe("MCP media management",()=>{
 });
 
 describe("Open Worlds MCP publication and live permissions",()=>{
+  it("does not bypass specialist validation through the generic lore writer",()=>{
+    expect(()=>validateFacts([{key:"_character_memories",value:"[]"}])).toThrow("system properties");
+    expect(()=>mergeFacts([{key:"_canon_status",value:"canon"}],[{key:" _canon_status",value:"draft"}])).toThrow("system properties");
+    expect(mergeFacts([{key:"_canon_status",value:"canon"}],[{key:"Motto",value:"Hold fast"}])).toEqual([{key:"_canon_status",value:"canon"},{key:"Motto",value:"Hold fast"}]);
+  });
   const stamp="2026-11-19T00:00:00Z";
   const sourceDigest="a".repeat(64),rev=entry;
   const draft={title:"Vale",introduction:"Welcome",theme:"hearth" as const,entries:[],maps:[]};
