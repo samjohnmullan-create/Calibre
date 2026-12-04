@@ -8,6 +8,8 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { advancedAtlasTools, calculateCalibration, changeTerrain, previewCalibration, applyCalibration, previewTerrain, readGeography } from "@/lib/mcp/tools/advanced-atlas";
+import { manualTerrainDraft } from "@/lib/ek/terrain-edit";
 import { naturalForgeParityTools, editReaction, previewPreparation, approvePreparation, editSpeciesResponse, editVariant, editLexeme } from "@/lib/mcp/tools/natural-forge-parity";
 import { emptyIngredient, readIngredientProfile, writeIngredientProfile } from "@/lib/ek/ingredient-profile";
 import { emptyPreparation, writePreparation } from "@/lib/ek/natural-forge";
@@ -29,7 +31,7 @@ import { readMemories, MEMORY_KEY } from "@/lib/ek/character-memories";
 import { atlasWritingTools, setBeat, setIdea, setPlacement, setLayer, deleteWorkspaceRecord, replaceChapter, validatePlacement } from "@/lib/mcp/tools/atlas-writing";
 import { ownerWorkspaceTools, getOwnerLore, deleteOwnerLore, replaceDocumentText, indexLoreDocument, documentChunk, updateOwnerMetadata } from "@/lib/mcp/tools/owner-workspace";
 
-const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn() } }));
+const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn(), storage:{from:vi.fn()} } }));
 const publicationMock=vi.hoisted(()=>({ownerPublication:vi.fn(),ownerView:vi.fn((current)=>current),preparePublication:vi.fn(),savePublication:vi.fn(),changePublication:vi.fn()}));
 vi.mock("@/lib/ek/open-worlds.server",()=>publicationMock);
 vi.mock("@/lib/mcp/supabase", () => ({ supabaseForUser: vi.fn(async () => mock.db) }));
@@ -108,7 +110,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 121 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 129 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
@@ -120,12 +122,12 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 121 : 24);
+    expect(names).toHaveLength(admin ? 129 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
-    for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools,...naturalForgeParityTools])expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools,...naturalForgeParityTools,...advancedAtlasTools])expect(names.includes(tool.name)).toBe(admin);
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -140,7 +142,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?129:24);
+      expect(names).toHaveLength(admin?137:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
@@ -735,5 +737,76 @@ describe("Natural Forge parity and reviewed fictional calculations",()=>{
   it("refuses dictionary corrections that duplicate an existing word",async()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,type:"language",properties:[{key:"Lexicon",value:"ka = Sun\nra = Moon"}]}));
     await expect(editLexeme.handler({...args,change:{operation:"replace",word:"ka",expected_meaning:"Sun",replacement:{word:"RA",meaning:"Star"}}},ctx)).rejects.toThrow("duplicates");
+  });
+});
+
+describe("advanced Atlas MCP calibration and terrain review",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();mock.db.storage.from.mockReset();});
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world,map_id:entry,expected_updated_at:stamp};
+  const parent={id:user,project_id:world,name:"Parent",parent_map_id:null,realm_id:null,image_path:world+"/maps/"+user+"/v1.png",width:1000,height:1000,scale:"region",span_km:100,coverage:null,transform:null,calibration_status:"uncalibrated",calibration_error:null,updated_at:stamp};
+  const child={...parent,id:entry,name:"Child",image_path:world+"/maps/"+entry+"/v1.png",parent_map_id:user,span_km:null};
+  const placement={x0:.2,y0:.2,x1:.4,y1:.4};
+  function mapList(rows:unknown[]){
+    const q={select:vi.fn(),eq:vi.fn(),order:vi.fn(),range:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.order.mockReturnValue(q);return q;
+  }
+  function anchorRows(rows:unknown[]){
+    const q={select:vi.fn(),eq:vi.fn(),order:vi.fn(),limit:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.order.mockReturnValue(q);return q;
+  }
+  for(const tool of advancedAtlasTools)it(tool.name+" requires the current administrator role",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("uses the same affine placement and calibration engine as Atlas",()=>{
+    const result=calculateCalibration([],placement,child,parent);
+    expect(result.status).toBe("approximate");expect(result.matrix).toEqual([.2,0,.2,0,.2,.2]);
+    const precise=calculateCalibration([{child:[0,0],parent:[.2,.2]},{child:[1,0],parent:[.4,.2]},{child:[0,1],parent:[.2,.4]}],undefined,child,parent);
+    expect(precise.status).toBe("calibrated");expect(precise.error).toBeLessThan(.000001);
+  });
+  it("rejects degenerate and out-of-bounds landmark fits",()=>{
+    expect(()=>calculateCalibration([{child:[0,0],parent:[0,0]},{child:[0,0],parent:[.5,.5]}],undefined,child,parent)).toThrow("distinct");
+    expect(()=>calculateCalibration([{child:[0,0],parent:[.9,.9]}],placement,child,parent)).toThrow("outside");
+  });
+  it("rejects nesting a map beneath its descendant",async()=>{
+    const nested={...parent,parent_map_id:entry};
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(mapList([{...child,parent_map_id:null},nested])).mockReturnValueOnce(anchorRows([]));
+    await expect(previewCalibration.handler({...args,parent_map_id:user,placement},ctx)).rejects.toThrow("descendant");
+  });
+  it("keeps proposed replacement anchors preview-only",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(mapList([parent,child])).mockReturnValueOnce(anchorRows([]));
+    const r=await previewCalibration.handler({...args,parent_map_id:user,placement,proposed_anchors:[]},ctx);
+    expect(r.structuredContent).toMatchObject({can_apply:false,calibration:{status:"approximate"}});
+  });
+  it("rejects a stale reviewed placement before writing the map",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(mapList([parent,child])).mockReturnValueOnce(anchorRows([]));
+    await expect(applyCalibration.handler({...args,parent_map_id:user,placement,review_digest:"a".repeat(64),approval:"apply_reviewed_map_calibration",reviewed_artwork:true},ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("edits one terrain feature while retaining other geography",()=>{
+    const base=manualTerrainDraft(null,child.image_path),withPeak=changeTerrain(base,{operation:"add",kind:"peak",points:[[.3,.4]],attributes:{height:1700,name:"Peak"}});
+    const next=changeTerrain(withPeak,{operation:"add",kind:"ridge",points:[[.2,.4],[.4,.4]]});
+    expect(next.peaks).toEqual(withPeak.peaks);expect(next.sourceImagePath).toEqual(child.image_path);expect(next.ridges).toHaveLength(1);
+    expect(()=>changeTerrain(next,{operation:"remove",selection:{kind:"peak",index:99}})).toThrow("no longer exists");
+  });
+  it("reports an absent geography document instead of inventing terrain",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(child));
+    const bucket={list:vi.fn(async()=>({data:[],error:null})),download:vi.fn()};
+    mock.db.storage.from.mockReturnValue(bucket);
+    const r=await readGeography.handler({project_id:world,map_id:entry,kind:"elevation",char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({source_current:null,file_digest:null,json_chunk:"null"});
+    expect(bucket.download).not.toHaveBeenCalled();
+  });
+  it("never applies terrain saved against earlier artwork",async()=>{
+    const model=manualTerrainDraft(null,world+"/maps/"+entry+"/v0.png");
+    const raw=JSON.stringify(model),bucket={list:vi.fn(async()=>({data:[{name:entry+".json",metadata:{size:raw.length}}],error:null})),download:vi.fn(async()=>({data:{size:raw.length,text:async()=>raw},error:null})),upload:vi.fn()};
+    mock.db.storage.from.mockReturnValue(bucket);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(child));
+    const r=await readGeography.handler({project_id:world,map_id:entry,kind:"elevation",char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({source_current:false});
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(child));
+    await expect(previewTerrain.handler({...args,expected_file_digest:r.structuredContent.file_digest as string,change:{operation:"settings",lowland_m:80,notes:"Updated"},char_offset:0,max_chars:12000},ctx)).rejects.toThrow("different artwork");
+    expect(bucket.upload).not.toHaveBeenCalled();
   });
 });
