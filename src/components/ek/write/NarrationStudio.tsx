@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {supportedDeliveries,deliveryLabel,type Delivery} from "@/lib/ek/audio-director";
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -17,6 +18,7 @@ import type {LoreEntry} from "@/lib/ek/api";
 export function NarrationStudio({projectId,chapterId,lore,selection,openRequest,beforeGenerate}:{projectId:string;chapterId:string;lore:LoreEntry[];selection:()=>string;openRequest:number;beforeGenerate:()=>Promise<boolean>}){
  const [delivery,setDelivery]=useState<Delivery>("saved");
  const [open,setOpen]=useState(false),[text,setText]=useState(""),[speaker,setSpeaker]=useState("narrator"),[profile,setProfile]=useState<VoiceProfile>(DEFAULT_VOICE),[index,setIndex]=useState(0),[clips,setClips]=useState<Record<number,string>>({}),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ useAudioWorkStatus(!!text.trim()||Object.keys(clips).length>0||speaker!=="narrator"||JSON.stringify(profile)!==JSON.stringify(DEFAULT_VOICE)||delivery!=="saved",busy);
  const container=useRef<HTMLElement>(null),lastRequest=useRef(0),active=useRef(true),running=useRef(false),urls=useRef<Record<number,string>>({});
  const list=useServerFn(listCharacterSpeechModels),generate=useServerFn(narratePassage),qc=useQueryClient();
  const catalogue=useQuery({queryKey:["character-speech-catalog"],queryFn:()=>list(),enabled:open,staleTime:300000,retry:false});

@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {useRef,useState,useEffect} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {useQueryClient} from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import {instrumentDesignContext,applyInstrumentFields,instrumentVisualPrompt,typ
 import type {LoreEntry,Property} from "@/lib/ek/api";
 export function InstrumentConcept({projectId,entryId,name,summary,properties,entries,disabled,onApply}:{projectId:string;entryId?:string;name:string;summary:string;properties:Property[];entries:LoreEntry[];disabled:boolean;onApply:(next:{name:string;summary:string;properties:Property[]})=>void}){
  const [brief,setBrief]=useState(""),[culture,setCulture]=useState(""),[draft,setDraft]=useState<InstrumentDraft|null>(null),[selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ useAudioWorkStatus(!!brief.trim()||!!culture||!!draft,busy);
  const generate=useServerFn(draftInstrument),qc=useQueryClient(),running=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const cultures=entries.filter(e=>e.project_id===projectId&&!e.is_secret&&["civilisation","kingdom","region","settlement","faction","religion"].includes(e.type)).sort((a,b)=>a.name.localeCompare(b.name));

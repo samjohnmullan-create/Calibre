@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -13,6 +14,7 @@ export function InstrumentSoundDesigner({projectId,name,properties,disabled,onCh
  useEffect(()=>()=>{stop();void ctx.current?.close().catch(()=>{});if(url.current)URL.revokeObjectURL(url.current);},[]);
  function change(next:Partial<SoundProfile>){stop();setP(old=>({...old,...next}));setNotice("");if(url.current)URL.revokeObjectURL(url.current);url.current=null;setRecording(null);}
  let profile=p,notes:ReturnType<typeof tuningFrequencies>=[],error="";try{profile={...p,intervals:parseTuningIntervals(intervals)};notes=tuningFrequencies(p.root,profile.intervals,p.reference);}catch(e){error=(e as Error).message;}
+ useAudioWorkStatus(JSON.stringify(profile)!==JSON.stringify(readSoundProfile(properties))||!!error||!!recording||riff.length>0);
  async function play(hz:number){stop();const current=token.current;try{const ac=ctx.current??(ctx.current=new AudioContext());await ac.resume();if(current!==token.current)return;const samples=renderInstrumentNote(profile,hz),buffer=ac.createBuffer(1,samples.length,SOUND_RATE);buffer.copyToChannel(new Float32Array(samples),0);const s=ac.createBufferSource();s.buffer=buffer;s.connect(ac.destination);source.current=s;s.start();s.onended=()=>s.disconnect();}catch{setNotice("Browser audio unavailable.");}}
  function record(frequencies:number[]){stop();try{const wav=renderInstrumentPhrase(profile,frequencies);if(url.current)URL.revokeObjectURL(url.current);url.current=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));setRecording(url.current);}catch(e){setNotice((e as Error).message);}}
  return <details className="rounded-lg border p-3"><summary className="font-medium cursor-pointer">Sound Designer & playable instrument · free</summary><div className="mt-3 space-y-3">

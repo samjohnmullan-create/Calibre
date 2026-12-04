@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
 import {readCulturalMusic,culturalMusicPrompt} from "@/lib/ek/cultural-music";
 import {instrumentLyriaPrompt} from "@/lib/ek/instrument-forge";
@@ -33,6 +34,7 @@ export function MusicForge({projectId,entryId,name,summary,properties,entries,re
   }catch{if(active.current)setError("Music preview could not finish.");}
   finally{running.current=false;if(active.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
  }
+ useAudioWorkStatus(JSON.stringify(brief)!==JSON.stringify(readMusicBrief(properties))||!!sample,busy);
  const locked=readOnly||busy;
  return <div className="min-w-0 space-y-3">
  <p className="text-xs text-muted-foreground">Create a short original musical audition. Genre, mood, tempo and linked instrument descriptions shape the reviewed prompt; they are not exact synthesis controls. Only the prompt is sent to the model.</p>

@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {QueueLoreAudio} from "./QueueLoreAudio";
 import {useServerFn} from "@tanstack/react-start";
 import {SparkButton} from "@/components/ek/SparkButton";
@@ -10,6 +11,7 @@ import {buildSongPrompt,readSongPlan,writeSongPlan,MUSIC_PURPOSES,type MusicBrie
 import type {Property} from "@/lib/ek/api";
 export function SongwritingStudio({projectId,entryId,brief,name,summary,instruments,properties,readOnly,onChange}:{projectId:string;entryId:string;brief:MusicBrief;name:string;summary?:string|null;instruments:MusicInstrument[];properties:Property[];readOnly:boolean;onChange:(p:Property[])=>void}){
  const [open,setOpen]=useState(false),[plan,setPlan]=useState< SongPlan>(()=>readSongPlan(properties)),[draft,setDraft]=useState(""),[notice,setNotice]=useState(""),[direction,setDirection]=useState(""),[lyricsDraft,setLyricsDraft]=useState(""),[lyricsBusy,setLyricsBusy]=useState(false);
+ useAudioWorkStatus(JSON.stringify(plan)!==JSON.stringify(readSongPlan(properties))||!!draft||!!lyricsDraft||!!direction.trim(),lyricsBusy);
  const generateLyrics=useServerFn(draftLoreLyrics);
  async function suggestLyrics(){if(readOnly||lyricsBusy)return;setLyricsBusy(true);setNotice("");setLyricsDraft("");try{const r=await generateLyrics({data:{projectId,entryId,plan,brief,direction}});if(!r.ok){setNotice(r.error);return;}setLyricsDraft(r.lyrics);}catch{setNotice("Lyrics generation unavailable.");}finally{setLyricsBusy(false);}}
  function patch(p:Partial<SongPlan>){setPlan(old=>({...old,...p}));setDraft("");setNotice("");}

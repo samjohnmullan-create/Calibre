@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {useEffect,useRef,useState} from "react";
 import {mixProjectSchema,parseMixProject,validateRelink} from "@/lib/ek/audio-project";
 import {SaveWorldAudio,WorldAudioLibrary} from "@/components/ek/WorldAudioLibrary";
@@ -11,6 +12,7 @@ export function SceneAudioMixer({source,projectId,onRendered}:{source?:string;pr
  const [duration,setDuration]=useState(60),[expected,setExpected]=useState<Partial<Record<MixRole,string>>>({});
  const importRef=useRef<HTMLInputElement>(null);
  const [tracks,setTracks]=useState(defaults),[voiceVolume,setVoiceVolume]=useState(1),[result,setResult]=useState<string|null>(null),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ useAudioWorkStatus(duration!==60||voiceVolume!==1||JSON.stringify(tracks)!==JSON.stringify(defaults)||ROLES.some(role=>!!tracks[role].file||!!expected[role])||!!result,busy);
  const url=useRef<string|null>(null),active=useRef(true),running=useRef(false);
  useEffect(()=>{active.current=true;return()=>{active.current=false;if(url.current)URL.revokeObjectURL(url.current);};},[]);
  function reset(){if(url.current)URL.revokeObjectURL(url.current);url.current=null;setResult(null);setNotice("");setError("");}
