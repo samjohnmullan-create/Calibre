@@ -8,6 +8,8 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { audioWorkspaceTools, queueLoreRecording, queueNarration, saveAudioBrief, saveCulturalDesign, validateAudioBytes, deleteAudio } from "@/lib/mcp/tools/audio-workspace";
+import { worldAudioName } from "@/lib/ek/world-audio";
 import { wardrobeSceneTools, editWardrobeDesign, saveWardrobeAsset, applyWardrobeAsset, setScene, reorderShots, removeShot, generateSceneDraft } from "@/lib/mcp/tools/wardrobe-scene";
 import { wardrobeOf, saveWardrobe } from "@/lib/ek/wardrobe";
 import { savedOutfits } from "@/lib/ek/clothing";
@@ -94,8 +96,9 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 83 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 92 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
+    vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
     const names = await withMcpClient({ endpoint: "https://app.invalid/mcp", handler: request => handler({ request }) }, async client => {
@@ -105,10 +108,12 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 83 : 23);
+    expect(names).toHaveLength(admin ? 92 : 23);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
+    for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
+    expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
@@ -117,11 +122,13 @@ describe("actual tools/list discovery", () => {
   });
   it("advertises paid tools only for administrators when enabled", async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION","true");
+    vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","true");
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?89:23);
+      expect(names).toHaveLength(admin?100:23);
       expect(names.includes("generate_scene_draft")).toBe(admin);
+      expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
   });
@@ -350,6 +357,52 @@ describe("Wardrobe and Scene Studio MCP access",()=>{
     try{
       mock.db.from.mockReturnValueOnce(query({id:world}));
       await expect(generateSceneDraft.handler({...args,approval:"one_generation"},ctx)).rejects.toThrow("paid generation is disabled");
+      expect(mock.db.from).toHaveBeenCalledTimes(1);
+    }finally{vi.unstubAllEnvs();}
+  });
+});
+
+describe("Audio Studio MCP access",()=>{
+  const version="2026-11-19T00:00:00Z",args={project_id:world,entry_id:entry,expected_updated_at:version};
+  for(const tool of audioWorkspaceTools)it(tool.name+" rechecks administrator access",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("checks audio file signatures before saving",()=>{
+    expect(()=>validateAudioBytes(Uint8Array.from([73,68,51,0]),"audio/mpeg")).not.toThrow();
+    expect(()=>validateAudioBytes(Uint8Array.from([0,1,2,3]),"audio/mpeg")).toThrow("invalid MP3/WAV");
+    expect(()=>validateAudioBytes(new TextEncoder().encode("RIFF0000WAVE"),"audio/wav")).not.toThrow();
+    expect(()=>validateAudioBytes(Uint8Array.from([73,68,51,0]),"audio/wav")).toThrow("invalid MP3/WAV");
+  });
+  it("rejects stale versions before linking audio lore",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,type:"story",properties:[],updated_at:"2026-11-20T00:00:00Z"}));
+    await expect(saveAudioBrief.handler({...args,design:{kind:"music",brief:{genre:"Folk",mood:"Calm",tempo:90,instrumentIds:[],prompt:"Original music"}}},ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("does not save music with a missing or inaccessible linked instrument",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,type:"story",properties:[],updated_at:version})).mockReturnValueOnce(query(null));
+    await expect(saveAudioBrief.handler({...args,design:{kind:"music",brief:{genre:"Folk",mood:"Calm",tempo:90,instrumentIds:[user],prompt:"Original music"}}},ctx)).rejects.toThrow("unavailable");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("does not convert unrelated lore into a musical tradition",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,type:"lore",properties:[],updated_at:version}));
+    await expect(saveCulturalDesign.handler({...args,name:"Tradition",summary:"",design:{kind:"tradition",instruments:[],form:"",tonal:"",rhythm:"",customs:"",teaching:"",occasion:"",purpose:"",repertoire:"",balance:""}},ctx)).rejects.toThrow("not an existing musical design");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("refuses paid audio before looking up content when the separate gate is off",async()=>{
+    vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","false");
+    try{
+      mock.db.from.mockReturnValueOnce(query({id:world}));
+      await expect(queueLoreRecording.handler({...args,job_id:user,request:{kind:"music",prompt:"An original score"},approval:"one_audio_job"},ctx)).rejects.toThrow("Paid MCP audio is disabled");
+      expect(mock.db.from).toHaveBeenCalledTimes(1);
+    }finally{vi.unstubAllEnvs();}
+  });
+  it("refuses private library deletion when the library is disabled",async()=>{
+    vi.stubEnv("WORLD_AUDIO_ENABLED","false");
+    try{
+      mock.db.from.mockReturnValueOnce(query({id:world}));
+      await expect(deleteAudio.handler({project_id:world,filename:worldAudioName("music","Theme",entry,"audio/mpeg"),approval:"delete_one_audio_recording"},ctx)).rejects.toThrow("library is not enabled");
       expect(mock.db.from).toHaveBeenCalledTimes(1);
     }finally{vi.unstubAllEnvs();}
   });
