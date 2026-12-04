@@ -1,6 +1,7 @@
 import { PERSONALITY_FIELDS } from "./character-personality";
 import { CULTURE_SECTIONS } from "./culture";
 import { SPECIES_QUESTION_KEYS } from "./species-questionnaire";
+import {INSTRUMENT_FIELDS} from "./instrument-forge";
 
 /** Exact canonical keys only. The specialist owns the editing control, not a
  * second copy of the value. Do not change saved templates or property keys. */
@@ -36,7 +37,7 @@ export function splitCharacterCultureSections(sections: readonly string[]) {
 
 /** Specialist text tools retain the same canonical keys. */
 export function specialistOnlyKeys(type:string):string[]{
- return type==="language"?["Lexicon"]:[];
+ return type==="language"?["Lexicon"]:type==="instrument"?INSTRUMENT_FIELDS.map(f=>f.key):[];
 }
 /** A reader view should display each canonical field once, even if old
  * templates, traits and cultural editors describe that same property. */

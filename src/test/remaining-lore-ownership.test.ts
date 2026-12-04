@@ -1,9 +1,11 @@
 import {describe,it,expect} from "vitest";
-import {linkedFieldDefinitions,resolveLinkedFacts} from "@/lib/ek/linked-lore-fields";
+import {linkedFieldDefinitions,resolveLinkedFacts,satisfiedLinkedFieldKeys} from "@/lib/ek/linked-lore-fields";
 import {relativeRelationshipChoices,relationshipTargetTypes} from "@/lib/ek/relationship-editor";
 import {appendLexicon,editLexeme,readLexicon,unparsedLexiconLines} from "@/lib/ek/language-forge";
 import {specialistEditorKeys,claimReaderField} from "@/lib/ek/lore-editor-fields";
 import {economicEditorKeys} from "@/lib/ek/commerce-forge";
+import {blankReviewFields} from "@/lib/ek/review-fields";
+import {INSTRUMENT_FIELDS} from "@/lib/ek/instrument-forge";
 const entry=(id:string,type:string)=>({id,type,name:id,project_id:"p",is_secret:false});
 const edge=(source_id:string,target_id:string,rel_type:string)=>({id:source_id+target_id+rel_type,source_id,target_id,rel_type,project_id:"p"});
 describe("remaining lore ownership",()=>{
@@ -66,5 +68,17 @@ describe("remaining lore ownership",()=>{
    expect(keys.length).toBeGreaterThan(0);
    expect(new Set(keys).size).toBe(keys.length);
   }
+ });
+});
+
+describe("cross-feature source of truth",()=>{
+ it("excludes an already linked home from blank-field review while retaining unrelated fields",()=>{
+  const facts=resolveLinkedFacts("character","a","p",[],[entry("town","settlement")],[edge("a","town","resides_in")]);
+  const fields=blankReviewFields({name:"A",type:"character",properties:[]},null,satisfiedLinkedFieldKeys(facts));
+  expect(fields.some(f=>f.key==="Home")).toBe(false);
+  expect(fields.some(f=>f.key==="Occupation")).toBe(true);
+ });
+ it("uses Audio Studio as the editing home for every existing instrument design field",()=>{
+  expect(specialistEditorKeys("instrument",[],[],[])).toEqual(INSTRUMENT_FIELDS.map(f=>f.key));
  });
 });

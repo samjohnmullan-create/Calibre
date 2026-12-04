@@ -26,14 +26,15 @@ const makers=field("Maker & forging","Makers & craft notes","Link the creator; k
 const craftPlace=field("Crafted in","Place of manufacture","Where the object was made, not necessarily its cultural origin.",[rule("crafted_in",false,["settlement","landmark","region"],"Link workshop or place")]);
 const origin=field("Cultural origin","Cultural origin","The culture or place of invention; distinct from the particular object's maker.",[rule("cultural_origin_of",true,[...geographic,"civilisation"],"Link cultural origin")],true);
 const rivals=field("Rivals","Recorded rivals","Mutual rivalry is one relationship.",[rule("rival_of",false,["deity"],"Link rival")],true);
-const people:readonly LinkedField[]=[languages,faith,magic,
- field("Leadership","Organisations led","Explicit leadership, not membership or allegiance.",[rule("leads",false,["faction","civilisation"],"Link organisation")]),
- field("Historical events","Historical participation","Author-recorded involvement in an event.",[rule("participated_in",false,["event"],"Link event")]),
- field("Stories","Story appearances","Narrative appearances do not assert that events happened in canon.",[rule("featured_in",false,["story"],"Link story")]),
+const people:readonly LinkedField[]=[
  {key:"Home",label:"Residence",description:"Where this person lives. Birthplace is a separate connection.",rules:[rule("resides_in")],note:true},
  {key:"Birthplace",label:"Birthplace",description:"Where this person was born.",rules:[rule("born_in")],note:true},
  {key:"Allegiance",label:"Affiliations & allegiance",description:"Membership, service and sworn loyalty are distinct relationships.",rules:[rule("member_of"),rule("serves"),rule("sworn_to")],note:true},
  {key:"Possessions",label:"Owned objects & places",description:"Recorded ownership, not necessarily items carried or used in a scene.",rules:[rule("owns")]},
+ languages,faith,magic,
+ field("Leadership","Organisations led","Explicit leadership, not membership or allegiance.",[rule("leads",false,["faction","civilisation"],"Link organisation")]),
+ field("Historical events","Historical participation","Author-recorded involvement in an event.",[rule("participated_in",false,["event"],"Link event")]),
+ field("Stories","Story appearances","Narrative appearances do not assert that events happened in canon.",[rule("featured_in",false,["story"],"Link story")]),
 ];
 const definitions:Record<string,readonly LinkedField[]>={
  character:people,
@@ -105,3 +106,6 @@ export function linkedDossierProperties(properties:readonly Property[],facts:rea
  }))];
 }
 export function linkedChoiceKey(rule:LinkRule){return rule.type+":"+(rule.incoming?"in":"out");}
+
+/** Existing typed links satisfy their matching structured review fields. */
+export function satisfiedLinkedFieldKeys(facts:readonly LinkedFact[]):string[]{return facts.filter(f=>f.links.length>0).map(f=>f.field.key);}

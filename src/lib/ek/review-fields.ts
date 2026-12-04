@@ -11,8 +11,9 @@ import {isVisualDNALocked} from "./visual-dna";
 export type ReviewField={key:string;hint:string;section?:string;options?:readonly string[];multi?:boolean;restricted?:boolean;count?:boolean;units?:readonly string[];range?:{min:number;max:number;unit:string}};
 const norm=(value:string)=>value.trim().toLowerCase();
 /** Use the same property names and available questions as the actual lore editors. */
-export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null):ReviewField[]{
- return reviewFields(entry,species);
+export function blankReviewFields(entry:EntryShape,species?:VisualLoreEntry|null,linkedKeys:readonly string[]=[]):ReviewField[]{
+ const linked=new Set(linkedKeys.map(norm));
+ return reviewFields(entry,species).filter(field=>!linked.has(norm(field.key)));
 }
 export function reviewFields(entry:EntryShape,species?:VisualLoreEntry|null,includeAuthored=false,extra:readonly ReviewField[]=[]):ReviewField[]{
  const props=loreProperties(entry.properties),inherited=inheritedSpeciesFacts(props,species),effective=withSpeciesDefaults(entry,species);
