@@ -26,6 +26,8 @@ declare global {
 
 export function reportLovableError(error: unknown, context: Record<string, unknown> = {}) {
   if (typeof window === "undefined") return;
+  // Reader links are bearer capabilities; do not forward their path or associated exception payload.
+  if (/^\/world\/[^/]+\/?$/.test(window.location.pathname)) return;
   window.__lovableEvents?.captureException?.(
     error,
     {

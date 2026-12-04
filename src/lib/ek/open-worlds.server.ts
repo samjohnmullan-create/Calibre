@@ -30,9 +30,17 @@ export async function ownerPublication(db:SupabaseClient,userId:string,projectId
  return {db:a,current:r.data?row(r.data):null};
 }
 export function ownerView(r:Row|null){return r?{code:r.code,revision:r.revision,visibility:r.visibility,updatedAt:r.updated_at,draft:{title:r.title,introduction:r.introduction,theme:r.theme,entries:r.snapshot.entries.map(e=>({id:e.id,excerpt:e.excerpt,spoiler:e.spoiler})),maps:r.snapshot.maps.map(m=>({id:m.id,markers:m.includeMarkers}))},reader:readerProjection(r,r.snapshot)}:null;}
+async function checkedMapBytes(db:SupabaseClient,map:Snapshot["maps"][number]){
+ const r=await db.storage.from("project-files").download(map.path);if(r.error||!r.data||r.data.size!==map.size||r.data.size>MAX_PUBLIC_ART)throw Error("Selected artwork is unavailable or changed size.");
+ const bytes=new Uint8Array(await r.data.arrayBuffer());if(!imageSignatureMatches(bytes,map.mime))throw Error("Selected artwork does not match its registered image format.");
+ return {bytes,sha256:createHash("sha256").update(bytes).digest("hex")};
+}
 export async function preparePublication(db:SupabaseClient,projectId:string,draft:PublicationDraft){
  const d=publicationDraft.parse(draft),sources=await loadSources(db,projectId,d.entries.map(e=>e.id),d.maps.map(m=>m.id));
- const snapshot=buildSnapshot(projectId,d,sources),profile={title:d.title,introduction:d.introduction,theme:d.theme};
+ const snapshot=buildSnapshot(projectId,d,sources);
+ // Hash actual approved bytes; no same-path replacement can silently change published artwork.
+ for(const map of snapshot.maps){map.sha256=(await checkedMapBytes(db,map)).sha256;}
+ const profile={title:d.title,introduction:d.introduction,theme:d.theme};
  const digest=createHash("sha256").update(JSON.stringify([profile,snapshot])).digest("hex");
  return {profile,snapshot,digest,reader:readerProjection(profile,snapshot)};
 }
@@ -62,7 +70,7 @@ async function readPublication(request:Request){
  const v=row(r.data);if(!isPublicationVisible(v.visibility,v.visibility==="members"&&await isMember(a,request,v.project_id)))return null;
  const sources=await loadSources(a,v.project_id,v.snapshot.entries.map(e=>e.id),v.snapshot.maps.map(m=>m.id),v.snapshot.maps.flatMap(m=>m.markers.map(p=>p.id)));
  const snapshot=restrictSnapshot(v.project_id,v.snapshot,sources);
- const still=await a.from(TABLE).select("revision").eq("project_id",v.project_id).eq("code",v.code).eq("revision",v.revision).maybeSingle();if(still.error||!still.data)return null;
+ const still=await a.from(TABLE).select("revision").eq("project_id",v.project_id).eq("code",v.code).eq("revision",v.revision).maybeSingle();if(still.error||!still.data||v.visibility==="members"&&!await isMember(a,request,v.project_id))return null;
  return {a,v,snapshot};
 }
 export async function handleReader(request:Request){
@@ -70,9 +78,8 @@ export async function handleReader(request:Request){
 }
 export async function handleReaderArt(request:Request){
  try{const mapId=new URL(request.url).searchParams.get("map");if(!z.string().uuid().safeParse(mapId).success)return missing();const p=await readPublication(request);if(!p)return missing();const map=p.snapshot.maps.find(m=>m.id===mapId);if(!map)return missing();
-  const r=await p.a.storage.from("project-files").download(map.path);if(r.error||!r.data||r.data.size!==map.size||r.data.size>MAX_PUBLIC_ART)return missing();
-  const bytes=new Uint8Array(await r.data.arrayBuffer());if(!imageSignatureMatches(bytes,map.mime))return missing();
-  const still=await p.a.from(TABLE).select("revision").eq("project_id",p.v.project_id).eq("code",p.v.code).eq("revision",p.v.revision).maybeSingle();if(still.error||!still.data)return missing();
+  const {bytes,sha256}=await checkedMapBytes(p.a,map);if(!map.sha256||sha256!==map.sha256)return missing();
+  const still=await p.a.from(TABLE).select("revision").eq("project_id",p.v.project_id).eq("code",p.v.code).eq("revision",p.v.revision).maybeSingle();if(still.error||!still.data||p.v.visibility==="members"&&!await isMember(p.a,request,p.v.project_id))return missing();
   return new Response(bytes,{headers:{...publicHeaders,"Content-Type":map.mime,"Content-Disposition":"inline","Content-Length":String(bytes.length)}});
  }catch{return missing();}
 }

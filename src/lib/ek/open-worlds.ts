@@ -9,10 +9,10 @@ export const publicationDraft=z.object({title:z.string().trim().min(1).max(160),
 export type PublicationDraft=z.infer<typeof publicationDraft>;
 const publishedEntry=z.object({id,name:z.string().max(160),type:z.string().max(80),excerpt:z.string().max(4000),spoiler:z.boolean()}).strict();
 const marker=z.object({id,entryId:id,point}).strict();
-const publishedMap=z.object({id,name:z.string().max(160),scale:z.string().max(40),width:z.number().int().min(1).max(16384),height:z.number().int().min(1).max(16384),parentId:id.nullable(),path:z.string().max(1024),mime:z.enum(["image/png","image/jpeg","image/webp"]),size:z.number().int().min(1).max(MAX_PUBLIC_ART),markers:z.array(marker).max(150),includeMarkers:z.boolean()}).strict();
+const publishedMap=z.object({id,name:z.string().max(160),scale:z.string().max(40),width:z.number().int().min(1).max(16384),height:z.number().int().min(1).max(16384),parentId:id.nullable(),path:z.string().max(1024),mime:z.enum(["image/png","image/jpeg","image/webp"]),size:z.number().int().min(1).max(MAX_PUBLIC_ART),sha256:z.string().regex(/^[0-9a-f]{64}$/).optional(),markers:z.array(marker).max(150),includeMarkers:z.boolean()}).strict();
 export const snapshotSchema=z.object({version:z.literal(1),entries:z.array(publishedEntry).max(100),maps:z.array(publishedMap).max(8)}).strict();
 export type Snapshot=z.infer<typeof snapshotSchema>;
-export type ReaderWorld={title:string;introduction:string;theme:z.infer<typeof publicationTheme>;entries:Snapshot["entries"];maps:Omit<Snapshot["maps"][number],"path"|"mime"|"size"|"includeMarkers">[]};
+export type ReaderWorld={title:string;introduction:string;theme:z.infer<typeof publicationTheme>;entries:Snapshot["entries"];maps:Omit<Snapshot["maps"][number],"path"|"mime"|"size"|"sha256"|"includeMarkers">[]};
 export type SourceEntry={id:string;project_id:string;name:string;type:string;is_secret:boolean;properties:unknown};
 export type SourceMap={id:string;project_id:string;parent_map_id:string|null;lore_entry_id:string|null;name:string;scale:string;image_path:string|null;width:number|null;height:number|null};
 export type SourceAsset={map_id:string;project_id:string;storage_path:string;size_bytes:number;mime:string};
@@ -26,7 +26,7 @@ export function eligibleMap(map:SourceMap|undefined,maps:readonly SourceMap[],lo
  return false;
 }
 export function safeAsset(m:SourceMap,a:SourceAsset|undefined,projectId:string){
- return !!a&&m.project_id===projectId&&a.project_id===projectId&&a.map_id===m.id&&a.storage_path===m.image_path&&a.storage_path.startsWith(projectId+"/maps/"+m.id+"/")&&/^v[0-9]+\.(png|jpe?g|webp)$/i.test(a.storage_path.split("/").at(-1)??"")&&Number.isInteger(a.size_bytes)&&a.size_bytes>=1&&a.size_bytes<=MAX_PUBLIC_ART&&["image/png","image/jpeg","image/webp"].includes(a.mime);
+ return !!a&&m.project_id===projectId&&a.project_id===projectId&&a.map_id===m.id&&a.storage_path===m.image_path&&a.storage_path===projectId+"/maps/"+m.id+"/"+a.storage_path.split("/").at(-1)&&/^v[0-9]+\.(png|jpe?g|webp)$/i.test(a.storage_path.split("/").at(-1)??"")&&Number.isInteger(a.size_bytes)&&a.size_bytes>=1&&a.size_bytes<=MAX_PUBLIC_ART&&["image/png","image/jpeg","image/webp"].includes(a.mime);
 }
 function eligibleMarker(f:SourceMarker|undefined,mapId:string,projectId:string,layers:readonly SourceLayer[],entryIds:Set<string>){
  if(!f||f.project_id!==projectId||f.map_id!==mapId||f.kind!=="marker"||f.is_secret!==false||!f.lore_entry_id||!entryIds.has(f.lore_entry_id)||!f.layer_id)return null;
@@ -46,7 +46,7 @@ export function buildSnapshot(projectId:string,draft:PublicationDraft,sources:So
  return snapshotSchema.parse({version:1,entries:published,maps:out});
 }
 export function readerProjection(profile:{title:string;introduction:string;theme:z.infer<typeof publicationTheme>},snap:Snapshot):ReaderWorld{
- return {title:profile.title,introduction:profile.introduction,theme:profile.theme,entries:snap.entries,maps:snap.maps.map(({path,mime,size,includeMarkers,...rest})=>rest)};
+ return {title:profile.title,introduction:profile.introduction,theme:profile.theme,entries:snap.entries,maps:snap.maps.map(({path,mime,size,sha256,includeMarkers,...rest})=>({...rest,markers:rest.markers.filter(p=>snap.entries.some(e=>e.id===p.entryId&&!e.spoiler))}))};
 }
 export function restrictSnapshot(projectId:string,snap:Snapshot,sources:Sources):Snapshot{
  const entries=snap.entries.filter(e=>eligibleLore(sources.entries.find(x=>x.id===e.id),projectId)),ids=new Set(entries.map(e=>e.id));
