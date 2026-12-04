@@ -58,3 +58,44 @@ describe("linked lore facts",()=>{
   expect(linkedFactYears({source_id:"a",target_id:"b",rel_type:"owns",valid_to:25})).toBe("…–25");
  });
 });
+
+describe("geographic linked facts",()=>{
+ const places=[
+  {id:"world",project_id:"p",name:"World",type:"world",is_secret:false},
+  {id:"continent",project_id:"p",name:"West",type:"continent",is_secret:false},
+  {id:"kingdom",project_id:"p",name:"Aster",type:"kingdom",is_secret:false},
+  {id:"region",project_id:"p",name:"Woodlands",type:"region",is_secret:false},
+  {id:"town",project_id:"p",name:"Silverport",type:"settlement",is_secret:false},
+  {id:"person",project_id:"p",name:"A person",type:"character",is_secret:false},
+  {id:"hidden",project_id:"p",name:"Hidden city",type:"settlement",is_secret:true},
+ ];
+ const edge=(id:string,source_id:string,target_id:string,rel_type="located_within")=>({id,project_id:"p",source_id,target_id,rel_type});
+ it("uses direct geographic links without treating people or indirect places as contained geography",()=>{
+  const edges=[edge("a","kingdom","continent"),edge("b","region","continent"),edge("c","town","region"),edge("d","person","continent"),edge("e","continent","world")];
+  const facts=resolveLinkedFacts("continent","continent","p",[],places,edges);
+  expect(facts.find(f=>f.field.key==="Realms")?.links.map(l=>l.entry.id)).toEqual(["kingdom"]);
+  expect(facts.find(f=>f.field.key==="Contained places")?.links.map(l=>l.entry.id)).toEqual(["region"]);
+  expect(facts.find(f=>f.field.key==="Containing places")?.links.map(l=>l.entry.id)).toEqual(["world"]);
+ });
+ it("requires an explicit capital relationship rather than residence or containment",()=>{
+  const links=[edge("a","town","kingdom"),edge("b","person","kingdom","rules")];
+  const note=[{key:"Capital",value:"Old unlinked capital note"}];
+  expect(resolveLinkedFacts("kingdom","kingdom","p",note,places,links).find(f=>f.field.key==="Capital")?.links).toEqual([]);
+  const facts=resolveLinkedFacts("kingdom","kingdom","p",note,places,[...links,{...edge("c","town","kingdom","capital_of"),valid_from:50}]);
+  expect(linkedDossierProperties(note,facts)).toContainEqual({key:"Capital",value:"Silverport (50–…)"});
+  expect(facts.find(f=>f.field.key==="Capital")?.note).toBe("Old unlinked capital note");
+ });
+ it("shows inverse capital links and excludes wrong-type or hidden endpoints",()=>{
+  const links=[edge("a","town","kingdom","capital_of"),edge("b","person","kingdom","capital_of"),edge("c","hidden","kingdom","capital_of")];
+  const facts=resolveLinkedFacts("kingdom","kingdom","p",[],places,links);
+  expect(facts.find(f=>f.field.key==="Capital")?.links.map(l=>l.entry.id)).toEqual(["town"]);
+  expect(resolveLinkedFacts("settlement","town","p",[],places,links).find(f=>f.field.key==="Capital of")?.links.map(l=>l.entry.id)).toEqual(["kingdom"]);
+ });
+ it("keeps control and geographic containment separate, with no duplicated contained-region lists",()=>{
+  const links=[edge("a","region","kingdom"),edge("b","person","region","controls"),edge("c","town","kingdom")];
+  const facts=resolveLinkedFacts("kingdom","kingdom","p",[{key:"Provinces",value:"Administrative details"}],places,links);
+  expect(facts.find(f=>f.field.key==="Provinces")?.links.map(l=>l.entry.id)).toEqual(["region"]);
+  expect(facts.find(f=>f.field.key==="Contained places")?.links.map(l=>l.entry.id)).toEqual(["town"]);
+  expect(facts.find(f=>f.field.key==="Provinces")?.note).toBe("Administrative details");
+ });
+});

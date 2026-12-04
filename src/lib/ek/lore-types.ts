@@ -57,6 +57,7 @@ export const REL_TYPES: RelTypeDef[] = [
   { key: "born_in", label: "born in", inverse: "birthplace of" },
   { key: "member_of", label: "member of", inverse: "has member" },
   { key: "located_within", label: "located within", inverse: "contains" },
+  { key: "capital_of", label: "capital of", inverse: "has capital" },
   { key: "claims", label: "claims", inverse: "claimed by" },
   { key: "controls", label: "controls", inverse: "controlled by" },
   { key: "allied_with", label: "allied with", inverse: "allied with" },
