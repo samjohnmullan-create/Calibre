@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { genericEditorFields, specialistEditorKeys } from "@/lib/ek/lore-editor-fields";
+import { templateFields, propValue } from "@/lib/ek/blueprints";
+import { TRAIT_GROUPS } from "@/lib/ek/traits";
+import { CHARACTER_FIELDS } from "@/lib/ek/visual-lore";
+
+describe("lore editing field ownership", () => {
+  it("keeps character and ruler personality facts in their dedicated editor", () => {
+    for (const type of ["character", "ruler"]) {
+      const owned = specialistEditorKeys(type, ["Species", ...CHARACTER_FIELDS.map(f => f.key)], [], []);
+      const fields = templateFields(type, ["Desire", "Flaw & fear", "Mannerisms & speech", "Biases & prejudices", "Custom note"]);
+      expect(genericEditorFields(fields, owned)).not.toEqual(fields);
+      for (const key of ["Desire", "Flaw & fear", "Mannerisms & speech", "Biases & prejudices", "Age", "Species"]) {
+        expect(owned).toContain(key);
+        expect(genericEditorFields(fields, owned)).not.toContain(key);
+      }
+      expect(genericEditorFields(fields, owned)).toContain("Custom note");
+    }
+  });
+
+  it("uses the existing attribute controls rather than a duplicate text input", () => {
+    for (const [type, overlap, unique] of [
+      ["flora", "Habitat", "Appearance"],
+      ["artefact", "Attunement", "Powers"],
+      ["deity", "Domain", "Symbol"],
+      ["magic", "Source", "Limitations"],
+      ["magic", "Cost", "Limitations"],
+    ] as const) {
+      const owned = specialistEditorKeys(type, [], TRAIT_GROUPS[type] ?? [], []);
+      const fields = templateFields(type, [overlap, "Custom note"]);
+      const remaining = genericEditorFields(fields, owned);
+      expect(remaining).not.toContain(overlap);
+      expect(remaining).toContain(unique);
+      expect(remaining).toContain("Custom note");
+      expect(fields).toContain(overlap);
+      expect(propValue([{ key: overlap, value: "Existing custom value" }], overlap)).toBe("Existing custom value");
+    }
+  });
+
+  it("only reserves attribute keys with an applicable editor; preserves custom keys exactly", () => {
+    const keys = specialistEditorKeys("flora", [], [{ key: "Habitat" }], [], () => false);
+    expect(genericEditorFields(["Habitat", "habitat", "Other"], keys)).toEqual(["Habitat", "habitat", "Other"]);
+    expect(genericEditorFields(["Habitat", "habitat", "Other"], ["Habitat"])).toEqual(["habitat", "Other"]);
+  });
+
+  it("reserves culture fields only when the matching section is present", () => {
+    expect(specialistEditorKeys("species", [], [], ["diet"])).toContain("Diet");
+    expect(specialistEditorKeys("species", [], [], [])).not.toContain("Diet");
+  });
+});
