@@ -1,3 +1,4 @@
+import {isCanonical} from "./canon-status";
 // Pure resolver. Callers must authorize the project and load permitted records server-side.
 export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null };
 export type ContextEdge = { project_id: string; source_id: string; target_id: string; valid_from?: number | null; valid_to?: number | null };
@@ -65,4 +66,18 @@ export function budgetContext<T>(records: readonly T[], maxBytes: number): T[] {
     result.push(record); used += cost;
   }
   return result;
+}
+
+/** Automatic context is deliberately narrower than explicitly selected source lore. */
+export function automaticContextAllowed(entry:ContextEntry&{properties?:unknown},projectId:string,year?:number|null):boolean{
+ return entry.project_id===projectId&&entry.is_secret===false&&isCanonical(entry.properties)&&(year==null||entry.start_year==null||entry.start_year<=year);
+}
+export function contextEdgeActive(edge:ContextEdge,projectId:string,year?:number|null):boolean{
+ return edge.project_id===projectId&&(year==null||((edge.valid_from==null||edge.valid_from<=year)&&(edge.valid_to==null||edge.valid_to>=year)));
+}
+export function rankContextNeighbors<T extends ContextEntry>(entries:readonly T[],query:string):T[]{
+ const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
+ const scores=new Map(entries.map(e=>[e.id,new Set((e.name+" "+(e.summary??"")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])]));
+ const score=(e:T)=>[...terms].filter(t=>scores.get(e.id)?.has(t)).length;
+ return [...entries].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id));
 }

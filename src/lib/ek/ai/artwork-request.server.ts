@@ -1,3 +1,4 @@
+import {loadConnectedContext} from "./connected-context.server";
 import { summarizeVisualProfile, type PortraitInputReview } from "@/lib/ek/portrait-input-review";
 import { artworkReferenceRole, visualGuideSchema, guideIdentityLimit } from "@/lib/ek/visual-guide";
 import { posePlanSchema,hasPosePlan,poseDirection,poseNeedsNewComposition } from "@/lib/ek/pose-studio";
@@ -216,29 +217,14 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         parental ? "The parental references show separate relatives; preserve the offspring’s own approved identity and use only compatible hereditary facial cues." : portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
       prompt = artworkPrompt(generationEntry, brief, rules,species);
-      // Follow caller-readable world links only. Direct connections take priority.
-      const ids = new Set<string>();
-      let frontier = [entry_id];
-      const relationships: { source_id: string; target_id: string; rel_type: string }[] = [];
-      for (let depth = 0; depth < 2 && frontier.length && ids.size < 24; depth++) {
-        const [outgoing, incoming] = await Promise.all([
-          caller.supabase.from("entity_relationships").select("source_id,target_id,rel_type").eq("project_id", project_id).in("source_id", frontier).order("id").limit(80),
-          caller.supabase.from("entity_relationships").select("source_id,target_id,rel_type").eq("project_id", project_id).in("target_id", frontier).order("id").limit(80),
-        ]);
-        if (outgoing.error || incoming.error) return new Response("Connected lore could not be loaded. Please try again.", { status: 503 });
-        const next: string[] = [];
-        for (const link of [...(outgoing.data ?? []), ...(incoming.data ?? [])]) {
-          relationships.push(link);
-          for (const id of [link.source_id, link.target_id]) {
-            if (id !== entry_id && !ids.has(id) && ids.size < 24) { ids.add(id); next.push(id); }
-          }
-        }
-        frontier = next;
-      }
-      if (ids.size) {
-        const linked = await caller.supabase.from("lore_entries").select("id,name,type,summary,properties,body_text").eq("project_id", project_id).in("id", [...ids]);
-        if (linked.error) return new Response("Connected lore could not be loaded. Please try again.", { status: 503 });
-        const byId = new Map((linked.data ?? []).map(item => [item.id, item]));
+      // Automatic neighbours share the same canon and temporal boundaries as scenes.
+      let connected:Awaited<ReturnType<typeof loadConnectedContext>>;
+      try{connected=await loadConnectedContext(caller.supabase,project_id,[entry_id],{year:evolution?.year,query:brief+" "+(entry.summary??"")});}
+      catch(e){return new Response(e instanceof Error?e.message:"Connected lore could not be loaded.",{status:503});}
+      const {entries:linked,relationships}=connected;
+      if(linked.length){
+        const ids=linked.map(item=>item.id);
+        const byId=new Map(linked.map(item=>[item.id,item]));
         const context: string[] = [];
         let length = 0;
         for (const id of ids) {

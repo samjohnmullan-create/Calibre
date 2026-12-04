@@ -1,6 +1,6 @@
 import { isCanonical } from "../canon-status";
-import { resolveWorldContext, budgetContext } from "../world-context";
-import { writingLinks } from "../writing-links";
+import { resolveWorldContext, budgetContext, automaticContextAllowed } from "../world-context";
+import { writingLinks, namedInPassage } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { readProfile } from "../manuscript-style";
@@ -36,16 +36,19 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   for (const id of excluded) ids.delete(id);
   const terms = `${chapter.summary ?? ""} ${input.direction} ${input.selection}`.toLowerCase();
   const active = (start: number | null, end: number | null) => chapter.year == null || ((start == null || start <= chapter.year) && (end == null || end >= chapter.year));
-  const visibleLore = lore.filter(l => isCanonical(l.properties) && !excluded.has(l.id) && (!l.is_secret || ids.has(l.id) || input.action === "continuity"));
-  const matching = visibleLore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && l.name.trim() && terms.includes(l.name.toLowerCase())));
+  const visibleLore = lore.filter(l => isCanonical(l.properties) && !excluded.has(l.id) && (ids.has(l.id) || input.action === "continuity" || automaticContextAllowed(l,chapter.project_id,chapter.year)) && (!l.is_secret || ids.has(l.id) || input.action === "continuity"));
+  const nameCounts=new Map<string,number>();
+  for(const item of visibleLore){const key=item.name.trim().toLowerCase();nameCounts.set(key,(nameCounts.get(key)??0)+1);}
+  const nameMatches=(l:typeof visibleLore[number])=>nameCounts.get(l.name.trim().toLowerCase())===1&&namedInPassage(l.name,terms);
+  const matching = visibleLore.filter(l => ids.has(l.id) || (input.context.events && l.type === "event" && active(l.start_year, l.end_year)) || (input.context.lore && nameMatches(l)));
   const reasons = new Map(matching.map(l => [l.id, ids.has(l.id) ? "Selected or referenced" : l.type === "event" && input.context.events && active(l.start_year,l.end_year) ? "Event in chapter era" : "Name matches writing context"]));
   matching.sort((a,b) => Number(ids.has(b.id)) - Number(ids.has(a.id)));
   // Expand only when the author enabled lore context. Existing explicit selections
   // retain their original semantics; automatic discovery excludes secret entries.
   if (input.context.lore) {
-    const discovered = resolveWorldContext(visibleLore, relationships ?? [], {
+    const discovered = resolveWorldContext(visibleLore.filter(l=>automaticContextAllowed(l,chapter.project_id,chapter.year)), relationships ?? [], {
       projectId: chapter.project_id,
-      seedIds: [...ids].filter((id): id is string => typeof id === "string"),
+      seedIds: [...new Set([...ids,...matching.filter(nameMatches).map(l=>l.id)])].filter((id): id is string => typeof id === "string"),
       year: chapter.year ?? undefined,
       query: terms, limit: 30, maxDepth: 2,
     });
@@ -54,6 +57,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
       matching.push(entry); included.add(entry.id); reasons.set(entry.id, distance === 1 ? "Direct lore connection" : "Indirect lore connection");
     }
   }
+  matching.sort((a,b)=>Number(ids.has(b.id))-Number(ids.has(a.id))||Number(nameMatches(b))-Number(nameMatches(a))||Number(reasons.get(b.id)==="Direct lore connection")-Number(reasons.get(a.id)==="Direct lore connection"));
   const cleanProps = (v: unknown) => Array.isArray(v) ? v.filter((p: { key?: string; value?: string }) => p.value && !p.value.includes("/") && !/image|figure|token|banner|path|secret/i.test(p.key ?? "")).slice(0,40) : v;
   const visibleIds = new Set(visibleLore.map(l => l.id));
   const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key) && !["_character_knowledge","_character_memories","_canon_status"].includes(p.key.trim().toLowerCase()))), deepDive: boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
