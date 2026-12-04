@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeWorkspace, workspaceNavigation, WORKSPACE_NAV } from "@/lib/ek/workspace-navigation";
+import { activeWorkspace, workspaceNavigation, WORKSPACE_NAV, workspaceGroupOpen } from "@/lib/ek/workspace-navigation";
 
 describe("workspace navigation", () => {
   it("uses one registry without duplicate ids or unreachable visible destinations", () => {
@@ -33,3 +33,5 @@ describe("workspace navigation", () => {
 it("respects the publishing feature toggle",()=>{expect(workspaceNavigation({explore:false}).visible.some(w=>w.id==="explore")).toBe(false);});
 
 it("exposes natural forge studios without changing mobile primary tabs",()=>{expect(activeWorkspace("abc","/p/abc/lore","?studio=herbalist")).toBe("herbalist");expect(activeWorkspace("abc","/p/abc/lore/entry","?studio=alchemist")).toBe("lore");expect(workspaceNavigation().more.map(n=>n.id)).toEqual(expect.arrayContaining(["herbalist","alchemist"]));});
+
+it("keeps specialist tools together and active groups visible",()=>{expect(WORKSPACE_NAV.filter(n=>n.group==="Natural Forge").map(n=>n.id)).toEqual(["herbalist","alchemist"]);expect(workspaceGroupOpen("Natural Forge",["Natural Forge"],"herbalist")).toBe(true);expect(workspaceGroupOpen("Natural Forge",["Natural Forge"],"atlas")).toBe(false);});

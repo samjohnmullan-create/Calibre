@@ -5,7 +5,7 @@ import { projectQuery, projectsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect,useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut, PanelLeftClose, PanelLeftOpen, LayoutGrid, Plus } from "lucide-react";
+import { Search, Settings, MoreHorizontal, ChevronsUpDown, LogOut, PanelLeftClose, PanelLeftOpen, LayoutGrid, Plus, ChevronDown, ChevronRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useMyRole, useProject, useProjects } from "@/lib/ek/api";
 import { SearchPalette } from "@/components/ek/SearchPalette";
@@ -23,7 +23,7 @@ import { CoinBadge } from "@/components/ek/CoinBadge";
 import { FounderAccountBadge } from "@/components/ek/Founding50";
 import { requireBeta } from "@/lib/ek/beta";
 import { FieldGuideButton, FieldGuideProvider } from "@/components/ek/FieldGuide";
-import { activeWorkspace, workspaceNavigation, WORKSPACE_GROUPS, workspaceMatches, WORKSPACE_DESCRIPTIONS, type WorkspaceItem } from "@/lib/ek/workspace-navigation";
+import { activeWorkspace, workspaceNavigation, WORKSPACE_GROUPS, workspaceMatches, WORKSPACE_DESCRIPTIONS, type WorkspaceItem, type WorkspaceGroup, workspaceGroupOpen } from "@/lib/ek/workspace-navigation";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId")({
   beforeLoad: requireBeta,
@@ -57,6 +57,7 @@ function ProjectShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [collapsedGroups,setCollapsedGroups]=useState<WorkspaceGroup[]>([]);
   const [compact,setCompact]=useState(false),[launcherQuery,setLauncherQuery]=useState(""),[newOpen,setNewOpen]=useState(false);
   useEffect(()=>{try{setCompact(localStorage.getItem("calibre:compact-navigation")==="1");}catch{}},[]);
   const toggleCompact=()=>setCompact(v=>{try{localStorage.setItem("calibre:compact-navigation",v?"0":"1");}catch{}return !v;});
@@ -98,9 +99,11 @@ function ProjectShell() {
         <nav className={cn("mt-3 flex-1 space-y-3 pb-3",compact?"px-2":"px-3")} aria-label="Project navigation">
           {WORKSPACE_GROUPS.map(group => {
             const items = nav.filter(n => n.group === group);
+            const opened=compact||workspaceGroupOpen(group,collapsedGroups,selected);
+            const current=items.some(n=>n.id===selected);
             return items.length ? <div key={group} className="space-y-0.5">
-              {group !== "Overview" && (compact?<div aria-hidden className="my-1 border-t"/>:<p className="eyebrow mb-1 px-3 pt-2">{group}</p>)}
-              {items.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} compact={compact} />)}
+              {group !== "Overview" && (compact?<div aria-hidden className="my-1 border-t"/>:<button type="button" disabled={current} aria-expanded={opened} className="flex w-full min-h-9 items-center justify-between gap-2 px-3 text-xs font-semibold text-muted-foreground text-left hover:text-foreground disabled:opacity-100" onClick={()=>setCollapsedGroups(old=>old.includes(group)?old.filter(g=>g!==group):[...old,group])}><span>{group}</span>{opened?<ChevronDown className="size-3.5"/>:<ChevronRight className="size-3.5"/>}</button>)}
+              {opened&&items.map(n => <WorkspaceLink key={n.id} item={n} projectId={projectId} selected={selected === n.id} compact={compact} />)}
             </div> : null;
           })}
         </nav>
