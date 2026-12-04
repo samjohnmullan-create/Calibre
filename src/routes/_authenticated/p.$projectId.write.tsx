@@ -393,6 +393,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
       </div>
       <Input aria-label="Chapter title" value={draft.title} onValueChange={value => update({ title: value })} className="mt-3 h-auto min-h-12 w-full rounded-sm bg-transparent py-2 font-display text-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-3xl md:text-4xl" />
       {!zen && <section>
+        <Button variant="outline" size="sm" className="mt-2 min-h-11" disabled={status==="saving"} onClick={()=>{void save().then(ok=>{if(ok&&latest.current===lastSaved.current)return navigate({to:"/p/$projectId/lore",params:{projectId},search:{studio:"audio",book:meta.manuscript_id,chapter:meta.id}});});}}>Narrate this chapter</Button>
         <Button variant="ghost" size="sm" className="mt-2 min-h-11" aria-expanded={panels.header} onClick={() => setPanels({ header: !panels.header })}>{panels.header ? <ChevronUp /> : <ChevronDown />}Chapter details</Button>
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />

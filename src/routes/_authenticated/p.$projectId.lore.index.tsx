@@ -1,3 +1,4 @@
+import {handoffId} from "@/lib/ek/studio-handoff";
 import { AudioStudio } from "@/components/ek/AudioStudio";
 import { SceneLibrary } from "@/components/ek/SceneLibrary";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -23,7 +24,8 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
   loader: async ({ context, params }) => { await context.queryClient.ensureQueryData(loreIndexQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
-  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio" } => ({
+  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio"; subject?: string; book?: string; chapter?: string } => ({
+    subject: handoffId(s.subject), book: handoffId(s.book), chapter: handoffId(s.chapter),
     ...(s.studio==="scenes"||s.studio==="audio"?{studio:s.studio}:{}),
     ...(typeof s.tag === "string" && s.tag ? { tag: s.tag } : {}),
     ...(typeof s.cat === "string" && s.cat ? { cat: s.cat } : {}),
@@ -58,8 +60,8 @@ function LoreLibrary() {
   const types=[...new Set(lore.filter(e=>!cat||typeDef(e.type).category===cat).map(e=>e.type))].sort((a,b)=>typeDef(a).label.localeCompare(typeDef(b).label));
   const filterCount=Number(!!filters.type)+Number(filters.canon!=="all")+Number(filters.favourite)+Number(filters.secret!=="all");
   const counts = (c: string) => lore.filter((e) => typeDef(e.type).category === c).length;
-  if(search.studio==="audio")return <AudioStudio key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
-  if(search.studio==="scenes")return <SceneLibrary key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
+  if(search.studio==="audio")return <AudioStudio key={[projectId,search.subject,search.book,search.chapter].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject} bookId={search.book} chapterId={search.chapter}/>;
+  if(search.studio==="scenes")return <SceneLibrary key={[projectId,search.subject].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject}/>;
 
   return (
     <div className="workspace-page">
