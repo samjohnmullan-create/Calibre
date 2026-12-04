@@ -1,3 +1,4 @@
+import {attitudeContext} from "./character-attitudes";
 import {personalConversationContext,type ConversationSubject,type ConversationEvent} from "./character-personality";
 import {automaticContextAllowed,budgetContext} from "./world-context";
 type Subject=ConversationSubject&{is_secret:boolean};
@@ -15,7 +16,8 @@ export function writingCharacterContext(entries:readonly Subject[],events:readon
   const personality=budgetContext(context.personality.map(p=>({label:p.label,value:p.value.slice(0,200)})),350);
   const memories=budgetContext(context.personalMemories.map(m=>({title:m.title,year:m.year,account:m.account.slice(0,200),emotion:m.emotion.slice(0,80),effect:m.effect.slice(0,100)})),550);
   const knowledge=budgetContext(context.personalKnowledge.map(k=>({statement:k.statement.slice(0,200),state:k.state,learnedYear:k.learnedYear})),550);
-  if(personality.length||memories.length||knowledge.length)results.push({id,name:subject.name,role:id===options.povId?"viewpoint":"cast",personality,personalMemories:memories,personalKnowledge:knowledge});
+  const attitudes=attitudeContext(subject.properties,entries,{projectId:options.projectId,subjectId:id,year:options.year,excludedIds:options.excludedIds,allowedIds:ids,maxBytes:650});
+  if(personality.length||memories.length||knowledge.length||attitudes.length)results.push({id,name:subject.name,role:id===options.povId?"viewpoint":"cast",personality,personalMemories:memories,personalKnowledge:knowledge,personalAttitudes:attitudes});
  }
  return budgetContext(results,limit);
 }
