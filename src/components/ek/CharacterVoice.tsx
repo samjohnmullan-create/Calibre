@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
 import {useEffect,useRef,useState} from "react";
 import {useServerFn} from "@tanstack/react-start";
@@ -33,6 +34,7 @@ export function CharacterVoice({projectId,entryId,properties,readOnly,onChange}:
   }catch{if(mounted.current)setError("Unable to generate the voice sample. Check the connection.");}
   finally{running.current=false;if(mounted.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
  }
+ useAudioWorkStatus(JSON.stringify(profile)!==JSON.stringify(saved??DEFAULT_VOICE)||text!==DEFAULT_AUDITION||!!sample,busy);
  const locked=readOnly||busy;
  let spoken="",previewError="";
  try{spoken=speechText(text,profile.pronunciationRules);}catch(e){previewError=e instanceof Error?e.message:"Invalid audition text.";}

@@ -1,3 +1,4 @@
+import {useAudioWorkStatus} from "@/components/ek/AudioWorkGuard";
 import {useLoreIndex,useRelationships} from "@/lib/ek/api";
 import {soundscapeCandidates,reviewedSoundscape} from "@/lib/ek/soundscape-context";
 import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
@@ -32,6 +33,7 @@ export function SoundForge({projectId,entryId,name,type,summary,properties,readO
   }catch{if(active.current)setError("Unable to generate a sound sample.");}
   finally{running.current=false;if(active.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
  }
+ useAudioWorkStatus(JSON.stringify(brief)!==JSON.stringify(readSoundBrief(properties,type))||!!audio,busy);
  const locked=readOnly||busy;
  return <div className="space-y-3 min-w-0">
  <p className="text-xs text-muted-foreground">Design a sound for this lore entry. Save the brief for later reuse. Only the reviewed prompt is sent to the provider; no automatic transfer of other lore.</p>

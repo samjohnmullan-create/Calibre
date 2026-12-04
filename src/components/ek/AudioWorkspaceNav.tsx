@@ -1,0 +1,9 @@
+import {AudioLines,BookOpen,Guitar,Mic,Music,Library,Users,Landmark} from "lucide-react";
+import {Button} from "@/components/ui/button";
+import {cn} from "@/lib/utils";
+import {AUDIO_GROUPS,audioGroupFor,type AudioTool} from "@/lib/ek/audio-workspace";
+const TOOLS={instruments:{label:"Instrument Designer",icon:Guitar},ensembles:{label:"Ensembles",icon:Users},traditions:{label:"Traditions",icon:Landmark},music:{label:"Music & songs",icon:Music},sounds:{label:"Soundscapes & effects",icon:AudioLines},mixer:{label:"Soundscape Mixer",icon:AudioLines},voices:{label:"Voice Forge",icon:Mic},narration:{label:"Narration",icon:BookOpen},audiobook:{label:"Audiobook Studio",icon:BookOpen},library:{label:"Audio library",icon:Library}} as const;
+export function AudioWorkspaceNav({tool,onChange}:{tool:AudioTool;onChange:(tool:AudioTool)=>void}){
+ const group=audioGroupFor(tool);
+ return <section className="space-y-3"><nav aria-label="Audio workspace groups" className="grid grid-cols-2 gap-2 lg:grid-cols-4">{AUDIO_GROUPS.map(g=><Button key={g.id} type="button" variant="outline" aria-pressed={group.id===g.id} className={cn("min-h-12 h-auto whitespace-normal text-left justify-start px-3",group.id===g.id&&"border-primary bg-accent text-primary")} onClick={()=>{if(group.id!==g.id)onChange(g.tools[0]);}}>{g.label}</Button>)}</nav><div className="rounded-lg border bg-card p-3 space-y-2"><p className="text-xs text-muted-foreground">{group.description}</p>{group.tools.length>1&&<nav aria-label="Audio tools" className="flex flex-wrap gap-2">{group.tools.map(id=>{const t=TOOLS[id];return <Button key={id} type="button" size="sm" variant={tool===id?"secondary":"ghost"} aria-pressed={tool===id} className="min-h-10 h-auto whitespace-normal justify-start text-left" onClick={()=>onChange(id)}><t.icon className="size-4 shrink-0"/>{t.label}</Button>;})}</nav>}</div></section>;
+}
