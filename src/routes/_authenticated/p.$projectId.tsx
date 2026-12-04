@@ -73,7 +73,7 @@ function ProjectShell() {
   const { visible: nav, tabs, more } = workspaceNavigation(prefs?.features);
   const canEdit=role==="owner"||role==="editor";
   const active=nav.find(n=>n.id===selected);
-  const goWorkspace=(item:WorkspaceItem)=>{const params={projectId};if(item.id==="audio"||item.id==="scenes")void navigate({to:"/p/$projectId/lore",params,search:{studio:item.id}});else if(item.id==="lore")void navigate({to:"/p/$projectId/lore",params,search:{}});else void navigate({to:item.to,params});};
+  const goWorkspace=(item:WorkspaceItem)=>{const params={projectId};if(item.id==="audio"||item.id==="scenes"||item.id==="herbalist"||item.id==="alchemist")void navigate({to:"/p/$projectId/lore",params,search:{studio:item.id}});else if(item.id==="lore")void navigate({to:"/p/$projectId/lore",params,search:{}});else void navigate({to:item.to,params});};
 
 
   return (
