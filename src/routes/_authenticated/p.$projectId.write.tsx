@@ -181,7 +181,7 @@ function Studio() {
       <main className="min-w-0">
         {!zen && <nav aria-label="Manuscript workflow" className="flex min-w-0 gap-1 overflow-x-auto border-b px-3 py-2 sm:gap-2 sm:px-4">
           {(["dump", "style", "outline", "development", "write"] as const).map(view => <Button key={view} size="sm" className="min-h-11 shrink-0" variant={mode === view ? "secondary" : "ghost"} aria-pressed={mode === view} onClick={() => setMode(view)}>
-            {{ dump: "Mind dump", style: "Genre & voice", outline: "Outline", write: "Write" }[view]}
+            {{ dump: "Mind dump", style: "Genre & voice", outline: "Outline", development: "Development", write: "Write" }[view]}
           </Button>)}
         </nav>}
         <div hidden={mode !== "style" || zen}><BookWorkshop key={book.id} bookId={book.id} projectId={projectId} chapters={chapters}/></div>

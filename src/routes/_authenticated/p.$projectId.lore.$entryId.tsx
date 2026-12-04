@@ -490,7 +490,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
       {characterSparkOpen && characterWorkspace && !reading && <CharacterDraftDialog key={characterDraftId ?? "new"} projectId={projectId} jobId={characterDraftId}
         existing={{ id: entry.id, coverPath, beforeDraft: flush, apply: applyCharacterDraft }}
         onClose={() => setCharacterSparkOpen(false)} />}
-      <div className={cn("mt-4 grid gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"xl:gap-6 xl:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
+      <div className={cn("mt-4 grid grid-cols-1 gap-2 lg:mt-6",characterWorkspace?"grid-cols-1":"xl:gap-6 xl:grid-cols-[minmax(0,1fr)_300px]", role === "viewer" && "viewer-mode")}>
         <div className={cn("min-w-0 space-y-2",!characterWorkspace&&"xl:col-start-1")}>
           {(!reading || coverPath) && <EntrySection id="cover-artwork" hidden={hiddenTab("art")} title={characterWorkspace?"Portrait & artwork creator":"Cover artwork"}>
             <Cover projectId={projectId} entryId={entry.id} path={coverPath} onPath={setCoverPath} readOnly={reading}
