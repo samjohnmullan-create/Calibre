@@ -1,6 +1,6 @@
 import {SoundForge} from "./SoundForge";
 import {supportsSoundForge} from "@/lib/ek/sound-forge";
-import {requestedAudioTool,handoffSubject} from "@/lib/ek/studio-handoff";
+import {requestedAudioTool,handoffSubject,audioSubjectCompatible,readSceneSeed} from "@/lib/ek/studio-handoff";
 import {useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Link} from "@tanstack/react-router";
@@ -28,9 +28,9 @@ type Tool=typeof TOOLS[number]["id"];
 export function AudioStudio({projectId,entries,canEdit,subjectId,bookId,chapterId,audioTool}:{projectId:string;entries:LoreEntry[];canEdit:boolean;subjectId?:string;bookId?:string;chapterId?:string;audioTool?:"sounds"}){
  const subject=handoffSubject(entries,projectId,subjectId), initialTool=requestedAudioTool(subject?.type,audioTool);
  const [tool,setTool]=useState<Tool>(bookId?"narration":initialTool??"instruments"),[selected,setSelected]=useState(initialTool&&!bookId?subject?.id??"":""),[creating,setCreating]=useState(false),[query,setQuery]=useState(""),[showSubjects,setShowSubjects]=useState(!subject);
- const list=entries.filter(e=>e.project_id===projectId&&(tool==="instruments"?e.type==="instrument":tool==="voices"?["character","ruler"].includes(e.type):tool==="sounds"?supportsSoundForge(e.type):supportsMusicForge(e.type))).sort((a,b)=>a.name.localeCompare(b.name));
+ const list=entries.filter(e=>e.project_id===projectId&&audioSubjectCompatible(e.type,tool)).sort((a,b)=>a.name.localeCompare(b.name));
  const entry=list.find(e=>e.id===selected);
- function switchTool(next:Tool){if(next===tool)return;setTool(next);setSelected("");setCreating(false);setQuery("");setShowSubjects(true);}
+ function switchTool(next:Tool){if(next===tool)return;const previous=handoffSubject(entries,projectId,selected);setTool(next);setCreating(false);setQuery("");setShowSubjects(!(previous&&audioSubjectCompatible(previous.type,next)));}
  return <div className="workspace-page space-y-5 min-w-0">
  <header><p className="eyebrow">Sound of worlds</p><div className="flex items-center gap-3"><AudioLines className="size-8 text-primary shrink-0"/><h1 className="font-display text-3xl sm:text-4xl">Audio Studio</h1></div><p className="mt-2 text-sm text-muted-foreground">Design fictional instruments, compose music, create soundscapes and effects, cast voices and narrate your stories. Everything stays connected to your existing lore.</p></header>
  <nav aria-label="Audio tools" className="flex gap-2 overflow-x-auto pb-1">{TOOLS.map(t=><Button key={t.id} variant="outline" aria-pressed={tool===t.id} className={cn("h-11 shrink-0 justify-start whitespace-nowrap text-left gap-2 px-3",tool===t.id&&"border-primary bg-accent text-primary")} onClick={()=>switchTool(t.id)}><t.icon className="size-4 shrink-0"/>{t.label}</Button>)}</nav>
@@ -81,9 +81,10 @@ function AudioSubject({projectId,entry,entries,tool,canEdit}:{projectId:string;e
   if(result.error||!result.data)throw new Error("The lore entry has changed elsewhere. Your unsaved audio settings are retained.");
   baseline.current=result.data.updated_at;qc.setQueryData(qk.entry(entry.id),result.data);await qc.invalidateQueries({queryKey:qk.lore(projectId)});setSaved(JSON.stringify(properties));setNotice("Audio settings saved to lore.");
  }catch(e){setNotice(e instanceof Error?e.message:"Unable to save audio settings.");}finally{running.current=false;setBusy(false);}}
- const dirty=saved!==JSON.stringify(properties);
+ const dirty=saved!==JSON.stringify(properties),source=readSceneSeed(entry.properties),isScene=["story","event"].includes(entry.type);
  return <div className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-2xl break-words">{entry.name}</h2><Button variant="outline" size="sm" asChild><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:entry.id}}>Open lore</Link></Button></div>
- {tool==="voices"?<CharacterVoice projectId={projectId} entryId={entry.id} properties={properties} readOnly={!canEdit||busy} onChange={setProperties}/>:tool==="sounds"?<SoundForge projectId={projectId} entryId={entry.id} name={entry.name} type={entry.type} summary={entry.summary} properties={properties} readOnly={!canEdit||busy} onChange={setProperties}/>:<MusicForge projectId={projectId} entryId={entry.id} name={entry.name} summary={entry.summary} properties={properties} entries={entries} readOnly={!canEdit||busy} onChange={setProperties} instrument={entry.type==="instrument"}/>}
+ {isScene&&<div className="flex flex-wrap gap-2"><Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:entry.id}} hash="scene-studio">Return to scene</Link></Button>{source.bookId&&source.chapterId&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/write" params={{projectId}} search={{book:source.bookId,chapter:source.chapterId}}>Return to source chapter</Link></Button>}</div>}
+ {tool==="voices"?<CharacterVoice projectId={projectId} entryId={entry.id} properties={properties} readOnly={!canEdit||busy} onChange={setProperties}/>:tool==="sounds"?<SoundForge projectId={projectId} entryId={entry.id} name={entry.name} type={entry.type} summary={entry.summary} properties={properties} entries={entries} readOnly={!canEdit||busy} onChange={setProperties}/>:<MusicForge projectId={projectId} entryId={entry.id} name={entry.name} summary={entry.summary} properties={properties} entries={entries} readOnly={!canEdit||busy} onChange={setProperties} instrument={entry.type==="instrument"}/>}
  {canEdit&&<div className="sticky bottom-0 border-t bg-card py-3 space-y-1"><Button disabled={!dirty||busy} onClick={save}>{busy?"Saving…":"Save audio settings to lore"}</Button>{dirty&&<p className="text-xs text-muted-foreground">Review and save these settings before leaving the tool.</p>}{notice&&<p role="status" className="text-xs">{notice}</p>}</div>}</div>;
 }
 function AudioNarration({projectId,entries,canEdit,initialBook,initialChapter}:{projectId:string;entries:LoreEntry[];canEdit:boolean;initialBook?:string;initialChapter?:string}){
@@ -91,10 +92,11 @@ function AudioNarration({projectId,entries,canEdit,initialBook,initialChapter}:{
  const books=useQuery({queryKey:["audio-books",projectId],queryFn:async()=>{const r=await supabase.from("manuscripts").select("id,title").eq("project_id",projectId).order("sort_order");if(r.error)throw r.error;return r.data;}});
  const chapters=useQuery({queryKey:["audio-chapters",projectId,bookId],enabled:!!bookId,queryFn:async()=>{const r=await supabase.from("chapters").select("id,title").eq("project_id",projectId).eq("manuscript_id",bookId).order("sort_order");if(r.error)throw r.error;return r.data;}});
  const chapter=(chapters.data??[]).find(c=>c.id===chapterId);
+ const validBook=(books.data??[]).some(b=>b.id===bookId);
  return <section className="rounded-xl border bg-card p-4 space-y-3"><h2 className="font-display text-2xl">Narration Studio</h2><p className="text-sm text-muted-foreground">Choose a saved chapter to narrate. Edit the manuscript in Writing Studio; this workspace never changes your text.</p>{books.isError||chapters.isError?<p role="alert" className="text-sm text-destructive">Unable to load manuscripts.</p>:null}
  <label className="block text-sm">Book<select className="min-h-11 w-full rounded border bg-background p-2" value={bookId} onChange={e=>{setBook(e.target.value);setChapter("");}}><option value="">Choose a book</option>{(books.data??[]).map(b=><option key={b.id} value={b.id}>{b.title}</option>)}</select></label>
  <label className="block text-sm">Chapter<select className="min-h-11 w-full rounded border bg-background p-2" value={chapterId} disabled={!bookId||chapters.isPending} onChange={e=>setChapter(e.target.value)}><option value="">Choose a chapter</option>{(chapters.data??[]).map(c=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
- <Button variant="outline" asChild><Link to="/p/$projectId/write" params={{projectId}} search={{book:bookId||undefined,chapter:chapterId||undefined}}>Open Writing Studio</Link></Button>
- {chapter&&canEdit&&<NarrationStudio key={chapter.id} projectId={projectId} chapterId={chapter.id} lore={entries} selection={()=>""} openRequest={0} beforeGenerate={async()=>true}/>}
+ <Button variant="outline" asChild><Link to="/p/$projectId/write" params={{projectId}} search={{book:validBook?bookId:undefined,chapter:validBook?chapter?.id:undefined}}>Open Writing Studio</Link></Button>
+ {validBook&&chapter&&canEdit&&<NarrationStudio key={chapter.id} projectId={projectId} chapterId={chapter.id} lore={entries} selection={()=>""} openRequest={0} beforeGenerate={async()=>true}/>}
  {!canEdit&&<p className="text-xs text-muted-foreground">Only world editors can generate recordings.</p>}</section>;
 }

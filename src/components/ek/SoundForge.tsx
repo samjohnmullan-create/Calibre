@@ -1,3 +1,4 @@
+import {sceneAudioContext} from "@/lib/ek/studio-handoff";
 import {SparkContextInspector} from "@/components/ek/SparkContextInspector";
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -9,8 +10,8 @@ import {QueueLoreAudio} from "./QueueLoreAudio";
 import {SparkButton} from "./SparkButton";
 import {soundForgeAvailability,generateSoundEffect} from "@/lib/ek/ai/sound-forge.functions";
 import {readSoundBrief,writeSoundBrief,soundPrompt,SOUND_TYPES,SOUND_LABELS,type SoundBrief} from "@/lib/ek/sound-forge";
-import type {Property} from "@/lib/ek/api";
-export function SoundForge({projectId,entryId,name,type,summary,properties,readOnly,onChange}:{projectId:string;entryId:string;name:string;type:string;summary?:string|null;properties:Property[];readOnly:boolean;onChange:(p:Property[])=>void}){
+import type {Property,LoreEntry} from "@/lib/ek/api";
+export function SoundForge({projectId,entryId,name,type,summary,properties,entries=[],readOnly,onChange}:{projectId:string;entryId:string;name:string;type:string;summary?:string|null;properties:Property[];entries?:LoreEntry[];readOnly:boolean;onChange:(p:Property[])=>void}){
  const [brief,setBrief]=useState<SoundBrief>(()=>readSoundBrief(properties,type)),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[audio,setAudio]=useState<string|null>(null),[error,setError]=useState("");
  const check=useServerFn(soundForgeAvailability),generate=useServerFn(generateSoundEffect),qc=useQueryClient();
  const status=useQuery({queryKey:["sound-forge-availability"],queryFn:()=>check(),enabled:open&&!readOnly,retry:false,staleTime:60000});
@@ -26,11 +27,12 @@ export function SoundForge({projectId,entryId,name,type,summary,properties,readO
   }catch{if(active.current)setError("Unable to generate a sound sample.");}
   finally{running.current=false;if(active.current)setBusy(false);void qc.invalidateQueries({queryKey:["coins","wallet"]});void qc.invalidateQueries({queryKey:["wallet"]});}
  }
- const locked=readOnly||busy;
+ const locked=readOnly||busy,sceneContext=sceneAudioContext(properties,entries,projectId);
  return <div className="space-y-3 min-w-0">
  <p className="text-xs text-muted-foreground">Design a sound for this lore entry. Save the brief for later reuse. Only the reviewed prompt is sent to the provider; no automatic transfer of other lore.</p>
  <label className="block text-xs">Sound type<select className="min-h-10 w-full rounded border bg-background p-2" value={brief.kind} disabled={locked} onChange={e=>change({kind:e.target.value as SoundBrief["kind"]})}>{SOUND_TYPES.map(k=><option key={k} value={k}>{SOUND_LABELS[k]}</option>)}</select></label>
  {!readOnly&&<Button type="button" variant="outline" disabled={busy} onClick={()=>{if(brief.prompt&&!window.confirm("Replace the current prompt with a lore-based suggestion?"))return;change({prompt:soundPrompt({...brief,prompt:""},{name,summary,properties})});}}>Build prompt from this entry</Button>}
+ {sceneContext&&!readOnly&&<div className="rounded border p-2 space-y-2"><p className="text-xs break-words">Scene context: {sceneContext}</p><Button type="button" variant="outline" disabled={busy} onClick={()=>{if(brief.prompt&&!window.confirm("Replace the current prompt with scene ambience?"))return;change({kind:"ambience",loop:true,prompt:("Environmental soundscape, natural acoustics, no intelligible speech or music. "+sceneContext).slice(0,450)});}}>Build scene ambience prompt</Button></div>}
  <label className="block text-xs">Reviewed sound prompt<Textarea rows={4} maxLength={450} value={brief.prompt} readOnly={locked} onChange={e=>change({prompt:e.target.value})} placeholder="Describe acoustic texture, materials, rhythm and atmosphere."/></label>
  {!readOnly&&<><Button type="button" variant="outline" disabled={busy} onClick={()=>onChange(writeSoundBrief(properties,brief))}>Save sound brief</Button><Button type="button" variant="ghost" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>{open?"Hide audition controls":"Open audition controls"}</Button>
  {open&&<div className="space-y-2 rounded border p-3">

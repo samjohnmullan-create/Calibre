@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {audioToolFor,requestedAudioTool,handoffId,handoffSubject,sceneUsesSubject,seedSceneFromContext,initialScenePlan,readSceneSeed} from "@/lib/ek/studio-handoff";
+import {audioToolFor,requestedAudioTool,handoffId,handoffSubject,sceneUsesSubject,seedSceneFromContext,initialScenePlan,readSceneSeed,scenesForChapter,audioSubjectCompatible,sceneAudioContext} from "@/lib/ek/studio-handoff";
 const id="12345678-1234-4234-8234-123456789012";
 describe("studio handoff",()=>{
  it("accepts only UUID identifiers",()=>{expect(handoffId(id)).toBe(id);expect(handoffId("other")).toBeUndefined();expect(handoffId([id])).toBeUndefined();});
@@ -18,3 +18,28 @@ describe("scene context bridge",()=>{
 });
 
 it("supports explicit sound handoffs without changing the existing default tools",()=>{expect(requestedAudioTool("settlement","sounds")).toBe("sounds");expect(requestedAudioTool("settlement",undefined)).toBe("music");expect(requestedAudioTool("character","sounds")).toBe("voices");expect(requestedAudioTool(undefined,"sounds")).toBe("sounds");expect(requestedAudioTool("unknown","sounds")).toBeUndefined();});
+
+describe("connected scene and audio tools",()=>{
+ const book="12345678-1234-4234-8234-123456789015",chapter="12345678-1234-4234-8234-123456789016";
+ const place={id,project_id:"world",type:"settlement",name:"Harbour",is_secret:false};
+ const properties=seedSceneFromContext([place],"world",{locationId:id,passage:"A quiet arrival",bookId:book,chapterId:chapter,year:42});
+ it("finds only scenes from this chapter, book and project",()=>{
+  const scene={id:"scene",type:"story",project_id:"world",properties};
+  expect(scenesForChapter([scene,{...scene,project_id:"other"},{...scene,type:"lore"}],"world",book,chapter)).toEqual([scene]);
+  expect(scenesForChapter([scene],"world",chapter,book)).toEqual([]);
+ });
+ it("retains compatible audio subjects when switching tools",()=>{
+  expect(audioSubjectCompatible("character","voices")).toBe(true);
+  expect(audioSubjectCompatible("character","music")).toBe(true);
+  expect(audioSubjectCompatible("settlement","sounds")).toBe(true);
+  expect(audioSubjectCompatible("settlement","voices")).toBe(false);
+  expect(audioSubjectCompatible("instrument","library")).toBe(false);
+ });
+ it("builds reviewable acoustic context without exposing inaccessible place names",()=>{
+  expect(sceneAudioContext(properties,[place],"world")).toContain("Setting: Harbour");
+  expect(sceneAudioContext(properties,[place],"world")).toContain("A quiet arrival");
+  expect(sceneAudioContext(properties,[{...place,is_secret:true}],"world")).not.toContain("Harbour");
+  expect(sceneAudioContext(properties,[{...place,project_id:"other"}],"world")).not.toContain("Harbour");
+  expect(sceneAudioContext([],[],"world")).toBe("");
+ });
+});

@@ -55,3 +55,23 @@ export function initialScenePlan(properties:unknown,entries:readonly SceneSubjec
   const location=allowed.find(e=>e.id===seed.locationId&&(SCENE_LOCATIONS as readonly string[]).includes(e.type));
   return {...emptyScene(),cast,locationId:location?.id,year:seed.year,direction:seed.direction??""};
 }
+
+/** Find previously created scenes for a chapter without copying or changing lore. */
+export function scenesForChapter<T extends Subject & {properties:unknown}>(entries:readonly T[],projectId:string,bookId:string,chapterId:string):T[]{
+ return entries.filter(e=>{
+  if(e.project_id!==projectId||!["story","event"].includes(e.type))return false;
+  const source=readSceneSeed(e.properties);
+  return source.bookId===bookId&&source.chapterId===chapterId;
+ });
+}
+export function audioSubjectCompatible(type:string,tool:string):boolean{
+ return tool==="instruments"?type==="instrument":tool==="voices"?["character","ruler"].includes(type):tool==="music"?supportsMusicForge(type):tool==="sounds"?supportsSoundForge(type):false;
+}
+/** A reviewable acoustic brief, never an automatic provider submission. */
+export function sceneAudioContext(properties:unknown,entries:readonly (SceneSubject & {name:string})[],projectId:string):string{
+ const saved=!!loreFact(properties,SCENE_KEY),seed=readSceneSeed(properties);
+ if(!saved&&!seed.locationId&&!seed.castIds.length&&!seed.direction)return "";
+ const plan=saved?readScene(properties):initialScenePlan(properties,entries,projectId);
+ const place=entries.find(e=>e.id===plan.locationId&&e.project_id===projectId&&!e.is_secret&&(SCENE_LOCATIONS as readonly string[]).includes(e.type));
+ return [place?"Setting: "+place.name.slice(0,80):"",plan.atmosphere!=="Automatic"?"Atmosphere: "+plan.atmosphere:"",plan.weather!=="Automatic"?"Weather: "+plan.weather:"",plan.timeOfDay!=="Automatic"?"Time: "+plan.timeOfDay:"",plan.year!==undefined?"World year: "+plan.year:"",plan.direction.trim()?"Scene direction: "+plan.direction.trim().slice(0,260):""].filter(Boolean).join(". ");
+}
