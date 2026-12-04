@@ -68,3 +68,22 @@ describe("section failure isolation",()=>{
   }finally{log.mockRestore();}
  });
 });
+
+describe("deferred editor tools",()=>{
+ it("mounts an expensive tool only after opening and keeps its draft after collapse",()=>{
+ const {container}=render(<EntrySection id="lazy-tool" title="Lazy tool" loadOn="open"><input aria-label="Lazy draft" defaultValue="original"/></EntrySection>);
+ expect(container.querySelector("input")).toBeNull();
+ const panel=document.getElementById("lazy-tool") as HTMLDetailsElement;
+ panel.open=true;fireEvent(panel,new Event("toggle"));
+ const field=screen.getByLabelText("Lazy draft") as HTMLInputElement;
+ fireEvent.change(field,{target:{value:"edited"}});panel.open=false;fireEvent(panel,new Event("toggle"));
+ expect(container.querySelector("input")).toBe(field);expect(field.value).toBe("edited");
+ });
+ it("defers an unvisited tab and retains the same child after leaving it",()=>{
+ const ui=(hidden:boolean)=><EntrySection id="lazy-tab" title="Hidden tool" loadOn="visible" hidden={hidden}><input aria-label="Tab draft" defaultValue="start"/></EntrySection>;
+ const {container,rerender}=render(ui(true));expect(container.querySelector("input")).toBeNull();
+ rerender(ui(false));const field=screen.getByLabelText("Tab draft") as HTMLInputElement;
+ fireEvent.change(field,{target:{value:"kept"}});rerender(ui(true));expect(container.querySelector("input")).toBe(field);
+ rerender(ui(false));expect((screen.getByLabelText("Tab draft") as HTMLInputElement).value).toBe("kept");
+ });
+});

@@ -16,14 +16,17 @@ class SectionRecovery extends Component<{title:string;children:ReactNode},{faile
   }
 }
 
-/** Keep children mounted: closing a section must not discard drafts or interrupt generation. */
-export function EntrySection({ id, title, children, hidden = false, onOpenChange }: { id?: string; title: string; children: ReactNode; hidden?: boolean; onOpenChange?: (open: boolean) => void }) {
-  return <details id={id} data-entry-section hidden={hidden} onToggle={event => { if (event.target === event.currentTarget) onOpenChange?.(event.currentTarget.open); }} className={cn("group/entry scroll-mt-20 min-w-0 rounded-lg border bg-card", hidden && "hidden")}>
+/** Optional lazy mounting for expensive tools. Once activated, retain children so closing a section or switching tabs never discards drafts or interrupts generation. */
+export function EntrySection({ id, title, children, hidden = false, onOpenChange, loadOn }: { id?: string; title: string; children: ReactNode; hidden?: boolean; onOpenChange?: (open: boolean) => void; loadOn?:"open"|"visible" }) {
+  const [loaded,setLoaded]=useState(!loadOn||loadOn==="visible"&&!hidden);
+  useEffect(()=>{if(loadOn==="visible"&&!hidden)setLoaded(true);},[loadOn,hidden]);
+  const renderChildren=!loadOn||loaded||loadOn==="visible"&&!hidden;
+  return <details id={id} data-entry-section hidden={hidden} onToggle={event => { if (event.target === event.currentTarget) {if(event.currentTarget.open)setLoaded(true);onOpenChange?.(event.currentTarget.open);} }} className={cn("group/entry scroll-mt-20 min-w-0 rounded-lg border bg-card", hidden && "hidden")}>
     <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
       <span className="min-w-0 break-words">{title}</span>
       <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none group-open/entry:rotate-90" />
     </summary>
-    <div className="min-w-0 border-t p-2.5 sm:p-4"><SectionRecovery title={title}>{children}</SectionRecovery></div>
+    <div className="min-w-0 border-t p-2.5 sm:p-4">{renderChildren&&<SectionRecovery title={title}>{children}</SectionRecovery>}</div>
   </details>;
 }
 
