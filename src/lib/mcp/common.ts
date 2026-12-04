@@ -34,7 +34,8 @@ export async function openWorld(ctx: ToolContext, projectId: string) {
   return { db, world: data };
 }
 
-const PRIVATE_KEY = /path|url|image|banner|figure|art|overlay|clothing|sigil|portrait|token/i;
+const PRIVATE_KEY = /path|url|image|banner|figure|artwork|overlay|clothing|sigil|portrait|token|secret|private|memor(?:y|ies)|spoiler/i;
+const privateKey=(key:string)=>key.trim().startsWith("_")||PRIVATE_KEY.test(key);
 const PATHLIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/|^https?:\/\/|\.(png|jpe?g|webp|gif)$/i;
 /** Drops artwork/storage references from structured lore properties, keeping authored facts. */
 export function safeProps(value: Json | undefined, depth = 0): J {
@@ -42,9 +43,12 @@ export function safeProps(value: Json | undefined, depth = 0): J {
   if (typeof value === "string") return PATHLIKE.test(value) ? null : value.slice(0, 4000);
   if (typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 100).map((v) => safeProps(v, depth + 1)).filter((v) => v !== null);
+  // Canonical lore uses an array of {key,value} records. Filter the semantic
+  // key before inspecting values, including serialized private studio data.
+  if (typeof value.key === "string" && "value" in value && privateKey(value.key)) return null;
   const out: JObj = {};
   for (const [k, v] of Object.entries(value)) {
-    if (PRIVATE_KEY.test(k)) continue;
+    if (privateKey(k)) continue;
     const clean = safeProps(v, depth + 1);
     if (clean !== null && clean !== "") out[k] = clean;
   }

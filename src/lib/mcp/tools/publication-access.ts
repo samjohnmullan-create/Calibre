@@ -54,7 +54,7 @@ export const accessReport=defineAppTool({
       }
       world={readable:!!data,owned,editable,owner_mcp_tools_available:admin&&owned};
     }
-    return reply({authenticated:true,administrator:admin,world,paid_image_tools:admin&&process.env.CALIBRE_MCP_PAID_GENERATION==="true",paid_audio_tools:admin&&process.env.CALIBRE_MCP_PAID_AUDIO==="true",note:"This checks the live caller identity and access. Specialist actions also require valid data, feature rollout settings and any required approvals."});
+    return reply({authenticated:true,administrator:admin,world,paid_image_tools:admin&&process.env.CALIBRE_MCP_PAID_GENERATION==="true",paid_audio_tools:admin&&process.env.CALIBRE_MCP_PAID_AUDIO==="true",paid_writing_tools:admin&&process.env.CALIBRE_MCP_PAID_WRITING==="true",note:"This checks the live caller identity and access. Specialist actions also require valid data, feature rollout settings and any required approvals."});
   }
 });
 export const getPublication=defineAppTool({
