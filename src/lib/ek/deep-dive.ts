@@ -1,10 +1,11 @@
 import type { Property } from "./api";
 import { propValue, setProp } from "./blueprints";
 import { DEEP_PACKS, type DeepField, type DeepPack } from "./deep-dive-catalog";
+import { SPECIES_LINK_KEY, LEGACY_DEEP_SPECIES_KEY } from "./species-link-keys";
 
 export { DEEP_PACKS, type DeepField, type DeepPack };
 export const PACKS_KEY = "_deep_dive_packs";
-export const SPECIES_KEY = "_deep_dive_species";
+export const SPECIES_KEY = LEGACY_DEEP_SPECIES_KEY;
 export const CULTURE_KEY = "_deep_dive_culture";
 export const DEEP_PREFIX = "Deep dive · ";
 /** In the saved list, `id` switches a box on and `!id` hides one that is shown by default. */
@@ -45,12 +46,17 @@ export function propertiesOf(value: unknown): Property[] {
   return Array.isArray(value) ? value.filter((p): p is Property => p != null && typeof p.key === "string" && typeof p.value === "string") : [];
 }
 export interface DeepEntry { id: string; type: string; name: string; properties: unknown }
+/** Older records may have an explicitly selected deep-dive baseline. Preserve
+ * that choice until the creator reconciles it; new records use their species link. */
+export function speciesBaselineId(props: Property[]) {
+  return propValue(props, SPECIES_KEY) || propValue(props, SPECIES_LINK_KEY);
+}
 /** Only canonical IDs from the caller's visible index are followed; never match ambiguous names. */
 export function baselineFor(props: Property[], entries: DeepEntry[], pack: DeepPack) {
   if (!pack.baseline) return undefined;
-  const key = pack.baseline === "culture" ? CULTURE_KEY : SPECIES_KEY;
+  const id = pack.baseline === "culture" ? propValue(props, CULTURE_KEY) : speciesBaselineId(props);
   const type = pack.baseline === "culture" ? "civilisation" : "species";
-  return entries.find(e => e.id === propValue(props, key) && e.type === type);
+  return entries.find(e => e.id === id && e.type === type);
 }
 export function resolveDeepField(props: Property[], pack: DeepPack, field: DeepField, entries: DeepEntry[], individual: boolean) {
   const own = propValue(props, deepKey(pack.id, field.id));

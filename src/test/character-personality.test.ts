@@ -1,5 +1,6 @@
 import {describe,it,expect} from "vitest";
-import {readPersonality,writePersonality,personalConversationContext} from "../lib/ek/character-personality";
+import {readPersonality,writePersonality,personalConversationContext,personalityEditorOwnsDeepField,personalityBaseline} from "../lib/ek/character-personality";
+import {SPECIES_LINK_KEY} from "../lib/ek/visual-lore";
 import {writeKnowledge,knowledgeSchema} from "../lib/ek/character-knowledge";
 import {writeMemories,memorySchema} from "../lib/ek/character-memories";
 import {deepKey,activePacks} from "../lib/ek/deep-dive";
@@ -21,5 +22,32 @@ describe("character personality and personal context",()=>{
   expect(JSON.stringify(ctx)).not.toMatch(/Private account|Objective secret detail|Author-only detail/);
   expect(personalConversationContext(subject,events,"world",15).personalKnowledge[0]?.state).toBe("Heard a rumour");
   expect(()=>personalConversationContext(subject,events,"other",10)).toThrow();
+ });
+});
+
+
+describe("personality field ownership",()=>{
+ it("only reserves the exact duplicated individual fields",()=>{
+  expect(personalityEditorOwnsDeepField("character","psychology","instincts")).toBe(true);
+  expect(personalityEditorOwnsDeepField("ruler","psychology","compass")).toBe(true);
+  expect(personalityEditorOwnsDeepField("species","psychology","instincts")).toBe(false);
+  expect(personalityEditorOwnsDeepField("character","psychology","self")).toBe(false);
+  expect(personalityEditorOwnsDeepField("character","psychology","desires")).toBe(false);
+ });
+ it("shows inherited tendencies without claiming them as personal beliefs",()=>{
+  const key=deepKey("psychology","instincts");
+  const props=[{key:SPECIES_LINK_KEY,value:id}];
+  const entries=[{id,type:"species",name:"Moon folk",properties:[{key,value:"Curious"}]}];
+  expect(personalityBaseline(props,key,entries)).toEqual({value:"Curious",source:"Moon folk"});
+  expect(readPersonality(props)).toEqual([]);
+  const own=writePersonality(props,key,"Cautious","character");
+  expect(personalityBaseline(own,key,entries)).toBeNull();
+  expect(readPersonality(own)[0]?.value).toBe("Cautious");
+ });
+ it("preserves the ability to shorten a pre-existing long deep-dive value",()=>{
+  const key=deepKey("psychology","instincts");
+  const props=[{key,value:"a".repeat(1500)}];
+  expect(writePersonality(props,key,"b".repeat(1400),"character").find(p=>p.key===key)?.value.length).toBe(1400);
+  expect(()=>writePersonality([],key,"a".repeat(1201),"character")).toThrow();
  });
 });

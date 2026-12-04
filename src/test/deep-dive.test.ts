@@ -3,7 +3,7 @@ import {
   activePacks, boundDeepFacts, DEEP_PACKS, deepKey, enablePack, fieldsFor, isPackOpen, packProgress, packsFor,
   resolveDeepField, resolvedDeepProperties, savedInPack, SPECIES_KEY, CULTURE_KEY, PACKS_KEY,
 } from "@/lib/ek/deep-dive";
-import { visualLoreContext } from "@/lib/ek/visual-lore";
+import { visualLoreContext, SPECIES_LINK_KEY, setSpeciesLink } from "@/lib/ek/visual-lore";
 import { artworkPrompt, describingFacts } from "@/lib/ek/archetypes";
 import { CULTURE_FIELDS, CULTURE_TYPES, figurePrompt } from "@/lib/ek/culture";
 import { BLUEPRINTS, setProp } from "@/lib/ek/blueprints";
@@ -196,4 +196,26 @@ describe("optional canonical deep-dive packs", () => {
     expect(backup.lore_entries[1]?.properties).toEqual([{ key: SPECIES_KEY, value: "new-1" }]);
     expect(backup.lore_entries[0]?.properties).toEqual(species.properties);
   });
+});
+
+
+describe("shared species baseline", () => {
+ it("uses the main species link without asking for another selection", () => {
+  const props=[{key:SPECIES_LINK_KEY,value:species.id}];
+  expect(resolveDeepField(props,physiology,dimorphism,[species],true)).toMatchObject({value:"Silver plumage",inherited:true});
+ });
+ it("preserves old conflicting baselines until explicitly reconciled", () => {
+  const other={...species,id:"other",name:"Other",properties:[{key:deepKey("physiology","dimorphism"),value:"Gold plumage"}]};
+  const own={key:deepKey("vitals","height"),value:"170 cm"};
+  const props=[{key:SPECIES_LINK_KEY,value:species.id},{key:SPECIES_KEY,value:other.id},own];
+  expect(resolveDeepField(props,physiology,dimorphism,[species,other],true).value).toBe("Gold plumage");
+  const next=setSpeciesLink(props,species);
+  expect(next.some(p=>p.key===SPECIES_KEY)).toBe(false);
+  expect(next).toContainEqual(own);
+  expect(resolveDeepField(next,physiology,dimorphism,[species,other],true).value).toBe("Silver plumage");
+ });
+ it("does not fall back to a different species if a saved legacy baseline is unavailable", () => {
+  const props=[{key:SPECIES_LINK_KEY,value:species.id},{key:SPECIES_KEY,value:"missing"}];
+  expect(resolveDeepField(props,physiology,dimorphism,[species],true).value).toBe("");
+ });
 });
