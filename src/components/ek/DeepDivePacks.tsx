@@ -8,6 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Property } from "@/lib/ek/api";
 import { propValue, setProp } from "@/lib/ek/blueprints";
+import { selectedSpeciesId, setSpeciesLink } from "@/lib/ek/visual-lore";
+import { personalityEditorOwnsDeepField } from "@/lib/ek/character-personality";
 import {
   activePacks, applicableFields, CULTURE_KEY, deepKey, enablePack, fieldsFor, isIndividual, packProgress, packsFor,
   readsUnderage, resolveDeepField, savedInPack, sexCharacteristics, SPECIES_KEY, type DeepEntry, type DeepPack,
@@ -21,7 +23,12 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
   const available = packsFor(type);
   const active = activePacks(properties, type);
   const individual = isIndividual(type);
-  const progress = (pack: DeepPack) => packProgress(properties, pack, type, entries);
+  const editableFields = (pack: DeepPack) => applicableFields(properties, pack, type, entries).filter(f => !personalityEditorOwnsDeepField(type, pack.id, f.id));
+  const progress = (pack: DeepPack) => {
+    if (!individual) return packProgress(properties, pack, type, entries);
+    const fields = editableFields(pack);
+    return { filled: fields.filter(f => resolveDeepField(properties, pack, f, entries, individual).value).length, total: fields.length };
+  };
   const shown = available.filter(p => active.includes(p.id) && (!readOnly || progress(p).filled > 0));
   const offered = available.filter(p => !active.includes(p.id));
   if (!available.length || (readOnly && !shown.length)) return null;
@@ -42,12 +49,27 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
   };
   const wantsSpecies = shown.some(p => p.baseline === "species");
   const wantsCulture = shown.some(p => p.baseline === "culture");
+  const linkedSpeciesId = selectedSpeciesId(properties);
+  const oldSpeciesId = propValue(properties, SPECIES_KEY);
+  const legacySpecies = entries.find(e => e.type === "species" && e.id === oldSpeciesId);
+  const linkedSpecies = entries.find(e => e.type === "species" && e.id === linkedSpeciesId);
+  const legacyConflict = !!oldSpeciesId && oldSpeciesId !== linkedSpeciesId;
 
   return <EntrySection id="deep-dive" title="Deep dive">
     <h2 className="font-display text-2xl">Deep-dive packs</h2>
     {!readOnly && <p className="mt-1 text-sm text-muted-foreground">Optional boxes of extra detail. Open one, fill in what matters and fold it away. Hiding a box keeps what you wrote.</p>}
     {!readOnly && individual && (wantsSpecies || wantsCulture) && <div className="mt-4 grid gap-3 sm:grid-cols-2">
-      {wantsSpecies && baselineSelect(SPECIES_KEY, "species", "Species baseline")}
+      {wantsSpecies && <div className="min-w-0 space-y-2 rounded-md border p-3">
+        <p className="text-sm font-medium">Species baseline</p>
+        {legacyConflict ? <>
+          <p className="text-xs text-muted-foreground">This older record has a separate saved baseline: {legacySpecies?.name ?? "Unavailable species"}. It is retained until you choose to reconcile it.</p>
+          {linkedSpeciesId ? <Button type="button" size="sm" variant="outline" onClick={() => onChange(setProp(properties, SPECIES_KEY, ""))}>Use linked species{linkedSpecies ? ": " + linkedSpecies.name : ""}</Button> : <>
+            {legacySpecies && <Button type="button" size="sm" variant="outline" onClick={() => onChange(setSpeciesLink(properties, legacySpecies))}>Link this species to character</Button>}
+            <Button type="button" size="sm" variant="ghost" onClick={() => onChange(setProp(properties, SPECIES_KEY, ""))}>Remove old baseline</Button>
+          </>}
+        </> : <p className="text-xs text-muted-foreground">{linkedSpecies ? "Inherited from " + linkedSpecies.name : linkedSpeciesId ? "Linked species unavailable" : "No linked species yet."}</p>}
+        <a href="#species-lineage" className="text-xs text-primary underline">Manage species in Biology &amp; DNA</a>
+      </div>}
       {wantsCulture && baselineSelect(CULTURE_KEY, "civilisation", "Cultural baseline")}
     </div>}
     <div className="mt-4 space-y-3">
@@ -65,7 +87,8 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
           </div>
           {open && <div id={`pack-${pack.id}`} className="grid gap-x-5 gap-y-5 border-t px-3 py-4 sm:grid-cols-2 sm:px-4">
             {!readOnly && fieldsFor(pack, type).some(f => f.adult) && <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type).length ? "Set Sex characteristics in Physiology & bonds to show these details." : ""}</p>}
-            {applicableFields(properties, pack, type, entries).map(field => {
+            {individual && pack.id === "psychology" && <p className="text-xs text-muted-foreground sm:col-span-2">Temperament, values, empathy, moral compass, humour and character growth are edited once in <a href="#character-personality" className="text-primary underline">Personality &amp; knowledge</a>. The additional details below remain available.</p>}
+            {editableFields(pack).map(field => {
               const key = deepKey(pack.id, field.id);
               const id = `deep-${pack.id}-${field.id}`;
               const resolved = resolveDeepField(properties, pack, field, entries, individual);

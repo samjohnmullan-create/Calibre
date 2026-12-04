@@ -1,7 +1,7 @@
 import {z} from "zod";
 import type {Property} from "./api";
 import {loreFact,setLoreFact} from "./visual-lore";
-import {deepKey,enablePack} from "./deep-dive";
+import {deepKey,enablePack,DEEP_PACKS,resolveDeepField,type DeepEntry} from "./deep-dive";
 import {knowledgeAtYear,readKnowledge} from "./character-knowledge";
 import {memoryAvailability,readMemories,type MemoryEvent} from "./character-memories";
 import {budgetContext} from "./world-context";
@@ -19,11 +19,23 @@ export const PERSONALITY_FIELDS=[
  {key:"Biases & prejudices",label:"Biases & prejudices",hint:"Personal assumptions and blind spots, not objective facts"},
  {key:deepKey("psychology","arc"),label:"Potential for change",hint:"What could challenge their worldview"},
 ] as const;
+/** UI ownership only: keep the original deep-dive keys and stored facts. */
+export function personalityEditorOwnsDeepField(type:string,packId:string,fieldId:string){
+ return ["character","ruler"].includes(type)&&PERSONALITY_FIELDS.some(f=>f.key===deepKey(packId,fieldId));
+}
+/** A species tendency is a reference, not automatically an individual's opinion. */
+export function personalityBaseline(properties:Property[],key:string,entries:DeepEntry[]){
+ const pack=DEEP_PACKS.find(p=>p.id==="psychology");
+ const field=pack?.fields.find(f=>deepKey(pack.id,f.id)===key);
+ if(!pack||!field)return null;
+ const result=resolveDeepField(properties,pack,field,entries,true);
+ return result.inherited?{value:result.value,source:result.source}:null;
+}
 export function readPersonality(properties:unknown){
  return PERSONALITY_FIELDS.flatMap(f=>{const value=loreFact(properties,f.key).trim().slice(0,1200);return value?[{key:f.key,label:f.label,value}]:[];});
 }
 export function writePersonality(properties:Property[],key:string,value:string,type:string){
- if(!["character","ruler"].includes(type)||!PERSONALITY_FIELDS.some(f=>f.key===key)||value.length>1200)throw new Error("Invalid personality field");
+ if(!["character","ruler"].includes(type)||!PERSONALITY_FIELDS.some(f=>f.key===key)||value.length>Math.max(1200,loreFact(properties,key).length))throw new Error("Invalid personality field");
  const next=setLoreFact(properties,key,value);
  return value.trim()&&key.startsWith("Deep dive · psychology · ")?enablePack(next,"psychology",true,type):next;
 }

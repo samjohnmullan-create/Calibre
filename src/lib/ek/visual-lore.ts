@@ -7,7 +7,8 @@ import { isClinicalSpeciesFact, readSpeciesRules, resolveSpeciesRule, speciesRul
 import { identityFields } from "./character-identity";
 
 /** One canonical link, kept in the existing lore property store. Display text remains compatible with older entries. */
-export const SPECIES_LINK_KEY = "_species_entry_id";
+import { SPECIES_LINK_KEY, LEGACY_DEEP_SPECIES_KEY } from "./species-link-keys";
+export { SPECIES_LINK_KEY };
 export const CHARACTER_FIELDS = [
   { key:"Sex", options:["Male","Female","Intersex","Sexless","Other","Unknown"] },
   { key:"Gender", options:["Man","Woman","Non-binary","Genderless","Other","Unknown"] },
@@ -41,7 +42,9 @@ export function setLoreFact(properties:Property[],key:string,value:string):Prope
 export function selectedSpeciesId(properties:unknown):string {return loreFact(properties,SPECIES_LINK_KEY).trim();}
 export function setSpeciesLink(properties:Property[],species:{id:string;name:string}|null,legacyName=""):Property[] {
   const next = selectedSpeciesId(properties)!==(species?.id??"") ? setRace(setLoreFact(properties,"_species_trait_exclusions",""),undefined) : properties;
-  return setLoreFact(setLoreFact(next,SPECIES_LINK_KEY,species?.id??""),"Species",species?.name??legacyName);
+  // Choosing a species here is explicit: use that species for all new baseline lookups.
+  // Leave all authored deep-dive facts and unrelated cultural baselines intact.
+  return setLoreFact(setLoreFact(setLoreFact(next,LEGACY_DEEP_SPECIES_KEY,""),SPECIES_LINK_KEY,species?.id??""),"Species",species?.name??legacyName);
 }
 /** Inherit every descriptive species trait, including custom fields. Individual-only facts and stored assets are not defaults. */
 const INDIVIDUAL_ONLY=new Set(["Species","Race","Sex","Gender","Pronouns","Visual presentation","Age","Apparent age","Life stage","Height","Weight","Ancestry","Name","Title","Occupation","Allegiance","Home","Whereabouts","Desire","Flaw & fear","Secrets","Signature gear","Mannerisms & speech","Clothing direction","Wardrobe design"].map(normalized));
