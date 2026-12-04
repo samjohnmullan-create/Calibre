@@ -1,3 +1,6 @@
+import {HerbalistFieldGuide,Alchemist} from "@/components/ek/NaturalForge";
+import {LanguageForge} from "@/components/ek/LanguageForge";
+import {CulturalDossier} from "@/components/ek/CulturalDossier";
 import {GroupConversation} from "@/components/ek/GroupConversation";
 import {CharacterLifeTimeline} from "@/components/ek/CharacterLifeTimeline";
 import {EventImpactPanel} from "@/components/ek/EventImpactPanel";
@@ -391,6 +394,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const nav = [
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
     ...(["story","event"].includes(draft.type)?[{id:"scene-studio",label:"Scene Studio"}]:[]),
+    ...(draft.type==="language"?[{id:"language-forge",label:"Language Forge"}]:[]),
+    ...(draft.type==="flora"?[{id:"herbalist",label:"Herbalist"}]:[]),
+    ...(draft.type==="artefact"&&!wardrobeAssetKind(draft.properties)?[{id:"alchemist",label:"Alchemist"}]:[]),
+    ...(["civilisation","kingdom","religion","species","biome"].includes(draft.type)?[{id:"cultural-dossier",label:"Connected world"}]:[]),
     { id: "story", label: reading ? "Story" : "Writing" },
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
@@ -454,6 +461,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
             <BodyFormPicker entry={shape} properties={draft.properties} onChange={(properties) => update({ properties })} />
           </EntrySection>}
           {["story","event"].includes(draft.type)&&<EntrySection id="scene-studio" title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
+          {draft.type==="language"&&<EntrySection id="language-forge" title="Language Forge"><LanguageForge projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeReview={flush}/></EntrySection>}
+          {["civilisation","kingdom","religion","species","biome"].includes(draft.type)&&<EntrySection id="cultural-dossier" title="Connected cultural & natural world"><CulturalDossier projectId={projectId} entry={entry} entries={lore}/></EntrySection>}
+          {draft.type==="flora"&&<EntrySection id="herbalist" title="Herbalist · botanical field guide"><HerbalistFieldGuide projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore}/></EntrySection>}
+          {draft.type==="artefact"&&!wardrobeAssetKind(draft.properties)&&<EntrySection id="alchemist" title="Alchemist · fictional preparations"><Alchemist projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           <EntrySection id="story" hidden={hiddenTab("profile")} title={reading ? "Story" : "Writing"}>
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />

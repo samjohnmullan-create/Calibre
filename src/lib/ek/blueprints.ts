@@ -100,7 +100,7 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
   ] },
   language: { title: "Language", fields: [
     { key: "Speakers", hint: "Who speaks it" }, { key: "Script", hint: "Alphabet or runes" }, { key: "Sounds", hint: "Phonology notes" },
-    { key: "Grammar notes", hint: "Word order, quirks", long: true }, { key: "Lexicon", hint: "word = meaning, one per line", long: true },
+    { key: "Grammar notes", hint: "Word order, quirks", long: true }, { key: "Lexicon", hint: "word = meaning, one per line", long: true }, { key: "Registers & dialects", hint: "Formal, everyday, regional or ritual speech", long: true },
   ] },
   species: { title: "Species", fields: [
     { key: "Classification", hint: "Elder race, beast-folk, dragonkind, fey…" }, { key: "Homeland", hint: "Where they first arose or live now" },
@@ -124,7 +124,7 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
     { key: "Homeland", hint: "Where they live — link a region or kingdom" }, { key: "Government", hint: "Clan moot, theocracy, merchant council" },
     { key: "Economy", hint: "Herding, trade, mining, raiding" }, { key: "Language", hint: "Tongues they speak — link a language" },
     { key: "Values", hint: "What they prize above all" }, { key: "Origins", hint: "How they came to be", long: true },
-    { key: "Neighbours & rivals", hint: "Who they trade, marry or war with", long: true }, { key: "Notable figures", hint: "Heroes, founders, prophets" },
+    { key: "Neighbours & rivals", hint: "Who they trade, marry or war with", long: true }, { key: "Notable figures", hint: "Heroes, founders, prophets" }, { key: "Architecture & materials", hint: "Settlement design, construction and decorative traditions", long: true }, { key: "Education & crafts", hint: "Apprenticeship, literacy and skills", long: true }, { key: "Trade & exchange", hint: "Currency, barter, trade routes, imports and exports", long: true }, { key: "Ceremonies & calendar", hint: "Life milestones, festivals and observances", long: true },
   ] },
   world: { title: "World", fields: [
     { key: "Cosmology", hint: "Shape of the world and what lies beyond", long: true }, { key: "Suns & moons", hint: "Lights in the sky and their cycles" },
