@@ -16,7 +16,7 @@ export function useGeographyPlanning({active,interactive,grid,keyId,canEdit,hasS
  const drainage=useMemo(()=>active&&grid&&hasElevation&&(tab==="drainage"||tab==="sites")?drainageModel(grid):null,[active,grid,hasElevation,tab]);
  const sites=useMemo(()=>grid&&drainage&&tab==="sites"&&hasScale&&hasLatitudes?settlementSites(grid,drainage,siteKind,anchors.map(a=>a.point),resources):[],[grid,drainage,tab,hasScale,hasLatitudes,siteKind,JSON.stringify(anchors),JSON.stringify(resources)]);
  const chosen=sites.find(s=>s.index===site);
- const [raster,setRaster]=useState<{key:string;url:string}|null>(null),rasterKey=JSON.stringify([keyId,tab,month,weather,siteKind]);
+ const [raster,setRaster]=useState<{key:string;url:string;grid:PlanningGrid}|null>(null),rasterKey=JSON.stringify([keyId,tab,month,weather,siteKind]);
  useEffect(()=>{if(!active||!grid||(tab!=="climate"&&tab!=="drainage")){setRaster(null);return;}
   if(tab==="climate"&&!hasLatitudes||tab==="drainage"&&!drainage){setRaster(null);return;}
   const {width,height}=grid,px=new Uint8ClampedArray(width*height*4);
@@ -26,9 +26,9 @@ export function useGeographyPlanning({active,interactive,grid,keyId,canEdit,hasS
    else{const latitude=latAt(grid.latitudes,(Math.floor(i/width)+.5)/height),s=seasonalClimate(grid.temperature[i],grid.rain[i],latitude,month);color=elevColor(weather==="temperature"?s.temp:s.rain*12,SURFACE_RAMPS[weather]);}
    px.set([color[0],color[1],color[2],210],i*4);
   }
-  const cv=document.createElement("canvas");cv.width=width;cv.height=height;const ctx=cv.getContext("2d");if(!ctx)return;ctx.putImageData(new ImageData(px,width,height),0,0);setRaster({key:rasterKey,url:cv.toDataURL("image/png")});
+  const cv=document.createElement("canvas");cv.width=width;cv.height=height;const ctx=cv.getContext("2d");if(!ctx)return;ctx.putImageData(new ImageData(px,width,height),0,0);setRaster({key:rasterKey,url:cv.toDataURL("image/png"),grid});
  },[active,grid,drainage,tab,month,weather,hasLatitudes,rasterKey]);
- function tap(p:Pt){if(!active||!interactive||!grid||pointCell(grid,p)<0||running.current)return false;
+ function tap(p:Pt){if(!active||!interactive||!grid||pointCell(grid,p)<0)return false;if(running.current)return true;
   if(tab==="routes"){setPoints(old=>old.length===2?[p]:[...old,p]);setRoute(null);setNotice("");}
   else if(tab==="sites"){const near=sites.reduce<typeof sites[number]|null>((best,s)=>!best||Math.hypot(s.point[0]-p[0],s.point[1]-p[1])<Math.hypot(best.point[0]-p[0],best.point[1]-p[1])?s:best,null);if(near&&Math.hypot(near.point[0]-p[0],near.point[1]-p[1])<.035)setSite(near.index);else setProbe(p);}
   else setProbe(p);
@@ -38,7 +38,7 @@ export function useGeographyPlanning({active,interactive,grid,keyId,canEdit,hasS
  async function save(fn:()=>Promise<void>){if(running.current||!canEdit)return;running.current=true;setBusy(true);setNotice("");const id=scope.current;try{await fn();if(scope.current===id)setNotice("Saved reviewed map feature.");}catch(e){if(scope.current===id)setNotice(e instanceof Error?e.message:"Could not save.");}finally{running.current=false;setBusy(false);}}
  const sampled=grid&&probe?pointCell(grid,probe):-1,season=grid&&sampled>=0&&grid.land[sampled]?seasonalClimate(grid.temperature[sampled],grid.rain[sampled],latAt(grid.latitudes,probe![1]),month):null;
  const path=(pts:Pt[])=>pts.map(p=>p.map(x=>x*1000).join(",")).join(" ");
- const overlay=active&&grid?<div className="pointer-events-none absolute inset-0"><>{raster?.key===rasterKey&&<img className="absolute inset-0 h-full w-full" alt="" src={raster.url}/>}</><svg className="absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="Geography planning overlay">
+ const overlay=active&&grid?<div className="pointer-events-none absolute inset-0"><>{raster?.key===rasterKey&&raster.grid===grid&&<img className="absolute inset-0 h-full w-full" alt="" src={raster.url}/>}</><svg className="absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="Geography planning overlay">
  {tab==="drainage"&&drainage&&showRivers&&drainage.streams.map((r,i)=><polyline key={i} points={path(r.pts)} fill="none" stroke="#7dd3fc" strokeWidth={2.5} strokeDasharray="5 3" vectorEffect="non-scaling-stroke"/>)}
  {tab==="routes"&&route&&<polyline points={path(route.points)} fill="none" stroke="#fbbf24" strokeWidth={3} strokeDasharray="6 3" vectorEffect="non-scaling-stroke"/>}
  {tab==="sites"&&sites.map((s,i)=><g key={s.index}><circle cx={s.point[0]*1000} cy={s.point[1]*1000} r={chosen?.index===s.index?8:5} fill={chosen?.index===s.index?"#fbbf24":"#86efac"} stroke="#152435" strokeWidth={2} vectorEffect="non-scaling-stroke"/><text x={s.point[0]*1000+8} y={s.point[1]*1000} fontSize={12} fill="white" paintOrder="stroke" stroke="#111827" strokeWidth={2}>{i+1}</text></g>)}

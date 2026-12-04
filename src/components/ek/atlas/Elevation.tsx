@@ -16,11 +16,12 @@ import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { SparkIcon } from "@/components/ek/SparkIcon";
 import { analyzeElevation } from "@/lib/ek/ai/elevation.functions";
-import { downscale, loadImage } from "@/lib/ek/ai/map-gen-client";
+import { downscale, loadImage, annotateMap } from "@/lib/ek/ai/map-gen-client";
 import { cleanModel, matchesMapArtwork, validateElevationLand, terrainGridSize, automaticContourInterval, contourPaths, elevColor as elevColorAny, elevationPath, fmtAlt, heightAt, heightfield, reliefImage, type ElevationModel, type ElevationRamp } from "@/lib/ek/elevation";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import type { Pt } from "@/lib/ek/geometry";
 import { blurField, greennessOf, markFertile, childLatitudes, LAT_PRESETS, NATURAL_BIOMES, classifyBiome, cleanLatitudes, climatePath, equatorY, latAt, simulate, windAt, type Latitudes } from "@/lib/ek/climate";
+import { mapGrid } from "@/lib/ek/map-grid";
 import { transformOf } from "@/lib/ek/maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { signedUrl, type MapRow } from "@/lib/ek/api";
@@ -252,15 +253,17 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     if (!sourceImagePath || !mask || !canEdit || terrainReadError || terrainLoading) return;
     setBusy(true);
     try {
-      const imageDataUrl = await downscale(await signedUrl(sourceImagePath), 1024);
-      const r = await analyze({ data: { mapId: map.id, sourceImagePath, imageDataUrl } });
+      const src=await signedUrl(sourceImagePath);
+      const [imageDataUrl,gridImageDataUrl]=await Promise.all([downscale(src,1536),annotateMap(src,1536,{grid:mapGrid(map.width,map.height)})]);
+      const r = await analyze({ data: { mapId: map.id, sourceImagePath, imageDataUrl,gridImageDataUrl } });
       if (!r.ok) { toast.error(r.error); return; }
       const next = validateElevationLand(cleanModel({ ...r.model, sourceImagePath: r.sourceImagePath }), mask, gw, gh);
       if (!next.peaks.length && !next.ridges.length && !next.plateaus.length) {
         toast.error("Spark found no clear terrain features on this artwork.");
         return;
       }
-      beginDraft(next);
+      beginDraft(next,true);setPreviewRelief(true);
+      if(r.rejected)toast.info(r.rejected+" inconsistent terrain shapes were omitted. Review the proposed relief before saving.");
     } catch (error) { toast.error((error as Error).message || "Spark couldn't read the terrain."); } finally { setBusy(false); }
   }
 

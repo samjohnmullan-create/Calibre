@@ -63,10 +63,13 @@ export type SiteKind="settlement"|"port"|"farm"|"fort";
 export type SiteCandidate={index:number;point:Pt;score:number;reasons:string[];altitude:number;rainfall:number};
 export function settlementSites(g:PlanningGrid,d:Drainage,kind:SiteKind,existing:Pt[]=[],resources:Pt[]=[]):SiteCandidate[]{
  if(!validGrid(g))return [];
- const candidates:SiteCandidate[]=[],near=(i:number,ps:Pt[],cells:number)=>ps.some(p=>{const k=pointCell(g,p);if(k<0)return false;let x=Math.abs(i%g.width-k%g.width);if(g.world)x=Math.min(x,g.width-x);return Math.hypot(x,Math.floor(i/g.width)-Math.floor(k/g.width))<=cells;});
- for(let i=0;i<g.land.length;i++){if(!g.land[i]||near(i,existing,2))continue;
+ const candidates:SiteCandidate[]=[];
+ const influence=(ps:Pt[],radius:number)=>{const result=new Uint8Array(g.land.length);for(const k of new Set(ps.map(p=>pointCell(g,p)).filter(i=>i>=0))){const x=k%g.width,y=Math.floor(k/g.width);for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){if(dx*dx+dy*dy>radius*radius)continue;const yy=y+dy,xx=g.world?(x+dx+g.width)%g.width:x+dx;if(yy>=0&&yy<g.height&&xx>=0&&xx<g.width)result[yy*g.width+xx]=1;}}return result;};
+ const occupied=influence(existing,2),resourceField=influence(resources,3);
+ const near=(i:number,ps:Pt[],cells:number)=>ps.some(p=>{const k=pointCell(g,p);if(k<0)return false;let x=Math.abs(i%g.width-k%g.width);if(g.world)x=Math.min(x,g.width-x);return Math.hypot(x,Math.floor(i/g.width)-Math.floor(k/g.width))<=cells;});
+ for(let i=0;i<g.land.length;i++){if(!g.land[i]||occupied[i])continue;
   const h=g.heightM[i],slope=slopePercent(g,i),rain=g.rain[i],temp=g.temperature[i],ns=neighbours(g,i);
-  const coast=!!d.coastal[i],river=ns.some(o=>g.land[o.id]&&d.runoff[o.id]>6)||d.runoff[i]>6,resource=near(i,resources,3);
+  const coast=!!d.coastal[i],river=ns.some(o=>g.land[o.id]&&d.runoff[o.id]>6)||d.runoff[i]>6,resource=!!resourceField[i];
   if(kind==="port"&&!coast)continue;
   const level=clamp(1-slope/14,0,1),comfort=clamp(1-Math.abs(temp-17)/32,0,1),moist=clamp(1-Math.abs(rain-850)/1400,0,1),fresh=river?1:moist*.45;
   const heightFit=clamp(1-h/3500,0,1);
