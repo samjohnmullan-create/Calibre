@@ -1,5 +1,5 @@
 import {IngredientPicker} from "./IngredientPicker";
-import {toggleIngredientSelection} from "@/lib/ek/ingredient-picker";
+import {toggleIngredientSelection,ingredientEffectLabels} from "@/lib/ek/ingredient-picker";
 import {SpeciesAndValuePreview} from "./IngredientWorldContext";
 import {materialSummary} from "@/lib/ek/ingredient-catalogue";
 import {PreparationVariants} from "./PreparationVariants";
@@ -9,7 +9,6 @@ import {preparationSelections,withIngredientSelections,selectionKey,type Ingredi
 import {useState} from "react";
 import {Link} from "@tanstack/react-router";
 import {Button} from "@/components/ui/button";
-import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
 import type {LoreEntry,Property} from "@/lib/ek/api";
 import {botanicalFacts,emptyPreparation,ingredientCandidates,preparationsUsing,readPreparation,writePreparation,PREPARATION_KEY,type Preparation} from "@/lib/ek/natural-forge";
@@ -22,7 +21,7 @@ export function Alchemist({projectId,entryId,properties,entries,readOnly,onChang
  const saved=readPreparation(properties),[draft,setDraft]=useState<Preparation|null>(null),[error,setError]=useState("");
  const candidates=ingredientCandidates(entries,projectId,entryId),view=draft??saved,selections=view?preparationSelections(view):[];
  const snapshotStatus=productSnapshotStatus(properties,entries,projectId,entryId);
- const options=candidates.flatMap(e=>[{entryId:e.id,partId:null,name:e.name,scored:!!readIngredientProfile(e.properties),material:materialSummary(readIngredientProfile(e.properties)),type:e.type},...readHarvestParts(e.properties).map(p=>({entryId:e.id,partId:p.id,name:e.name+" · "+p.name,scored:!!(p.profile.attributes.length||p.profile.modifiers.length||p.profile.reactions?.length),material:materialSummary(p.profile),type:e.type}))]);
+ const options=candidates.flatMap(e=>{const profile=readIngredientProfile(e.properties),effects=ingredientEffectLabels(profile);return [{entryId:e.id,partId:null,name:e.name,scored:effects.length>0,effects,material:materialSummary(profile),type:e.type},...readHarvestParts(e.properties).map(p=>{const effects=ingredientEffectLabels(p.profile);return {entryId:e.id,partId:p.id,name:e.name+" · "+p.name,scored:effects.length>0,effects,material:materialSummary(p.profile),type:e.type};})];});
  function toggle(s:IngredientSelection){if(!draft||readOnly)return;setDraft(withIngredientSelections(draft,toggleIngredientSelection(preparationSelections(draft),s)));}
  function save(){if(!draft||readOnly)return;try{const dependency=preparationDependencyIssue(entries,projectId,entryId,draft.ingredientIds);if(dependency)throw Error(dependency);if(preparationSelections(draft).some(s=>!options.some(o=>selectionKey(o)===selectionKey(s))))throw Error("Remove unavailable ingredients or components first.");onChange(writePreparation(properties,draft,candidates.map(e=>e.id)));setDraft(null);setError("");}catch(e){setError(e instanceof Error?e.message:"Could not save preparation.");}}
  return <div className="space-y-3 min-w-0"><p className="text-xs text-muted-foreground">Describe a fictional preparation using canonical ingredients, imaginary effects and narrative limitations. This is not a real recipe or dosage calculator. Saved facts stay on this artefact.</p>{!view&&<p className="text-sm text-muted-foreground">This artefact has no fictional preparation profile.</p>}{view&&!draft&&<div className="space-y-2"><h3 className="font-medium">{view.kind}</h3><div className="flex flex-wrap gap-2">{selections.map(s=>{const o=options.find(x=>selectionKey(x)===selectionKey(s));return o?<Link key={selectionKey(s)} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:s.entryId}} className="rounded border px-2 py-1 text-sm text-primary">{o.name}</Link>:<span key={selectionKey(s)} className="text-xs text-muted-foreground">Unavailable ingredient or component</span>;})}</div>{(["effect","limitations","consequences","tradition"] as const).map(k=>view[k]&&<div key={k} className="rounded border p-2"><p className="text-xs font-medium capitalize">{k}</p><p className="text-sm whitespace-pre-wrap break-words">{view[k]}</p></div>)}</div>}
