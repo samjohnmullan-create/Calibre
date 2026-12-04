@@ -16,9 +16,9 @@ async function loadWater(path:string){
  const parsed=hydrologySchema.safeParse(raw);if(!parsed.success)throw new Error("Saved water data has an unsupported format.");
  return parsed.data;
 }
-export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevation,plan,mask,gw,gh}:{map:MapRow;active:boolean;interactive:boolean;canEdit:boolean;terrainBusy:boolean;elevation:ElevationModel|null|undefined;plan:WorldPlan|null|undefined;mask:Uint8Array|null|undefined;gw:number;gh:number}){
+export function useHydrology({map,active,readForPlanning=false,interactive,canEdit,terrainBusy,elevation,plan,mask,gw,gh}:{readForPlanning?:boolean;map:MapRow;active:boolean;interactive:boolean;canEdit:boolean;terrainBusy:boolean;elevation:ElevationModel|null|undefined;plan:WorldPlan|null|undefined;mask:Uint8Array|null|undefined;gw:number;gh:number}){
  const qc=useQueryClient(),path=hydrologyPath(map.project_id,map.id),queryKey=["hydrology",path];
- const query=useQuery({queryKey,queryFn:()=>loadWater(path),enabled:active,staleTime:60_000});
+ const query=useQuery({queryKey,queryFn:()=>loadWater(path),enabled:active||readForPlanning,staleTime:60_000});
  const saved=query.data;
  const base=useMemo(()=>map.image_path?matchesMapArtwork(saved,map.image_path)?saved!:seedHydrology(map.image_path,plan):null,[saved,map.image_path,plan]);
  const [draft,setDraft]=useState<Hydrology|null>(null);
@@ -48,6 +48,12 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
  useEffect(()=>{if(!draft)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[draft]);
  function discard(){setDraft(null);setSelection(null);setAction(null);setPoints([]);setPast([]);setFuture([]);setApproved(false);setError("");}
  function begin(){if(!base||blocked||!canEdit||busy)return;discard();basis.current=JSON.stringify(saved??null);setDraft(base);setMessage("");}
+ function proposeRivers(rivers:{name:string;pts:Pt[]}[]){
+  if(!canEdit||blocked||busy||writing.current||preview||!base||!map.image_path)throw Error("Finish any existing water draft and load current water data first.");
+  if(base.rivers.length+rivers.length>80)throw Error("Water feature limit reached. Review existing rivers first.");
+  const next=hydrologySchema.parse({...base,rivers:[...base.rivers,...rivers]});
+  discard();basis.current=JSON.stringify(saved??null);setDraft(next);setPast([base]);setMessage("Review proposed downhill courses. Existing water features were retained.");
+ }
  function commit(next:Hydrology,s?:WaterSelection|null){if(!editActive||!preview||busy)return;setPast(old=>[...old.slice(-39),preview]);setFuture([]);setDraft(next);if(s!==undefined)setSelection(s);setApproved(false);setError("");}
  function arm(a:WaterAction|null){setAction(a);setPoints([]);setError("");}
  function tap(p:Pt){
@@ -123,5 +129,5 @@ export function useHydrology({map,active,interactive,canEdit,terrainBusy,elevati
   {selected?.pts.map(([x,y],i)=><circle key={i} cx={x*1000} cy={y*1000} r={4} stroke="#172b41" fill="#fff" vectorEffect="non-scaling-stroke"/>)}
   {action?.type==="draw"&&<g><polyline points={coords(points)} fill="none" stroke="#67e8f9" strokeWidth={3} vectorEffect="non-scaling-stroke" strokeDasharray="5 3"/>{points.map(([x,y],i)=><circle key={i} cx={x*1000} cy={y*1000} r={4} fill="#67e8f9"/>)}</g>}
  </svg>:null;
- return {panel,overlay,tap,editActive,hasDraft:!!preview,hint:editActive?(action?.type==="move"?"Move water point":action?.type==="draw"?"Trace "+action.kind+" · "+points.length+" points":"Water draft · unsaved"):null};
+ return {panel,overlay,tap,editActive,proposeRivers,readyForProposal:!blocked&&!preview&&!busy&&!!base,hasDraft:!!preview,hint:editActive?(action?.type==="move"?"Move water point":action?.type==="draw"?"Trace "+action.kind+" · "+points.length+" points":"Water draft · unsaved"):null};
 }

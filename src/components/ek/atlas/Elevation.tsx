@@ -1,3 +1,5 @@
+import { useGeographyPlanning } from "./GeographyPlanning";
+import { planningGridFromRaster,type PlannedRoute } from "@/lib/ek/geography-planning";
 import { useSurvey } from "./ClimateSurvey";
 import { useHydrology } from "./HydrologyEditor";
 import { TerrainDraftControls, TerrainDraftOverlay } from "./TerrainDraftEditor";
@@ -41,7 +43,7 @@ async function landGrid(url: string, gw: number, gh: number) {
 }
 
 /** Elevation lens: token-colored heat relief and crisp vector survey contours. */
-export function useElevation({ map, url, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [] }: { map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
+export function useElevation({ map, url, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [], planningAllowed=false, planningAnchors=[], planningResources=[], onPlanRoute, onPlanSite, onPlanFocus }: { planningAllowed?:boolean; planningAnchors?:{id:string;name:string;point:Pt}[];planningResources?:Pt[];onPlanRoute?:(r:PlannedRoute,name:string)=>Promise<void>;onPlanSite?:(p:Pt,name:string)=>Promise<void>;onPlanFocus?:(p:Pt)=>void; map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
   const path = elevationPath(map.project_id, map.id);
   const qc = useQueryClient();
   const readData = active || readForGlobe;
@@ -132,7 +134,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   }
   const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && active, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
   const mask = maskQuery.data;
-  const water=useHydrology({map,active:active&&view==="water",interactive,canEdit,terrainBusy:terrainReadError||terrainLoading,elevation:model,plan:worldPlan,mask,gw,gh});
+  const water=useHydrology({map,active:active&&view==="water",readForPlanning:active&&view==="planning"&&planningAllowed,interactive,canEdit,terrainBusy:terrainReadError||terrainLoading,elevation:model,plan:worldPlan,mask,gw,gh});
 
   const editActive=!!preview&&manual&&active&&interactive&&view==="elevation"&&canEdit&&!terrainReadError&&!terrainLoading;
   const manualWarnings=useMemo(()=>preview&&manual?terrainDraftWarnings(preview,mask,gw,gh):[],[preview,manual,mask,gw,gh]);
@@ -169,7 +171,9 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const cellKm = (spanKm ?? 3000) / gw;
   const fertileField = useMemo(() => markFertile(mask?.green, fertile, gw, gh), [mask, gw, gh, JSON.stringify(fertile)]); // eslint-disable-line react-hooks/exhaustive-deps
   const wrapLongitude = map.scale === "world" && Math.abs(W / H - 2) < 0.05 && lat.north === 90 && lat.south === -90;
-  const climate = useMemo(() => (active && (view === "temperature" || view === "biomes") && latKnown && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError]); // eslint-disable-line react-hooks/exhaustive-deps
+  const climate = useMemo(() => (active && (view === "temperature" || view === "biomes" || view === "planning"&&planningAllowed) && (latKnown||view==="planning") && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError,planningAllowed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const planningGrid=useMemo(()=>active&&view==="planning"&&planningAllowed&&!terrainReadError&&!terrainLoading&&mask&&hf&&climate?planningGridFromRaster({width:gw,height:gh,land:mask,heights:hf,temp:climate.temp,rain:climate.rain,latitudes:lat,spanKm:spanKm??3000,world:wrapLongitude}):null,[active,view,planningAllowed,terrainReadError,terrainLoading,mask,hf,climate,gw,gh,lat.north,lat.south,lat.wind,spanKm,wrapLongitude]);
+  const planning=useGeographyPlanning({active:active&&view==="planning"&&planningAllowed,interactive,grid:planningGrid,keyId:map.id+":"+map.image_path,canEdit,hasScale:!!spanKm,hasElevation:!!model,hasLatitudes:latKnown,anchors:planningAnchors,resources:planningResources,onRivers:r=>{water.proposeRivers(r);setView("water");},waterReady:water.readyForProposal,onRoute:onPlanRoute??(async()=>{throw Error("Route editing unavailable.");}),onSite:onPlanSite??(async()=>{throw Error("Site editing unavailable.");}),onFocus:onPlanFocus??(()=>{})});
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
   const [raster, setRaster] = useState<{source: string | null; view: View; model: ElevationModel | null | undefined; image: string} | null>(null);
   const img = raster && raster.source === map.image_path && raster.view === view && raster.model===displayModel ? raster.image : null;
@@ -179,7 +183,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const contours = useMemo(() => active && !terrainReadError && !terrainLoading && view === "elevation" && displayModel && showContours && (!preview || (manual&&previewRelief)) && hf && mask ? contourPaths(hf, mask, gw, gh, step) : null, [active, terrainReadError, terrainLoading, view, displayModel, showContours, preview, manual, previewRelief, hf, mask, gw, gh, step]);
   useEffect(() => {
     if (!hf || !mask || !active || terrainReadError || terrainLoading) { setRaster(null); return; }
-    if (view === "water") { setRaster(null); return; }
+    if (view === "water" || view === "planning") { setRaster(null); return; }
     if (view !== "elevation") {
       if (!climate) { setRaster(null); return; }
       const px = new Uint8ClampedArray(gw * gh * 4);
@@ -307,17 +311,17 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
 
     </svg>}
   </div> : null;
-  const under:ReactNode=view==="water"?water.overlay:active&&!terrainReadError&&!terrainLoading&&view==="elevation"&&preview?<>{manual&&previewRelief&&terrainRaster}<TerrainDraftOverlay draft={preview} selection={selection} action={action} points={points} aspect={W/H}/></>:terrainRaster;
+  const under:ReactNode=view==="planning"?planning.overlay:view==="water"?water.overlay:active&&!terrainReadError&&!terrainLoading&&view==="elevation"&&preview?<>{manual&&previewRelief&&terrainRaster}<TerrainDraftOverlay draft={preview} selection={selection} action={action} points={points} aspect={W/H}/></>:terrainRaster;
   const highest = model?.peaks.reduce((a, b) => (b.m > (a?.m ?? -1) ? b : a), null as ElevationModel["peaks"][number] | null);
 
   const panel: ReactNode = active ? (
     <div className="w-full min-w-0 text-sm">
       <p className="eyebrow mb-2 inline-flex items-center gap-1.5"><Mountain className="h-3.5 w-3.5" />Climate & land</p>
-      <p className="mb-2 text-xs text-muted-foreground">{view==="elevation"?"Elevation · relief and contours":view==="temperature"?"Climate · estimated temperatures":view==="biomes"?"Natural biome zones":"Rivers & lakes · drainage review"}</p>
+      <p className="mb-2 text-xs text-muted-foreground">{view==="elevation"?"Elevation · relief and contours":view==="temperature"?"Climate · estimated temperatures":view==="biomes"?"Natural biome zones":view==="planning"?"Geography Planning":"Rivers & lakes · drainage review"}</p>
       {terrainReadError && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-xs"><p>Saved terrain could not be read. No saved data has been replaced.</p><Button size="sm" variant="outline" onClick={()=>{void modelQuery.refetch();void latQuery.refetch();void planQuery.refetch();if(readParent)void parentLatQuery.refetch();}}>Retry terrain reads</Button></div>}
       {staleTerrain && <p role="status" className="mb-2 rounded border p-2 text-xs">Older terrain belongs to different artwork and is not displayed. Re-read the current map to create matching elevation.</p>}
       {maskQuery.isError && <div role="alert" className="mb-2 text-xs">Map image could not be prepared. <button className="underline" onClick={()=>void maskQuery.refetch()}>Retry image</button></div>}
-      {view === "water" ? water.panel : view !== "elevation" ? <div className="space-y-2 text-xs">
+      {view==="planning"?(planningAllowed?planning.panel:<p className="text-xs">Geography Planning is available to world editors.</p>):view === "water" ? water.panel : view !== "elevation" ? <div className="space-y-2 text-xs">
         {worldPlan && <p className="text-muted-foreground">Natural zones from the accepted world plan · temperatures are estimates.</p>}
         <p className="font-medium">{latitudeSource}</p>
         {!latKnown && <p className="text-muted-foreground">Set a latitude band for this regional map to see climate estimates.</p>}
@@ -377,6 +381,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, view, setView, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>water.tap(point)||editTap(point), editActive:editActive||water.editActive, editHint:water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

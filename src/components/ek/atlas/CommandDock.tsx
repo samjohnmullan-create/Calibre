@@ -14,7 +14,7 @@ export function CommandDock({ categories, group, expanded, onCategory, onCollaps
 }) {
   const category = categories.find((c) => c.key === group);
   return <div className="command-dock pointer-events-none absolute inset-x-0 bottom-0 z-30 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-3 md:pb-3">
-    {expanded && !hidden && category && <section aria-label={`${category.label} tools`} className="command-tools pointer-events-auto mx-auto mb-2 flex max-h-[min(45dvh,28rem)] w-full max-w-lg flex-col overflow-hidden rounded-lg border bg-popover/95 shadow-panel backdrop-blur">
+    {expanded && !hidden && category && <section aria-label={`${category.label} tools`} className="command-tools pointer-events-auto mx-auto mb-2 flex max-h-[min(55dvh,36rem)] w-full max-w-xl flex-col overflow-hidden rounded-lg border bg-popover/95 shadow-panel backdrop-blur">
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-b px-3 py-1">
         <div className="flex min-w-0 items-center gap-2 text-sm font-medium"><category.icon className="h-4 w-4 shrink-0 text-primary" /><span className="truncate">{category.label}</span></div>
         <Button variant="ghost" size="icon" aria-label="Minimise tools" onClick={onCollapse} className="h-11 w-11 shrink-0"><ChevronDown /></Button>

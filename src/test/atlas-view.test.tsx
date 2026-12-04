@@ -15,7 +15,7 @@ describe("direct Atlas views",()=>{
    expect(atlasViewTarget(v)).toEqual({lens:v,terrain:null,group:"select",open:false});
    expect(atlasViewFor(v,"water")).toBe(v);
   }
-  expect(new Set([...PRIMARY_ATLAS_VIEWS,...EXTRA_ATLAS_VIEWS]).size).toBe(9);
+  expect(new Set([...PRIMARY_ATLAS_VIEWS,...EXTRA_ATLAS_VIEWS]).size).toBe(10);
  });
  it("shows the active physical view and retains visible draft shortcuts",()=>{
   const onChange=vi.fn(),onTools=vi.fn();

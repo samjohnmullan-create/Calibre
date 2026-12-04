@@ -36,6 +36,7 @@ import { newLandOutlines } from "@/lib/ek/lore-drafts";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
 import { GlobePreview, type GlobePlace } from "@/components/ek/atlas/GlobePreview";
+import type {PlannedRoute} from "@/lib/ek/geography-planning";
 import { AtlasViewBar, GlobeViewShortcuts } from "@/components/ek/atlas/AtlasViewBar";
 import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -260,7 +261,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return (f.kind === "area" || f.kind === "marker") && (resourcesOf(ps).some((r) => ["grain", "vineyard", "timber"].includes(r))
       || /forest|rainforest|taiga|grassland|savanna|scrub/.test(kind) || /farm|field|forest|wood|orchard|meadow|pasture|vineyard/i.test(`${e?.name ?? ""} ${f.label ?? ""}`));
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
-  const elev = useElevation({ map, url, spanKm: spanKm ?? null, active: lensId === "physical", readForGlobe: globeOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const planningAnchors=features.filter(f=>f.kind==="marker"&&f.geometry[0]&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&activeInYear(year,f.valid_from,f.valid_to)).flatMap(f=>{const e=permittedLore.find(e=>e.id===f.lore_entry_id);return e?[{id:f.id,name:e.name,point:f.geometry[0]}]:f.label?[{id:f.id,name:f.label,point:f.geometry[0]}]:[];});
+  const planningResources=features.filter(f=>f.geometry.length&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&activeInYear(year,f.valid_from,f.valid_to)&&resourcesOf((permittedLore.find(e=>e.id===f.lore_entry_id)?.properties as Property[])??[]).length).map(f=>anchorOf(f));
+  const elev = useElevation({ map, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
@@ -506,6 +509,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const roadLayer = () => layers.find((l) => !l.locked && l.category === "infrastructure")?.id ?? layers.find((l) => !l.locked && archetype(l.category).routes)?.id ?? layerForTool(layers, "line", layerId, lens);
   const currentAtlasView=atlasViewFor(lensId,elev.view);
   function switchAtlasView(next:AtlasView){
+    if(next==="planning"&&!canReadSecrets){toast.info("Geography Planning is available to world editors.");return;}
     if(markerSaving.current||placing||markerPreview){toast.info("Finish the current marker edit first.");return;}
     if(draft.length||editGeom){toast.info("Finish or cancel the current shape before switching views.");return;}
     if(claim||detail||sugg.drafts.length||sugg.busy){toast.info("Finish or close the current map review first.");return;}
@@ -610,6 +614,22 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       setPlacedCount((n) => n + 1); toast.success(`${libraryEntry.name} placed`);
     } catch (error) { toast.error(`Marker was not saved: ${(error as Error).message}`); }
     finally { placementBusy.current = false; setPlacing(false); }
+  }
+  async function savePlannedRoute(r:PlannedRoute,name:string){
+    if(!canReadSecrets||mode!=="edit"||markerSaving.current||placing||draft.length||editGeom||r.points.length<2||r.points.length>500)throw Error("Finish existing edits before saving this route.");
+    const l=layers.find(x=>x.visible&&!x.locked&&x.category==="infrastructure")??layers.find(x=>x.visible&&!x.locked&&archetype(x.category).routes);
+    if(!l)throw Error("Make an unlocked Roads & Routes layer visible first.");
+    const current=await supabase.from("maps").select("image_path").eq("id",map.id).eq("project_id",projectId).single();if(current.error||current.data?.image_path!==map.image_path)throw Error("Map artwork changed; recalculate the route.");
+    const now=new Date().toISOString(),f:Feature={id:crypto.randomUUID(),project_id:projectId,map_id:map.id,layer_id:l.id,lore_entry_id:null,kind:"line",geometry:r.points,style:{route:r.mode==="ship"?"shipping":r.mode==="caravan"?"caravan":r.mode==="foot"?"path":"road"},label:name.slice(0,120),note:"Reviewed terrain-grid route proposal. Estimated "+r.km.toFixed(1)+" km; "+r.days.toFixed(2)+" days. Link to road lore in the inspector if desired.",valid_from:null,valid_to:null,sort:features.length,created_at:now,updated_at:now};
+    await applyOp({t:"create",f});toast.success("Route added to existing map layer.");switchAtlasView("all");setSelected(f.id);setInspectorCollapsed(false);
+  }
+  async function savePlannedSite(point:Pt,name:string){
+    if(!canReadSecrets||mode!=="edit"||markerSaving.current||placing||draft.length||editGeom)throw Error("Finish existing edits before placing a site.");
+    const l=layers.find(x=>x.visible&&!x.locked&&x.category==="settlements");
+    if(!l)throw Error("Make an unlocked Settlements layer visible first.");
+    const current=await supabase.from("maps").select("image_path").eq("id",map.id).eq("project_id",projectId).single();if(current.error||current.data?.image_path!==map.image_path)throw Error("Map artwork changed; recalculate sites.");
+    const now=new Date().toISOString(),f:Feature={id:crypto.randomUUID(),project_id:projectId,map_id:map.id,layer_id:l.id,lore_entry_id:null,kind:"marker",geometry:[point],style:{},label:name.slice(0,120),note:"Reviewed geographical site suggestion; link or create settlement lore in the inspector.",valid_from:null,valid_to:null,sort:features.length,created_at:now,updated_at:now};
+    await applyOp({t:"create",f});switchAtlasView("all");setSelected(f.id);setNewId(f.id);setNewLoreType("settlement");setInspectorCollapsed(false);toast.success("Proposed site marker added.");
   }
   async function addFeature(kind: Feature["kind"], geometry: Pt[], loreType?: string) {
     const layer = layerById.get(layerId);
@@ -838,6 +858,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               </DialogContent>
             </Dialog>
           )}
+          <Popover><PopoverTrigger asChild><Button variant="secondary" size="icon" title="Map hierarchy" aria-label="Map hierarchy" className="h-11 w-11 shrink-0 shadow-panel"><ChevronRight className="h-4 w-4"/></Button></PopoverTrigger><PopoverContent align="end" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">World hierarchy</p><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}</p>{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||permittedLore.some(e=>e.id===m.lore_entry_id)).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="w-72">

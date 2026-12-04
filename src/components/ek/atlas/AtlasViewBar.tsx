@@ -1,12 +1,12 @@
 import { useEffect,useRef,useState } from "react";
-import { ChevronDown,Map,Mountain,Thermometer,Leaf,Waves,Crown,Coins,Sparkles,ScrollText,SlidersHorizontal } from "lucide-react";
+import { ChevronDown,Map,Mountain,Thermometer,Leaf,Waves,Crown,Coins,Sparkles,ScrollText,SlidersHorizontal,Compass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover,PopoverContent,PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { EXTRA_ATLAS_VIEWS,PRIMARY_ATLAS_VIEWS,TERRAIN_VIEWS,isTerrainView,type AtlasView } from "@/lib/ek/atlas-view";
 
-const labels={all:"All layers",political:"Political",elevation:"Elevation",temperature:"Climate",biomes:"Biomes",water:"Rivers",economy:"Economy",arcana:"Arcana",fog:"Fog of war"} satisfies Record<AtlasView,string>;
-const icons={all:Map,political:Crown,elevation:Mountain,temperature:Thermometer,biomes:Leaf,water:Waves,economy:Coins,arcana:Sparkles,fog:ScrollText};
+const labels={all:"All layers",political:"Political",elevation:"Elevation",temperature:"Climate",biomes:"Biomes",water:"Rivers",planning:"Planning",economy:"Economy",arcana:"Arcana",fog:"Fog of war"} satisfies Record<AtlasView,string>;
+const icons={all:Map,political:Crown,elevation:Mountain,temperature:Thermometer,biomes:Leaf,water:Waves,planning:Compass,economy:Coins,arcana:Sparkles,fog:ScrollText};
 export function AtlasViewBar({current,onChange,drafts,toolsOpen,onTools}:{current:AtlasView;onChange:(v:AtlasView)=>void;drafts:{elevation:boolean;water:boolean};toolsOpen:boolean;onTools:()=>void}){
  const scroll=useRef<HTMLDivElement>(null);
  const [moreOpen,setMoreOpen]=useState(false);
