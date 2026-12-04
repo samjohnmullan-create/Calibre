@@ -5,7 +5,7 @@ import {linkedChoiceKey,linkedFactYears,type LinkedFact} from "@/lib/ek/linked-l
 
 export function LinkedLoreFields({projectId,facts,readOnly,loading,error,onLink,onNote}:{
  projectId:string;facts:LinkedFact[];readOnly:boolean;loading:boolean;error:boolean;
- onLink:(choiceKey:string)=>void;onNote:(key:string,value:string)=>void;
+ onLink:(choiceKey:string,targetTypes?:readonly string[])=>void;onNote:(key:string,value:string)=>void;
 }){
  const shown=readOnly?facts.filter(f=>f.links.length||f.note.trim()):facts;
  return <div className="min-w-0 space-y-3">
@@ -18,7 +18,7 @@ export function LinkedLoreFields({projectId,facts,readOnly,loading,error,onLink,
    <p className="text-xs text-muted-foreground">{field.description}</p>
    {links.map(({entry,edge,label})=><div key={edge.id} className="rounded border p-2 text-sm"><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:entry.id}} className="break-words font-medium text-primary underline">{entry.name}</Link><p className="text-xs text-muted-foreground">{label}{linkedFactYears(edge)?" · "+linkedFactYears(edge):""}</p></div>)}
    {!links.length&&!loading&&!error&&<p className="text-xs text-muted-foreground">No link recorded.</p>}
-   {!readOnly&&<div className="flex flex-wrap gap-1">{field.rules.map(rule=><Button key={linkedChoiceKey(rule)} type="button" variant="outline" size="sm" disabled={loading||error} onClick={()=>onLink(linkedChoiceKey(rule))}>Link: {rule.incoming?rule.type==="owns"?"owner":rule.type==="rules"?"ruler":rule.type==="controls"?"controller":rule.type==="claims"?"claimant":rule.type==="connects"?"route":rule.type:rule.type.replace(/_/g," ")}</Button>)}</div>}
+   {!readOnly&&<div className="flex flex-wrap gap-1">{field.rules.map(rule=><Button key={linkedChoiceKey(rule)} type="button" variant="outline" size="sm" disabled={loading||error} onClick={()=>onLink(linkedChoiceKey(rule),rule.targetTypes)}>{rule.actionLabel??("Link: "+(rule.incoming?rule.type==="owns"?"owner":rule.type==="rules"?"ruler":rule.type==="controls"?"controller":rule.type==="claims"?"claimant":rule.type==="connects"?"route":rule.type:rule.type.replace(/_/g," ")))}</Button>)}</div>}
    {(note.trim()||(!readOnly&&field.note))&&<details className="rounded border p-2" open={readOnly?true:undefined}><summary className="cursor-pointer text-xs font-medium">{note.trim()?(links.length?"Saved supplementary / older note":"Saved unlinked note"):"Optional unlinked note"}</summary>
     <p className="mt-2 text-xs text-muted-foreground">Preserve details that are not captured by the relationship. Existing text is not automatically converted or overwritten.</p>
     {readOnly?<p className="mt-1 whitespace-pre-wrap break-words text-sm">{note}</p>:<Textarea aria-label={field.label+" note"} className="mt-2" rows={2} value={note} onChange={e=>onNote(field.key,e.target.value)}/>}

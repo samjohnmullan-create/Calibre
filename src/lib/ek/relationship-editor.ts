@@ -41,3 +41,13 @@ export function equivalentRelationship<T extends Edge>(existing:readonly T[],dra
   symmetric(draft.rel_type)&&r.source_id===draft.target_id&&r.target_id===draft.source_id
  ));
 }
+
+/** Optional picker restrictions from a linked field, with capital endpoints
+ * checked even when the editor is opened without a linked-field shortcut. */
+export function relationshipTargetTypes(choice:RelativeRelationshipChoice,subjectType:string|undefined,requested?:readonly string[]):readonly string[]|undefined{
+ if(choice.type!=="capital_of")return requested;
+ const subject=choice.incoming?"kingdom":"settlement";
+ const target=choice.incoming?"settlement":"kingdom";
+ if(subjectType!==subject)return [];
+ return requested?requested.filter(t=>t===target):[target];
+}

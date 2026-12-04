@@ -10,10 +10,10 @@ import { relLabel } from "@/lib/ek/lore-types";
 import { mapGrid, refRange } from "@/lib/ek/map-grid";
 
 /** Every way into this entry from the rest of the world — atlas, writing, history and other lore. All derived live. */
-export function EntryPoints({ projectId, entry, name, type }: { projectId: string; entry: Pick<LoreEntry, "id" | "start_year" | "end_year">; name: string; type: string }) {
+export function EntryPoints({ projectId, entry, name, type, includeMaps=true }: { projectId: string; entry: Pick<LoreEntry, "id" | "start_year" | "end_year">; name: string; type: string; includeMaps?:boolean }) {
   return (
-    <section id="appears" aria-label="Where it appears" className="scroll-mt-20 space-y-6">
-      <OnMaps projectId={projectId} entryId={entry.id} type={type} />
+    <section aria-label="Where it appears" className="scroll-mt-20 space-y-6">
+      {includeMaps&&<EntryAtlasFacts projectId={projectId} entryId={entry.id} type={type} />}
       <InWriting projectId={projectId} entryId={entry.id} />
       <InHistory projectId={projectId} entry={entry} type={type} />
       <MentionedIn projectId={projectId} entryId={entry.id} name={name} />
@@ -25,9 +25,11 @@ function Heading({ icon: Icon, children }: { icon: typeof MapPin; children: Reac
   return <p className="eyebrow inline-flex items-center gap-1.5"><Icon className="h-3.5 w-3.5" />{children}</p>;
 }
 
-function OnMaps({ projectId, entryId, type }: { projectId: string; entryId: string; type: string }) {
-  const { data: feats = [] } = useEntryFeatures(entryId);
-  const { data: maps = [] } = useMaps(projectId);
+export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: string; entryId: string; type: string }) {
+  const featuresQuery = useEntryFeatures(entryId);
+  const mapsQuery = useMaps(projectId);
+  const maps=mapsQuery.data??[];
+  const feats=(featuresQuery.data??[]).filter(f=>maps.some(m=>m.id===f.map_id));
   const { data: lore = [] } = useLoreIndex(projectId);
   const mapIds = [...new Set(feats.filter((f) => f.kind === "marker").map((f) => f.map_id))];
   const { data: areas = [] } = useQuery({
@@ -35,6 +37,8 @@ function OnMaps({ projectId, entryId, type }: { projectId: string; entryId: stri
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("id,map_id,kind,geometry,lore_entry_id,label").in("map_id", mapIds).eq("kind", "area"); if (error) throw error; return (data ?? []) as unknown as { id: string; map_id: string; kind: string; geometry: [number, number][]; lore_entry_id: string | null; label: string | null }[]; },
   });
   const linkedMap = maps.filter((m) => m.lore_entry_id === entryId);
+  if(featuresQuery.isError||mapsQuery.isError)return <p role="alert" className="text-sm text-muted-foreground">Atlas links could not be loaded.</p>;
+  if(featuresQuery.isPending||mapsQuery.isPending)return <p role="status" className="text-sm text-muted-foreground">Loading Atlas links…</p>;
   if (!feats.length && !linkedMap.length) return <div><Heading icon={MapPin}>On the atlas</Heading><p className="mt-2 text-sm text-muted-foreground">Not placed on a map yet — open a map, add a marker or area and link it to this entry.</p></div>;
   const placeOf = (f: (typeof feats)[number]) => {
     if (f.kind !== "marker") return null;
@@ -57,6 +61,7 @@ function OnMaps({ projectId, entryId, type }: { projectId: string; entryId: stri
   return (
     <div>
       <Heading icon={MapPin}>On the atlas</Heading>
+      <p className="mt-2 text-xs text-muted-foreground">Live map references and approximate map-derived measurements. A map placement or enclosing shape is not automatically a canonical containment or political relationship.</p>
       {lengths.map(({ id, map, km }) => <p key={id} className="mt-2 text-sm"><span className="text-muted-foreground">Length on {map}: </span>{fmtDist(km)} · about {fmtDays(km / 30)} on foot</p>)}
       {places.length > 0 && <p className="mt-2 text-sm"><span className="text-muted-foreground">{placementVerb(type)} </span>{places.join(", ")}</p>}
       {sizes.map(({ id, map, fp }) => <p key={id} className="mt-2 text-sm"><span className="text-muted-foreground">Size on {map}: </span>{fmtDist(fp.widthKm)} × {fmtDist(fp.heightKm)} · ~{Math.round(fp.areaKm2).toLocaleString()} km² · about {fmtDays(fp.footDays)} to cross on foot</p>)}

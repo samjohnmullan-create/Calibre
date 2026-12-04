@@ -5,7 +5,7 @@ import { Plus, X, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createRelationship, qk, useLoreIndex, useRelationships } from "@/lib/ek/api";
 import { relLabel } from "@/lib/ek/lore-types";
-import { equivalentRelationship,relativeRelationshipChoices,relativeRelationshipDraft,relationshipInScope,relationshipYears,type RelationshipScope } from "@/lib/ek/relationship-editor";
+import { equivalentRelationship,relativeRelationshipChoices,relativeRelationshipDraft,relationshipInScope,relationshipYears,relationshipTargetTypes,type RelationshipScope } from "@/lib/ek/relationship-editor";
 import { LoreTokenBadge } from "./LoreToken";
 import { EntryPicker } from "./EntryPicker";
 import { Button } from "@/components/ui/button";
@@ -13,29 +13,37 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 
-export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all", launch }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope; launch?:{choiceKey:string;sequence:number} }) {
+export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all", launch }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope; launch?:{choiceKey:string;sequence:number;targetTypes?:readonly string[]} }) {
   const { data: rels = [], isSuccess:linksReady,isError:linksError } = useRelationships(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
   const qc = useQueryClient();
   const name = (id: string) => lore.find((e) => e.id === id)?.name ?? "Unavailable entry";
   const mine = rels.filter((r) => relationshipInScope(r.rel_type,scope)&&(r.source_id === entryId || r.target_id === entryId));
-  const choices=relativeRelationshipChoices(scope);
+  const subjectType=lore.find(e=>e.id===entryId&&e.project_id===projectId)?.type;
+  const choices=relativeRelationshipChoices(scope).filter(c=>relationshipTargetTypes(c,subjectType)?.length!==0);
   const [open, setOpen] = useState(false);
   const [choiceKey,setChoiceKey]=useState(scope==="family"?"parent_of:in":"located_within:out");
   const choice=choices.find(c=>c.key===choiceKey)??choices[0];
   const [otherId,setOtherId]=useState("");
+  const [targetTypes,setTargetTypes]=useState<readonly string[]|undefined>();
+  const lastLaunch=useRef<number>();
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   const [editing,setEditing]=useState("");
   const [editFrom,setEditFrom]=useState(""),[editTo,setEditTo]=useState("");
   const [busy,setBusy]=useState(false);
   const submitting=useRef(false);
   const title=scope==="family"?"Family relationships":scope==="other"?"Other relationships":"Relationships";
-  const other=lore.find(e=>e.id===otherId&&e.project_id===projectId&&e.id!==entryId);
-  function resetAdd(){setOtherId("");setFrom("");setTo("");}
+  const allowedTypes=choice?relationshipTargetTypes(choice,subjectType,targetTypes):undefined;
+  const eligible=lore.filter(e=>e.project_id===projectId&&e.id!==entryId&&(!allowedTypes||allowedTypes.includes(e.type)));
+  const other=eligible.find(e=>e.id===otherId);
+  function resetAdd(){setOtherId("");setFrom("");setTo("");setTargetTypes(undefined);}
   useEffect(()=>{
-    if(!launch||readOnly||!linksReady||!relativeRelationshipChoices(scope).some(c=>c.key===launch.choiceKey))return;
-    setOtherId("");setFrom("");setTo("");setChoiceKey(launch.choiceKey);setOpen(true);
-  },[launch,readOnly,linksReady,scope]);
+    if(!launch||readOnly||!linksReady||lastLaunch.current===launch.sequence)return;
+    const requested=relativeRelationshipChoices(scope).find(c=>c.key===launch.choiceKey);
+    if(!requested||relationshipTargetTypes(requested,subjectType,launch.targetTypes)?.length===0)return;
+    lastLaunch.current=launch.sequence;
+    setOtherId("");setFrom("");setTo("");setTargetTypes(launch.targetTypes);setChoiceKey(launch.choiceKey);setOpen(true);
+  },[launch,readOnly,linksReady,scope,subjectType]);
   async function add() {
     if(readOnly||!linksReady||submitting.current||!other||!choice)return;
     submitting.current=true;setBusy(true);
@@ -81,12 +89,12 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
           <PopoverTrigger asChild><Button type="button" size="sm" variant="outline" disabled={!linksReady} className="min-h-10"><Plus className="mr-1 h-3.5 w-3.5" />Add {scope==="family"?"family link":"relationship"}</Button></PopoverTrigger>
           <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-3" align="end">
             <label className="block text-xs font-medium">Relationship to this entry
-              <select aria-label="Relationship to this entry" className="mt-1 min-h-11 w-full rounded border bg-background px-2 text-sm" value={choice?.key??""} disabled={busy} onChange={e=>setChoiceKey(e.target.value)}>
+              <select aria-label="Relationship to this entry" className="mt-1 min-h-11 w-full rounded border bg-background px-2 text-sm" value={choice?.key??""} disabled={busy} onChange={e=>{setChoiceKey(e.target.value);setTargetTypes(undefined);setOtherId("");}}>
                 {choices.map(c=><option key={c.key} value={c.key}>{c.label.charAt(0).toUpperCase()+c.label.slice(1)}</option>)}
               </select>
             </label>
             <p className="text-sm font-medium break-words">{name(entryId)} {choice?.label} {other?.name??"…"}</p>
-            {other?<div className="flex items-center justify-between gap-2 rounded border p-2 text-sm"><span className="break-words">{other.name}</span><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>setOtherId("")}>Change</Button></div>:<EntryPicker entries={lore.filter(e=>e.project_id===projectId)} exclude={[entryId]} onPick={e=>setOtherId(e.id)}/>}
+            {other?<div className="flex items-center justify-between gap-2 rounded border p-2 text-sm"><span className="break-words">{other.name}</span><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>setOtherId("")}>Change</Button></div>:<EntryPicker entries={eligible} exclude={[entryId]} onPick={e=>setOtherId(e.id)}/>}
             <details className="rounded border p-2"><summary className="cursor-pointer text-xs font-medium">Optional active years</summary><div className="mt-2 grid grid-cols-2 gap-2"><Input aria-label="Relationship from year" placeholder="From year" inputMode="numeric" value={from} disabled={busy} onChange={e=>setFrom(e.target.value)}/><Input aria-label="Relationship to year" placeholder="To year" inputMode="numeric" value={to} disabled={busy} onChange={e=>setTo(e.target.value)}/></div></details>
             <p className="text-xs text-muted-foreground">One link appears automatically on both lore entries and in the relationship graph.</p>
             <Button type="button" className="w-full" disabled={!other||!choice||busy||!linksReady} onClick={()=>void add()}>{busy?"Saving…":"Link entries"}</Button>

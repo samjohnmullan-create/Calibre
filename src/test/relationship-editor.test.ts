@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {relationshipInScope,relativeRelationshipChoices,relativeRelationshipDraft,equivalentRelationship,relationshipYears} from "@/lib/ek/relationship-editor";
+import {relationshipInScope,relativeRelationshipChoices,relativeRelationshipDraft,equivalentRelationship,relationshipYears,relationshipTargetTypes} from "@/lib/ek/relationship-editor";
 
 describe("shared lore relationship editor",()=>{
  it("keeps family links and other relationships in disjoint editing scopes",()=>{
@@ -37,5 +37,22 @@ describe("shared lore relationship editor",()=>{
  it("rejects self relationships in the shared editor",()=>{
   const choice=relativeRelationshipChoices("family")[0];
   expect(()=>relativeRelationshipDraft("a","a",choice)).toThrow();
+ });
+});
+
+describe("capital relationship endpoints",()=>{
+ it("allows only kingdoms and settlements in their correct direction",()=>{
+  const out=relativeRelationshipChoices("other").find(c=>c.key==="capital_of:out")!;
+  const incoming=relativeRelationshipChoices("other").find(c=>c.key==="capital_of:in")!;
+  expect(relationshipTargetTypes(out,"settlement")).toEqual(["kingdom"]);
+  expect(relationshipTargetTypes(incoming,"kingdom")).toEqual(["settlement"]);
+  expect(relationshipTargetTypes(out,"character")).toEqual([]);
+  expect(relationshipTargetTypes(incoming,"region")).toEqual([]);
+  expect(relationshipTargetTypes(out,"settlement",["region"])).toEqual([]);
+ });
+ it("preserves typed geographic shortcuts without changing unrelated relationship options",()=>{
+  const choice=relativeRelationshipChoices("all").find(c=>c.key==="located_within:out")!;
+  expect(relationshipTargetTypes(choice,"region",["continent","world"])).toEqual(["continent","world"]);
+  expect(relationshipTargetTypes(choice,"region")).toBeUndefined();
  });
 });

@@ -94,7 +94,7 @@ import { ArtworkCreator } from "@/components/ek/ArtworkCreator";
 import { LoreGallery } from "@/components/ek/LoreGallery";
 import { galleryKey } from "@/lib/ek/lore-gallery";
 import { TagEditor } from "@/components/ek/TagEditor";
-import { EntryPoints } from "@/components/ek/EntryPoints";
+import { EntryPoints, EntryAtlasFacts } from "@/components/ek/EntryPoints";
 import { BodyFormPicker, DossierVitals, EntryBreadcrumbs, EntrySection, ReaderFacts, SectionNav } from "@/components/ek/LoreDossier";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -164,7 +164,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
-  const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number}>();
+  const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number;targetTypes?:readonly string[]}>();
   const [galleryOpen,setGalleryOpen]=useState(false);
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [artworkLaunchJob, setArtworkLaunchJob] = useState<string>();
@@ -394,10 +394,10 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const linkedFacts=resolveLinkedFacts(draft.type,entry.id,projectId,draft.properties,lore,linkedEdges,canEdit);
   const hasLinkedFacts=linkedFacts.length>0&&(!reading||linkedPending||linkedError||linkedFacts.some(f=>f.note.trim()||f.links.length));
   const linkedShape={...shape,properties:linkedDossierProperties(loreProperties(shape.properties),linkedFacts)};
-  function openLinkedRelationship(choiceKey:string){
+  function openLinkedRelationship(choiceKey:string,targetTypes?:readonly string[]){
     if(reading||!canEdit)return;
     if(characterWorkspace)setCharacterTab("family");
-    setRelationshipLaunch(old=>({choiceKey,sequence:(old?.sequence??0)+1}));
+    setRelationshipLaunch(old=>({choiceKey,targetTypes,sequence:(old?.sequence??0)+1}));
     requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("connections")?.scrollIntoView?.({block:"start"})));
   }
   const editorOwnedKeys = [...specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible),...linkedKeys];
@@ -448,6 +448,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
     { id: "connections", label: "Connections" },
+    ...(T.geographic?[{id:"atlas-facts",label:"Atlas & measurements"}]:[]),
     { id: "appears", label: "Appears in" },
     ...(["character","ruler"].includes(draft.type) ? [{ id:"identity", label:"Identity" }] : []),
     { id: "gallery", label: "Gallery" },
@@ -580,7 +581,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                 <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
           </EntrySection>); })()}
           <EntrySection id="connections" hidden={hiddenTab("family")} loadOn="visible" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} scope={characterWorkspace?"other":"all"} readOnly={reading||!canEdit} launch={relationshipLaunch} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
-          <EntrySection id="appears" hidden={hiddenTab("history")} loadOn="open" title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} /></EntrySection>
+          {T.geographic&&<EntrySection id="atlas-facts" title="Atlas · locations & measurements" loadOn="open"><EntryAtlasFacts projectId={projectId} entryId={entry.id} type={draft.type}/></EntrySection>}
+          <EntrySection id="appears" hidden={hiddenTab("history")} loadOn="open" title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} includeMaps={!T.geographic} /></EntrySection>
           {!reading && <>
             <EntrySection id="own-fields" hidden={hiddenTab("profile")} title="Your own fields">
               <p className="mt-1 text-xs text-muted-foreground">Anything the guided fields don't cover. Save them as a template to offer them on every {T.label.toLowerCase()}.</p>
