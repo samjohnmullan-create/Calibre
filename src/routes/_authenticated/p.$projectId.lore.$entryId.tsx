@@ -1,3 +1,4 @@
+import {CharacterAttitudes} from "@/components/ek/CharacterAttitudes";
 import {audioToolFor} from "@/lib/ek/studio-handoff";
 import { useReviewQueue } from "@/components/ek/ReviewQueue";
 import { parseSparkActivity, type SparkActivityTool, type ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
@@ -490,7 +491,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                 className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
                 <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
           </EntrySection>); })()}
-          <EntrySection id="connections" hidden={hiddenTab("family")} title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} readOnly={reading} /></EntrySection>
+          <EntrySection id="connections" hidden={hiddenTab("family")} title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} readOnly={reading} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
           <EntrySection id="appears" hidden={hiddenTab("history")} title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} /></EntrySection>
           {!reading && <>
             <EntrySection hidden={hiddenTab("profile")} title="Your own fields">
