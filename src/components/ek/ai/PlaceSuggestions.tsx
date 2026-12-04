@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { libraryLayer } from "@/lib/ek/marker-library";
 import { archetype, lensOf } from "@/lib/ek/lenses";
 
-export type DraftPlace = { name: string; kind: "town" | "poi" | "district" | "landmark"; x: number; y: number; summary: string; entryId?: string; type?: string; areaId?: string; geometry?: Pt[]; relink?: boolean; warning?: string };
+export type DraftPlace = { habitatAreaId?:string; name: string; kind: "town" | "poi" | "district" | "landmark"; x: number; y: number; summary: string; entryId?: string; type?: string; areaId?: string; geometry?: Pt[]; relink?: boolean; warning?: string };
 const TYPE = { town: "settlement", poi: "landmark", district: "landmark", landmark: "landmark" } as const;
 const asPlace = (p: LoreDraft): DraftPlace => ({ ...p, kind: p.type === "settlement" ? "town" : "landmark" });
 /** Lore types whose outline can contain other places. */
@@ -208,6 +208,7 @@ export function PlaceSuggestionsPanel({ projectId, map, drafts, setDrafts, layer
     return created.id;
   }
   async function place(d: DraftPlace, sort = featureCount) {
+      if(d.habitatAreaId){const r=await supabase.from("map_features").select("geometry,kind,layer_id,is_secret").eq("project_id",projectId).eq("map_id",map.id).eq("id",d.habitatAreaId).maybeSingle();const area=r.data,layer=layers.find(l=>l.id===area?.layer_id);if(r.error||!area||area.kind!=="area"||area.is_secret||!layer?.visible||!Array.isArray(area.geometry)||!pointInPolygon([d.x,d.y],area.geometry as unknown as Pt[]))throw Error("Habitat area changed or is unavailable. Refresh the placement proposals.");}
       if (d.entryId) {
         const { data: placed, error } = await supabase.from("map_features").select("id, lore_entry_id, label, layer_id").eq("map_id", map.id).eq("lore_entry_id", d.entryId);
         if (error) throw error;

@@ -1,0 +1,4 @@
+import type {Pt} from "./geometry";
+import {lengthKm} from "./distance";
+export function directMapDistance(a:Pt|undefined,b:Pt|undefined,span:number|null,aspect:number,world:boolean){if(world||!a||!b||!span||span<=0||!Number.isFinite(span)||!Number.isFinite(aspect)||aspect<=0||![...a,...b].every(n=>Number.isFinite(n)&&n>=0&&n<=1))return null;return lengthKm([a,b],span,aspect);}
+export const JOURNEY_METHODS=[{id:"direct",label:"Direct distance",description:"Measure between places. Does not account for obstacles."},{id:"roads",label:"Recorded roads",description:"Follow connected mapped routes on this map."},{id:"terrain",label:"Terrain-aware route",description:"Propose a path using accepted elevation and land/water."},{id:"network",label:"Cross-map journey",description:"Connect mapped routes across a calibrated hierarchy."}] as const;

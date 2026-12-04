@@ -1,3 +1,6 @@
+import {CrossMapJourneys} from "@/components/ek/atlas/CrossMapJourneys";
+import {HabitatPlacement} from "@/components/ek/atlas/HabitatPlacement";
+import {isCanonical} from "@/lib/ek/canon-status";
 import {AtlasTaskMenu,AtlasSetup} from "@/components/ek/atlas/AtlasTaskMenu";
 import {atlasSetupStatus,type AtlasTaskAction,type SurveyTab} from "@/lib/ek/atlas-tasks";
 import {atlasYear,featureYearAllowed,validMapTransform} from "@/lib/ek/atlas-integrity";
@@ -152,7 +155,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
-  const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false);
+  const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<"journey"|null>(null);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
   const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
@@ -545,6 +548,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
   function openAtlasTask(action:AtlasTaskAction){
     if(taskBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
+    if(action.kind==="habitat"){if(!canReadSecrets||mode!=="edit"||!surveyReady)return;setGlobeOpen(false);setHabitatOpen(true);return;}
     if(action.kind==="view"){setSetupOpen(false);switchAtlasView(action.view);return;}
     if(action.kind==="setup"){setGlobeOpen(false);setSetupOpen(true);return;}
     if(action.kind==="globe"){setSetupOpen(false);if(map.scale==="world")setGlobeOpen(true);return;}
@@ -876,7 +880,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
-                  : <GlobePreview key={map.image_path} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
+                  : <GlobePreview key={map.image_path+":"+globePanel} initialPanel={globePanel} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
                       terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
                       spanKm={spanKm} staleTerrain={elev.staleTerrain} onFlatMap={()=>switchAtlasView("all")} onOpenTerrain={() => switchAtlasView("elevation")} />}
               </DialogContent>
@@ -923,7 +927,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
-          <AtlasTaskMenu canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={taskBlocked}/><Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} projectId={projectId} map={map} entries={permittedLore} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={relationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+          <AtlasTaskMenu canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={taskBlocked}/><Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"?()=>{if(taskBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning();}:undefined} onGlobe={isWorldMap?()=>{if(taskBlocked)return;setSurveyOpen(false);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={permittedLore} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={relationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+          <Dialog open={habitatOpen} onOpenChange={setHabitatOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Place plants &amp; creatures by habitat</DialogTitle><DialogDescription>Review candidate locations before adding markers.</DialogDescription><HabitatPlacement entries={draftEntries.filter(e=>permittedLore.some(l=>l.id===e.id&&!l.is_secret&&isCanonical(l.properties)&&featureYearAllowed({lore_entry_id:l.id},permittedLore,year,false)))} areas={draftAreas.filter(a=>visible.some(f=>f.id===a.id&&!f.is_secret&&!!f.layer_id&&!isFog(f)&&(!f.lore_entry_id||permittedLore.some(l=>l.id===f.lore_entry_id&&!l.is_secret&&isCanonical(l.properties)))))} placed={placedIds} onReview={(es,as)=>{setHabitatOpen(false);setCommandsOpen(false);sugg.placeHabitats(es,as,placedIds);}}/></DialogContent></Dialog>
           <Dialog open={setupOpen} onOpenChange={setSetupOpen}><DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Map setup &amp; readiness</DialogTitle><DialogDescription>Check the foundations before generating or analysing geography.</DialogDescription><AtlasSetup status={atlasSetupStatus({scale:spanKm??null,latitudeKnown:elev.latKnown,terrainKnown:!!elev.model,loading:elev.terrainLoading,error:elev.terrainReadError,stale:elev.staleTerrain,drafts:elev.drafts,nested:!!parent,calibrated:map.calibration_status==="calibrated"})} canEdit={canReadSecrets&&mode==="edit"} onAction={openAtlasTask} onPosition={()=>{if((elev.drafts.elevation||elev.drafts.water)&&!window.confirm("Leave unsaved map drafts?"))return;setSetupOpen(false);void navigate({to:"/p/$projectId/atlas/import",params:{projectId},search:{mapId:map.id}});}} scaleEditor={<WorldSize projectId={projectId} map={map} maps={maps}/>}/></DialogContent></Dialog>
           <AtlasViewBar current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
         </div>
@@ -1022,7 +1027,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={sugg.run} className="h-9">Suggest new places</SparkButton>
                 <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext())} className="h-9">Name & place continents</SparkButton>
                 {linkedContinents > 0 && <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext(), true)} className="h-9">Re-check continent links</SparkButton>}
-                <SubTool on={false} onClick={() => sugg.placeHabitats(draftEntries, draftAreas, placedIds)}>Place creatures & plants by habitat</SubTool>
+                <SubTool on={false} onClick={() => openAtlasTask({kind:"habitat"})}>Place creatures & plants by habitat</SubTool>
                 {url && <SubTool on={false} onClick={() => { outlineLand().catch((e) => toast.error((e as Error).message)); }}>{draftAreas.some((a) => a.layer === "landmass") ? "Outline missing land" : "Outline the land"}</SubTool>}
               </>}
             </div>
