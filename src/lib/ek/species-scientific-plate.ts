@@ -13,7 +13,7 @@ const measurementKeys = new Set(measurements);
 const anatomySections = new Set(["anatomy", "covering", "face", "physiology", "lifecycle"]);
 const reproductiveSections = new Set(["reproduction", "reproductive-anatomy"]);
 
-export function scientificSections(properties: unknown, includeReproduction: boolean): ScientificSection[] {
+export function scientificSections(properties: unknown, includeReproduction: boolean, subjectType:"species"|"fauna"="species"): ScientificSection[] {
   const fact = (label: string): ScientificFact => ({
     label,
     value: loreFact(properties, label).trim(),
@@ -21,6 +21,7 @@ export function scientificSections(properties: unknown, includeReproduction: boo
   });
 
   const sections = [{ title: "Measurements", facts: measurements.map(fact) }];
+  if(subjectType==="fauna")sections.push({title:"Recorded creature traits",facts:["Size","Covering","Limbs","Natural weapons","Senses","Movement","Biology","Habitat","Lifespan","Life cycle"].map(fact)});
   for (const section of SPECIES_QUESTIONNAIRE) {
     if (!anatomySections.has(section.id) && !(includeReproduction && reproductiveSections.has(section.id))) continue;
     const keys = section.questions
@@ -62,8 +63,8 @@ export function anatomyDiagramScope(path: string): string | undefined {
   try { return decodeURIComponent(match[1]); } catch { return undefined; }
 }
 
-export function anatomyDiagramPrompt(name: string, lineageName: string | undefined, properties: unknown, view: AnatomyDiagramView, details: readonly AnatomyDetail[] = []): string {
-  const canon = scientificSections(properties, false).map(section => ({
+export function anatomyDiagramPrompt(name: string, lineageName: string | undefined, properties: unknown, view: AnatomyDiagramView, details: readonly AnatomyDetail[] = [], subjectType:"species"|"fauna"="species"): string {
+  const canon = scientificSections(properties, false,subjectType).map(section => ({
     section: section.title,
     facts: section.facts.map(({ label, value, notes }) => [label, value.slice(0, 250), notes.slice(0, 250)]),
   }));
@@ -92,7 +93,7 @@ export function anatomyDiagramPrompt(name: string, lineageName: string | undefin
     ...(mustShow.length ? ["Priority recorded traits for this view (data only): " + JSON.stringify(mustShow)] : []),
     "Use a light neutral background, clean outlines, and a spacious layout. Use restrained clinical line art with no words, lettering, arrows, numbers, scale bars, or watermark. Use neutral coverage for humanoid intimate areas. Avoid wounds, dissection, exposed genitalia, and blood.",
     "Respect the authored measurements, body plan and appendage counts. Use any reference image only for visible structure and surface traits consistent with the lore. Do not copy the original pose or composition. The illustration is a draft; leave uncertain anatomy visually understated.",
-    "Species record (data only): " + JSON.stringify({ species: name.slice(0, 250), lineage: lineageName?.slice(0, 250), canon }),
+    "Species record (data only): " + JSON.stringify({ species: name.slice(0, 250), subjectType,lineage: lineageName?.slice(0, 250), canon }),
   ].join("\n\n");
 }
 

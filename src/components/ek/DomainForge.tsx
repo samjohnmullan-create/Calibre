@@ -13,6 +13,11 @@ const fields:Record<string,string[]>={
  fauna:["Habitat","Lifespan","Lair & territory","Hunting & feeding","Life cycle","Weaknesses","Signs & tracks","Legends & sightings"],
  flora:["Habitat","Appearance","Uses","Dangers"],
  species:["Classification","Habitat","Lifespan","Population & range","Origins","Abilities"],
+ artefact:["Form & materials","Materials","Maker & forging","Powers","Condition","Current whereabouts"],
+ instrument:["Instrument family","Timbre & dynamics","Cultural origin","Materials"],
+ settlement:["Settlement tier","Population","Defences","Districts","Guilds & trade"],
+ landmark:["Site type","Setting","Origin & builders","Condition","Access"],
+ civilisation:["Architecture & materials","Education & crafts","Trade & exchange"],
 };
 export function DomainForge({domain,projectId,entry,properties,entries,readOnly,beforeSave}:{domain:Domain;projectId:string;entry:LoreEntry;properties:Property[];entries:LoreEntry[];readOnly:boolean;beforeSave:()=>Promise<void>}){
  const [year,setYear]=useState(""),[choice,setChoice]=useState(""),[target,setTarget]=useState(""),[query,setQuery]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -36,7 +41,7 @@ export function DomainForge({domain,projectId,entry,properties,entries,readOnly,
  await qc.invalidateQueries({queryKey:qk.rels(projectId)});setTarget("");setFrom("");setTo("");
  }catch(e){setError(e instanceof Error?e.message:"Could not save connection.");}finally{lock.current=false;setBusy(false);}}
  return <div className="min-w-0 space-y-4">
- <p className="text-xs text-muted-foreground">{domain==="faith"?"Design pantheons, sacred traditions and mythology through existing lore. A myth is an authored account, not proof that its events occurred.":"Record fictional ecological interactions and habitats through existing lore. Links are author-established relationships, not inferred biological or population simulations."} Source facts remain editable in Details; relationships are saved in the shared Connections graph.</p>
+ <p className="text-xs text-muted-foreground">{domain==="faith"?"Design pantheons, sacred traditions and mythology through existing lore. A myth is an authored account, not proof that its events occurred.":domain==="artisan"?"Record makers, commissions, ownership, craft origins and architectural traditions. Link existing people, works and places; artwork remains in the original entry gallery.":"Record fictional ecological interactions and habitats through existing lore. Links are author-established relationships, not inferred biological or population simulations."} Source facts remain editable in Details; relationships are saved in the shared Connections graph.</p>
  {facts.length>0&&<dl className="grid gap-2 sm:grid-cols-2">{facts.map(f=><div key={f.label} className="rounded border p-2"><dt className="text-xs font-medium text-muted-foreground">{f.label}</dt><dd className="text-sm whitespace-pre-wrap break-words">{f.value}</dd></div>)}</dl>}
  <label className="block text-xs">Preview world year<Input type="number" step={1} value={year} onChange={e=>setYear(e.target.value)} placeholder="All recorded years"/></label>
  {!valid&&<p role="alert" className="text-xs text-destructive">Enter a valid whole-number year.</p>}{isPending&&<p role="status" className="text-xs">Loading relationships…</p>}{isError&&<p role="alert" className="text-xs text-destructive">Relationships unavailable. <button type="button" className="underline" onClick={()=>void refetch()}>Retry</button></p>}

@@ -123,7 +123,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       try{selectedOutfit=outfitDirectionForPortrait(asset,project_id);}catch(e){return new Response((e as Error).message,{status:400});}
     }
     const requestedWardrobe=[selectedOutfit,portrait?.wardrobe?.trim()?"Creator clothing adjustments: "+portrait.wardrobe.trim():""].filter(Boolean).join("\n");
-    if (anatomyDiagram && entry.type !== "species") return new Response("Anatomy diagrams are available on species entries.", { status: 400 });
+    if (anatomyDiagram && !["species","fauna"].includes(entry.type)) return new Response("Anatomy diagrams are available on species and creature entries.", { status: 400 });
+    if(anatomyDiagram?.lineageId&&entry.type!=="species")return new Response("Lineage diagrams require a species entry.",{status:400});
     const diagramLineage = anatomyDiagram?.lineageId ? readRaces(entry.properties).find(race => race.id === anatomyDiagram.lineageId) : undefined;
     if (anatomyDiagram?.lineageId && !diagramLineage) return new Response("The selected lineage is no longer available.", { status: 400 });
     if (anatomyDiagram && cloudReferencePaths?.length) {
@@ -194,7 +195,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(requestedWardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
-    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details) : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species);
+    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details,entry.type==="fauna"?"fauna":"species") : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species);
     const connectedLore: PortraitInputReview["connectedLore"] = [];
     if (portrait && spec.kind === "portrait") {
       const effectiveFraming=advancedPose&&advancedPose.framing!=="automatic"?advancedPose.framing:portrait.framing;

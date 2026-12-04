@@ -1,8 +1,10 @@
 import {isCanonical} from "./canon-status";
 import {contextEdgeActive} from "./world-context";
-export type Domain="faith"|"ecology";
+export type Domain="faith"|"ecology"|"artisan";
 const living=["flora","fauna","species"] as const;
 const habitat=["biome","region","territory","landmark"] as const;
+const makers=["character","ruler","faction","civilisation"] as const;
+const works=["artefact","instrument","landmark","settlement"] as const;
 type Rule={key:string;source:readonly string[];target:readonly string[]};
 export const DOMAIN_RULES:Record<Domain,readonly Rule[]>={
  faith:[
@@ -22,6 +24,14 @@ export const DOMAIN_RULES:Record<Domain,readonly Rule[]>={
  {key:"symbiotic_with",source:living,target:living},
  {key:"inhabits",source:living,target:habitat},
  ],
+ artisan:[
+ {key:"created",source:makers,target:works},
+ {key:"owns",source:makers,target:["artefact","instrument","landmark"]},
+ {key:"commissioned",source:makers,target:works},
+ {key:"crafted_in",source:["artefact","instrument"],target:["settlement","landmark","region"]},
+ {key:"located_within",source:["landmark","settlement"],target:["settlement","region","kingdom","territory"]},
+ {key:"architectural_tradition_of",source:["settlement","landmark"],target:["civilisation","faction"]},
+ ],
 };
 type Entry={id:string;project_id:string;name:string;type:string;is_secret:boolean;properties:unknown;start_year?:number|null};
 type Edge={project_id:string;source_id:string;target_id:string;rel_type:string;valid_from?:number|null;valid_to?:number|null};
@@ -32,7 +42,7 @@ export function domainPairAllowed(domain:Domain,source:Entry,target:Entry,projec
 }
 export function domainLinks<T extends Entry,E extends Edge>(domain:Domain,subject:T,entries:readonly T[],edges:readonly E[],projectId:string,year?:number){
  const byId=new Map(domainEligible(entries,projectId,year).map(e=>[e.id,e]));
- if(subject.project_id!==projectId)return [];
+ if(!domainEligible([subject],projectId,year).length)return [];
  return edges.flatMap(edge=>{
   if(!contextEdgeActive(edge,projectId,year)||!DOMAIN_RULES[domain].some(r=>r.key===edge.rel_type))return [];
   const incoming=edge.target_id===subject.id;
