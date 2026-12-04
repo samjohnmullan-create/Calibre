@@ -3,7 +3,8 @@ import {latAt,bandMoisture,windAt,type Latitudes} from "./climate";
 import {greatCircleAngle} from "./globe-survey";
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n));
 export type PlanningGrid={width:number;height:number;land:Uint8Array;heightM:Float32Array;temperature:Float32Array;rain:Float32Array;latitudes:Latitudes;spanKm:number;world:boolean};
-export type Drainage={downstream:Int32Array;runoff:Float64Array;basin:Int32Array;outlet:Int32Array;coastal:Uint8Array;closed:number;basins:number;streams:{name:string;pts:Pt[]}[]};
+export type LakeCandidate={index:number;point:Pt;cells:number;maxDepth:number;spillHeight:number};
+export type Drainage={lakeCandidates:LakeCandidate[];confluences:Pt[];downstream:Int32Array;runoff:Float64Array;basin:Int32Array;outlet:Int32Array;coastal:Uint8Array;closed:number;basins:number;streams:{name:string;pts:Pt[]}[]};
 export const MAX_PLANNING_CELLS=20000;
 export function validGrid(g:PlanningGrid){const n=g.width*g.height;return Number.isInteger(g.width)&&Number.isInteger(g.height)&&g.width>1&&g.height>1&&n<=MAX_PLANNING_CELLS&&[g.land,g.heightM,g.temperature,g.rain].every(a=>a.length===n)&&Number.isFinite(g.spanKm)&&g.spanKm>0;}
 export function cellPoint(g:PlanningGrid,i:number):Pt{return [(i%g.width+.5)/g.width,(Math.floor(i/g.width)+.5)/g.height];}
@@ -41,7 +42,9 @@ export function drainageModel(g:PlanningGrid):Drainage{
   const reduced=compressCells(g,path);if(reduced.length>40)continue;
   streams.push({name:"Proposed river "+(streams.length+1),pts:reduced.map(i=>cellPoint(g,i))});path.forEach(x=>used.add(x));
  }
- return {downstream,runoff,basin,outlet,coastal,closed,basins:roots.length,streams};
+ const incoming=new Uint8Array(n);for(const i of land){const d=downstream[i];if(d>=0&&runoff[i]>=2)incoming[d]++;}
+ const confluences=land.filter(i=>incoming[i]>=2&&runoff[i]>=5).sort((a,b)=>runoff[b]-runoff[a]).slice(0,24).map(i=>cellPoint(g,i));
+ return {downstream,runoff,basin,outlet,coastal,closed,basins:roots.length,streams,lakeCandidates:potentialLakes(g,coastal),confluences};
 }
 function compressCells(g:PlanningGrid,path:number[]){
  if(path.length<3)return path.slice();
@@ -116,4 +119,20 @@ export function planningGridFromRaster(input:{width:number;height:number;land:Ui
  const land=new Uint8Array(n),heightM=new Float32Array(n),temperature=new Float32Array(n),rain=new Float32Array(n);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=y*w+x,src=Math.min(height-1,Math.floor((y+.5)*height/h))*width+Math.min(width-1,Math.floor((x+.5)*width/w));land[k]=input.land[src]?1:0;heightM[k]=input.heights[src];temperature[k]=input.temp[src];rain[k]=input.rain[src];}
  return {width:w,height:h,land,heightM,temperature,rain,latitudes:input.latitudes,spanKm:input.spanKm,world:input.world};
+}
+
+/** Priority flood estimates the elevation at which inland depressions would spill.
+ * It does not fill actual saved terrain or assert a lake has enough water to exist. */
+export function potentialLakes(g:PlanningGrid,coastal:Uint8Array):LakeCandidate[]{
+ if(!validGrid(g)||coastal.length!==g.land.length)return [];
+ const n=g.land.length,seen=new Uint8Array(n),filled=new Float32Array(n),heap=new Heap();
+ for(let i=0;i<n;i++)if(g.land[i]&&(coastal[i]||border(g,i))){seen[i]=1;filled[i]=g.heightM[i];heap.push({id:i,cost:filled[i]});}
+ while(true){const p=heap.pop();if(!p)break;for(const o of neighbours(g,p.id)){if(seen[o.id]||!g.land[o.id])continue;seen[o.id]=1;filled[o.id]=Math.max(g.heightM[o.id],p.cost);heap.push({id:o.id,cost:filled[o.id]});}}
+ const done=new Uint8Array(n),candidates:LakeCandidate[]=[];
+ const deep=(i:number)=>!!seen[i]&&!!g.land[i]&&filled[i]-g.heightM[i]>=5;
+ for(let i=0;i<n;i++){if(done[i]||!deep(i))continue;const stack=[i];done[i]=1;let cells=0,deepest=i,depth=0;
+  while(stack.length){const k=stack.pop()!;cells++;const d=filled[k]-g.heightM[k];if(d>depth){depth=d;deepest=k;}for(const o of neighbours(g,k)){if(!done[o.id]&&deep(o.id)){done[o.id]=1;stack.push(o.id);}}}
+  if(cells>=2)candidates.push({index:deepest,point:cellPoint(g,deepest),cells,maxDepth:depth,spillHeight:filled[deepest]});
+ }
+ return candidates.sort((a,b)=>b.cells*b.maxDepth-a.cells*a.maxDepth||a.index-b.index).slice(0,12);
 }

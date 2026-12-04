@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { MapRow } from "./api";
 import { childLatitudes, cleanLatitudes, climatePath, type Latitudes } from "./climate";
+import { ancestorLatitude } from "./atlas-latitude";
 import { transformOf } from "./maps";
-import { worldPlanInputSchema, type WorldPlan } from "./world-plan";
-import { cleanModel, type ElevationModel } from "./elevation";
+import { worldPlanInputSchema, worldPlanPath, type WorldPlan } from "./world-plan";
+import { matchesMapArtwork, cleanModel, type ElevationModel } from "./elevation";
 
 /** Missing files are normal. Failed reads, malformed JSON and invalid documents
  * are errors, not evidence that the author has no terrain. */
@@ -69,4 +70,17 @@ export function useMapLatitudes(map: MapRow, enabled = true): Latitudes | null {
   const parentPath = climatePath(map.project_id, map.parent_map_id ?? "none");
   const { data: parent } = useQuery({ queryKey: latitudesKey(parentPath), queryFn: () => loadLatitudes(parentPath), enabled: enabled && !!map.parent_map_id && isFetched && !saved, staleTime: 5 * 60_000 });
   return saved ?? (parent ? childLatitudes(parent, transformOf(map)) : null);
+}
+
+export async function loadInheritedLatitude(map:MapRow,maps:readonly MapRow[]){
+ return ancestorLatitude(map,maps,async parent=>{
+  const saved=await loadLatitudes(climatePath(parent.project_id,parent.id));if(saved)return saved;
+  const plan=await loadWorldPlan(worldPlanPath(parent.project_id,parent.id));
+  return matchesMapArtwork(plan,parent.image_path)&&(!plan?.elevation.sourceImagePath||plan.elevation.sourceImagePath===parent.image_path)?plan?.latitudes??null:null;
+ });
+}
+export function inheritedLatitudeKey(map:MapRow,maps:readonly MapRow[]){
+ const chain:{id:string;image:string|null;parent:string|null;transform:unknown;stamp:unknown}[]=[],seen=new Set<string>();let current:MapRow|undefined=map;
+ while(current&&!seen.has(current.id)&&chain.length<21){seen.add(current.id);chain.push({id:current.id,image:current.image_path,parent:current.parent_map_id,transform:current.transform,stamp:current.updated_at});const id=current.parent_map_id;current=id?maps.find(m=>m.id===id&&m.project_id===map.project_id):undefined;}
+ return ["atlas-inherited-latitude",map.project_id,map.id,JSON.stringify(chain)] as const;
 }

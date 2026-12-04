@@ -26,7 +26,7 @@ import { transformOf } from "@/lib/ek/maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { signedUrl, type MapRow } from "@/lib/ek/api";
 import { plannedBiomeAt, worldPlanPath } from "@/lib/ek/world-plan";
-import { loadElevation, loadLatitudes, loadWorldPlan } from "@/lib/ek/map-files";
+import { loadElevation, loadLatitudes, loadWorldPlan,loadInheritedLatitude,inheritedLatitudeKey } from "@/lib/ek/map-files";
 
 import type { TerrainView as View } from "@/lib/ek/atlas-view";
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
@@ -44,7 +44,7 @@ async function landGrid(url: string, gw: number, gh: number) {
 }
 
 /** Elevation lens: token-colored heat relief and crisp vector survey contours. */
-export function useElevation({ map, url, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [], planningAllowed=false, planningAnchors=[], planningResources=[], onPlanRoute, onPlanSite, onPlanFocus }: { planningAllowed?:boolean; planningAnchors?:{id:string;name:string;point:Pt}[];planningResources?:Pt[];onPlanRoute?:(r:PlannedRoute,name:string)=>Promise<void>;onPlanSite?:(p:Pt,name:string)=>Promise<void>;onPlanFocus?:(p:Pt)=>void; map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
+export function useElevation({ map, url, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [], planningAllowed=false, planningAnchors=[], planningResources=[], maps=[], onPlanRoute, onPlanSite, onPlanFocus }: { maps?:MapRow[]; planningAllowed?:boolean; planningAnchors?:{id:string;name:string;point:Pt}[];planningResources?:Pt[];onPlanRoute?:(r:PlannedRoute,name:string)=>Promise<void>;onPlanSite?:(p:Pt,name:string)=>Promise<void>;onPlanFocus?:(p:Pt)=>void; map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
   const path = elevationPath(map.project_id, map.id);
   const qc = useQueryClient();
   const readData = active || readForGlobe;
@@ -108,13 +108,12 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const planQuery = useQuery({ queryKey: ["world-plan", planPath], queryFn: () => loadWorldPlan(planPath), staleTime: 5 * 60_000, enabled: readData });
   const { data: savedPlan, isPending: planPending } = planQuery;
   const worldPlan = matchesMapArtwork(savedPlan, map.image_path) && (!savedPlan?.elevation.sourceImagePath || savedPlan.elevation.sourceImagePath === map.image_path) ? savedPlan : null;
-  const parentLatPath = climatePath(map.project_id, map.parent_map_id ?? "none");
   const readParent = readData && !!map.parent_map_id && !latPending && !planPending && !savedLat && !worldPlan && !latQuery.isError && !planQuery.isError;
-  const parentLatQuery = useQuery({ queryKey: ["climate-lat", parentLatPath], queryFn: () => loadLatitudes(parentLatPath), enabled: readParent, staleTime: 5 * 60_000 });
-  const parentLat = readParent ? parentLatQuery.data : null;
-  const inheritedLat = parentLat ? childLatitudes(parentLat, transformOf(map)) : null;
+  const parentLatQuery = useQuery({queryKey:inheritedLatitudeKey(map,maps),queryFn:()=>loadInheritedLatitude(map,maps),enabled:readParent,staleTime:0});
+  const inherited=readParent?parentLatQuery.data:null;
+  const inheritedLat=inherited?.latitudes??null;
   const lat = savedLat ?? worldPlan?.latitudes ?? inheritedLat ?? cleanLatitudes({ north: 90, south: -90 });
-  const latitudeSource = savedLat ? "Saved latitude settings" : worldPlan ? "Accepted world plan" : inheritedLat ? "Inherited from parent map" : map.scale === "world" ? "Assumed pole-to-pole world" : "Latitude not yet set";
+  const latitudeSource = savedLat ? "Saved latitude settings" : worldPlan ? "Accepted world plan" : inheritedLat ? "Inherited from "+(inherited?.source??"ancestor")+(inherited?.assumed?" (assumed world latitudes)":"") : map.scale === "world" ? "Assumed pole-to-pole world" : "Latitude not yet set";
   const latKnown = !!(savedLat || worldPlan || inheritedLat || map.scale === "world");
   const terrainReadError = modelQuery.isError || latQuery.isError || planQuery.isError || (readParent && parentLatQuery.isError);
   const terrainLoading = readData && (modelPending || latPending || planPending || (readParent && parentLatQuery.isPending));
@@ -129,7 +128,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     try {
       const up=await supabase.storage.from("project-files").upload(latPath,new Blob([JSON.stringify(next)],{type:"application/json"}),{upsert:true,contentType:"application/json"});
       if(up.error)throw new Error("Couldn't save the latitudes. Previous settings retained.");
-      qc.setQueryData(["climate-lat",latPath],next);setProbe(null);
+      qc.setQueryData(["climate-lat",latPath],next);void qc.invalidateQueries({queryKey:["atlas-inherited-latitude",map.project_id]});setProbe(null);
     }catch(e){toast.error((e as Error).message);}
     finally{latWrite.current=false;setLatSaving(false);}
   }
