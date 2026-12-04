@@ -1,3 +1,4 @@
+import {audioToolFor} from "@/lib/ek/studio-handoff";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { useState } from "react";
@@ -236,7 +237,7 @@ function EntryCard({ projectId, entryId, onOpen, mapId }: { projectId: string; e
           </ul>
         </div>
       )}
-      <Button asChild variant="secondary" size="sm" className="mt-5"><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }}><ExternalLink className="mr-1.5 h-3.5 w-3.5" />Open full entry</Link></Button>
+      <div className="mt-5 flex flex-wrap gap-2"><Button asChild variant="secondary" size="sm"><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }}><ExternalLink className="mr-1.5 h-3.5 w-3.5" />Open full entry</Link></Button>{e.project_id===projectId&&!e.is_secret&&<><Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"scenes",subject:e.id}}>Open scenes here</Link></Button>{audioToolFor(e.type)&&<Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"audio",subject:e.id}}>Open audio</Link></Button>}</>}</div>
     </div>
   );
 }

@@ -385,7 +385,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
   const [SIcon, sLabel] = Status as [typeof Check, string];
   return (
-    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
+    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} year={draft.year} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{(status === "error" || status === "dirty") && <button type="button" className="underline" onClick={() => void save()}>{status === "error" ? "Retry" : "Save now"}</button>}</span>
         {status !== "saved" && <span className={cn(!locallyProtected && "text-destructive")}>{locallyProtected ? "Recovery copy on this device" : "Local recovery unavailable"}</span>}
