@@ -569,6 +569,7 @@ describe("Open Worlds MCP publication and live permissions",()=>{
 });
 
 describe("Structured species and anatomical editing through MCP",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();});
   const stamp="2026-11-19T00:00:00Z",args={project_id:world,entry_id:entry,expected_updated_at:stamp};
   const species={id:entry,name:"Elf",type:"species",properties:[],updated_at:stamp};
   const character={...species,type:"character"};
@@ -585,13 +586,13 @@ describe("Structured species and anatomical editing through MCP",()=>{
     expect(mock.db.from).not.toHaveBeenCalled();
   });
   it("preserves a group's recorded trait differences when editing its metadata",async()=>{
-    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"Motto",value:"Stay true"}],{...group,properties:[{key:"Eye colour",value:"Green"}]});
+    const p=saveRace([{key:"Eyes",value:"Blue"},{key:"Motto",value:"Stay true"}],{...group,properties:[{key:"Eyes",value:"Green"}]});
     const q=saved();
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p})).mockReturnValueOnce(q);
     await saveSpeciesGroup.handler({...args,group_id:user,name:"Forest elf",kind:"race",description:"Updated",approval:"save_species_group"},ctx);
     const next=q.update.mock.calls[0][0].properties;
     expect(next).toContainEqual({key:"Motto",value:"Stay true"});
-    expect(readRaces(next)).toEqual([{...group,name:"Forest elf",description:"Updated",properties:[{key:"Eye colour",value:"Green"}]}]);
+    expect(readRaces(next)).toEqual([{...group,name:"Forest elf",description:"Updated",properties:[{key:"Eyes",value:"Green"}]}]);
     expect(q.eq).toHaveBeenCalledWith("updated_at",stamp);
   });
   it("refuses duplicate species group names",async()=>{
@@ -600,23 +601,23 @@ describe("Structured species and anatomical editing through MCP",()=>{
   });
   it("requires a defined baseline before adding a group difference",async()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:saveRace([],group)}));
-    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",value:"Green"},ctx)).rejects.toThrow("Define this trait");
+    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eyes",value:"Green"},ctx)).rejects.toThrow("Define this trait");
     expect(mock.db.from).toHaveBeenCalledTimes(2);
   });
   it("respects species-only trait scopes",async()=>{
-    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eye colour":"species"})}],group);
+    const p=saveRace([{key:"Eyes",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eyes":"species"})}],group);
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p}));
-    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",value:"Green"},ctx)).rejects.toThrow("restricted");
+    await expect(setSpeciesTrait.handler({...args,group_id:user,field:"Eyes",value:"Green"},ctx)).rejects.toThrow("restricted");
   });
   it("keeps other species traits when recording a group variation rule",async()=>{
-    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"Hair colour",value:"Brown"}],group);
+    const p=saveRace([{key:"Eyes",value:"Blue"},{key:"Hair",value:"Brown"}],group);
     const q=saved();
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p})).mockReturnValueOnce(q);
     const rule={mode:"choice" as const,options:["Green","Amber"],defaultValue:"Green"};
-    await setSpeciesTrait.handler({...args,group_id:user,field:"Eye colour",rule},ctx);
+    await setSpeciesTrait.handler({...args,group_id:user,field:"Eyes",rule},ctx);
     const next=q.update.mock.calls[0][0].properties;
-    expect(next).toContainEqual({key:"Hair colour",value:"Brown"});
-    expect(readSpeciesRules(readRaces(next)[0].properties)["Eye colour"]).toEqual(rule);
+    expect(next).toContainEqual({key:"Hair",value:"Brown"});
+    expect(readSpeciesRules(readRaces(next)[0].properties)["Eyes"]).toEqual(rule);
   });
   it("fails closed if a stored species group has unknown data that a reader would drop",async()=>{
     const p=[{key:"_species_races",value:JSON.stringify([{...group,futureMetadata:"retain"}])}];
@@ -624,9 +625,9 @@ describe("Structured species and anatomical editing through MCP",()=>{
     await expect(saveSpeciesGroup.handler({...args,group_id:user,name:"New",kind:"race",description:"",approval:"save_species_group"},ctx)).rejects.toThrow("needs review");
   });
   it("cannot hide a species-only question in a group",async()=>{
-    const p=saveRace([{key:"Eye colour",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eye colour":"species"})}],group);
+    const p=saveRace([{key:"Eyes",value:"Blue"},{key:"_species_group_trait_scopes",value:JSON.stringify({"eyes":"species"})}],group);
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...species,properties:p}));
-    await expect(setSpeciesVisibility.handler({...args,group_id:user,field:"Eye colour",hidden:true},ctx)).rejects.toThrow("restricted");
+    await expect(setSpeciesVisibility.handler({...args,group_id:user,field:"Eyes",hidden:true},ctx)).rejects.toThrow("restricted");
   });
   it("rejects edits or removal of locked anatomical markings",async()=>{
     const p=writeMarkings([], [marking]);
