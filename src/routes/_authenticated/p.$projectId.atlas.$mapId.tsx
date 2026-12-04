@@ -1,3 +1,5 @@
+import {AtlasTaskMenu,AtlasSetup} from "@/components/ek/atlas/AtlasTaskMenu";
+import {atlasSetupStatus,type AtlasTaskAction,type SurveyTab} from "@/lib/ek/atlas-tasks";
 import {atlasYear,featureYearAllowed,validMapTransform} from "@/lib/ek/atlas-integrity";
 import {AtlasSurvey} from "@/components/ek/atlas/AtlasSurvey";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
@@ -91,7 +93,7 @@ const isDraw = (t: Tool): t is DrawTool => t === "marker" || t === "area" || t =
 type Group = "select" | "place" | "territory" | "route" | "terrain" | "spark";
 /** Tool groups: pick what you're doing, then only that task's smaller tools appear. */
 const GROUPS: { key: Group; label: string; icon: React.ComponentType<{ className?: string }>; tools: Tool[] }[] = [
-  { key: "select", label: "Select", icon: MousePointer2, tools: ["select", "edit"] },
+  { key: "select", label: "Explore", icon: MousePointer2, tools: ["select", "edit"] },
   { key: "place", label: "Place", icon: MapPin, tools: ["marker", "label"] },
   { key: "territory", label: "Territory", icon: Hexagon, tools: ["area", "region", "edit", "slice"] },
   { key: "route", label: "Roads & Routes", icon: RouteIcon, tools: ["line"] },
@@ -149,7 +151,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { focus, seed, terrain,year:routeYear } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
-  const [surveyOpen,setSurveyOpen]=useState(false);
+  const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
   const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
@@ -269,7 +271,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
   const planningAnchors=features.filter(f=>f.kind==="marker"&&f.geometry[0]&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&activeInYear(year,f.valid_from,f.valid_to)).flatMap(f=>{const e=permittedLore.find(e=>e.id===f.lore_entry_id);return e?[{id:f.id,name:e.name,point:f.geometry[0]}]:f.label?[{id:f.id,name:f.label,point:f.geometry[0]}]:[];});
   const planningResources=features.filter(f=>f.geometry.length&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&activeInYear(year,f.valid_from,f.valid_to)&&resourcesOf(Array.isArray(permittedLore.find(e=>e.id===f.lore_entry_id)?.properties)?permittedLore.find(e=>e.id===f.lore_entry_id)!.properties as Property[]:[]).length).map(f=>anchorOf(f));
-  const elev = useElevation({ map,maps, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const elev = useElevation({ map,maps, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||setupOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
@@ -533,10 +535,24 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
     setGroup(g); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null); setHoverPoint(null);
     if (g === "terrain") { setToolRaw("select"); setLensId("physical"); return; }
-    if (g === "route") { setToolRaw("line"); setLayerId(roadLayer()); return; }
-    if (g === "territory") { setToolRaw("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); return; }
+    if (g === "route") { setToolRaw("select"); setLayerId(roadLayer()); return; }
+    if (g === "territory") { setToolRaw("select"); setLayerId(layerForTool(layers, "area", layerId, lens)); return; }
     if (g === "place") { setToolRaw("select"); return; }
     setToolRaw("select");
+  }
+  const taskBlocked=!!(draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
+  const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
+  function openAtlasTask(action:AtlasTaskAction){
+    if(taskBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
+    if(action.kind==="view"){setSetupOpen(false);switchAtlasView(action.view);return;}
+    if(action.kind==="setup"){setGlobeOpen(false);setSetupOpen(true);return;}
+    if(action.kind==="globe"){setSetupOpen(false);if(map.scale==="world")setGlobeOpen(true);return;}
+    if(action.kind==="survey"){if(!surveyReady){toast.info("Map and lore data must finish loading first.");return;}setSetupOpen(false);setGlobeOpen(false);setSurveyTab(action.tab);setSurveyOpen(true);return;}
+    if(action.group!=="select"&&(!canReadSecrets||mode!=="edit")){toast.info("Switch to edit mode to use this tool.");return;}
+    if(!groupAvailable(action.group)){toast.info("Add or unlock a suitable drawing layer first.");return;}
+    setSetupOpen(false);setGlobeOpen(false);
+    if(group===action.group&&!inspectorVisible){setToolRaw("select");setCommandsOpen(true);return;}
+    chooseGroup(action.group);
   }
   const anyLayerAllows = (t: DrawTool) => layers.some((l) => !l.locked && archetype(l.category).tools.includes(t));
   const groupAvailable = (g: Group) => g === "place" ? anyLayerAllows("marker") : g === "territory" ? anyLayerAllows("area") : g === "route" ? anyLayerAllows("line") : true;
@@ -855,7 +871,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <div className="pr-12">
                   <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
                   <DialogDescription className="mt-1">Explore the world, inspect its terrain, find places or estimate journeys. Drag to rotate; pinch to zoom.</DialogDescription>
-                  <GlobeViewShortcuts onOpen={switchAtlasView}/>
+                  <GlobeViewShortcuts onOpen={switchAtlasView}/><div className="mt-2"><AtlasTaskMenu canEdit={false} world={false} onAction={openAtlasTask} disabled={taskBlocked}/></div>
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
@@ -906,7 +922,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
-          <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogTrigger asChild><Button variant="outline" size="sm" className="h-11 shrink-0 bg-popover/95" disabled={layersLoading||layersError||featsLoading||loreLoading||loreError||!!draft.length||!!editGeom||placing||markerBusy}>Survey</Button></DialogTrigger><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId} projectId={projectId} map={map} entries={permittedLore} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={relationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+          <AtlasTaskMenu canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={taskBlocked}/><Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} projectId={projectId} map={map} entries={permittedLore} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={relationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+          <Dialog open={setupOpen} onOpenChange={setSetupOpen}><DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Map setup &amp; readiness</DialogTitle><DialogDescription>Check the foundations before generating or analysing geography.</DialogDescription><AtlasSetup status={atlasSetupStatus({scale:spanKm??null,latitudeKnown:elev.latKnown,terrainKnown:!!elev.model,loading:elev.terrainLoading,error:elev.terrainReadError,stale:elev.staleTerrain,drafts:elev.drafts,nested:!!parent,calibrated:map.calibration_status==="calibrated"})} canEdit={canReadSecrets&&mode==="edit"} onAction={openAtlasTask} onPosition={()=>{if((elev.drafts.elevation||elev.drafts.water)&&!window.confirm("Leave unsaved map drafts?"))return;setSetupOpen(false);void navigate({to:"/p/$projectId/atlas/import",params:{projectId},search:{mapId:map.id}});}} scaleEditor={<WorldSize projectId={projectId} map={map} maps={maps}/>}/></DialogContent></Dialog>
           <AtlasViewBar current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
         </div>
         {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
@@ -969,13 +986,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <ViewOptions view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm ? spanKm / grid.cols : null} parentName={parent?.name ?? null} reducedMotion={reducedMotion} indoors={indoors} />
           {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
         </div>
-        {(mode === "edit" || lensId === "physical") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>
+        {(mode === "edit" || lensId === "physical" || commandsOpen&&group==="select") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>
             {mode === "edit" && group !== "terrain" && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
               <SelectTrigger aria-label="Drawing on layer" className="mb-3 h-11 w-full"><SelectValue placeholder="Pick a layer" /></SelectTrigger>
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
             </Select>}
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
-              {group === "select" && <><SubTool on={tool === "select"} onClick={() => setTool("select")}>Select object</SubTool>{showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}</>}
+              {group === "select" && <><div className="flex w-full flex-wrap gap-1"><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Journey</Button></div><SubTool on={tool === "select"} onClick={() => setTool("select")}>Select object</SubTool>{showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}</>}
               {group === "place" && <>
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 {PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}

@@ -1,4 +1,5 @@
 import {useState} from "react";
+import type {SurveyTab} from "@/lib/ek/atlas-tasks";
 import {Link} from "@tanstack/react-router";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -7,8 +8,8 @@ import {fmtDist,fmtDays,TRAVEL} from "@/lib/ek/distance";
 import {relLabel} from "@/lib/ek/lore-types";
 import type {LoreEntry,Feature,MapRow} from "@/lib/ek/api";
 type Edge={project_id:string;source_id:string;target_id:string;rel_type:string;valid_from?:number|null;valid_to?:number|null};
-export function AtlasSurvey({projectId,map,entries,features,relationships,year,spanKm,aspect,onFocus}:{projectId:string;map:MapRow;entries:LoreEntry[];features:Feature[];relationships:Edge[];year:number|null;spanKm:number|null;aspect:number;onFocus:(featureId:string)=>void}){
- const [tab,setTab]=useState<"places"|"trade"|"ecology"|"history"|"journey">("places"),[query,setQuery]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState(""),[mode,setMode]=useState("foot"),[limit,setLimit]=useState(30);
+export function AtlasSurvey({projectId,map,entries,features,relationships,year,spanKm,aspect,onFocus,initialTab="places"}:{projectId:string;map:MapRow;entries:LoreEntry[];features:Feature[];relationships:Edge[];year:number|null;spanKm:number|null;aspect:number;onFocus:(featureId:string)=>void;initialTab?:SurveyTab}){
+ const [tab,setTab]=useState<SurveyTab>(initialTab),[query,setQuery]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState(""),[mode,setMode]=useState("foot"),[limit,setLimit]=useState(30);
  const survey=atlasSurvey(projectId,map.id,entries,features,relationships,year),network=mappedRoadLegs(survey,spanKm,aspect,map.scale==="world");
  const names=new Map(survey.places.map(p=>[p.entry.id,p.entry.name])),route=recordedJourney(network.legs,start,end,mode);
  const endpointIds=[...new Set(network.legs.flatMap(l=>[l.a,l.b]))].sort((a,b)=>(names.get(a)??"").localeCompare(names.get(b)??""));
