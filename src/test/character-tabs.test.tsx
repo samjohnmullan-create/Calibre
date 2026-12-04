@@ -20,3 +20,5 @@ describe("character navigation regression",()=>{
 it("routes character sections to the relevant workspace while preserving existing section IDs",()=>{expect(CHARACTER_SECTION_TABS["character-memories"]).toBe("mind");expect(CHARACTER_SECTION_TABS["character-knowledge"]).toBe("mind");expect(CHARACTER_SECTION_TABS["character-conversation"]).toBe("mind");expect(CHARACTER_SECTION_TABS["character-evolution"]).toBe("history");expect(CHARACTER_SECTION_TABS["species-lineage"]).toBe("biology");expect(CHARACTER_SECTION_TABS["music-forge"]).toBe("gallery");expect(CHARACTER_SECTION_TABS["family-lineage"]).toBe("family");});
 
  it("routes physical attribute editing to Biology & DNA",()=>{expect(CHARACTER_SECTION_TABS["physical-attributes"]).toBe("biology");expect(CHARACTER_SECTION_TABS["attributes"]).toBe("profile");});
+
+it("routes extra appearance notes and anatomical details to Biology & DNA",()=>{expect(CHARACTER_SECTION_TABS["appearance-notes"]).toBe("biology");expect(CHARACTER_SECTION_TABS["anatomical-markings"]).toBe("biology");expect(CHARACTER_SECTION_TABS["identity"]).toBe("art");});

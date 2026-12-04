@@ -11,6 +11,12 @@ export const identityFields = [
   { key: "_identity_surface", label: "Skin, fur, scales & colouring" },
   { key: "_identity_marks", label: "Scars, markings & distinctive features" },
 ] as const;
+/** Existing storage key; the older free-text injury notes now live with markings. */
+export const LEGACY_SCAR_NOTES_KEY = "Deep dive · vitals · scars";
+export const supplementalAppearanceFields = identityFields.filter(f=>f.key!=="_identity_marks");
+export function markingEditorOwnsDeepField(type:string,pack:string,field:string):boolean {
+  return (type==="character"||type==="ruler")&&"Deep dive · "+pack+" · "+field===LEGACY_SCAR_NOTES_KEY;
+}
 type IdentityProperty = { key: string; value: string };
 export function identityValue(properties: unknown, key: string): string {
   if (!Array.isArray(properties)) return "";
