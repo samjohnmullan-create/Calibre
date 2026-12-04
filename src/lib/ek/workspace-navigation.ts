@@ -1,25 +1,25 @@
 import type { FeatureId } from "./theme";
 
 type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write" | "/p/$projectId/explore" | "/p/$projectId/universe";
-export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling" | "Publishing";
+export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Living Atlas" | "Natural Forge" | "World Connections" | "Creative Studio" | "Publishing";
 export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "herbalist" | "alchemist" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "explore" | "universe";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
   { id: "lore", to: "/p/$projectId/lore", label: "Lore", group: "Worldbuilding", mobile: true },
   { id: "species", to: "/p/$projectId/species", label: "Species", group: "Worldbuilding" },
-  { id: "herbalist", to: "/p/$projectId/lore", label: "Herbalist", group: "Worldbuilding" },
-  { id: "alchemist", to: "/p/$projectId/lore", label: "Alchemist", group: "Worldbuilding" },
-  { id: "atlas", to: "/p/$projectId/atlas", label: "Atlas", group: "Worldbuilding", feature: "atlas", mobile: true },
-  { id: "universe", to: "/p/$projectId/universe", label: "Living Universe", group: "Chronicle" },
-  { id: "timeline", to: "/p/$projectId/timeline", label: "Timeline", group: "Chronicle", feature: "timeline" },
-  { id: "relationships", to: "/p/$projectId/relationships", label: "Relationships", group: "Chronicle", feature: "relationships" },
-  { id: "write", to: "/p/$projectId/write", label: "Write", group: "Storytelling", feature: "write", mobile: true },
-  { id: "audio", to: "/p/$projectId/lore", label: "Audio Studio", group: "Storytelling" },
-  { id: "scenes", to: "/p/$projectId/lore", label: "Scene Studio", group: "Storytelling" },
+  { id: "herbalist", to: "/p/$projectId/lore", label: "Herbalist", group: "Natural Forge" },
+  { id: "alchemist", to: "/p/$projectId/lore", label: "Alchemist", group: "Natural Forge" },
+  { id: "atlas", to: "/p/$projectId/atlas", label: "Atlas", group: "Living Atlas", feature: "atlas", mobile: true },
+  { id: "universe", to: "/p/$projectId/universe", label: "Living Universe", group: "World Connections" },
+  { id: "timeline", to: "/p/$projectId/timeline", label: "Timeline", group: "World Connections", feature: "timeline" },
+  { id: "relationships", to: "/p/$projectId/relationships", label: "Relationships", group: "World Connections", feature: "relationships" },
+  { id: "write", to: "/p/$projectId/write", label: "Writing Studio", group: "Creative Studio", feature: "write", mobile: true },
+  { id: "audio", to: "/p/$projectId/lore", label: "Audio Studio", group: "Creative Studio" },
+  { id: "scenes", to: "/p/$projectId/lore", label: "Scene Studio", group: "Creative Studio" },
   { id: "explore", to: "/p/$projectId/explore", label: "Open Worlds", group: "Publishing", feature: "explore" },
 ];
-export const WORKSPACE_GROUPS: readonly WorkspaceGroup[] = ["Overview", "Worldbuilding", "Chronicle", "Storytelling", "Publishing"];
+export const WORKSPACE_GROUPS: readonly WorkspaceGroup[] = ["Overview", "Worldbuilding", "Living Atlas", "Natural Forge", "Creative Studio", "World Connections", "Publishing"];
 export function workspaceNavigation(features?: Partial<Record<FeatureId, boolean>>) {
   const visible = WORKSPACE_NAV.filter(n => !n.feature || features?.[n.feature] !== false);
   const mobileOrder: WorkspaceId[] = ["home", "atlas", "lore", "write"];
@@ -66,3 +66,5 @@ export function workspaceTarget(id:WorkspaceId,projectId:string){
  const item=WORKSPACE_NAV.find(x=>x.id===id)!;
  return {pathname:item.to.replace("$projectId",projectId),search:["audio","scenes","herbalist","alchemist"].includes(id)?"?studio="+id:""};
 }
+
+export function workspaceGroupOpen(group:WorkspaceGroup,collapsed:readonly WorkspaceGroup[],active?:WorkspaceId){return group==="Overview"||!collapsed.includes(group)||WORKSPACE_NAV.some(n=>n.group===group&&n.id===active);}
