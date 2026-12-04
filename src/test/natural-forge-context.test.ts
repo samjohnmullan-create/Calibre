@@ -1,0 +1,11 @@
+import {describe,it,expect} from "vitest";
+import {ingredientLocations,speciesCandidates,speciesResponsePreview,recordedIngredientValues,writeSpeciesResponses,readSpeciesResponses} from "@/lib/ek/natural-forge-context";
+import {emptyIngredient,emptyMaterial,writeIngredientProfile} from "@/lib/ek/ingredient-profile";
+const a="00000000-0000-4000-8000-000000000001",b="00000000-0000-4000-8000-000000000002",c="00000000-0000-4000-8000-000000000003";
+const plant={id:a,project_id:"p",name:"Moonleaf",type:"flora",is_secret:false,properties:writeIngredientProfile([],{...emptyIngredient(),material:{...emptyMaterial(),value:4,currency:"Crowns"}})};
+const habitat={...plant,id:b,type:"region",name:"Forest",start_year:10,end_year:30};
+describe("natural forge world evidence",()=>{
+ it("uses explicit active habitat links and excludes secret and out-of-era records",()=>{const input={projectId:"p",entryId:a,entries:[plant,habitat],edges:[{project_id:"p",source_id:a,target_id:b,rel_type:"inhabits",valid_from:15,valid_to:25}],maps:[],placements:[],layers:[],year:20};expect(ingredientLocations(input).habitats.map(x=>x.id)).toEqual([b]);expect(ingredientLocations({...input,year:26}).habitats).toEqual([]);expect(ingredientLocations({...input,entries:[plant,{...habitat,is_secret:true}]}).habitats).toEqual([]);});
+ it("applies species-specific imaginary effects separately and validates scope",()=>{const species={...habitat,type:"species"},ids=speciesCandidates([species,{...species,id:c,is_secret:true}],"p").map(x=>x.id),rules=[{speciesId:b,attribute:"Healing",percent:50,note:"Fictional affinity"}];expect(ids).toEqual([b]);expect(readSpeciesResponses(writeSpeciesResponses([],rules,ids))).toEqual(rules);expect(speciesResponsePreview([{label:"healing",value:80}],rules,b,ids)[0]?.value).toBe(100);expect(()=>writeSpeciesResponses([],rules,[])).toThrow();});
+ it("keeps recorded currencies separate and distinguishes missing values",()=>{const other={...plant,id:b,properties:writeIngredientProfile([],{...emptyIngredient(),material:{...emptyMaterial(),value:5,currency:"Stars"}})};const r=recordedIngredientValues([plant,other],"p",c,[{entryId:a,partId:null},{entryId:b,partId:null},{entryId:b,partId:c}]);expect(r.groups.map(g=>[g.currency,g.total])).toEqual([["Crowns",4],["Stars",5]]);expect(r.missing).toHaveLength(1);});
+});
