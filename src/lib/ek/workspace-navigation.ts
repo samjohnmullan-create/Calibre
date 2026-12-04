@@ -1,11 +1,10 @@
 import type { FeatureId } from "./theme";
 
 type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write" | "/p/$projectId/explore" | "/p/$projectId/universe";
-export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling";
+export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Chronicle" | "Storytelling" | "Publishing";
 export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "explore" | "universe";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
-  { id: "explore", to: "/p/$projectId/explore", label: "Open Worlds", group: "Overview" },
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
   { id: "lore", to: "/p/$projectId/lore", label: "Lore", group: "Worldbuilding", mobile: true },
   { id: "species", to: "/p/$projectId/species", label: "Species", group: "Worldbuilding" },
@@ -16,8 +15,9 @@ export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "write", to: "/p/$projectId/write", label: "Write", group: "Storytelling", feature: "write", mobile: true },
   { id: "audio", to: "/p/$projectId/lore", label: "Audio Studio", group: "Storytelling" },
   { id: "scenes", to: "/p/$projectId/lore", label: "Scene Studio", group: "Storytelling" },
+  { id: "explore", to: "/p/$projectId/explore", label: "Open Worlds", group: "Publishing", feature: "explore" },
 ];
-export const WORKSPACE_GROUPS: readonly WorkspaceGroup[] = ["Overview", "Worldbuilding", "Chronicle", "Storytelling"];
+export const WORKSPACE_GROUPS: readonly WorkspaceGroup[] = ["Overview", "Worldbuilding", "Chronicle", "Storytelling", "Publishing"];
 export function workspaceNavigation(features?: Partial<Record<FeatureId, boolean>>) {
   const visible = WORKSPACE_NAV.filter(n => !n.feature || features?.[n.feature] !== false);
   const mobileOrder: WorkspaceId[] = ["home", "atlas", "lore", "write"];
@@ -35,4 +35,28 @@ export function activeWorkspace(projectId: string, pathname: string, search = ""
     const path = n.to.replace("$projectId", projectId);
     return normalized === path || normalized.startsWith(path + "/");
   })?.id;
+}
+
+/** One registry for the navigation, dashboard and command launcher. */
+export const WORKSPACE_DESCRIPTIONS: Record<WorkspaceId,{description:string;keywords:string}> = {
+ home:{description:"Continue work and capture new ideas",keywords:"dashboard recent project"},
+ lore:{description:"People, places, factions, facts and reference material",keywords:"encyclopedia codex entries characters items magic"},
+ species:{description:"Species, races, anatomy and inheritance",keywords:"creatures biology bestiary races"},
+ atlas:{description:"Explore maps, globe, terrain and geographical planning",keywords:"map geography climate rivers globe cartography"},
+ timeline:{description:"Historical events, calendars and eras",keywords:"dates calendar chronicle history"},
+ relationships:{description:"Connections, families and faction networks",keywords:"links lineage family tree network"},
+ universe:{description:"Simulate possible futures and branch alternate histories",keywords:"simulation scenario population future time"},
+ write:{description:"Books, outlines, chapters and writing tools",keywords:"manuscript novel writing plot mind dump"},
+ scenes:{description:"Direct scenes and illustrated storyboards",keywords:"scene composition film illustration storyboards"},
+ audio:{description:"Instruments, music, voices and narration",keywords:"sound music song instruments speech audiobook voice"},
+ explore:{description:"Curate and publish a reader edition",keywords:"share publish public reader invitation discovery"}
+};
+export function workspaceMatches(item:WorkspaceItem,query:string){
+ const words=query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ const meta=WORKSPACE_DESCRIPTIONS[item.id],hay=[item.label,item.group,meta.description,meta.keywords].join(" ").toLowerCase();
+ return words.every(word=>hay.includes(word));
+}
+export function workspaceTarget(id:WorkspaceId,projectId:string){
+ const item=WORKSPACE_NAV.find(x=>x.id===id)!;
+ return {pathname:item.to.replace("$projectId",projectId),search:id==="audio"?"?studio=audio":id==="scenes"?"?studio=scenes":""};
 }

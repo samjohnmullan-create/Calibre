@@ -72,7 +72,7 @@ function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}
  return <div className="w-full min-w-0 space-y-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={load}>{busy?"Loading audio…":"Load recording"}</Button>{url&&<><audio controls className="w-full" src={url} aria-label="Background audio recording"/><a className="text-xs text-primary underline" href={url} download={(job.audioKind==="music"||job.audioKind==="music-pro")?"forge-music.mp3":"background-audio.mp3"}>Download recording</a><SaveWorldAudio key={url} projectId={projectId} url={url} label={job.name} role={(job.audioKind==="music"||job.audioKind==="music-pro")?"music":job.audioKind==="ambience"?"ambience":job.audioKind==="effects"?"effects":"dialogue"}/></>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}</div>;
 }
 
-export function SparkActivityCentre({ projectId }: { projectId: string }) {
+export function SparkActivityCentre({ projectId, compact=false }: { projectId: string; compact?:boolean }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("All");
   const [search, setSearch] = useState("");
@@ -199,12 +199,12 @@ export function SparkActivityCentre({ projectId }: { projectId: string }) {
   }
 
   return <><Dialog open={open} onOpenChange={setOpen}>
-    <div className="flex shrink-0 justify-end border-b bg-background px-3 py-1">
+    <div className={compact?"flex min-w-0 shrink-0 items-center":"flex shrink-0 justify-end border-b bg-background px-3 py-1"}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-9 max-w-full gap-2 px-2" disabled={!owner}>
+        <Button variant="ghost" size="sm" className={compact?"h-11 max-w-full gap-1.5 px-2":"h-9 max-w-full gap-2 px-2"} aria-label={"Spark activity"+(counts.Active?" · "+counts.Active+" active":"")+(counts.Ready?" · "+counts.Ready+" ready":"")} disabled={!owner}>
           <ListChecks aria-hidden className="h-4 w-4 shrink-0 text-primary" />
-          Spark activity
-          {(counts.Active > 0 || counts.Ready > 0) && <span className="truncate text-xs font-normal tabular-nums text-muted-foreground">
+          <span className={compact?"hidden xl:inline":"inline"}>Spark activity</span>
+          {(counts.Active > 0 || counts.Ready > 0) && <span className={compact?"hidden truncate text-xs font-normal tabular-nums text-muted-foreground sm:inline":"truncate text-xs font-normal tabular-nums text-muted-foreground"}>
             {counts.Active > 0 && counts.Active + " active"}{counts.Active > 0 && counts.Ready > 0 && " · "}{counts.Ready > 0 && counts.Ready + " ready"}
           </span>}
           {!!unavailable && <AlertCircle aria-label="Some activity is unavailable" className="h-4 w-4 shrink-0 text-muted-foreground" />}

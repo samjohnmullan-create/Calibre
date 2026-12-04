@@ -11,7 +11,7 @@ describe("workspace navigation", () => {
   it("honors disabled features without filling mobile tabs with unrelated workspaces", () => {
     const { visible, tabs, more } = workspaceNavigation({ atlas: false, write: false, timeline: false, relationships: false });
     expect(tabs.map(n => n.id)).toEqual(["home","lore"]);
-    expect(more.map(n => n.id)).toEqual(["explore","species","universe","audio","scenes"]);
+    expect(more.map(n => n.id)).toEqual(["species","universe","audio","scenes","explore"]);
     expect(visible).toHaveLength(7);
   });
   it("distinguishes lore and scenes, including trailing slashes and nested entries", () => {
@@ -29,3 +29,5 @@ describe("workspace navigation", () => {
     expect(activeWorkspace("abc", "/p/abc/settings")).toBeUndefined();
   });
 });
+
+it("respects the publishing feature toggle",()=>{expect(workspaceNavigation({explore:false}).visible.some(w=>w.id==="explore")).toBe(false);});

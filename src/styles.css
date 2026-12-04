@@ -704,3 +704,17 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
   .dark[data-theme="hearth"] body::before { animation: none !important; }
   .lore-editor-page nav[aria-label="On this page"] { margin-inline: 0; padding-inline: 0; }
 }
+
+/* Shared creative workspace chrome. No changes to map coordinate transforms. */
+.creative-workspace .workspace-toolbar{min-height:52px;padding-top:max(2px,env(safe-area-inset-top));padding-bottom:2px;}
+.creative-workspace > aside{scrollbar-width:thin;}
+.creative-workspace .workspace-page{min-width:0;max-width:1440px;padding:clamp(1rem,2.6vw,2.5rem);}
+.creative-workspace .workspace-page.lore-editor-page{max-width:1360px;}
+.creative-workspace .workspace-toolbar button:focus-visible{outline-offset:-2px;}
+@media(max-width:767px){
+ .creative-workspace .workspace-page{padding:1rem .875rem;}
+ .creative-workspace .workspace-toolbar{min-height:50px;}
+ .creative-workspace .workspace-page input:not([type=checkbox]):not([type=radio]):not([type=range]),.creative-workspace .workspace-page textarea,.creative-workspace .workspace-page select{font-size:max(16px,1em);}
+ .creative-workspace .workspace-page .eyebrow{letter-spacing:.12em;}
+}
+@media(prefers-reduced-motion:reduce){.creative-workspace *{scroll-behavior:auto!important;}}
