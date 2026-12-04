@@ -8,6 +8,7 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { atlasWritingTools, setBeat, setIdea, setPlacement, setLayer, deleteWorkspaceRecord, replaceChapter, validatePlacement } from "@/lib/mcp/tools/atlas-writing";
 import { ownerWorkspaceTools, getOwnerLore, deleteOwnerLore, replaceDocumentText, indexLoreDocument, documentChunk, updateOwnerMetadata } from "@/lib/mcp/tools/owner-workspace";
 
 const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn() } }));
@@ -87,7 +88,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 58 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 65 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
@@ -98,9 +99,9 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 58 : 23);
+    expect(names).toHaveLength(admin ? 65 : 23);
     expect(names).toContain("get_lore_entry");
-    for (const tool of ownerWorkspaceTools) expect(names.includes(tool.name)).toBe(admin);
+    for (const tool of [...ownerWorkspaceTools,...atlasWritingTools]) expect(names.includes(tool.name)).toBe(admin);
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
@@ -112,7 +113,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?63:23);
+      expect(names).toHaveLength(admin?70:23);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
   });
@@ -169,5 +170,58 @@ describe("owner-only complete creative workspace tools", () => {
     const res=await deleteOwnerLore.handler({project_id:world,entry_id:entry,expected_updated_at:version,confirm_name:"Vale",approval:"delete_one_lore_entry"},ctx);
     expect(q.delete).toHaveBeenCalledOnce();expect(q.eq).toHaveBeenCalledWith("project_id",world);expect(q.eq).toHaveBeenCalledWith("id",entry);expect(q.eq).toHaveBeenCalledWith("updated_at",version);
     expect(res.structuredContent).toMatchObject({deleted:true,entry_id:entry});
+  });
+});
+
+describe("Atlas and Writing Studio owner editing",()=>{
+  const v="2026-11-19T00:00:00Z";
+  const input={project_id:world,record_id:entry,expected_updated_at:v};
+  for(const tool of atlasWritingTools)it(tool.name+" rechecks admin before touching workspace data",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("rejects invalid normalized geometry and degenerate areas",()=>{
+    expect(()=>validatePlacement("marker",[[1.2,0]])).toThrow("normalized");
+    expect(()=>validatePlacement("label",[[0,0],[1,1]])).toThrow("one point");
+    expect(()=>validatePlacement("line",[[0,0],[0,0]])).toThrow("distinct vertices");
+    expect(()=>validatePlacement("area",[[0,0],[0.5,0.5],[1,1]])).toThrow("enclosed");
+    expect(()=>validatePlacement("area",[[0,0],[1,0],[1,1]])).not.toThrow();
+  });
+  it("does not edit a beat belonging to another chapter",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry})).mockReturnValueOnce(query({id:entry,chapter_id:user,updated_at:v}));
+    await expect(setBeat.handler({...input,chapter_id:entry,text:"New beat"} as never,ctx)).rejects.toThrow("different chapter");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("refuses reserved manuscript documents",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry})).mockReturnValueOnce(query({id:entry,manuscript_id:entry,sort_order:-2147483648,updated_at:v}));
+    await expect(setIdea.handler({...input,manuscript_id:entry,text:"Changed"} as never,ctx)).rejects.toThrow("reserved");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("requires the current layer to be unlocked before changing a placement",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry})).mockReturnValueOnce(query({id:entry,map_id:entry,kind:"marker",layer_id:user,updated_at:v})).mockReturnValueOnce(query({id:user,locked:true,visible:true,category:"settlements"}));
+    await expect(setPlacement.handler({...input,map_id:entry,geometry:[[0.5,0.5]]} as never,ctx)).rejects.toThrow("locked");
+    expect(mock.db.from).toHaveBeenCalledTimes(4);
+  });
+  it("rejects a stale layer snapshot before mutating",async()=>{
+    const expected={name:"Roads",category:"infrastructure",color:"#b07a3c",opacity:1,locked:false,visible:true,sort:2};
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,...expected,locked:true}));
+    await expect(setLayer.handler({project_id:world,layer_id:entry,expected,name:"Routes"} as never,ctx)).rejects.toThrow("Layer changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("protects reserved documents from deletion",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,sort_order:-2147483647}));
+    await expect(deleteWorkspaceRecord.handler({...input,domain:"story_ideas",approval:"delete_one_workspace_record"},ctx)).rejects.toThrow("reserved");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("indexes the entire chapter after a rich passage edit, not only 20,000 characters",async()=>{
+    const long="word ".repeat(5000);
+    const content={type:"doc",content:[{type:"paragraph",content:[{type:"text",text:long+"original"}]}]};
+    const q={...query({id:entry,title:"Chapter",word_count:5001,updated_at:v}),update:vi.fn()};
+    q.update.mockReturnValue(q);q.select.mockReturnValue(q);q.eq.mockReturnValue(q);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({content,updated_at:v})).mockReturnValueOnce(q);
+    await replaceChapter.handler({project_id:world,chapter_id:entry,expected_updated_at:v,old_text:"original",new_text:"revision"},ctx);
+    expect(q.update).toHaveBeenCalledWith(expect.objectContaining({content_text:long+"revision\n",word_count:5001}));
+    expect(q.eq).toHaveBeenCalledWith("updated_at",v);
   });
 });
