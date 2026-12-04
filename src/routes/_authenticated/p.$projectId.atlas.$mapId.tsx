@@ -1,3 +1,4 @@
+import {atlasYear,featureYearAllowed,validMapTransform} from "@/lib/ek/atlas-integrity";
 import {AtlasSurvey} from "@/components/ek/atlas/AtlasSurvey";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { SparkButton } from "@/components/ek/SparkButton";
@@ -77,7 +78,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/$mapId"
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false },
-  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean; terrain?: boolean } => ({ ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}), ...(s.terrain === true || s.terrain === "true" ? { terrain: true } : {}) }),
+  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean; terrain?: boolean; year?: number } => ({ year:atlasYear(s.year), ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}), ...(s.terrain === true || s.terrain === "true" ? { terrain: true } : {}) }),
   head: () => ({ meta: [{ title: "Map viewer — Forge & Ink Atlas" }, { name: "description", content: "Explore layered world maps, group banners, territories and connected lore." }, { property: "og:title", content: "Map viewer — Forge & Ink Atlas" }, { property: "og:description", content: "Explore your world's territories, heraldry and connected lore." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: MapPage,
 });
@@ -145,7 +146,7 @@ function loadView(id: string): View | null { try { const s = sessionStorage.getI
 
 function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; maps: MapRow[] }) {
   const navigate = useNavigate();
-  const { focus, seed, terrain } = Route.useSearch();
+  const { focus, seed, terrain,year:routeYear } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
   const [surveyOpen,setSurveyOpen]=useState(false);
@@ -198,7 +199,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [claim, setClaim] = useState<string[] | null>(null);
   const [newRealm, setNewRealm] = useState("");
   const [reuseRegion, setReuseRegion] = useState(false);
-  const [year, setYear] = useState<number | null>(null);
+  const [year,setYearRaw]=useState<number|null>(routeYear??null);
+  useEffect(()=>setYearRaw(routeYear??null),[routeYear]);
+  function setYear(value:number|null){const checked=value===null?null:atlasYear(value);if(checked===undefined)return;setYearRaw(checked);}
+  function shareYear(value:number|null){void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:map.id},search:prev=>({...prev,year:value??undefined}),replace:true});}
   const [showChildren, setShowChildren] = useState(true);
   const [view, setView] = useState<View | null>(null);
   const [childHint, setChildHint] = useState<MapRow | null>(null);
@@ -250,7 +254,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   useEffect(() => {
     if (!seed || seeded.current || !url || featsLoading || loreLoading || layersLoading || loreError || !canReadSecrets) return;
     seeded.current = true;
-    navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus, terrain }, replace: true });
+    navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus, terrain,year:year??undefined }, replace: true });
     void sugg.seedAll(draftContext());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed, url, featsLoading, loreLoading, layersLoading, loreError, canReadSecrets]);
@@ -300,10 +304,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [gridCell, setGridCell] = useState<string | null>(null);
   const readCell = (p: Pt | null) => { const next = p && cellRef(grid, p) ? gridRefOf([p]) : null; setGridCell((cur) => (cur === next ? cur : next)); };
   const placedLore = new Set(features.map((f) => f.lore_entry_id).filter(Boolean));
-  const inherited = useMemo(() => (tf && parent ? projectIntoChild(tf, parentFeats.filter((f) => !(f.lore_entry_id && placedLore.has(f.lore_entry_id)) && f.kind !== "label"
+  const inherited = useMemo(() => (tf && validMapTransform(tf) && parent ? projectIntoChild(tf, parentFeats.filter((f) => featureYearAllowed(f,permittedLore,year,canReadSecrets) && !(f.lore_entry_id && placedLore.has(f.lore_entry_id)) && f.kind !== "label"
     && activeInYear(year, f.valid_from, f.valid_to) && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [parentFeats, features, map.transform, year, layers]);
+    [parentFeats, features, map.transform, year, layers,permittedLore,canReadSecrets]);
   async function adoptInherited() {
     const now = new Date().toISOString();
     try {
@@ -313,15 +317,15 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       toast.success(`${inherited.length} placed on this map — they share the same lore, so edits stay in sync`);
     } catch (e) { toast.error((e as Error).message); }
   }
-  const kids = childrenOf(maps, map.id).filter((c) => coverageOf(c));
+  const kids = childrenOf(maps, map.id).filter((c) => coverageOf(c)&&(!c.lore_entry_id||featureYearAllowed({lore_entry_id:c.lore_entry_id},permittedLore,year,canReadSecrets)));
   const kidIds = kids.map((c) => c.id).sort().join(",");
   const { data: kidFeats = [] } = useQuery({ queryKey: ["childFeatures", map.id, kidIds], enabled: kids.length > 0,
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").in("map_id", kids.map((c) => c.id)); if (error) throw error; return data as unknown as Feature[]; } });
-  const fromChildren = useMemo(() => kids.flatMap((c) => { const m = transformOf(c); if (!m) return [];
-    return projectIntoParent(m, kidFeats.filter((f) => f.map_id === c.id && !(f.lore_entry_id && placedLore.has(f.lore_entry_id))
+  const fromChildren = useMemo(() => kids.flatMap((c) => { const m = validMapTransform(c.transform); if (!m) return [];
+    return projectIntoParent(m, kidFeats.filter((f) => featureYearAllowed(f,permittedLore,year,canReadSecrets) && f.map_id === c.id && !(f.lore_entry_id && placedLore.has(f.lore_entry_id))
       && activeInYear(year, f.valid_from, f.valid_to) && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))); }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kidFeats, kidIds, features, year, layers]);
+    [kidFeats, kidIds, features, year, layers,permittedLore,canReadSecrets]);
   useEffect(() => { if (!layerId && layers.length) setLayerId((layers.find((l) => l.category === "settlements") ?? layers[0]).id); }, [layers, layerId]);
 
   const isFog = (f: Feature) => layerById.get(f.layer_id ?? "")?.category === "fog";
@@ -329,8 +333,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const reveals = features.filter((f) => f.kind === "area" && isFog(f) && fogLayers.some((l) => l.id === f.layer_id) && activeInYear(year, f.valid_from, f.valid_to)).map((f) => f.geometry);
   const fogOn = fogLayers.length > 0;
   const visible = features.filter((f) => {
-    if(f.is_secret&&!canReadSecrets)return false;
-    if(f.lore_entry_id&&!permittedLore.some(e=>e.id===f.lore_entry_id))return false;
+    if(!featureYearAllowed(f,permittedLore,year,canReadSecrets))return false;
     const l = f.layer_id ? layerById.get(f.layer_id) : undefined;
     if (l && (!l.visible || !inLens(lens, l.category))) return false;
     if (!activeInYear(year, f.valid_from, f.valid_to)) return false;
@@ -371,7 +374,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); setMarkerPreview(null); markerDrag.current = null; }, [selected]);
   const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? "";
 
-  const yearsAll = features.flatMap((f) => [f.valid_from, f.valid_to]).filter((y): y is number => y !== null);
+  const yearsAll = [...features.filter(f=>featureYearAllowed(f,permittedLore,null,canReadSecrets)).flatMap(f=>[f.valid_from,f.valid_to]),...permittedLore.filter(e=>features.some(f=>f.lore_entry_id===e.id&&featureYearAllowed(f,permittedLore,null,canReadSecrets))).flatMap(e=>[e.start_year,e.end_year]),year].filter((y): y is number => typeof y==="number"&&Number.isFinite(y));
   const minY = yearsAll.length ? Math.min(...yearsAll) - 10 : 0, maxY = yearsAll.length ? Math.max(...yearsAll) + 10 : 1000;
 
   const applyOp = useCallback(async (op: Op) => {
@@ -496,7 +499,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       if (paths.length) await supabase.storage.from("project-files").remove(paths);
       await qc.invalidateQueries({ queryKey: qk.maps(projectId) });
       toast.success(`${map.name} deleted`);
-      navigate(parent ? { to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } } : { to: "/p/$projectId/atlas", params: { projectId } });
+      navigate(parent ? { to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:year??undefined } } : { to: "/p/$projectId/atlas", params: { projectId } });
     } catch (e) { toast.error((e as Error).message); }
   }
 
@@ -745,7 +748,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   /** Zoom the camera into the child's area, then hand over to the child map. */
   function enter(c: MapRow) {
     const cov = coverageOf(c); const sz = api.current?.size();
-    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: c.id }, search: { focus: undefined } });
+    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: c.id }, search: { focus: undefined,year:year??undefined } });
     if (!cov || !sz) return go();
     const b = bbox(cov); const k = Math.min(sz.w / ((b.x1 - b.x0) * W), sz.h / ((b.y1 - b.y0) * H)) * 0.95;
     setAnimating(true);
@@ -755,7 +758,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   function toParent() {
     if (!parent) return;
     const sz = api.current?.size(); const v = api.current?.getView();
-    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } });
+    const go = () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:year??undefined } });
     if (!sz || !v) return go();
     setAnimating(true); const k = v.k * 0.45;
     api.current?.setView({ k, x: sz.w / 2 - (sz.w / 2 - v.x) * 0.45, y: sz.h / 2 - (sz.h / 2 - v.y) * 0.45 });
@@ -822,7 +825,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         globePlaces.push({
           id: child.id, name: child.name, kind:"map", point: centroid(coverage),
           artwork: bannerPath(permittedLore.find((entry) => entry.id === child.lore_entry_id)?.properties),
-          open: () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: child.id }, search: { focus: undefined } }),
+          open: () => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: child.id }, search: { focus: undefined,year:year??undefined } }),
         });
       }
     }
@@ -839,7 +842,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <span key={m.id} className="flex shrink-0 items-center gap-1">
                 {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
                 {m.id === map.id ? <span className="font-display font-medium">{m.name}</span>
-                  : <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} search={{ focus: undefined }} className="text-muted-foreground hover:text-foreground">{m.name}</Link>}
+                  : <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} search={{ focus: undefined,year:year??undefined }} className="text-muted-foreground hover:text-foreground">{m.name}</Link>}
               </span>
             ))}
             {parent && <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">{map.calibration_status}</Badge>}
@@ -862,16 +865,16 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               </DialogContent>
             </Dialog>
           )}
-          <Popover><PopoverTrigger asChild><Button variant="secondary" size="icon" title="Map hierarchy" aria-label="Map hierarchy" className="h-11 w-11 shrink-0 shadow-panel"><ChevronRight className="h-4 w-4"/></Button></PopoverTrigger><PopoverContent align="end" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">World hierarchy</p><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}</p>{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||permittedLore.some(e=>e.id===m.lore_entry_id)).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
+          <Popover><PopoverTrigger asChild><Button variant="secondary" size="icon" title="Map hierarchy" aria-label="Map hierarchy" className="h-11 w-11 shrink-0 shadow-panel"><ChevronRight className="h-4 w-4"/></Button></PopoverTrigger><PopoverContent align="end" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">World hierarchy</p><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{year:year??undefined}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}</p>{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||featureYearAllowed({lore_entry_id:m.lore_entry_id},permittedLore,year,canReadSecrets)).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="w-72">
               <p className="eyebrow">Historical era</p>
               <p className="mt-1 text-sm">{year === null ? "Showing all periods" : <>Showing the world in year <b>{year}</b></>}</p>
-              <Slider className="mt-4" value={[year ?? minY]} min={minY} max={maxY} step={1} onValueChange={([v]) => setYear(v)} />
-              <div className="mt-3 flex gap-2"><input type="number" className="h-9 w-24 rounded-md border bg-transparent px-2 text-sm" value={year ?? ""} placeholder="Year" onChange={(e) => setYear(e.target.value === "" ? null : Number(e.target.value))} />
-                <Button size="sm" variant="ghost" onClick={() => setYear(null)}>All time</Button></div>
-              <p className="mt-3 text-xs text-muted-foreground">Overlays with “exists from / until” years appear only in their period.</p>
+              <Slider className="mt-4" value={[year ?? minY]} min={minY} max={maxY} step={1} onValueChange={([v]) => setYear(v)} onValueCommit={([v])=>shareYear(v)} />
+              <div className="mt-3 flex gap-2"><input type="number" className="h-9 w-24 rounded-md border bg-transparent px-2 text-sm" value={year ?? ""} placeholder="Year" onChange={(e) => setYear(e.target.value === "" ? null : Number(e.target.value))} onBlur={()=>shareYear(year)} />
+                <Button size="sm" variant="ghost" onClick={() => {setYear(null);shareYear(null);}}>All time</Button></div>
+              <p className="mt-3 text-xs text-muted-foreground">The selected year follows you between nested maps. Feature and linked lore dates both limit visibility; undated records remain visible.</p>
             </PopoverContent>
           </Popover>
           <Popover>
@@ -920,9 +923,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
-            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren ? kids : []} fitK={fitK}
+            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited ? inherited : []} fromChildren={showChildren ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
 
@@ -1007,7 +1010,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </div>
         </CommandDock>}
 
-        {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined } })} />}
+        {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:year??undefined } })} />}
         {tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
           <div className="command-hint pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
             {tool === "marker" ? `Tap the map to place ${presetOf(presetId) ? `a ${presetOf(presetId)!.label.toLowerCase()}` : "a marker"}` : tool === "label" ? "Tap to place a label" : tool === "detail" ? "Tap two opposite corners of the region to detail" : tool === "region" ? (regionParent ? `Adding inside ${nameOf(regionParent) || "this continent"} — draw its outline; the continent stays unchanged` : "Tap a continent to add a state or region inside it") : tool === "slice" ? (selectedF && canSlice(selLayerCat, selectedF.kind) ? `Cutting ${selectedF.label ?? "this shape"} — tap two points either side of it` : "Tap the landmass or territory you want to cut") : tool === "ai" ? "Tap a spot, or tap several points to circle an area" : tool === "area" ? "Tap to add points · tap the first point again to close" : "Tap to add route points"}</span></div>
