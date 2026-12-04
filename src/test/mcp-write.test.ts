@@ -8,6 +8,8 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { characterWorkspaceTools, checkedCollection, setMemory, setAttitude, setBloodline, setSpecies, setVoice, removePersonalRecord } from "@/lib/mcp/tools/character-workspace";
+import { readMemories, MEMORY_KEY } from "@/lib/ek/character-memories";
 import { atlasWritingTools, setBeat, setIdea, setPlacement, setLayer, deleteWorkspaceRecord, replaceChapter, validatePlacement } from "@/lib/mcp/tools/atlas-writing";
 import { ownerWorkspaceTools, getOwnerLore, deleteOwnerLore, replaceDocumentText, indexLoreDocument, documentChunk, updateOwnerMetadata } from "@/lib/mcp/tools/owner-workspace";
 
@@ -88,7 +90,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 65 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 76 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
     const handler = createTanStackMcpHandler({ ...server, auth: undefined, createAppContext: async () => ({ canWriteLore: admin }) });
@@ -99,9 +101,9 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 65 : 23);
+    expect(names).toHaveLength(admin ? 76 : 23);
     expect(names).toContain("get_lore_entry");
-    for (const tool of [...ownerWorkspaceTools,...atlasWritingTools]) expect(names.includes(tool.name)).toBe(admin);
+    for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools]) expect(names.includes(tool.name)).toBe(admin);
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
     expect(names.includes("create_lore_entry")).toBe(admin);
@@ -113,7 +115,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?70:23);
+      expect(names).toHaveLength(admin?81:23);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
   });
@@ -223,5 +225,63 @@ describe("Atlas and Writing Studio owner editing",()=>{
     await replaceChapter.handler({project_id:world,chapter_id:entry,expected_updated_at:v,old_text:"original",new_text:"revision"},ctx);
     expect(q.update).toHaveBeenCalledWith(expect.objectContaining({content_text:long+"revision\n",word_count:5001}));
     expect(q.eq).toHaveBeenCalledWith("updated_at",v);
+  });
+});
+
+describe("character intelligence MCP access",()=>{
+  const version="2026-11-19T00:00:00Z";
+  const args={project_id:world,entry_id:entry,expected_updated_at:version};
+  const character={id:entry,name:"Vale",type:"character",updated_at:version,properties:[]};
+  const memory={id:entry,title:"The crossing",kind:"Personal memory" as const,account:"My account",emotion:"Fear",effect:"Caution",private:true};
+  for(const tool of characterWorkspaceTools)it(tool.name+" rechecks admin before touching character data",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("refuses to drop malformed or duplicate legacy memories",()=>{
+    expect(()=>checkedCollection([{key:MEMORY_KEY,value:"broken"}],MEMORY_KEY,readMemories)).toThrow("Malformed");
+    expect(()=>checkedCollection([{key:MEMORY_KEY,value:JSON.stringify([memory,memory])}],MEMORY_KEY,readMemories)).toThrow("duplicate");
+  });
+  it("requires explicit approval to include previously private memories in Spark",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...character,properties:[{key:MEMORY_KEY,value:JSON.stringify([memory])}]}));
+    await expect(setMemory.handler({...args,memory:{...memory,private:false}},ctx)).rejects.toThrow("Explicit approval");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("preserves other memories, authored lore and privacy with a versioned edit",async()=>{
+    const another={...memory,id:user,title:"Earlier memory"};
+    const properties=[{key:"Motto",value:"Hold fast"},{key:MEMORY_KEY,value:JSON.stringify([memory,another])}];
+    const q={...query({id:entry,name:"Vale",type:"character",updated_at:version}),update:vi.fn()};
+    q.update.mockReturnValue(q);q.eq.mockReturnValue(q);q.select.mockReturnValue(q);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...character,properties})).mockReturnValueOnce(q);
+    await setMemory.handler({...args,memory:{...memory,account:"Corrected"}},ctx);
+    const saved=q.update.mock.calls[0][0].properties;
+    expect(saved).toContainEqual({key:"Motto",value:"Hold fast"});
+    expect(readMemories(saved)).toEqual(expect.arrayContaining([another,{...memory,account:"Corrected"}]));
+    expect(q.eq).toHaveBeenCalledWith("updated_at",version);
+  });
+  it("rejects a self-directed attitude before attempting a linked read",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
+    await expect(setAttitude.handler({...args,attitude:{id:user,targetId:entry,trust:40,affection:50,respect:70,fear:10,resentment:0,loyalty:50,reason:"",excludeFromSpark:false}},ctx)).rejects.toThrow("different character");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("rejects an invalid fictional bloodline rather than changing appearance",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
+    await expect(setBloodline.handler({...args,rule:{key:"Eye colour",variant:"Green",baseline:"Green",mode:"dominant",mutationRate:0,genotype:"Aa"}},ctx)).rejects.toThrow("valid genotype");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a species group from outside the selected species",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character)).mockReturnValueOnce(query({id:user,name:"Elf",type:"species",is_secret:false,properties:[]}));
+    await expect(setSpecies.handler({...args,species_id:user,race_id:entry,approval:"change_species_link"},ctx)).rejects.toThrow("belong to the selected species");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects malformed pronunciation rules before any provider call",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
+    await expect(setVoice.handler({...args,profile:{model:"x-ai/grok-voice-tts-1.0",voice:"eve",description:"",accent:"",pronunciation:"",pronunciationRules:"not a rule"}},ctx)).rejects.toThrow("spoken spelling");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("refuses deletion of an absent record",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(character));
+    await expect(removePersonalRecord.handler({...args,collection:"memory",record_id:entry,approval:"delete_one_character_record"},ctx)).rejects.toThrow("not found");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
   });
 });
