@@ -1,3 +1,5 @@
+import {PERSONALITY_FIELDS} from "../character-personality";
+import {stageProperties,recordedStageAtYear} from "../character-evolution";
 import {writingCharacterContext} from "../character-intelligence";
 import { isCanonical } from "../canon-status";
 import { resolveWorldContext, budgetContext, automaticContextAllowed } from "../world-context";
@@ -61,7 +63,9 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   matching.sort((a,b)=>Number(ids.has(b.id))-Number(ids.has(a.id))||Number(nameMatches(b))-Number(nameMatches(a))||Number(reasons.get(b.id)==="Direct lore connection")-Number(reasons.get(a.id)==="Direct lore connection"));
   const cleanProps = (v: unknown) => Array.isArray(v) ? v.filter((p: { key?: string; value?: string }) => p.value && !p.value.includes("/") && !/image|figure|token|banner|path|secret/i.test(p.key ?? "")).slice(0,40) : v;
   const visibleIds = new Set(visibleLore.map(l => l.id));
-  const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(propertiesOf(l.properties).filter(p => !isDeepProperty(p.key) && !["_character_knowledge","_character_memories","_character_attitudes","_canon_status"].includes(p.key.trim().toLowerCase()))), deepDive: boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
+  const historicalPerson=(l:typeof lore[number])=>chapter.year!=null&&["character","ruler"].includes(l.type);
+  const historicalProps=(l:typeof lore[number])=>{if(!historicalPerson(l))return propertiesOf(l.properties);const stage=recordedStageAtYear(l.properties,chapter.year??undefined);return propertiesOf(stage?stageProperties(l.properties,stage):l.properties).filter(p=>!PERSONALITY_FIELDS.some(f=>f.key.toLowerCase()===p.key.trim().toLowerCase())&&(!stage?!["age","apparent age","life stage"].includes(p.key.trim().toLowerCase()):true));};
+  const records = budgetContext(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,start_year:l.start_year,end_year:l.end_year,properties: cleanProps(historicalProps(l).filter(p => !isDeepProperty(p.key) && !p.key.trim().startsWith("_"))), deepDive: historicalPerson(l)?[]:boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500);
   const personalContext=input.context.cast?writingCharacterContext(lore,lore.filter(l=>l.type==="event"),{projectId:chapter.project_id,year:chapter.year??undefined,povId:chapter.pov_character_id,castIds:(cast??[]).map(c=>c.lore_entry_id),excludedIds:[...excluded],maxBytes:input.action==="draft"||input.action==="continue"?3000:1500}):[];
   const personalSources=personalContext.map(c=>({id:c.id,name:c.name,role:c.role,personality:c.personality.length,memories:c.personalMemories.length,knowledge:c.personalKnowledge.length,attitudes:c.personalAttitudes.length}));
   return { chapter, personalSources, names: visibleLore.map(l => l.name), sources: records.map(l => ({ id: l.id, name: l.name, reason: reasons.get(l.id) ?? "Connected lore" })), payload: {

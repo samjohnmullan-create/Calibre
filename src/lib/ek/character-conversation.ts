@@ -36,7 +36,7 @@ export const INTERVIEW_PROMPTS:Record<ConversationInput["mode"],readonly string[
 };
 export const conversationArchive=z.object({
  version:z.literal(1),projectId:z.string().uuid(),entryId:z.string().uuid(),
- mode:z.enum(CONVERSATION_MODES),year:z.number().int().min(-1000000000).max(1000000000).optional(),
+ model:chatModelSchema.optional(),mode:z.enum(CONVERSATION_MODES),year:z.number().int().min(-1000000000).max(1000000000).optional(),
  history:z.array(conversationTurnSchema).min(2).max(40)
 }).strict().refine(v=>v.history.length%2===0&&v.history.every((t,i)=>t.role===(i%2===0?"user":"assistant")),"Invalid transcript");
 export function loadConversationArchive(text:string,projectId:string,entryId:string){

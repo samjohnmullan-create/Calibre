@@ -1,4 +1,4 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
@@ -12,13 +12,15 @@ import {SparkButton} from "./SparkButton";
 import {speakWithCharacter} from "@/lib/ek/ai/character-conversation.functions";
 import {CHAT_MODELS,type ChatModel,CONVERSATION_MODES,INTERVIEW_PROMPTS,conversationArchive,loadConversationArchive,conversationInput,type ConversationInput,type ConversationTurn} from "@/lib/ek/character-conversation";
 
-export function CharacterConversation({projectId,entryId,name,properties,onBeforeSend,onApproveDiscovery}:{projectId:string;entryId:string;name:string;properties:unknown;onBeforeSend:()=>Promise<void>;onApproveDiscovery:(draft:ConversationDiscovery)=>void}) {
+export function CharacterConversation({projectId,entryId,name,properties,onBeforeSend,onApproveDiscovery,historicalLaunch}:{projectId:string;entryId:string;name:string;properties:unknown;onBeforeSend:()=>Promise<void>;onApproveDiscovery:(draft:ConversationDiscovery)=>void;historicalLaunch?:{year:number;sequence:number}}) {
  const [mode,setMode]=useState<ConversationInput["mode"]>("conversation"),[year,setYear]=useState(""),[message,setMessage]=useState(""),[history,setHistory]=useState<ConversationTurn[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [model,setModel]=useState<ChatModel>("auto"),[alternative,setAlternative]=useState<ConversationTurn|null>(null);
  const [review,setReview]=useState<{reply:string;index:number}|null>(null),[notice,setNotice]=useState("");
  const voice=readVoiceProfile(properties);
  const fileRef=useRef<HTMLInputElement>(null);
  const running=useRef(false),send=useServerFn(speakWithCharacter),qc=useQueryClient();
+ const lastLaunch=useRef<number|undefined>(undefined);
+ useEffect(()=>{if(!historicalLaunch||lastLaunch.current===historicalLaunch.sequence)return;lastLaunch.current=historicalLaunch.sequence;if(running.current){setNotice("A reply is in progress. Open the historical interview again after it finishes.");return;}if(history.length&&!window.confirm("Start a new interview at this year? Save the current transcript first if you want to keep it."))return;setHistory([]);setAlternative(null);setReview(null);setMessage("");setError("");setNotice("");setYear(String(historicalLaunch.year));setMode("interview");},[historicalLaunch]);
  function saveTranscript(){
   const result=conversationArchive.safeParse({version:1,projectId,entryId,model,mode,year:year.trim()?Number(year):undefined,history});
   if(!result.success){setError("No valid conversation to export.");return;}
@@ -59,7 +61,7 @@ export function CharacterConversation({projectId,entryId,name,properties,onBefor
  <div className="grid gap-2 sm:grid-cols-2">
  <label className="block text-xs">Mode<select className="min-h-10 w-full rounded border bg-background p-2 text-sm" value={mode} disabled={busy||history.length>0} onChange={e=>setMode(e.target.value as ConversationInput["mode"])}>{CONVERSATION_MODES.map(m=><option key={m} value={m}>{m[0].toUpperCase()+m.slice(1)}</option>)}</select></label>
  <label className="block text-xs">World year<Input type="number" step={1} placeholder="Current character" value={year} disabled={busy||history.length>0} onChange={e=>setYear(e.target.value)}/></label></div>
- {year.trim()&&<p className="text-xs text-muted-foreground">Historical mode omits undated personality and knowledge. Unknown details may remain unknown.</p>}
+ {year.trim()&&<p className="text-xs text-muted-foreground">Historical mode uses dated personality snapshots and omits undated knowledge. Unknown details may remain unknown.</p>}
  <div aria-live="polite" className="max-h-96 space-y-2 overflow-y-auto rounded border p-2">{history.length?history.map((turn,i)=><div key={i} className={"rounded p-3 break-words "+(turn.role==="user"?"bg-muted":"border bg-card")}><p className="text-xs font-medium text-muted-foreground">{turn.role==="user"?"You":name}</p><p className="whitespace-pre-wrap text-sm">{turn.text}</p>{turn.model&&<p className="text-xs text-muted-foreground break-all">{turn.model}{turn.elapsedMs!==undefined?" · "+(turn.elapsedMs/1000).toFixed(1)+"s":""}</p>}{turn.role==="assistant"&&<><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={()=>{setReview({reply:turn.text,index:i});setNotice("");}}>Review as memory or belief</Button>{voice&&<SpokenReply key={i+":"+turn.text+":"+JSON.stringify(voice)} projectId={projectId} entryId={entryId} text={turn.text} profile={voice} onBeforeSend={onBeforeSend}/>}</>}</div>):<p className="p-2 text-sm text-muted-foreground">Try asking about their hopes, fears or a memory.</p>}{busy&&<p role="status" className="p-2 text-xs">Waiting for a reply…</p>}</div>
  {history.length>=2&&<SparkButton type="button" variant="outline" actions={["write"]} disabled={busy} onClick={()=>ask(true)}>Compare last question with selected model</SparkButton>}
  {alternative&&<div className="space-y-2 rounded border p-3"><p className="text-sm font-medium">Alternative reply</p><p className="text-xs text-muted-foreground break-all">{alternative.model} · {((alternative.elapsedMs??0)/1000).toFixed(1)}s</p><p className="whitespace-pre-wrap break-words text-sm">{alternative.text}</p><div className="flex flex-wrap gap-2"><Button type="button" disabled={busy} onClick={()=>{setHistory(old=>[...old.slice(0,-1),alternative]);setAlternative(null);setReview(null);}}>Use this reply</Button><Button type="button" variant="ghost" onClick={()=>setAlternative(null)}>Dismiss</Button></div></div>}
