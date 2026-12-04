@@ -4,7 +4,7 @@
 
 MCP exposes creative workspace actions through the verified OAuth caller. It is not a service-role database console. Standard readers keep caller RLS and secret filtering. Specialist actions require a fresh administrator check and ownership of the requested world. A legitimate app capability is a candidate for a validated MCP tool; an internal storage key, provider credential, billing mutation or unrestricted SQL query is not.
 
-As of the proposed v0.14 release, the catalogue tests expect 24 ordinary-user tools, 115 administrator tools, 121 with paid images enabled, 117 with paid audio enabled, or 123 with both. The numbers describe the advertised catalogue, not evidence that every website operation is available or that a provider is configured.
+As of the proposed v0.15 release, the catalogue tests expect 24 ordinary-user tools, 121 administrator tools, 127 with paid images enabled, 123 with paid audio enabled, or 129 with both. The numbers describe the advertised catalogue, not evidence that every website operation is available or that a provider is configured.
 
 ## Coverage review
 
@@ -12,7 +12,7 @@ As of the proposed v0.14 release, the catalogue tests expect 24 ordinary-user to
 |---|---|---|
 | Worlds and lore | List, search, create, update, exact passage edit, owner-only complete documents, dates, canon, secrecy, individual entry deletion | World deletion, collaborator invitations/roles, custom lore type and realm editing, revision restoration, remaining specialist fields |
 | Relationships and timeline | Read, create and update links, calendars and timeline events | Individual relationship/event deletion, era editing, advanced relationship review/graph workflows |
-| Natural and cultural lore | Ingredient profiles, harvestable parts, preparations, currency denominations, language lexicon | Reaction editing, approved alchemy product scores, specimen records, lexicon corrections/removal, other specialist editors |
+| Natural and cultural lore | Ingredient profiles, harvestable parts, preparations, conditional reactions, reviewed calculation and product approval, species response previews, preparation experiments, currency denominations, language lexicon and corrections/removal | Dependency-aware harvest component removal, specimen records and other specialist editors |
 | Atlas | Map creation/metadata, initial artwork, historical assets, placements, overlay layers, geometry edits, individual placement removal | Map version replacement, calibration and anchors, terrain/climate surveys and generation, map hierarchy and journey workflows requiring specialized validation |
 | Writing | Manuscripts and chapters, exact rich-text passage updates, cast, beats, mind dump, individual record removal | Complete rich document replacement/reordering, manuscript/chapter deletion, story bible/thread/settings editors, AI writing review and generation workflows |
 | Characters and species | Complete owner reads, personality/history, memory, knowledge, attitudes, historical stages, visual DNA, bloodline rules, species/race assignment, saved voice, species group metadata, structured species/group traits, variation rules, trait scope and question visibility, anatomical markings with age ranges and locks, scientific diagram callouts | Species group removal and reference reconciliation, character conversations and offspring review, detailed inheritance and reference generation workflows |
