@@ -1,0 +1,27 @@
+import {useState} from "react";
+import {Link} from "@tanstack/react-router";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import type {LoreEntry,Property} from "@/lib/ek/api";
+import {characterLifeTimeline,lifePerspectiveAt,type TimelineKind} from "@/lib/ek/character-life-timeline";
+const filters=["All","Life stage","Memory","Knowledge","Attitude","Active period"] as const;
+export function CharacterLifeTimeline({projectId,entry,properties,entries,onOpenSection}:{projectId:string;entry:Pick<LoreEntry,"id"|"project_id"|"type"|"name"|"is_secret"|"start_year"|"end_year">;properties:Property[];entries:LoreEntry[];onOpenSection:(id:string)=>void}){
+ const [filter,setFilter]=useState<typeof filters[number]>("All"),[year,setYear]=useState(""),[limit,setLimit]=useState(24);
+ const subject={...entry,properties},items=characterLifeTimeline(subject,entries,projectId);
+ const filtered=items.filter(i=>filter==="All"||i.kind===filter);
+ const valid=!year.trim()||(Number.isSafeInteger(Number(year))&&Math.abs(Number(year))<=1000000000);
+ const perspective=valid?lifePerspectiveAt(subject,entries,projectId,year.trim()?Number(year):undefined):null;
+ return <div className="min-w-0 space-y-4">
+ <p className="text-xs text-muted-foreground">A live index of this character's existing records. No new history is created here. Active period is not assumed to mean birth or death. Undated and age-only records appear separately from dated world history.</p>
+ <section className="space-y-2 rounded-lg border p-3"><h3 className="font-medium text-sm">Perspective at a point in time</h3><label className="block text-xs">World year<Input type="number" step={1} value={year} onChange={e=>setYear(e.target.value)} placeholder="Current / unspecified"/></label>
+ {!valid?<p role="alert" className="text-xs text-destructive">Enter a valid whole-number year.</p>:!perspective?<p className="text-xs text-muted-foreground">No canonical perspective is available for this character in the selected year.</p>:<><div className="grid grid-cols-2 gap-2 text-xs">{[["Eligible memories",perspective.memories.length],["Knowledge & beliefs",perspective.knowledge.length],["Attitude records",perspective.attitudes.length],["Current personality traits",perspective.personality.length]].map(([label,n])=><div key={label} className="rounded border p-2"><span className="text-muted-foreground">{label}</span><p className="text-lg font-medium">{n}</p></div>)}</div>
+ <p className="text-xs">{perspective.stage?"Most recent recorded appearance: "+perspective.stage.name+" · age "+perspective.stage.age+" at year "+perspective.stage.year:"No dated appearance selected."}</p>
+ <p className="text-xs text-muted-foreground">Historical previews omit undated personality and future or unavailable memories. The recorded appearance is a reference, not an inferred age. Generation tools still use their own request-specific context limits.</p></>}
+ </section>
+ <nav aria-label="Life timeline filters" className="flex flex-wrap gap-1.5">{filters.map(k=><Button key={k} type="button" size="sm" variant={filter===k?"default":"outline"} aria-pressed={filter===k} onClick={()=>{setFilter(k);setLimit(24);}}>{k}</Button>)}</nav>
+ <p className="text-xs text-muted-foreground">{filtered.length} records · chronological, then age-only and undated</p>
+ {!filtered.length&&<p className="rounded border p-3 text-sm text-muted-foreground">No matching records yet. Add memories, knowledge, life stages or attitudes in the original character tools.</p>}
+ <ol className="space-y-2 border-l pl-3">{filtered.slice(0,limit).map(i=><li key={i.id} className="min-w-0 rounded border bg-card p-2.5"><p className="text-xs text-muted-foreground">{i.year===undefined?"Undated": "Year "+i.year}{i.age!==undefined?" · age "+i.age:""} · {i.kind}{i.excluded?" · Excluded from Spark":""}</p><details><summary className="cursor-pointer break-words font-medium text-sm">{i.title}</summary>{i.detail&&<p className="mt-2 whitespace-pre-wrap break-words text-sm">{i.detail}</p>}<div className="mt-2 flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" onClick={()=>onOpenSection(i.section)}>Open original records</Button>{i.eventId&&<Button asChild size="sm" variant="outline"><Link to="/p/$projectId/lore/$entryId" params={{projectId,entryId:i.eventId}}>Open linked event</Link></Button>}{i.year!==undefined&&<Button type="button" size="sm" variant="ghost" onClick={()=>setYear(String(i.year))}>Preview this year</Button>}</div></details></li>)}</ol>
+ {filtered.length>limit&&<Button type="button" variant="outline" size="sm" onClick={()=>setLimit(v=>v+24)}>Show more ({filtered.length-limit})</Button>}
+ </div>;
+}
