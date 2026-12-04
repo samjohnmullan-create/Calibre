@@ -7,8 +7,8 @@ import {useLoreIndex,useLayers,type Feature,type MapRow} from "@/lib/ek/api";
 import {atlasYear} from "@/lib/ek/atlas-integrity";
 import {crossMapNetwork,crossMapJourney,mapNetworkFrame,MAX_NETWORK_MAPS} from "@/lib/ek/atlas-network";
 import {fmtDist,fmtDays,TRAVEL} from "@/lib/ek/distance";
-export function CrossMapJourneys({projectId,maps}:{projectId:string;maps:MapRow[]}){
- const [open,setOpen]=useState(false),[root,setRoot]=useState(""),[selected,setSelected]=useState<string[]>([]),[loaded,setLoaded]=useState<string[]>([]),[year,setYear]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState(""),[mode,setMode]=useState("foot");
+export function CrossMapJourneys({projectId,maps,initialOpen=false,initialMapId,initialYear}:{projectId:string;maps:MapRow[];initialOpen?:boolean;initialMapId?:string;initialYear?:number|null}){
+ const [open,setOpen]=useState(initialOpen),[root,setRoot]=useState(()=>initialMapId?mapNetworkFrame(maps,initialMapId,projectId)?.root.id??"":""),[selected,setSelected]=useState<string[]>(()=>initialMapId&&mapNetworkFrame(maps,initialMapId,projectId)?[initialMapId]:[]),[loaded,setLoaded]=useState<string[]>([]),[year,setYear]=useState(initialYear==null?"":String(initialYear)),[start,setStart]=useState(""),[end,setEnd]=useState(""),[mode,setMode]=useState("foot");
  const lore=useLoreIndex(projectId,open),layers=useLayers(projectId);
  const roots=maps.filter(m=>!m.parent_map_id&&m.project_id===projectId);
  const eligible=useMemo(()=>maps.filter(m=>mapNetworkFrame(maps,m.id,projectId)?.root.id===root),[maps,root,projectId]);

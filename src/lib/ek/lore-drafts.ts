@@ -7,7 +7,7 @@ import { refRange, type MapGrid } from "./map-grid";
 
 export type DraftArea = { id: string; geometry: Pt[]; lore_entry_id: string | null; text: string };
 export type DraftEntry = { id: string; name: string; type: string; properties: { key: string; value: string }[] };
-export type LoreDraft = { entryId?: string; name: string; type: string; x: number; y: number; summary: string; areaId?: string; geometry?: Pt[]; relink?: boolean; warning?: string };
+export type LoreDraft = { habitatAreaId?:string; entryId?: string; name: string; type: string; x: number; y: number; summary: string; areaId?: string; geometry?: Pt[]; relink?: boolean; warning?: string };
 
 /** Lore that is drawn as an outline rather than a pin. */
 export const MAP_AREA_TYPES = ["continent", "kingdom", "region", "territory", "biome"];
@@ -75,11 +75,12 @@ export const HABITAT_WORDS: Record<string, string[]> = {
   gardens: ["garden", "orchard"],
 };
 
-const habitatsOf = (e: DraftEntry) => e.properties.filter((p) => p.key === "Habitat").flatMap((p) => p.value.split(",")).map((s) => s.trim().toLowerCase()).filter(Boolean);
+const habitatsOf = (e: DraftEntry) => [...new Set(e.properties.filter(p=>p.key.trim().toLowerCase()==="habitat").flatMap(p=>p.value.split(/[,;\n]/)).map(s=>s.trim().toLowerCase()).filter(Boolean))];
 
-export function areaMatchesHabitat(text: string, habitat: string): boolean {
-  const t = text.toLowerCase();
-  return (HABITAT_WORDS[habitat] ?? [habitat]).some((w) => new RegExp(`\\b${w}`).test(t));
+export function areaMatchesHabitat(text:string,habitat:string):boolean {
+ const words=(v:string)=>v.toLowerCase().normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+ const hay=words(text),h=habitat.trim().toLowerCase(),terms=HABITAT_WORDS[h]??[h];
+ return terms.some(term=>{const needle=words(term);return needle.length>0&&hay.some((_,i)=>needle.every((word,j)=>{const current=hay[i+j];return current===word||current===word+"s"||current===word+"es";}));});
 }
 
 /** Deterministic points spread inside a polygon (grid samples), so shared areas don't stack pins. */
@@ -98,21 +99,16 @@ export function spreadPoints(poly: Pt[], n: number): Pt[] {
   return [];
 }
 
-/** Unplaced fauna/flora with a Habitat trait -> draft pins inside the first matching area. */
-export function habitatDrafts(entries: DraftEntry[], areas: DraftArea[], placed: Set<string>): LoreDraft[] {
-  const byArea = new Map<string, { area: DraftArea; items: { e: DraftEntry; habitat: string }[] }>();
-  for (const e of entries) {
-    if (!["fauna", "flora"].includes(e.type) || placed.has(e.id)) continue;
-    for (const h of habitatsOf(e)) {
-      const area = areas.find((a) => a.geometry.length >= 3 && areaMatchesHabitat(a.text, h));
-      if (!area) continue;
-      const slot = byArea.get(area.id) ?? { area, items: [] };
-      slot.items.push({ e, habitat: h }); byArea.set(area.id, slot); break;
-    }
-  }
-  return [...byArea.values()].flatMap(({ area, items }) => spreadPoints(area.geometry, items.length).map((p, i) => ({
-    entryId: items[i]!.e.id, name: items[i]!.e.name, type: items[i]!.e.type, x: p[0], y: p[1], summary: `Habitat: ${items[i]!.habitat} — matches this area`,
-  })));
+/** Reviewable habitat matches. A named, more specific area wins; never write automatically. */
+export function habitatDrafts(entries:DraftEntry[],areas:DraftArea[],placed:Set<string>):LoreDraft[]{
+ const valid=areas.filter(a=>a.geometry.length>=3&&a.geometry.every(p=>p.length===2&&p.every(v=>Number.isFinite(v)&&v>=0&&v<=1))&&polygonArea(a.geometry)>1e-6);
+ const grouped=new Map<string,{area:DraftArea;items:{e:DraftEntry;habitat:string;alternatives:number}[]}>();
+ for(const e of [...entries].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id))){
+  if(!["fauna","flora"].includes(e.type)||placed.has(e.id))continue;
+  const matches=valid.flatMap(area=>{const h=habitatsOf(e).filter(h=>areaMatchesHabitat(area.text,h));return h.length?[{area,h}]:[];}).sort((a,b)=>b.h.length-a.h.length||Number(!!b.area.lore_entry_id)-Number(!!a.area.lore_entry_id)||polygonArea(a.area.geometry)-polygonArea(b.area.geometry)||a.area.id.localeCompare(b.area.id));
+  const best=matches[0];if(!best)continue;const row=grouped.get(best.area.id)??{area:best.area,items:[]};row.items.push({e,habitat:best.h.join(", "),alternatives:matches.length-1});grouped.set(best.area.id,row);
+ }
+ return [...grouped.values()].flatMap(({area,items})=>spreadPoints(area.geometry,items.length).map((p,i)=>({entryId:items[i]!.e.id,name:items[i]!.e.name,type:items[i]!.e.type,x:p[0],y:p[1],habitatAreaId:area.id,summary:"Habitat: "+items[i]!.habitat+" · matched "+area.text.slice(0,120)+(items[i]!.alternatives?" · "+items[i]!.alternatives+" alternative area(s)":""),warning:items[i]!.alternatives?"Several areas match; confirm this location individually.":undefined})));
 }
 
 /** A traced or drawn outline made safe to compute with: in-map, finite and with real area. Traces may touch themselves. */
