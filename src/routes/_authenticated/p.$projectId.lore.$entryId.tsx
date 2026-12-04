@@ -49,7 +49,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { Star, Trash2, ImagePlus, History, Check, Loader2, AlertCircle, X, EyeOff, BookOpenText, PencilLine } from "lucide-react";
 import type { JSONContent } from "@tiptap/react";
 import { supabase } from "@/integrations/supabase/client";
-import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
+import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useRelationships, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { typeDef } from "@/lib/ek/lore-types";
 import { RESOURCES, resourcesOf, toggleResource } from "@/lib/ek/economy";
@@ -70,6 +70,9 @@ import { LoreReviewPanel } from "@/components/ek/LoreReviewPanel";
 import { CULTURE_TYPES, CULTURE_SECTIONS, FIGURE_KEY, isCultureProperty } from "@/lib/ek/culture";
 import { isClothingProperty, outfitPath } from "@/lib/ek/clothing";
 import { RelationshipsPanel } from "@/components/ek/RelationshipsPanel";
+import { LinkedLoreFields } from "@/components/ek/LinkedLoreFields";
+import { linkedFieldDefinitions,resolveLinkedFacts,linkedDossierProperties } from "@/lib/ek/linked-lore-fields";
+import { setProp } from "@/lib/ek/blueprints";
 import { TypeSelect } from "@/components/ek/TypeSelect";
 import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
@@ -135,6 +138,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const qc = useQueryClient();
   const invalidate = useInvalidateLore(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
+  const {data:linkedEdges=[],isPending:linkedPending,isError:linkedError}=useRelationships(projectId);
   const { data: role } = useMyRole(projectId);
   const { owner: queueOwner } = useReviewQueue();
   const canEdit = role === "owner" || role === "editor";
@@ -157,6 +161,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
+  const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number}>();
   const [galleryOpen,setGalleryOpen]=useState(false);
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [artworkLaunchJob, setArtworkLaunchJob] = useState<string>();
@@ -382,10 +387,20 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     toast.success("Selected event consequences saved");
   }
   const templateKeys = templateFields(draft.type, savedTemplate);
-  const editorOwnedKeys = specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible);
+  const linkedKeys=linkedFieldDefinitions(draft.type).map(f=>f.key);
+  const linkedFacts=resolveLinkedFacts(draft.type,entry.id,projectId,draft.properties,lore,linkedEdges,canEdit);
+  const hasLinkedFacts=linkedFacts.length>0&&(!reading||linkedPending||linkedError||linkedFacts.some(f=>f.note.trim()||f.links.length));
+  const linkedShape={...shape,properties:linkedDossierProperties(loreProperties(shape.properties),linkedFacts)};
+  function openLinkedRelationship(choiceKey:string){
+    if(reading||!canEdit)return;
+    if(characterWorkspace)setCharacterTab("family");
+    setRelationshipLaunch(old=>({choiceKey,sequence:(old?.sequence??0)+1}));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("connections")?.scrollIntoView?.({block:"start"})));
+  }
+  const editorOwnedKeys = [...specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible),...linkedKeys];
   const genericTemplateKeys = genericEditorFields(templateKeys, editorOwnedKeys).filter(speciesVisible);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
-  const isOwnField = (k: string) => (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
+  const isOwnField = (k: string) => !linkedKeys.includes(k) && (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
   const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
   const years = yearsLabel(draft.start_year, draft.end_year);
   const hasBody = extractText(draft.body).trim().length > 0;
@@ -425,6 +440,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     ...(["civilisation","kingdom","religion","species","biome"].includes(draft.type)?[{id:"cultural-dossier",label:"Connected world"}]:[]),
     ...((commerceTypes as readonly string[]).includes(draft.type)?[{id:"commerce-forge",label:"Commerce"}]:[]),
     { id: "story", label: reading ? "Story" : "Writing" },
+    ...(hasLinkedFacts?[{id:"linked-lore",label:"Linked lore"}]:[]),
     ...(hasDetails ? [{ id: "details", label: "Details" }] : []),
     ...(hasAttributes ? [{ id: "attributes", label: "Attributes" }] : []),
     { id: "connections", label: "Connections" },
@@ -461,7 +477,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
          {reading||!canEdit?<span className="rounded border px-2 py-1">{CANON_LABELS[canonState(draft.properties)]}</span>:<select aria-label="Canon status" className="min-h-10 max-w-full rounded-md border bg-background px-2" value={canonState(draft.properties)} onChange={e=>{const next=e.target.value as CanonState;if(CANON_STATES.includes(next))update({properties:setCanonState(latest.current.properties,next)});}}>{CANON_STATES.map(state=><option key={state} value={state}>{CANON_LABELS[state]}</option>)}</select>}
          <span className="text-muted-foreground">Non-canon entries are excluded from Writing Studio's structured lore context. This is not a privacy setting.</span>
        </div>
-       <DossierVitals entry={shape} label={T.label} years={years} />
+       <DossierVitals entry={linkedShape} label={T.label} years={years} />
       {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
@@ -520,7 +536,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {characterWorkspace&&wardrobeAvailable&&!reading&&<EntrySection id="wardrobe-design" hidden={hiddenTab("wardrobe")} title="Wardrobe design"><WardrobePanel entryId={entry.id} properties={draft.properties} onChange={properties=>update({properties})} onGenerate={requestOutfit} hasFigure={Boolean(draft.properties.find(p=>p.key===FIGURE_KEY)?.value)}/></EntrySection>}
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}
           <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
-          {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} /></EntrySection>) : <>
+          {hasLinkedFacts&&<EntrySection id="linked-lore" hidden={hiddenTab("profile")} title="Linked lore"><LinkedLoreFields projectId={projectId} facts={linkedFacts} readOnly={reading||!canEdit} loading={linkedPending} error={linkedError} onLink={openLinkedRelationship} onNote={(key,value)=>update({properties:setProp(latest.current.properties,key,value)})}/></EntrySection>}
+          {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys.filter(k=>!linkedKeys.includes(k))} looseKeys={looseKeys} /></EntrySection>) : <>
             {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
             {hasPhysicalAttributes && <EntrySection id="physical-attributes" hidden={hiddenTab("biology")} title="Physical appearance & natural traits"><div className="space-y-4">
               <TraitChecklist visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={editableTraitGroups} title="Body & abilities" properties={draft.properties} onChange={(properties) => update({ properties })} />
@@ -557,7 +574,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                 className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
                 <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
           </EntrySection>); })()}
-          <EntrySection id="connections" hidden={hiddenTab("family")} loadOn="visible" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} scope={characterWorkspace?"other":"all"} readOnly={reading||!canEdit} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
+          <EntrySection id="connections" hidden={hiddenTab("family")} loadOn="visible" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} scope={characterWorkspace?"other":"all"} readOnly={reading||!canEdit} launch={relationshipLaunch} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
           <EntrySection id="appears" hidden={hiddenTab("history")} loadOn="open" title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} /></EntrySection>
           {!reading && <>
             <EntrySection id="own-fields" hidden={hiddenTab("profile")} title="Your own fields">

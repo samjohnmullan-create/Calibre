@@ -66,7 +66,7 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
     { key: "Occupation", hint: "Sellsword, archmage, spymaster" }, { key: "Allegiance", hint: "Who commands their loyalty" },
     { key: "Home", hint: "Where they live or were born" }, { key: "Whereabouts", hint: "Where they are now in the story" },
     { key: "Desire", hint: "What drives them", long: true }, { key: "Flaw & fear", hint: "What could undo them" },
-    { key: "Secrets", hint: "Hidden lineage, debts, pacts", long: true }, { key: "Signature gear", hint: "Named blade, heirloom, mount" },
+    { key: "Secrets", hint: "Hidden lineage, debts, pacts", long: true }, { key: "Signature gear", hint: "Distinctive gear used or carried; link legal ownership in Linked lore" },
     { key: "Mannerisms & speech", hint: "Accent, tics, favourite sayings" },
   ] },
   ruler: { title: "Ruler", fields: [

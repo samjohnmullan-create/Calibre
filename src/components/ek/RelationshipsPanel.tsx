@@ -1,4 +1,4 @@
-import { useRef,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Pencil } from "lucide-react";
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 
-export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all" }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope }) {
+export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all", launch }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope; launch?:{choiceKey:string;sequence:number} }) {
   const { data: rels = [], isSuccess:linksReady,isError:linksError } = useRelationships(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
   const qc = useQueryClient();
@@ -32,6 +32,10 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
   const title=scope==="family"?"Family relationships":scope==="other"?"Other relationships":"Relationships";
   const other=lore.find(e=>e.id===otherId&&e.project_id===projectId&&e.id!==entryId);
   function resetAdd(){setOtherId("");setFrom("");setTo("");}
+  useEffect(()=>{
+    if(!launch||readOnly||!linksReady||!relativeRelationshipChoices(scope).some(c=>c.key===launch.choiceKey))return;
+    setOtherId("");setFrom("");setTo("");setChoiceKey(launch.choiceKey);setOpen(true);
+  },[launch,readOnly,linksReady,scope]);
   async function add() {
     if(readOnly||!linksReady||submitting.current||!other||!choice)return;
     submitting.current=true;setBusy(true);
