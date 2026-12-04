@@ -8,6 +8,10 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { naturalForgeParityTools, editReaction, previewPreparation, approvePreparation, editSpeciesResponse, editVariant, editLexeme } from "@/lib/mcp/tools/natural-forge-parity";
+import { emptyIngredient, readIngredientProfile, writeIngredientProfile } from "@/lib/ek/ingredient-profile";
+import { emptyPreparation, writePreparation } from "@/lib/ek/natural-forge";
+import { readLexicon } from "@/lib/ek/language-forge";
 import { speciesAnatomyTools, saveSpeciesGroup, setSpeciesTrait, setSpeciesVisibility, saveMarking, changeMarking, saveCallouts } from "@/lib/mcp/tools/species-anatomy";
 import { readRaces, saveRace } from "@/lib/ek/species-races";
 import { readSpeciesRules } from "@/lib/ek/species-questionnaire";
@@ -104,7 +108,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 115 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 121 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
@@ -116,12 +120,12 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 115 : 24);
+    expect(names).toHaveLength(admin ? 121 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
-    for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools])expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools,...naturalForgeParityTools])expect(names.includes(tool.name)).toBe(admin);
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -136,7 +140,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?123:24);
+      expect(names).toHaveLength(admin?129:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
@@ -651,5 +655,85 @@ describe("Structured species and anatomical editing through MCP",()=>{
   it("requires a registered scientific diagram rather than an arbitrary gallery image",async()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(species)).mockReturnValueOnce(query({id:user,storage_path:world+"/gallery/"+entry+"/portrait.png"}));
     await expect(saveCallouts.handler({...args,image_id:user,callouts:[{x:0.2,y:0.3,label:"Eye"}],approval:"replace_reviewed_diagram_callouts"},ctx)).rejects.toThrow("registered scientific anatomy diagram");
+  });
+});
+
+describe("Natural Forge parity and reviewed fictional calculations",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();});
+  const stamp="2026-11-19T00:00:00Z";
+  const args={project_id:world,entry_id:entry,expected_updated_at:stamp};
+  const product={id:entry,project_id:world,type:"artefact",name:"Moonstone",properties:[],is_secret:false,updated_at:stamp,start_year:null,end_year:null};
+  const source={id:user,project_id:world,type:"flora",name:"Moonleaf",properties:writeIngredientProfile([],{...emptyIngredient(),attributes:[{label:"Healing",value:30}]}),is_secret:false,updated_at:stamp,start_year:null,end_year:null};
+  const prep={...emptyPreparation(),ingredientIds:[user]};
+  const prepared={...product,properties:writePreparation([],prep,[user])};
+  function graph(rows:unknown[]){
+    const q={select:vi.fn(),eq:vi.fn(),in:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);return q;
+  }
+  function saved(){
+    const q={...query({id:entry,name:"Moonstone",type:"artefact",updated_at:stamp}),update:vi.fn()};
+    q.update.mockReturnValue(q);q.eq.mockReturnValue(q);q.select.mockReturnValue(q);return q;
+  }
+  for(const tool of naturalForgeParityTools)it(tool.name+" requires fresh administrator access",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("calculates saved fictional ingredients without writing or generating",async()=>{
+    const q=graph([source]);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(prepared)).mockReturnValueOnce(q);
+    const r=await previewPreparation.handler(args,ctx);
+    expect(r.structuredContent).toMatchObject({saved_preparation:true,blend:{complete:true,results:[{label:"Healing",value:30}]}});
+    expect(r.structuredContent?.review_digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(q.eq).toHaveBeenCalledWith("project_id",world);
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects product approval with an outdated calculation digest",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(prepared)).mockReturnValueOnce(graph([source]));
+    await expect(approvePreparation.handler({...args,review_digest:"a".repeat(64),approval:"approve_reviewed_fictional_product"},ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects a dependency not visible in the selected world",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(prepared)).mockReturnValueOnce(graph([]));
+    await expect(previewPreparation.handler(args,ctx)).rejects.toThrow("unavailable in this world");
+  });
+  it("keeps ingredient scores and market metadata when adding a reaction",async()=>{
+    const profile={...emptyIngredient(),attributes:[{label:"Stability",value:60}],material:{rarity:"rare" as const,quality:"fine" as const,availability:"Winter",value:10,currency:"Crowns"}};
+    const p=writeIngredientProfile([{key:"Motto",value:"Retain"}],profile);
+    const q=saved();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,properties:p})).mockReturnValueOnce(query(source)).mockReturnValueOnce(q);
+    const reaction={id:entry,name:"Moon synergy",requires:{entryId:user,partId:null},kind:"synergy" as const,attribute:"Stability",points:10};
+    await editReaction.handler({...args,part_id:null,change:{operation:"save",reaction}},ctx);
+    const next=q.update.mock.calls[0][0].properties;
+    expect(next).toContainEqual({key:"Motto",value:"Retain"});
+    expect(readIngredientProfile(next)).toEqual({...profile,reactions:[reaction]});
+    expect(q.eq).toHaveBeenCalledWith("updated_at",stamp);
+  });
+  it("rejects a reaction referring to the same whole ingredient",async()=>{
+    const p=writeIngredientProfile([],emptyIngredient());
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,properties:p}));
+    await expect(editReaction.handler({...args,part_id:null,change:{operation:"save",reaction:{id:user,name:"Loop",requires:{entryId:entry,partId:null},kind:"synergy",attribute:"Stability",points:5}}},ctx)).rejects.toThrow("distinct");
+  });
+  it("does not discard existing reactions when stored component data is malformed",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,properties:[{key:"_fictional_harvest_parts",value:"broken"}]}));
+    await expect(editReaction.handler({...args,part_id:null,change:{operation:"remove",reaction_id:user,approval:"remove_one_fictional_reaction"}},ctx)).rejects.toThrow();
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("rejects a variant with circular dependencies",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(product));
+    await expect(editVariant.handler({...args,change:{operation:"save",variant_id:user,name:"Circular",preparation:{...emptyPreparation(),ingredientIds:[entry]}}},ctx)).rejects.toThrow("circular");
+  });
+  it("corrects an exact dictionary entry without erasing other lines",async()=>{
+    const p=[{key:"Lexicon",value:"ka = Sun\nAuthor note\nra = Moon"},{key:"Grammar",value:"Verb first"}],q=saved();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,type:"language",properties:p})).mockReturnValueOnce(q);
+    await editLexeme.handler({...args,change:{operation:"replace",word:"ka",expected_meaning:"Sun",replacement:{word:"ka",meaning:"Star"}}},ctx);
+    const next=q.update.mock.calls[0][0].properties;
+    expect(next).toContainEqual({key:"Lexicon",value:"ka = Star\nAuthor note\nra = Moon"});
+    expect(next).toContainEqual({key:"Grammar",value:"Verb first"});
+    expect(readLexicon(next)).toMatchObject([{word:"ka",meaning:"Star"},{word:"ra",meaning:"Moon"}]);
+  });
+  it("refuses dictionary corrections that duplicate an existing word",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...product,type:"language",properties:[{key:"Lexicon",value:"ka = Sun\nra = Moon"}]}));
+    await expect(editLexeme.handler({...args,change:{operation:"replace",word:"ka",expected_meaning:"Sun",replacement:{word:"RA",meaning:"Star"}}},ctx)).rejects.toThrow("duplicates");
   });
 });
