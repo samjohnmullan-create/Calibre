@@ -1,3 +1,4 @@
+import {WritingCompanion} from "./WritingCompanion";
 import {ManuscriptIntelligence} from "./ManuscriptIntelligence";
 import type {ManuscriptChapter} from "@/lib/ek/manuscript-intelligence";
 import {useRef,useState} from "react";
@@ -27,6 +28,7 @@ export function StoryDevelopment({projectId,bookId,title,chapters}:{projectId:st
  return <section className="mx-auto max-w-4xl space-y-4 p-4"><header><h2 className="font-display text-2xl">Story development</h2><p className="text-sm text-muted-foreground">Track character change, planted clues and plot payoffs. Review planning context before using Spark. Existing prose is never rewritten by this tool.</p></header>
  {rows.isError&&<p role="alert" className="text-sm">Unable to load story tracker.</p>}
  <ManuscriptIntelligence projectId={projectId} bookId={bookId} chapters={chapters} threads={records} canEdit={canEdit}/>
+ {canEdit&&<WritingCompanion key={bookId} projectId={projectId} bookId={bookId} chapters={chapters} loreIds={selected}/> }
  <div className="grid gap-2 sm:grid-cols-2">{records.map(r=><article key={r.id} className="rounded border p-3 space-y-1"><p className="text-xs text-muted-foreground">{r.value.kind} · {r.value.status}</p><p className="font-medium">{r.value.title}</p><p className="text-xs break-words">{r.value.setup}</p><Button variant="outline" size="sm" onClick={()=>edit(r)}>Review / edit</Button></article>)}</div>
  {canEdit&&<details className="rounded border p-3" open><summary className="font-medium">{editing?"Edit story record":"New character arc or plot thread"}</summary><div className="mt-3 space-y-2">
  <label className="block text-xs">Type<select className="w-full min-h-11 rounded border bg-background p-2" value={v.kind} onChange={e=>setV({...v,kind:e.target.value as StoryThread["kind"]})}><option value="arc">Character arc</option><option value="thread">Plot thread</option><option value="foreshadowing">Foreshadowing</option></select></label>
