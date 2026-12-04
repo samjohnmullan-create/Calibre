@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { RelationshipsPanel } from "./RelationshipsPanel";
 import { BloodlineDesigner,BloodlinePreview } from "./BloodlineDesigner";
 import { linkedPublicSpecies,mixedSpeciesParents,applyHybridChoice } from "@/lib/ek/hybrid-ancestry";
 import { applyBloodlineSelection,speciesBloodlineTemplates,type BloodlineSelection } from "@/lib/ek/bloodline";
@@ -36,7 +37,7 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   projectId:string;entryId:string;name:string;properties:Property[];entries:LoreEntry[];readOnly:boolean;secret:boolean;onChange:(p:Property[])=>void;onBeforeCreate:()=>Promise<void>;
 }) {
   const qc=useQueryClient();
-  const {data:rels=[],isPending,error}=useRelationships(projectId);
+  const {data:rels=[]}=useRelationships(projectId);
   const [coParent,setCoParent]=useState("");
   const [childName,setChildName]=useState("");
   const [draft,setDraft]=useState<OffspringDraft|null>(null);
@@ -51,7 +52,6 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   const [busy,setBusy]=useState(false);
   const submitting=useRef(false);
   const parents=biologicalParents(entryId,rels,entries,projectId);
-  const adoptive=entries.filter(e=>e.project_id===projectId&&rels.some(r=>r.rel_type==="adoptive_parent_of"&&r.source_id===e.id&&r.target_id===entryId));
   const current={id:entryId,project_id:projectId,name,type:"character",properties,is_secret:secret};
   const partners=lineagePeople(entries,projectId).filter(e=>e.id!==entryId&&!e.is_secret).sort((a,b)=>a.name.localeCompare(b.name));
   const partner=partners.find(e=>e.id===coParent);
@@ -82,13 +82,9 @@ export function CharacterLineagePanel({projectId,entryId,name,properties,entries
   }
   return <section className="space-y-3 rounded-xl border bg-card p-3 sm:p-4" aria-label="Character lineage">
     <p className="text-xs text-muted-foreground">Family tree links are the source of truth. Choose recorded biological traits to inherit; no parental portraits, age, memories, personal scars or DNA locks are copied.</p>
-    {isPending&&<p className="text-xs">Loading family links…</p>}
-    {error&&<p role="alert" className="text-sm text-destructive">Family links could not be loaded.</p>}
-    <div className="space-y-1">
-      <p className="text-sm font-medium">Biological parents</p>
-      {parents.length?parents.map(p=><Link key={p.id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:p.id}} className="block text-sm text-primary underline">{p.name}</Link>):!isPending&&!error&&<p className="text-xs text-muted-foreground">No biological parents linked. Use Connections → Add → Other → Parent of to link an existing parent.</p>}
-      {adoptive.map(p=><p key={p.id} className="text-xs text-muted-foreground">Adoptive parent: {p.name} (not used for biological inheritance)</p>)}
-    </div>
+    <RelationshipsPanel projectId={projectId} entryId={entryId} scope="family" readOnly={readOnly||busy||drafting}/>
+    <p className="text-xs text-muted-foreground">{parents.length?parents.length+" linked biological "+(parents.length===1?"parent":"parents")+" available for inheritance.":"Link a biological parent to inherit recorded traits."} Adoptive and guardian relationships do not supply biological traits.</p>
+    <Link to="/p/$projectId/relationships" params={{projectId}} className="text-sm text-primary underline">Open world relationship graphs &amp; family tree</Link>
     <BloodlineDesigner properties={properties} templates={speciesBloodlineTemplates(linkedSpecies?.properties)} readOnly={readOnly||busy||drafting} onChange={p=>{onChange(p);setBloodlineSelection({});}}/>
     {!readOnly&&!!existingOptions.length&&<details className="space-y-2 rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Inherit traits from linked parents</summary>
       <TraitChoices options={existingOptions} selected={inherit} onChange={setInherit} disabled={false}/>

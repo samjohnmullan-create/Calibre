@@ -1,81 +1,112 @@
-import { useState } from "react";
+import { useRef,useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { Plus, X, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createRelationship, qk, useLoreIndex, useRelationships } from "@/lib/ek/api";
-import { REL_TYPES, relLabel } from "@/lib/ek/lore-types";
+import { relLabel } from "@/lib/ek/lore-types";
+import { equivalentRelationship,relativeRelationshipChoices,relativeRelationshipDraft,relationshipInScope,relationshipYears,type RelationshipScope } from "@/lib/ek/relationship-editor";
 import { LoreTokenBadge } from "./LoreToken";
 import { EntryPicker } from "./EntryPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 
-export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean }) {
-  const { data: rels = [] } = useRelationships(projectId);
+export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all" }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope }) {
+  const { data: rels = [], isSuccess:linksReady,isError:linksError } = useRelationships(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
   const qc = useQueryClient();
-  const name = (id: string) => lore.find((e) => e.id === id)?.name ?? "Unknown";
-  const mine = rels.filter((r) => r.source_id === entryId || r.target_id === entryId);
+  const name = (id: string) => lore.find((e) => e.id === id)?.name ?? "Unavailable entry";
+  const mine = rels.filter((r) => relationshipInScope(r.rel_type,scope)&&(r.source_id === entryId || r.target_id === entryId));
+  const choices=relativeRelationshipChoices(scope);
   const [open, setOpen] = useState(false);
-  const [relType, setRelType] = useState("located_within");
-  const [dir, setDir] = useState<"out" | "in">("out");
+  const [choiceKey,setChoiceKey]=useState(scope==="family"?"parent_of:in":"located_within:out");
+  const choice=choices.find(c=>c.key===choiceKey)??choices[0];
+  const [otherId,setOtherId]=useState("");
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
-
-  async function add(other: { id: string }) {
+  const [editing,setEditing]=useState("");
+  const [editFrom,setEditFrom]=useState(""),[editTo,setEditTo]=useState("");
+  const [busy,setBusy]=useState(false);
+  const submitting=useRef(false);
+  const title=scope==="family"?"Family relationships":scope==="other"?"Other relationships":"Relationships";
+  const other=lore.find(e=>e.id===otherId&&e.project_id===projectId&&e.id!==entryId);
+  function resetAdd(){setOtherId("");setFrom("");setTo("");}
+  async function add() {
+    if(readOnly||!linksReady||submitting.current||!other||!choice)return;
+    submitting.current=true;setBusy(true);
     try {
-      await createRelationship({
-        project_id: projectId, rel_type: relType,
-        source_id: dir === "out" ? entryId : other.id, target_id: dir === "out" ? other.id : entryId,
-        valid_from: from ? Number(from) : null, valid_to: to ? Number(to) : null,
-      });
-      qc.invalidateQueries({ queryKey: qk.rels(projectId) }); setOpen(false); setFrom(""); setTo("");
+      const draft=relativeRelationshipDraft(entryId,other.id,choice,from,to);
+      const current=await qc.fetchQuery({queryKey:qk.rels(projectId),staleTime:0,queryFn:async()=>{
+        const {data,error}=await supabase.from("entity_relationships").select("*").eq("project_id",projectId);
+        if(error)throw error;
+        return data??[];
+      }});
+      if(equivalentRelationship(current,draft))throw new Error("This relationship already exists. Edit its dates if needed.");
+      const result=await createRelationship({project_id:projectId,source_id:draft.source_id,target_id:draft.target_id,rel_type:draft.rel_type,valid_from:draft.valid_from,valid_to:draft.valid_to});
+      if(!result.length)throw new Error("This relationship already exists.");
+      await qc.invalidateQueries({queryKey:qk.rels(projectId)});
+      setOpen(false);resetAdd();toast.success("Relationship linked on both entries.");
     } catch (e) { toast.error((e as Error).message); }
+    finally{submitting.current=false;setBusy(false);}
+  }
+  async function saveDates(id:string){
+    if(readOnly||submitting.current||!mine.some(r=>r.id===id))return;
+    submitting.current=true;setBusy(true);
+    try{
+      const dates=relationshipYears(editFrom,editTo);
+      const {data,error}=await supabase.from("entity_relationships").update(dates).eq("project_id",projectId).eq("id",id).select("id");
+      if(error)throw error;
+      if(!data?.length)throw new Error("Relationship unavailable.");
+      await qc.invalidateQueries({queryKey:qk.rels(projectId)});setEditing("");toast.success("Relationship dates updated.");
+    }catch(e){toast.error((e as Error).message);}
+    finally{submitting.current=false;setBusy(false);}
   }
   async function remove(id: string) {
-    const { error } = await supabase.from("entity_relationships").delete().eq("id", id);
-    if (error) toast.error(error.message); else qc.invalidateQueries({ queryKey: qk.rels(projectId) });
+    if(readOnly||submitting.current||!mine.some(r=>r.id===id))return;
+    const { error } = await supabase.from("entity_relationships").delete().eq("project_id",projectId).eq("id", id);
+    if (error) toast.error(error.message); else {if(editing===id)setEditing("");qc.invalidateQueries({ queryKey: qk.rels(projectId) });}
   }
   const opposite = (r: (typeof mine)[number]) => (r.source_id === entryId ? r.target_id : r.source_id);
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="eyebrow">Relationships</p>
-        {!readOnly && <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild><Button size="sm" variant="ghost" className="h-8"><Plus className="mr-1 h-3.5 w-3.5" />Add</Button></PopoverTrigger>
-          <PopoverContent className="w-80" align="end">
-            <div className="mb-2 flex gap-2">
-              <Select value={dir} onValueChange={(v) => setDir(v as "out" | "in")}>
-                <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="out">This</SelectItem><SelectItem value="in">Other</SelectItem></SelectContent>
-              </Select>
-              <Select value={relType} onValueChange={setRelType}>
-                <SelectTrigger className="flex-1"><SelectValue /></SelectTrigger>
-                <SelectContent>{REL_TYPES.map((r) => <SelectItem key={r.key} value={r.key}>{r.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <p className="mb-2 text-xs text-muted-foreground">{dir === "out" ? `This entry ${relLabel(relType, false)} …` : `… ${relLabel(relType, false)} this entry`}</p>
-            <div className="mb-2 flex gap-2"><Input placeholder="From year" inputMode="numeric" value={from} onChange={(e) => setFrom(e.target.value)} /><Input placeholder="To year" inputMode="numeric" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-            <EntryPicker entries={lore} exclude={[entryId]} onPick={add} />
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="eyebrow">{title}</p>
+        {!readOnly && <Popover open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)resetAdd();}}}>
+          <PopoverTrigger asChild><Button type="button" size="sm" variant="outline" disabled={!linksReady} className="min-h-10"><Plus className="mr-1 h-3.5 w-3.5" />Add {scope==="family"?"family link":"relationship"}</Button></PopoverTrigger>
+          <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-3" align="end">
+            <label className="block text-xs font-medium">Relationship to this entry
+              <select aria-label="Relationship to this entry" className="mt-1 min-h-11 w-full rounded border bg-background px-2 text-sm" value={choice?.key??""} disabled={busy} onChange={e=>setChoiceKey(e.target.value)}>
+                {choices.map(c=><option key={c.key} value={c.key}>{c.label.charAt(0).toUpperCase()+c.label.slice(1)}</option>)}
+              </select>
+            </label>
+            <p className="text-sm font-medium break-words">{name(entryId)} {choice?.label} {other?.name??"…"}</p>
+            {other?<div className="flex items-center justify-between gap-2 rounded border p-2 text-sm"><span className="break-words">{other.name}</span><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>setOtherId("")}>Change</Button></div>:<EntryPicker entries={lore.filter(e=>e.project_id===projectId)} exclude={[entryId]} onPick={e=>setOtherId(e.id)}/>}
+            <details className="rounded border p-2"><summary className="cursor-pointer text-xs font-medium">Optional active years</summary><div className="mt-2 grid grid-cols-2 gap-2"><Input aria-label="Relationship from year" placeholder="From year" inputMode="numeric" value={from} disabled={busy} onChange={e=>setFrom(e.target.value)}/><Input aria-label="Relationship to year" placeholder="To year" inputMode="numeric" value={to} disabled={busy} onChange={e=>setTo(e.target.value)}/></div></details>
+            <p className="text-xs text-muted-foreground">One link appears automatically on both lore entries and in the relationship graph.</p>
+            <Button type="button" className="w-full" disabled={!other||!choice||busy||!linksReady} onClick={()=>void add()}>{busy?"Saving…":"Link entries"}</Button>
           </PopoverContent>
         </Popover>}
       </div>
-      {mine.length === 0 && <p className="mt-2 text-sm text-muted-foreground">No connections yet.</p>}
+      {linksError&&<p role="alert" className="mt-2 text-xs text-destructive">Relationships could not be loaded.</p>}
+      {!linksReady&&!linksError&&<p className="mt-2 text-xs text-muted-foreground">Loading relationships…</p>}
+      {linksReady&&mine.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{scope==="family"?"No family links yet. Link existing parents, children or other family members here.":"No connections yet."}</p>}
       <ul className="mt-2 space-y-1">
         {mine.map((r) => {
           const incoming = r.target_id === entryId;
           const other = opposite(r);
           return (
-            <li key={r.id} className="group flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">{relLabel(r.rel_type, incoming)}</span>
-              {(() => { const o = lore.find((e) => e.id === other); return <LoreTokenBadge properties={o?.properties} type={o?.type ?? ""} name={name(other)} />; })()}
-              {onOpen ? <button className="truncate text-primary hover:underline" onClick={() => onOpen(other)}>{name(other)}</button>
-                : <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: other }} className="truncate text-primary hover:underline">{name(other)}</Link>}
-              {(r.valid_from !== null || r.valid_to !== null) && <span className="text-xs text-muted-foreground">({r.valid_from ?? "…"}–{r.valid_to ?? "…"})</span>}
-              {!compact && !readOnly && <button aria-label="Remove relationship" onClick={() => remove(r.id)} className="ml-auto opacity-60 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100"><X className="h-3.5 w-3.5" /></button>}
+            <li key={r.id} className="group rounded-md border p-2 text-sm">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-muted-foreground">{relLabel(r.rel_type, incoming)}</span>
+                {(() => { const o = lore.find((e) => e.id === other); return <LoreTokenBadge properties={o?.properties} type={o?.type ?? ""} name={name(other)} />; })()}
+                {onOpen ? <button type="button" className="min-w-0 break-words text-left text-primary hover:underline" onClick={() => onOpen(other)}>{name(other)}</button>
+                  : <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: other }} className="min-w-0 break-words text-primary hover:underline">{name(other)}</Link>}
+                {(r.valid_from !== null || r.valid_to !== null) && <span className="text-xs text-muted-foreground">({r.valid_from ?? "…"}–{r.valid_to ?? "…"})</span>}
+                {!compact&&!readOnly&&<div className="ml-auto flex items-center gap-1"><Button type="button" size="icon" variant="ghost" className="h-9 w-9" disabled={busy} aria-label={"Edit relationship dates for "+name(other)} onClick={()=>{setEditing(r.id);setEditFrom(r.valid_from===null?"":String(r.valid_from));setEditTo(r.valid_to===null?"":String(r.valid_to));}}><Pencil className="h-3.5 w-3.5"/></Button><Button type="button" size="icon" variant="ghost" className="h-9 w-9" disabled={busy} aria-label="Remove relationship" onClick={()=>void remove(r.id)}><X className="h-3.5 w-3.5" /></Button></div>}
+              </div>
+              {editing===r.id&&!readOnly&&!compact&&<div className="mt-2 space-y-2 border-t pt-2"><p className="text-xs text-muted-foreground">Edit the existing link rather than creating another. Both entries use these dates.</p><div className="grid grid-cols-2 gap-2"><Input aria-label="Edit from year" placeholder="From year" inputMode="numeric" value={editFrom} onChange={e=>setEditFrom(e.target.value)} disabled={busy}/><Input aria-label="Edit to year" placeholder="To year" inputMode="numeric" value={editTo} onChange={e=>setEditTo(e.target.value)} disabled={busy}/></div><div className="flex gap-2"><Button type="button" size="sm" disabled={busy} onClick={()=>void saveDates(r.id)}>Save dates</Button><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>setEditing("")}>Cancel</Button></div></div>}
             </li>
           );
         })}
