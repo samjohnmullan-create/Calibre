@@ -162,6 +162,9 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     body: (entry.body as JSONContent) ?? null,
   }));
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteInFlight = useRef(false);
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
   const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number;targetTypes?:readonly string[]}>();
@@ -210,6 +213,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   function update(patch: Partial<Draft>) { setDraft((d) => ({ ...d, ...patch })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 800); }
 
   async function save(throwOnError = false, approvedDraft?: { value: Draft; updatedAt: string; unchangedBody?: Pick<LoreEntry, "body_text" | "mentions"> }) {
+    if (deleteInFlight.current) { if (throwOnError) throw new Error("This entry is being deleted."); return; }
     const d = approvedDraft?.value ?? latest.current;
     if (d === savedDraft.current) return;
     if (!d.name.trim()) { setStatus("error"); if (throwOnError) throw new Error("Give this entry a name first."); return; }
@@ -251,11 +255,28 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   useEffect(()=>{if(status==="saved")return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[status]);
 
   async function remove() {
-    const { error } = await supabase.from("lore_entries").delete().eq("id", entry.id);
-    if (error) return toast.error(error.message);
+    if (!canEdit || entry.project_id !== projectId || status === "saving" || deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeleting(true);
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    try {
+      const { data, error } = await supabase.from("lore_entries").delete().eq("id", entry.id).eq("project_id", projectId).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("The entry could not be deleted. Check your permissions or refresh the library.");
+    } catch (error) {
+      deleteInFlight.current = false;
+      setDeleting(false);
+      if (latest.current !== savedDraft.current) setStatus("error");
+      toast.error(error instanceof Error ? error.message : String((error as {message?: string})?.message ?? "Could not delete entry."));
+      return;
+    }
+    setDeleteOpen(false);
+    setStatus("saved");
     invalidate();
-    if (entry.type === "species") navigate({ to: "/p/$projectId/species", params: { projectId }, search: {} });
-    else navigate({ to: "/p/$projectId/lore", params: { projectId } });
+    toast.success("Entry deleted");
+    if (entry.type === "species") await navigate({ to: "/p/$projectId/species", params: { projectId }, search: {}, replace: true });
+    else await navigate({ to: "/p/$projectId/lore", params: { projectId }, search: {}, replace: true });
   }
 
   async function commitBanner(properties: Property[]) {
@@ -462,6 +483,13 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {canEdit&&status!=="saved"&&<Button variant="outline" size="sm" disabled={status==="saving"} onClick={()=>{void flush().catch(()=>{});}}>{status==="error"?"Retry save":status==="saving"?"Saving…":"Save now"}</Button>}
           {canEdit && <Button variant="outline" size="sm" aria-pressed={reading} onClick={() => {if(reading)setMode("edit");else void flush().then(()=>setMode("read")).catch(()=>{});}}>
             {reading ? <><PencilLine />Edit</> : <><BookOpenText />Read</>}</Button>}
+          {canEdit && entry.project_id === projectId && <AlertDialog open={deleteOpen} onOpenChange={open => { if (!deleteInFlight.current) setDeleteOpen(open); }}>
+            <AlertDialogTrigger asChild><Button type="button" variant="outline" size="sm" className="min-h-11 text-destructive hover:text-destructive" disabled={status === "saving" || deleting}><Trash2 />{["character", "ruler"].includes(entry.type) ? "Delete character" : "Delete entry"}</Button></AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader><AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>Its relationships are removed and map markers become unlinked notes. Any unsaved changes to this entry will be discarded. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
+              <AlertDialogFooter><AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deleting || status === "saving"} onClick={event => { event.preventDefault(); void remove(); }}>{deleting ? "Deleting…" : "Permanently delete"}</AlertDialogAction></AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>}
       </>} />
       {entry.project_id===projectId&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Continue in another studio"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={status==="saving"}>Open in studio ▾</Button></DropdownMenuTrigger><DropdownMenuContent align="start">{studioActions.map(action=><DropdownMenuItem key={action.id} onSelect={()=>openStudio(action)}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></div>}
       {!reading && <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -598,13 +626,6 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
               </div>
             </EntrySection>
             <EntrySection id="revisions" hidden={hiddenTab("history")} loadOn="open" title="Revision history"><Revisions entry={entry} onRestore={(s) => { setDraft((d) => ({ ...d, ...s })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 50); }} /></EntrySection>
-            <div hidden={hiddenTab("history")} className={hiddenTab("history")?"hidden":undefined}><AlertDialog>
-              <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-destructive"><Trash2 className="mr-1.5 h-4 w-4" />Delete entry</Button></AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader><AlertDialogTitle>Delete “{draft.name}”?</AlertDialogTitle><AlertDialogDescription>Its relationships are removed and map markers become unlinked notes. This can't be undone.</AlertDialogDescription></AlertDialogHeader>
-                <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remove}>Delete</AlertDialogAction></AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog></div>
           </>}
         </aside>
       </div>
