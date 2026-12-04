@@ -8,6 +8,7 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { mediaWorkspaceTools, assignArtwork, classifySpeciesArtwork, setGalleryCaption, unlinkGalleryImage, protectedCaption, ensureUnlinked, getOwnedArtwork } from "@/lib/mcp/tools/media-workspace";
 import { audioWorkspaceTools, queueLoreRecording, queueNarration, saveAudioBrief, saveCulturalDesign, validateAudioBytes, deleteAudio } from "@/lib/mcp/tools/audio-workspace";
 import { worldAudioName } from "@/lib/ek/world-audio";
 import { wardrobeSceneTools, editWardrobeDesign, saveWardrobeAsset, applyWardrobeAsset, setScene, reorderShots, removeShot, generateSceneDraft } from "@/lib/mcp/tools/wardrobe-scene";
@@ -96,7 +97,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 92 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 101 : 23} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     // Isolate catalog filtering from the unchanged OAuth verifier; no public route is created.
@@ -108,11 +109,12 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 92 : 23);
+    expect(names).toHaveLength(admin ? 101 : 23);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
     for(const tool of audioWorkspaceTools.filter(t=>t!==queueLoreRecording&&t!==queueNarration))expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of mediaWorkspaceTools)expect(names.includes(tool.name)).toBe(admin);
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
     for (const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names).not.toContain(name);
@@ -126,7 +128,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?100:23);
+      expect(names).toHaveLength(admin?109:23);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
@@ -405,5 +407,59 @@ describe("Audio Studio MCP access",()=>{
       await expect(deleteAudio.handler({project_id:world,filename:worldAudioName("music","Theme",entry,"audio/mpeg"),approval:"delete_one_audio_recording"},ctx)).rejects.toThrow("library is not enabled");
       expect(mock.db.from).toHaveBeenCalledTimes(1);
     }finally{vi.unstubAllEnvs();}
+  });
+});
+
+describe("MCP media management",()=>{
+  const version="2026-11-19T00:00:00Z",args={project_id:world,entry_id:entry,expected_updated_at:version};
+  const path=world+"/gallery/"+entry+"/image.png";
+  const ownerEntry={id:entry,type:"character",name:"Vale",cover_path:null,properties:[],body:null,updated_at:version};
+  const image={id:user,lore_entry_id:entry,caption:"Portrait",storage_path:path,created_at:version};
+  for(const tool of mediaWorkspaceTools)it(tool.name+" rechecks admin access",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("protects reference sheet, scene, life stage and identity labels",()=>{
+    for(const label of ["Reference sheet · Four views","Scene Studio · Concept art · Shot "+user,"Life stage · Adult","Identity reference","Anatomy diagram"])expect(protectedCaption(label)).toBe(true);
+    expect(protectedCaption("Portrait in the forest")).toBe(false);
+  });
+  it("does not unlink cover, property, rich document or storyboard references",()=>{
+    expect(()=>ensureUnlinked({...ownerEntry,cover_path:path},path,user,"Portrait")).toThrow("linked");
+    expect(()=>ensureUnlinked({...ownerEntry,properties:[{key:"_identity_face",value:path}]},path,user,"Portrait")).toThrow("linked");
+    expect(()=>ensureUnlinked({...ownerEntry,body:{type:"doc",content:[{type:"image",attrs:{src:path}}]}},path,user,"Portrait")).toThrow("linked");
+    expect(()=>ensureUnlinked({...ownerEntry,properties:[{key:"_scene_storyboard",value:JSON.stringify({imageId:user})}]},path,user,"Portrait")).toThrow("linked");
+    expect(()=>ensureUnlinked(ownerEntry,path,user,"Portrait")).not.toThrow();
+  });
+  it("rejects a stale artwork assignment before reading the gallery",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...ownerEntry,updated_at:"2026-11-20T00:00:00Z"}));
+    await expect(assignArtwork.handler({...args,slot:"cover",image_id:user,approval:"assign_approved_artwork"},ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("requires artwork membership in the same entry",async()=>{
+    const lookup=query(null);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(ownerEntry)).mockReturnValueOnce(lookup);
+    await expect(assignArtwork.handler({...args,slot:"_identity_face",image_id:user,approval:"assign_approved_artwork"},ctx)).rejects.toThrow("entry's gallery");
+    expect(lookup.eq).toHaveBeenCalledWith("project_id",world);
+    expect(lookup.eq).toHaveBeenCalledWith("lore_entry_id",entry);
+  });
+  it("rejects even a stored gallery path outside the verified world",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(ownerEntry)).mockReturnValueOnce(query({...image,storage_path:user+"/other.png"}));
+    await expect(getOwnedArtwork.handler({project_id:world,source:{kind:"gallery",entry_id:entry,image_id:user}},ctx)).rejects.toThrow("does not belong");
+  });
+  it("rejects foreign race classification before signing an image",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...ownerEntry,type:"species"})).mockReturnValueOnce(query(image));
+    await expect(classifySpeciesArtwork.handler({...args,image_id:user,classification:{category:"Body anatomy",raceId:user,sex:"",lifeStage:"",notes:""},approval:"change_species_reference"},ctx)).rejects.toThrow("belonging to this species");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects changing a structured specialist caption",async()=>{
+    const caption="Scene Studio · Concept art · Shot "+user;
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(ownerEntry)).mockReturnValueOnce(query({...image,caption}));
+    await expect(setGalleryCaption.handler({project_id:world,entry_id:entry,image_id:user,expected_caption:caption,caption:"New"},ctx)).rejects.toThrow("specialist studio");
+  });
+  it("will not remove an image that is still assigned to a cover",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...ownerEntry,cover_path:path})).mockReturnValueOnce(query(image));
+    await expect(unlinkGalleryImage.handler({...args,image_id:user,expected_caption:"Portrait",approval:"remove_one_gallery_listing"},ctx)).rejects.toThrow("linked");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
   });
 });
