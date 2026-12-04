@@ -1,3 +1,4 @@
+import {mapIntegrity} from "@/lib/ek/atlas-integrity";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { mapsQuery, realmsQuery } from "@/lib/ek/api";
@@ -39,6 +40,7 @@ function AtlasIndex() {
   const sparkOn = prefs?.features.spark !== false;
   const [query,setQuery]=useState(""),[realmFilter,setRealmFilter]=useState(""),[scaleFilter,setScaleFilter]=useState(""),[libraryMode,setLibraryMode]=useState<"catalog"|"tree">("catalog");
   const catalog=atlasCatalog(maps,query,realmFilter,scaleFilter);
+  const issues=canEdit?mapIntegrity(maps):[];
   const [realmName, setRealmName] = useState(""); const [kind, setKind] = useState("world");
   const roots = maps.filter((m) => !m.parent_map_id || !maps.some((x) => x.id === m.parent_map_id));
 
@@ -77,6 +79,7 @@ function AtlasIndex() {
         </div>
       )}
 
+      {canEdit&&maps.length>0&&<details className="mt-5 rounded-xl border bg-card p-3"><summary className="cursor-pointer font-medium">Map integrity report · {issues.length} checks to review</summary><p className="mt-2 text-xs text-muted-foreground">Read-only checks of saved parent links, calibration, coverage and artwork. Approximate maps may be intentional; no records are changed automatically.</p><div className="mt-3 space-y-2">{issues.map(i=><div key={i.mapId+":"+i.code} className="rounded border p-2 text-sm"><p className="font-medium break-words">{maps.find(m=>m.id===i.mapId)?.name}</p><p className="text-xs text-muted-foreground">{i.message}</p><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{mapId:i.mapId}} className="text-xs text-primary hover:underline">Review map details &amp; calibration</Link></div>)}{!issues.length&&<p className="text-sm">No map metadata issues found.</p>}</div></details>}
       <section className="mt-12">
         <h2 className="text-xl font-semibold">Worlds & planes</h2>
         
