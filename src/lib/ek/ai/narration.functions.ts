@@ -28,7 +28,7 @@ export const narratePassage=createServerFn({method:"POST"})
 
 const audioScope=z.object({projectId:z.string().uuid()});
 const audioJobScope=audioScope.extend({chapterId:z.string().uuid().optional(),entryId:z.string().uuid().optional(),id:z.string().uuid()}).strict().refine(v=>Boolean(v.chapterId)!==Boolean(v.entryId),"Choose exactly one audio scope.");
-export const backgroundAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>{const a=await import("./durable-audio.server");return {enabled:a.durableAudioEnabled(),scenes:a.durableSceneEnabled()};});
+export const backgroundAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>{const a=await import("./durable-audio.server");const configured=Boolean(process.env.OPENROUTER_API_KEY?.trim());return {enabled:a.durableAudioEnabled()&&configured,scenes:a.durableSceneEnabled()&&configured};});
 export const queueNarration=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>narrationRequest.extend({id:z.string().uuid()}).parse(input)).handler(async({data,context})=>{
  const adapter=await import("./durable-audio.server");
  if(!adapter.durableAudioEnabled()||!process.env.OPENROUTER_API_KEY?.trim())return {ok:false as const,error:"Background narration is not available."};
@@ -90,9 +90,9 @@ export const getBackgroundAudioLink=createServerFn({method:"POST"}).middleware([
  return (await import("./durable-audio.server")).signAudioJob({owner:context.userId,...data});
 });
 
-export const chapterAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>({enabled:process.env.CALIBRE_CHAPTER_AUDIO==="1"&&(await import("./durable-audio.server")).durableSceneEnabled()}));
+export const chapterAudioAvailable=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async()=>({enabled:process.env.CALIBRE_CHAPTER_AUDIO==="1"&&Boolean(process.env.OPENROUTER_API_KEY?.trim())&&(await import("./durable-audio.server")).durableSceneEnabled()}));
 export const prepareChapterAudio=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(chapterAudioPreviewRequest).handler(async({data,context})=>{
- if(process.env.CALIBRE_CHAPTER_AUDIO!=="1"||!(await import("./durable-audio.server")).durableSceneEnabled())return {ok:false as const,error:"Chapter narration is not enabled."};
+ if(process.env.CALIBRE_CHAPTER_AUDIO!=="1"||!process.env.OPENROUTER_API_KEY?.trim()||!(await import("./durable-audio.server")).durableSceneEnabled())return {ok:false as const,error:"Chapter narration is not enabled."};
  const db=context.supabase,allowed=await db.rpc("can_edit_project",{_project:data.projectId});
  if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can prepare narration."};
  const ch=await db.from("chapters").select("id,title,content_text").eq("id",data.chapterId).eq("project_id",data.projectId).maybeSingle();

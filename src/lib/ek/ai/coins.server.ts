@@ -10,7 +10,7 @@ const RATE_LIMITS: Record<SparkBase, number> = { text: 60, write: 60, import: 60
 /** The member's saved Spark mode; the server decides, so the browser can't pick Thinking at the Lite price. */
 export async function sparkModeOf(userId: string): Promise<SparkMode> {
   const { data, error } = await (await admin()).from("profiles").select("theme").eq("id", userId).maybeSingle();
-  if (error) console.error("spark mode", error.message);
+  if (error) { console.error("Spark mode lookup failed"); throw new Error("Could not verify your saved Spark mode. Please refresh before generating."); }
   return parsePrefs(data?.theme).sparkMode ?? "lite";
 }
 
@@ -41,18 +41,36 @@ export async function charged<T extends { ok: boolean }>(userId: string, base: S
 /** Like charged(), but reserves several jobs at once (e.g. size-scaled smart import); all refunded on failure. */
 export async function chargedMany<T extends { ok: boolean }>(userId: string, bases: readonly SparkBase[], run: (mode: SparkMode) => Promise<T>): Promise<T | { ok: false; error: string; coins: true }> {
   const mode = await sparkModeOf(userId);
-  const ids: string[] = [];
-  const refundAll = () => Promise.all(ids.map(refundCoins));
-  for (const b of bases) {
-    const lid = await reserveCoins(userId, b, mode);
-    if (!lid || lid === "limited") { await refundAll(); return { ok: false, error: lid === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS, coins: true }; }
-    ids.push(lid);
+  return runChargedSteps(bases,b=>reserveCoins(userId,b,mode),refundCoins,()=>run(mode));
+}
+
+/** Shared reservation lifecycle. The reservation loop is inside the try block so a
+ * transport or RPC exception on a later step cannot strand earlier known charges.
+ * Never retry an ambiguous reservation automatically. Attempt every known refund. */
+export async function runChargedSteps<T extends {ok:boolean}>(bases:readonly SparkBase[],reserve:(base:SparkBase)=>Promise<string|null|"limited">,refund:(id:string)=>Promise<boolean>,run:()=>Promise<T>):Promise<T|{ok:false;error:string;coins:true}> {
+  const ids:string[]=[];
+  const rollback=async()=>{
+    const refunds=await Promise.allSettled(ids.map(id=>Promise.resolve().then(()=>refund(id))));
+    ids.length=0;
+    return refunds.every(r=>r.status==="fulfilled"&&r.value===true);
+  };
+  const refundWarning="Spark could not confirm all coin refunds. Check your wallet before retrying.";
+  try{
+    for(const base of bases){
+      const id=await reserve(base);
+      if(!id||id==="limited"){
+        const restored=await rollback();
+        return {ok:false,error:restored?(id==="limited"?RATE_LIMITED:NOT_ENOUGH_COINS):refundWarning,coins:true};
+      }
+      ids.push(id);
+    }
+    const output=await run();
+    if(!output.ok&&!(await rollback()))return {ok:false,error:refundWarning,coins:true};
+    return output;
+  }catch(error){
+    if(!(await rollback()))return {ok:false,error:refundWarning,coins:true};
+    throw error;
   }
-  try {
-    const out = await run(mode);
-    if (!out.ok) await refundAll();
-    return out;
-  } catch (e) { await refundAll(); throw e; }
 }
 
 /** The caller's plan tier (0 free … 3 Guildhall); beta members count as Smith. */

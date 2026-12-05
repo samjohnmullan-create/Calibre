@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, useIsMutating } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { getRouteApi } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { applyPrefs, DEFAULT_PREFS, parsePrefs, type Prefs } from "./theme";
@@ -7,6 +8,7 @@ import type { SparkMode } from "./spark-modes";
 import { DEFAULT_MAP_VIEW, type MapViewPrefs } from "./map-view";
 
 const prefsKey = (userId: string) => ["ek-prefs", userId] as const;
+const savePrefsKey = (userId:string)=>["ek-prefs-save",userId] as const;
 
 async function loadPrefs(userId: string): Promise<Prefs & { stored: boolean }> {
   const { data, error } = await supabase.from("profiles").select("theme").eq("id", userId).maybeSingle();
@@ -25,6 +27,8 @@ export function useSavePrefs() {
   const qc = useQueryClient();
   const { user } = getRouteApi("/_authenticated").useRouteContext();
   return useMutation({
+    mutationKey:savePrefsKey(user.id),scope:{id:"ek-prefs-save:"+user.id},
+    onError:async()=>{toast.error("Settings could not be saved. Checking your saved preferences.");await qc.invalidateQueries({queryKey:prefsKey(user.id),exact:true});},
     mutationFn: async (p: Prefs) => {
       applyPrefs(p);
       qc.setQueryData(prefsKey(user.id), { ...p, stored: true });
@@ -44,10 +48,12 @@ export function useMapView(): [MapViewPrefs, (patch: Partial<MapViewPrefs>) => v
 }
 
 /** This person's Spark mode (Lite unless they chose Thinking), saved with their profile so the server charges the same. */
-export function useSparkMode(): [SparkMode, (mode: SparkMode) => void] {
-  const { data: prefs } = usePrefs();
-  const save = useSavePrefs();
-  return [prefs?.sparkMode ?? "lite", (sparkMode) => save.mutate({ ...(prefs ?? DEFAULT_PREFS), sparkMode })];
+export function useSparkMode(): [SparkMode,(mode:SparkMode)=>void,{ready:boolean;saving:boolean;error:boolean;retry:()=>void}] {
+  const {user}=getRouteApi("/_authenticated").useRouteContext();
+  const query=usePrefs(),prefs=query.data,save=useSavePrefs();
+  const saving=useIsMutating({mutationKey:savePrefsKey(user.id),exact:true})>0;
+  const ready=!!prefs&&!query.isError&&!saving;
+  return [prefs?.sparkMode??"lite",sparkMode=>{if(ready&&prefs)save.mutate({...prefs,sparkMode});},{ready,saving,error:query.isError,retry:()=>void query.refetch()}];
 }
 
 /** Which lore detail boxes this person keeps open or folded, remembered across entries and devices. */

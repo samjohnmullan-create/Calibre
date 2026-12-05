@@ -58,10 +58,17 @@ async function runStream(
   }
 
   if (/html/i.test(res.headers.get("Content-Type") ?? "")) throw new Error("Spark returned a web page instead of an image. Please try again.");
-  const noReplay = endpoint === "/api/generate-figure" || endpoint === "/api/generate-clothing";
   let sawCompleted = false;
   const format = res.headers.get("X-Image-Format");
   const imageType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
+  // Some adapters return a complete JSON result instead of events. Consume
+  // the original response; never send another paid POST to recover a stream.
+  if(/application\/json/i.test(res.headers.get("Content-Type")??"")){
+    const value=await res.json().catch(()=>null);
+    const b64=value?.data?.[0]?.b64_json;
+    if(typeof b64!=="string"||!b64||b64.length>24*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))throw Error("Spark returned no usable image. No automatic retry was sent.");
+    signal?.throwIfAborted();onFrame("data:"+imageType+";base64,"+b64,true);return;
+  }
   let sawAnyEvent = false;
   let streamError: string | undefined;
   const parser = createParser({
@@ -115,17 +122,6 @@ async function runStream(
   }
   signal?.throwIfAborted();
   if (streamError) throw new Error(streamError);
-  if (!sawAnyEvent) {
-    if (noReplay || res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark image generation did not finish. No automatic retry was sent.");
-    const replay = await send(false);
-    if (!replay.ok) {
-      throw new Error(await imageResponseError(replay));
-    }
-    const json = (await replay.json()) as { data?: { b64_json?: string }[] };
-    const b64 = json.data?.[0]?.b64_json;
-    if (!b64) throw new Error("Image generation returned no image");
-    onFrame(`data:image/png;base64,${b64}`, true);
-    return;
-  }
+  if (!sawAnyEvent) throw new Error("Spark image generation did not finish. No automatic retry was sent. Check Spark Activity before retrying.");
   if (!sawCompleted) throw new Error("Image stream ended without a completed event");
 }
