@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { ToolError, type AuthContext } from "@lovable.dev/mcp-js";
+import { ToolError, type AuthContext } from "./tool-contract";
 import type { Database } from "@/integrations/supabase/types";
 
 type RuntimeGlobals = typeof globalThis & { Deno?: { env?: { get?: (name: string) => string | undefined } }; process?: { env?: Record<string, string | undefined> } };

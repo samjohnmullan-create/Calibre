@@ -1,7 +1,8 @@
-import { defineTool, ToolError, type AuthContext } from "@lovable.dev/mcp-js";
+import { defineTool, ToolError, type AuthContext } from "./tool-contract";
 import { supabaseForUser } from "./supabase";
 
-export interface AppContext { readonly canWriteLore: boolean }
+import type { AppContext } from "./tool-contract";
+export type { AppContext } from "./tool-contract";
 export const defineAppTool = defineTool.withAppContext<AppContext>();
 
 export async function canWriteLore(auth: AuthContext): Promise<boolean> {

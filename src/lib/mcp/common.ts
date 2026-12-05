@@ -1,4 +1,4 @@
-import { ToolError, type ToolContext } from "@lovable.dev/mcp-js";
+import { ToolError, type ToolContext } from "./tool-contract";
 import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
 import { supabaseForUser } from "./supabase";

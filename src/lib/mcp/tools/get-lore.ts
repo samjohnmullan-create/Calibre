@@ -1,4 +1,4 @@
-import { defineTool, ToolError } from "@lovable.dev/mcp-js";
+import { defineTool, ToolError } from "../tool-contract";
 import { z } from "zod";
 import { supabaseForUser } from "../supabase";
 import { safeLoreText } from "../lore-text";

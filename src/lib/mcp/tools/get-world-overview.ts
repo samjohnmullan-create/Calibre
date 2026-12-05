@@ -1,4 +1,4 @@
-import { defineTool } from "@lovable.dev/mcp-js";
+import { defineTool } from "../tool-contract";
 import { z } from "zod";
 import { openWorld, worldIdArg, READ, reply, type JObj } from "../common";
 const TABLES = ["lore_entries", "entity_relationships", "maps", "map_features", "manuscripts", "chapters", "calendars", "eras", "realms"] as const;

@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import {z} from "zod";
 import type {SupabaseClient} from "@supabase/supabase-js";
-import type {AuthContext} from "@lovable.dev/mcp-js";
+import type {AuthContext} from "../tool-contract";
 import {defineAppTool,openOwnedWorld,canWriteLore} from "../access";
 import {supabaseForUser} from "../supabase";
 import {fail,reply,READ,worldIdArg} from "../common";

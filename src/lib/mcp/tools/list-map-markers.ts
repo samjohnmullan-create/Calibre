@@ -1,4 +1,4 @@
-import { defineTool } from "@lovable.dev/mcp-js";
+import { defineTool } from "../tool-contract";
 import { z } from "zod";
 import { openWorld, worldIdArg, pageArgs, READ, reply, paged, namesFor, ref, shape } from "../common";
 export default defineTool({
