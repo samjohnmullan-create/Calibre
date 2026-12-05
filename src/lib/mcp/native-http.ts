@@ -1,4 +1,4 @@
-import { authenticateNative, nativeIssuer, nativeOrigin, nativeUnauthorized } from "./native-auth";
+import { authenticateNative, nativeIssuer, nativeOrigin, nativeUnauthorized, NATIVE_FULL_PATH } from "./native-auth";
 import { handleNativeProtocol } from "./native-server";
 
 export async function handleNativeMcp(request: Request, issuer = nativeIssuer()): Promise<Response> {
@@ -14,7 +14,7 @@ export async function handleNativeMcp(request: Request, issuer = nativeIssuer())
   }
   try {
     const started = Date.now();
-    const response = await handleNativeProtocol(request, caller);
+    const response = await handleNativeProtocol(request, caller, undefined, new URL(request.url).pathname === NATIVE_FULL_PATH ? "full" : "compact");
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "no-store");
     console.info("[calibre-native] request", { status: response.status, durationMs: Date.now()-started });
