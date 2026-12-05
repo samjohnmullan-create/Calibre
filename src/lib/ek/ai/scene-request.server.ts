@@ -17,9 +17,10 @@ import {loadArtworkReferences,type LoadedReference} from "./artwork-reference.se
 import {generateOpenRouterArtwork,checkArtworkReferences,ArtworkProviderError} from "./openrouter-artwork.server";
 import {reserveCoins,refundCoins,sparkModeOf} from "./coins.server";
 import {NOT_ENOUGH_COINS,RATE_LIMITED} from "@/lib/ek/coins";
-export async function generateScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,entryId:string){
- const {data:host,error}=await db.from("lore_entries").select("id,type,properties,is_secret").eq("project_id",projectId).eq("id",entryId).maybeSingle();
+export async function generateScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,entryId:string,expectedUpdatedAt?:string){
+ const {data:host,error}=await db.from("lore_entries").select("id,type,properties,is_secret,updated_at").eq("project_id",projectId).eq("id",entryId).maybeSingle();
  if(error||!host||!["story","event"].includes(host.type))return new Response("Open an accessible Story note or Event to generate a saved scene.",{status:400});
+ if(expectedUpdatedAt!==undefined&&Date.parse(host.updated_at)!==Date.parse(expectedUpdatedAt))return new Response("Scene changed; read and approve the current composition before rendering.",{status:409});
  const parsed=sceneSchema.safeParse(readScene(host.properties));
  if(!parsed.success)return new Response("Save a scene with a valid cast first.",{status:400});
  const plan=parsed.data,limitError=sceneReferenceError(plan);

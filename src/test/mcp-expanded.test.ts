@@ -18,6 +18,7 @@ import updateEvent from "@/lib/mcp/tools/update-timeline-event";
 import getImage from "@/lib/mcp/tools/get-entry-image";
 import { checkImagePath, decodeImage, MAX_IMAGE_BYTES } from "@/lib/mcp/images";
 import { checkYears } from "@/lib/mcp/world-write";
+import { safeAsset } from "@/lib/ek/open-worlds";
 const mock = vi.hoisted(() => ({ db: { rpc: vi.fn(), from: vi.fn(), storage: { from: vi.fn() } } }));
 vi.mock("@/lib/mcp/supabase", () => ({ supabaseForUser: vi.fn(async () => mock.db) }));
 const world = "22222222-2222-4222-8222-222222222222";
@@ -49,6 +50,30 @@ describe("expanded admin-only MCP actions", () => {
   it("does not replace existing map artwork or disturb calibration", async () => {
     mock.db.from.mockReturnValueOnce(query({ id: world })).mockReturnValueOnce(query({ id, name: "Map", image_path: `${world}/map.png`, updated_at: "2026-11-19T00:00:00Z" }));
     await expect(uploadImage.handler({ project_id: world, kind: "map", record_id: id, expected_updated_at: "2026-11-19T00:00:00Z", image_base64: "AAAA" }, ctx)).rejects.toThrow("calibration");
+    expect(mock.db.storage.from).not.toHaveBeenCalled();
+  });
+  it("registers first MCP map uploads in the same version format accepted by Open Worlds", async () => {
+    const stamp="2026-11-19T00:00:00Z",path=world+"/maps/"+id+"/v1.png";
+    const history={...query(null),limit:vi.fn(async()=>({data:[],error:null}))};
+    history.select.mockReturnValue(history);history.eq.mockReturnValue(history);
+    const update={...query({id,name:"Map",updated_at:stamp}),update:vi.fn(),is:vi.fn()};
+    update.select.mockReturnValue(update);update.eq.mockReturnValue(update);update.update.mockReturnValue(update);update.is.mockReturnValue(update);
+    const asset={insert:vi.fn(async(_row:{map_id:string;project_id:string;storage_path:string;size_bytes:number;mime:string})=>({error:null}))};
+    const bucket={upload:vi.fn(async()=>({error:null})),remove:vi.fn()};
+    mock.db.storage.from.mockReturnValue(bucket);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id,name:"Map",image_path:null,updated_at:stamp})).mockReturnValueOnce(history).mockReturnValueOnce(update).mockReturnValueOnce(asset);
+    const result=await uploadImage.handler({project_id:world,kind:"map",record_id:id,expected_updated_at:stamp,image_base64:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6T7sAAAAASUVORK5CYII="},ctx);
+    expect(result.structuredContent).toMatchObject({saved:true,width:1,height:1});
+    expect(bucket.upload).toHaveBeenCalledWith(path,expect.any(Uint8Array),{contentType:"image/png",upsert:false});
+    expect(asset.insert).toHaveBeenCalledWith(expect.objectContaining({storage_path:path,version:1}));
+    expect(safeAsset({id,project_id:world,parent_map_id:null,lore_entry_id:null,name:"Map",scale:"world",image_path:path,width:1,height:1},asset.insert.mock.calls[0][0],world)).toBe(true);
+  });
+  it("does not overwrite history when an empty map still has registered assets",async()=>{
+    const stamp="2026-11-19T00:00:00Z";
+    const history={...query(null),limit:vi.fn(async()=>({data:[{id}],error:null}))};
+    history.select.mockReturnValue(history);history.eq.mockReturnValue(history);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id,name:"Map",image_path:null,updated_at:stamp})).mockReturnValueOnce(history);
+    await expect(uploadImage.handler({project_id:world,kind:"map",record_id:id,expected_updated_at:stamp,image_base64:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6T7sAAAAASUVORK5CYII="},ctx)).rejects.toThrow("Existing map artwork history");
     expect(mock.db.storage.from).not.toHaveBeenCalled();
   });
   it("refuses invalid image data and enforces 4 MB", () => {
