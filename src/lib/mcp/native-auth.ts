@@ -3,6 +3,8 @@ import type { AuthContext } from "./tool-contract";
 
 export const NATIVE_MCP_PATH = "/mcp-native";
 export const NATIVE_MCP_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp-native";
+export const NATIVE_FULL_PATH = "/mcp-native-full";
+export const NATIVE_FULL_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp-native-full";
 const PRODUCTION_ORIGIN = "https://calibreco.com.au";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const keysets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -55,15 +57,15 @@ export function nativeMetadata(request: Request, issuer: string, deployment?: st
     return new Response(null, {status:405,headers:{...headers,Allow:"GET, HEAD, OPTIONS"}});
   }
   return new Response(request.method === "HEAD" ? null : JSON.stringify({
-    resource: nativeOrigin(request, deployment) + NATIVE_MCP_PATH,
-    resource_name: "Calibre Native",
+    resource: nativeOrigin(request, deployment) + (new URL(request.url).pathname === NATIVE_FULL_METADATA_PATH ? NATIVE_FULL_PATH : NATIVE_MCP_PATH),
+    resource_name: new URL(request.url).pathname === NATIVE_FULL_METADATA_PATH ? "Calibre Native Full" : "Calibre Native",
     authorization_servers: [issuer],
     bearer_methods_supported: ["header"],
   }), {status:200,headers});
 }
 export function nativeUnauthorized(request: Request, deployment?: string): Response {
   return Response.json({error:"unauthorized"}, {status:401,headers:{
-    "WWW-Authenticate": `Bearer realm="calibre", resource_metadata="${nativeOrigin(request, deployment) + NATIVE_MCP_METADATA_PATH}"`,
+    "WWW-Authenticate": `Bearer realm="calibre", resource_metadata="${nativeOrigin(request, deployment) + (new URL(request.url).pathname === NATIVE_FULL_PATH ? NATIVE_FULL_METADATA_PATH : NATIVE_MCP_METADATA_PATH)}"`,
     "Cache-Control": "no-store",
   }});
 }
