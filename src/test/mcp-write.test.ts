@@ -8,6 +8,11 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { advancedAudioTools, previewNarrationBatch, queueNarrationBatch, previewAudioMix, saveAudioMix, prepareAudiobook, exportAudiobook, importRecording } from "@/lib/mcp/tools/advanced-audio";
+import { decodePcmWav, joinPcmClips } from "@/lib/ek/audio-pcm";
+import { encodeSceneWav, EXPORT_RATE } from "@/lib/ek/scene-audio-export";
+import { bookAudioPlanSchema, reviewBookAudioOrder } from "@/lib/ek/audio-package-plan";
+import { createHash } from "node:crypto";
 import { advancedWritingTools, getWritingPlan, saveBookProfile, saveChapterVoice, saveThread, removeThread, saveRecap, readWritingDraft, generateWriting } from "@/lib/mcp/tools/advanced-writing";
 import getManuscriptContent from "@/lib/mcp/tools/get-manuscript-content";
 import { blankProfile } from "@/lib/ek/manuscript-style";
@@ -113,7 +118,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 137 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 144 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_WRITING", "false");
@@ -126,7 +131,7 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 137 : 24);
+    expect(names).toHaveLength(admin ? 144 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
@@ -134,6 +139,8 @@ describe("actual tools/list discovery", () => {
     for(const tool of [...mediaWorkspaceTools,...publicationTools,...speciesAnatomyTools,...naturalForgeParityTools,...advancedAtlasTools])expect(names.includes(tool.name)).toBe(admin);
     for(const tool of advancedWritingTools.filter(t=>t!==generateWriting))expect(names.includes(tool.name)).toBe(admin);
     expect(names).not.toContain("generate_reviewed_spark_writing");
+    for(const tool of advancedAudioTools.filter(t=>t!==queueNarrationBatch))expect(names.includes(tool.name)).toBe(admin);
+    expect(names).not.toContain("queue_reviewed_narration_batch");
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -149,9 +156,10 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?146:24);
+      expect(names).toHaveLength(admin?154:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("generate_reviewed_spark_writing")).toBe(admin);
+      expect(names.includes("queue_reviewed_narration_batch")).toBe(admin);
       expect(names.includes("queue_lore_audio")).toBe(admin);expect(names.includes("queue_chapter_narration_segment")).toBe(admin);
       for(const name of ["generate_artwork","generate_transparent_asset","generate_reference_sheet","edit_image","generate_outfit"]) expect(names.includes(name)).toBe(admin);
     }
@@ -884,5 +892,104 @@ describe("advanced Writing Studio MCP planning and review",()=>{
     const r=await getManuscriptContent.handler({project_id:world,chapter_id:user,offset:0,max_chars:12000},ctx);
     expect(r.structuredContent).toMatchObject({text:"",section:{total_chars:0}});
     expect(JSON.stringify(r)).not.toContain("Hidden prose");
+  });
+});
+
+describe("advanced audio batches and reviewed private exports",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();mock.db.storage.from.mockReset();vi.stubEnv("WORLD_AUDIO_ENABLED","true");});
+  afterEach(()=>vi.unstubAllEnvs());
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world,chapter_id:entry,expected_updated_at:stamp,batch_id:user};
+  const wav=new Uint8Array(encodeSceneWav([Float32Array.from([.25,-.25,.5,-.5])],EXPORT_RATE,0));
+  const filename=worldAudioName("voice","Chapter One",user,"audio/wav");
+  const chapter={id:entry,title:"Chapter One",updated_at:stamp},book={id:user,title:"Moonrise"};
+  const request={voice_filenames:[filename],gap_ms:150,voice_volume:1,duration:60,tracks:[]};
+  function privateLibrary(){
+    const bucket={list:vi.fn(async()=>({data:[{name:filename,metadata:{size:wav.length}}],error:null})),download:vi.fn(async()=>({data:{size:wav.length,arrayBuffer:async()=>wav.buffer.slice(wav.byteOffset,wav.byteOffset+wav.byteLength)},error:null})),upload:vi.fn(async()=>({error:null}))};
+    mock.db.storage.from.mockReturnValue(bucket);return bucket;
+  }
+  function chapterRows(rows:unknown[]){
+    const q={select:vi.fn(),eq:vi.fn(),order:vi.fn(),limit:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.order.mockReturnValue(q);return q;
+  }
+  for(const tool of advancedAudioTools)it(tool.name+" rechecks verified administrator access",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("rejects a stale chapter before preparing any audio",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({...chapter,updated_at:"2026-11-20T00:00:00Z"}));
+    await expect(previewNarrationBatch.handler({...args,request:{kind:"chapter",speaker:{kind:"character",entryId:user}},char_offset:0,max_chars:12000},ctx)).rejects.toThrow("changed");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("previews exact spoken clips and queues only a matching approved batch",async()=>{
+    vi.stubEnv("CALIBRE_DURABLE_AUDIO","1");vi.stubEnv("CALIBRE_DURABLE_SCENES","1");vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","true");vi.stubEnv("OPENROUTER_API_KEY","test-only");
+    const coins=await import("@/lib/ek/ai/coins.server"),adapter=await import("@/lib/ek/ai/durable-audio.server");
+    const mode=vi.spyOn(coins,"sparkModeOf").mockResolvedValue("lite"),submit=vi.spyOn(adapter,"startAudioScene").mockResolvedValue({ok:true,id:user});
+    try{
+      const speaker={kind:"narrator" as const,profile:{model:"x-ai/grok-voice-tts-1.0" as const,voice:"eve",description:"",accent:"",pronunciation:"",pronunciationRules:"Kael = Kale"}};
+      const req={...args,request:{kind:"scene" as const,label:"Crossing",parts:[{text:"Kael crossed the bridge.",speaker}]}};
+      function inputs(){mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(chapter)).mockReturnValueOnce(query({coins:2}));}
+      inputs();const preview=await previewNarrationBatch.handler({...req,char_offset:0,max_chars:12000},ctx);
+      expect(preview.structuredContent).toMatchObject({clip_count:1,estimated_total_coins:2,mode:"lite"});
+      expect(JSON.parse(preview.structuredContent.json_chunk as string)).toMatchObject([{position:1,speaker:"Narrator",spoken_text:"Kale crossed the bridge."}]);
+      expect(submit).not.toHaveBeenCalled();
+      inputs();await expect(queueNarrationBatch.handler({...req,review_digest:"a".repeat(64),approval:"queue_one_reviewed_audio_batch",accept_worker_price_variation:true},ctx)).rejects.toThrow("changed");
+      expect(submit).not.toHaveBeenCalled();
+      inputs();const queued=await queueNarrationBatch.handler({...req,review_digest:preview.structuredContent.review_digest as string,approval:"queue_one_reviewed_audio_batch",accept_worker_price_variation:true},ctx);
+      expect(queued.structuredContent).toMatchObject({accepted:true,batch_id:user,clip_count:1});
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({owner:user,projectId:world,chapterId:entry,sceneId:user}),[expect.objectContaining({speaker:"Narrator",payload:expect.objectContaining({input:"Kale crossed the bridge."})})]);
+    }finally{mode.mockRestore();submit.mockRestore();}
+  });
+  it("does not queue a paid batch with the audio gate disabled",async()=>{
+    vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","false");
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    await expect(queueNarrationBatch.handler({project_id:world} as never,ctx)).rejects.toThrow("Paid MCP audio is disabled");
+    expect(mock.db.from).toHaveBeenCalledTimes(1);
+  });
+  it("decodes the existing PCM WAV exporter and joins clips with exact spacing",()=>{
+    const samples=decodePcmWav(wav);
+    expect(samples.length).toBe(4);expect(samples[0]).toBeCloseTo(.25,3);
+    expect(joinPcmClips([samples,samples],1).length).toBe(8+24);
+    expect(()=>decodePcmWav(wav.slice(0,-1))).toThrow("16-bit PCM WAV");
+    expect(()=>decodePcmWav(Uint8Array.from([73,68,51,0]))).toThrow("16-bit PCM WAV");
+  });
+  it("previews a private PCM assembly without saving and uses only the caller folder",async()=>{
+    const bucket=privateLibrary();
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    const r=await previewAudioMix.handler({project_id:world,request,browser_project_only:false},ctx);
+    expect(r.structuredContent).toMatchObject({saved:false,preview_included:true,size_bytes:wav.length});
+    expect(bucket.list).toHaveBeenCalledWith(user+"/"+world,{limit:100});
+    expect(bucket.download).toHaveBeenCalledWith(user+"/"+world+"/"+filename);
+    expect(bucket.upload).not.toHaveBeenCalled();
+  });
+  it("does not save a mix whose source review digest differs",async()=>{
+    const bucket=privateLibrary();
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    await expect(saveAudioMix.handler({project_id:world,request,review_digest:"a".repeat(64),recording_id:entry,title:"New mix",approval:"save_reviewed_audio_mix"},ctx)).rejects.toThrow("changed");
+    expect(bucket.upload).not.toHaveBeenCalled();
+  });
+  it("builds a reviewed audiobook plan in actual chapter order",async()=>{
+    const bucket=privateLibrary();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(chapterRows([chapter]));
+    const r=await prepareAudiobook.handler({project_id:world,manuscript_id:user,recordings:[{chapter_id:entry,filename}]},ctx);
+    const plan=bookAudioPlanSchema.parse(r.structuredContent.plan);
+    expect(plan.chapters).toEqual([{id:entry,title:chapter.title,updatedAt:stamp,filename,size:wav.length,sha256:createHash("sha256").update(wav).digest("hex")}]);
+    expect(reviewBookAudioOrder(plan,[chapter])).toEqual({start:1,end:1});
+    expect(()=>reviewBookAudioOrder(plan,[{...chapter,updated_at:"2026-11-20T00:00:00Z"}])).toThrow("changed");
+    expect(bucket.upload).not.toHaveBeenCalled();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(book)).mockReturnValueOnce(chapterRows([chapter]));
+    const zip=await exportAudiobook.handler({project_id:world,plan,review_digest:r.structuredContent.review_digest as string,approval:"export_reviewed_audiobook"},ctx);
+    const payload=zip.content.find(c=>c.type==="resource");
+    expect(payload).toMatchObject({type:"resource",resource:{mimeType:"application/zip"}});
+    if(payload?.type==="resource"&&"blob" in payload.resource)expect(Buffer.from(payload.resource.blob,"base64").readUInt32LE(0)).toBe(0x04034b50);
+  });
+  it("rejects a plan with filenames outside the private library format",()=>{
+    expect(bookAudioPlanSchema.safeParse({version:1,projectId:world,bookId:user,title:"Moonrise",chapters:[{id:entry,title:"One",updatedAt:stamp,filename:"../private.wav",size:100,sha256:"a".repeat(64)}]}).success).toBe(false);
+  });
+  it("rejects invalid imported bytes without uploading",async()=>{
+    const bucket=privateLibrary();mock.db.from.mockReturnValueOnce(query({id:world}));
+    await expect(importRecording.handler({project_id:world,recording_id:entry,title:"Invalid",role:"voice",mime:"audio/wav",audio_base64:"AAAAAAA=",approval:"import_one_audio_recording"},ctx)).rejects.toThrow("invalid MP3/WAV");
+    expect(bucket.upload).not.toHaveBeenCalled();
   });
 });
