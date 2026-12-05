@@ -8,6 +8,7 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { worldAdministrationTools, inspectCollaborators, createWorldInvite, manageWorldInvite, changeWorldMember, saveRealm, saveCustomType, saveEra, removeEra, removeRelationship, inviteReference, pgTextArray } from "@/lib/mcp/tools/world-administration";
 import { advancedAudioTools, previewNarrationBatch, queueNarrationBatch, previewAudioMix, saveAudioMix, prepareAudiobook, exportAudiobook, importRecording } from "@/lib/mcp/tools/advanced-audio";
 import { decodePcmWav, joinPcmClips } from "@/lib/ek/audio-pcm";
 import { encodeSceneWav, EXPORT_RATE } from "@/lib/ek/scene-audio-export";
@@ -118,7 +119,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 144 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 153 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_WRITING", "false");
@@ -131,7 +132,7 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 144 : 24);
+    expect(names).toHaveLength(admin ? 153 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
@@ -141,6 +142,7 @@ describe("actual tools/list discovery", () => {
     expect(names).not.toContain("generate_reviewed_spark_writing");
     for(const tool of advancedAudioTools.filter(t=>t!==queueNarrationBatch))expect(names.includes(tool.name)).toBe(admin);
     expect(names).not.toContain("queue_reviewed_narration_batch");
+    for(const tool of worldAdministrationTools)expect(names.includes(tool.name)).toBe(admin);
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -156,7 +158,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?154:24);
+      expect(names).toHaveLength(admin?163:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("generate_reviewed_spark_writing")).toBe(admin);
       expect(names.includes("queue_reviewed_narration_batch")).toBe(admin);
@@ -991,5 +993,112 @@ describe("advanced audio batches and reviewed private exports",()=>{
     const bucket=privateLibrary();mock.db.from.mockReturnValueOnce(query({id:world}));
     await expect(importRecording.handler({project_id:world,recording_id:entry,title:"Invalid",role:"voice",mime:"audio/wav",audio_base64:"AAAAAAA=",approval:"import_one_audio_recording"},ctx)).rejects.toThrow("invalid MP3/WAV");
     expect(bucket.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("owner world collaboration and definition administration",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();mock.db.rpc.mockReset();mock.db.rpc.mockResolvedValue({data:true,error:null});});
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world};
+  const other=entry;
+  const invite={code:"private-invite-bearer-value",role:"viewer",created_at:stamp,expires_at:"2099-01-01T00:00:00Z",revoked:false,accepted_by:null,accepted_at:null};
+  const member={user_id:other,role:"viewer",display_name:"Collaborator",email:"private@example.invalid",joined_at:stamp};
+  const owner={...member,user_id:user,role:"owner"};
+  const fields={name:"First Age",start_year:0,end_year:100,calendar_id:null,color:"#445566",description:null};
+  const definition={key:"guild_recipe",label:"Guild recipe",category:"Objects" as const,fields:["Motto","Description"]};
+  const realm={id:entry,project_id:world,name:"Moon",kind:"world",description:null,parent_realm_id:null,coordinate_system:"local",updated_at:stamp};
+  function invitationRows(rows:unknown[]){
+    const q={...query(null),is:vi.fn(),gt:vi.fn(),order:vi.fn(),limit:vi.fn(async()=>({data:rows,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.is.mockReturnValue(q);q.gt.mockReturnValue(q);q.order.mockReturnValue(q);return q;
+  }
+  function writable(row:unknown){
+    const q={...query(row),insert:vi.fn(),update:vi.fn(),delete:vi.fn(),filter:vi.fn(),is:vi.fn(),single:vi.fn(async()=>({data:row,error:null}))};
+    for(const key of ["select","eq","insert","update","delete","filter","is"] as const)q[key].mockReturnValue(q);
+    return q;
+  }
+  for(const tool of worldAdministrationTools)it(tool.name+" rechecks administrator permission",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("lists active invitations without exposing codes or collaborator emails",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(invitationRows([invite]));
+    mock.db.rpc.mockResolvedValueOnce({data:true,error:null}).mockResolvedValueOnce({data:[owner,member],error:null});
+    const r=await inspectCollaborators.handler(args,ctx);
+    expect(r.structuredContent).toMatchObject({members:[{user_id:user,role:"owner"},{user_id:other,role:"viewer"}],active_invites:[{invite_ref:inviteReference(world,invite),role:"viewer"}]});
+    expect(JSON.stringify(r)).not.toContain(invite.code);
+    expect(JSON.stringify(r)).not.toContain(member.email);
+  });
+  it("creates only the explicitly approved viewer/editor invitation",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(invite));
+    mock.db.rpc.mockResolvedValueOnce({data:true,error:null}).mockResolvedValueOnce({data:invite.code,error:null});
+    const r=await createWorldInvite.handler({...args,role:"viewer",approval:"create_one_world_invite",include_invite_link:false},ctx);
+    expect(r.structuredContent).toMatchObject({created:true,invite_path:null,invite:{role:"viewer"}});
+    expect(mock.db.rpc).toHaveBeenCalledWith("create_project_invite",{_project:world,_role:"viewer"});
+    expect(JSON.stringify(r)).not.toContain(invite.code);
+  });
+  it("requires exact scope and an unambiguous invitation reference",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(invitationRows([invite,{...invite,code:"another-private-code"}]));
+    await expect(manageWorldInvite.handler({...args,invite_ref:inviteReference(world,invite),operation:"revoke",approval:"revoke_one_world_invite"},ctx)).rejects.toThrow("ambiguous");
+    expect(mock.db.rpc).not.toHaveBeenCalledWith("revoke_project_invite",expect.anything());
+  });
+  it("never alters the world's owner",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    await expect(changeWorldMember.handler({...args,member_id:user,expected_role:"editor",expected_joined_at:stamp,change:{operation:"remove",approval:"remove_one_world_member"}},ctx)).rejects.toThrow("owner cannot");
+    expect(mock.db.rpc).toHaveBeenCalledTimes(1);
+  });
+  it("requires a matching role and membership date before changes",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    mock.db.rpc.mockResolvedValueOnce({data:true,error:null}).mockResolvedValueOnce({data:[member],error:null});
+    await expect(changeWorldMember.handler({...args,member_id:other,expected_role:"editor",expected_joined_at:stamp,change:{operation:"remove",approval:"remove_one_world_member"}},ctx)).rejects.toThrow("changed");
+    expect(mock.db.rpc).toHaveBeenCalledTimes(2);
+  });
+  it("changes a single reviewed member role using the existing owner RPC",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    mock.db.rpc.mockResolvedValueOnce({data:true,error:null}).mockResolvedValueOnce({data:[member],error:null}).mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:[{...member,role:"editor"}],error:null});
+    const r=await changeWorldMember.handler({...args,member_id:other,expected_role:"viewer",expected_joined_at:stamp,change:{operation:"set_role",role:"editor",approval:"change_one_world_member_role"}},ctx);
+    expect(r.structuredContent).toMatchObject({member_id:other,role:"editor",previous_role:"viewer"});
+    expect(mock.db.rpc).toHaveBeenCalledWith("set_project_member_role",{_project:world,_user:other,_role:"editor"});
+  });
+  it("rejects circular realm hierarchy changes",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(realm)).mockReturnValueOnce(query({...realm,id:user,parent_realm_id:entry}));
+    await expect(saveRealm.handler({...args,realm_id:entry,expected_updated_at:stamp,name:"Moon",kind:"world",description:null,parent_realm_id:user},ctx)).rejects.toThrow("descendants");
+    expect(mock.db.from).toHaveBeenCalledTimes(3);
+  });
+  it("rejects built-in type shadowing and protected custom fields",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world}));
+    await expect(saveCustomType.handler({...args,type_id:entry,expected:null,definition:{...definition,key:"character"}},ctx)).rejects.toThrow("built-in");
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(null));
+    await expect(saveCustomType.handler({...args,type_id:entry,expected:null,definition:{...definition,fields:["_character_memories"]}},ctx)).rejects.toThrow("system properties");
+  });
+  it("retains the stable key of an existing custom type",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,...definition}));
+    await expect(saveCustomType.handler({...args,type_id:entry,expected:definition,definition:{...definition,key:"changed_key"}},ctx)).rejects.toThrow("cannot be changed");
+  });
+  it("serializes custom field snapshots as quoted Postgres arrays",()=>{
+    expect(pgTextArray(["Motto","With, comma","A\"quote"])).toBe('{"Motto","With, comma","A\\"quote"}');
+  });
+  it("rejects reversed era dates and calendars from outside the world",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(null));
+    await expect(saveEra.handler({...args,era_id:entry,expected:null,era:{...fields,end_year:-1}},ctx)).rejects.toThrow("end before");
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(null)).mockReturnValueOnce(query(null));
+    await expect(saveEra.handler({...args,era_id:entry,expected:null,era:{...fields,calendar_id:user}},ctx)).rejects.toThrow("Calendar must belong");
+  });
+  it("saves a new era through the existing world-scoped table",async()=>{
+    const saved=writable({id:entry,...fields});
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(null)).mockReturnValueOnce(saved);
+    const r=await saveEra.handler({...args,era_id:entry,expected:null,era:fields},ctx);
+    expect(r.structuredContent).toMatchObject({era:{id:entry,...fields}});
+    expect(saved.insert).toHaveBeenCalledWith({project_id:world,id:entry,...fields});
+  });
+  it("does not remove an era whose snapshot changed",async()=>{
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,...fields,name:"Second Age"}));
+    await expect(removeEra.handler({...args,era_id:entry,expected:fields,approval:"delete_one_timeline_era"},ctx)).rejects.toThrow("current era");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("does not delete a relationship with changed endpoints",async()=>{
+    const expected={source_id:user,target_id:entry,rel_type:"allied_with",notes:null,valid_from:null,valid_to:null};
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,...expected,target_id:world}));
+    await expect(removeRelationship.handler({...args,relationship_id:entry,expected,approval:"delete_one_lore_relationship"},ctx)).rejects.toThrow("current relationship snapshot");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
   });
 });
