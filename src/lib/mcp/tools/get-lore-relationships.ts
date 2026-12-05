@@ -1,4 +1,4 @@
-import { defineTool } from "@lovable.dev/mcp-js";
+import { defineTool } from "../tool-contract";
 import { z } from "zod";
 import { relLabel } from "@/lib/ek/lore-types";
 import { openWorld, worldIdArg, READ, reply, namesFor, ref, fail } from "../common";
