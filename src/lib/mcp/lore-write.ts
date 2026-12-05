@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ToolError } from "@lovable.dev/mcp-js";
+import { ToolError } from "./tool-contract";
 import type { Json } from "@/integrations/supabase/types";
 import { BUILTIN_TYPES } from "@/lib/ek/lore-types";
 import type { Db } from "./common";
