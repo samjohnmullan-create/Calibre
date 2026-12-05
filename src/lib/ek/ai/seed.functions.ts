@@ -11,15 +11,19 @@ export const suggestMapSeed = createServerFn({ method: "POST" })
     if (d.imageDataUrl && (d.imageDataUrl.length > 1_500_000 || !d.imageDataUrl.startsWith("data:image/"))) throw new Error("Bad image");
     return { ...d, nearby: (d.nearby ?? []).slice(0, 40).map((s) => String(s).slice(0, 80)) };
   })
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "text", async (mode) => {
+  .handler(async ({ data, context }) => {
     const { supabase } = context;
-    // RLS ensures the caller can see this map.
+    // Reading a map does not confer permission to generate paid content for it.
     const { data: map, error } = await supabase.from("maps").select("id, name, description, project_id, lore_entry_id, realm_id").eq("id", data.mapId).single();
     if (error || !map) return { ok: false as const, error: "Map not found." };
+    const allowed=await supabase.rpc("can_edit_project",{_project:map.project_id});
+    if(allowed.error||!allowed.data)return {ok:false as const,error:"Only world editors can generate map suggestions."};
+    if(!process.env.OPENROUTER_API_KEY?.trim())return {ok:false as const,error:"Map suggestions are not configured. No coins charged."};
+    return (await import("./coins.server")).charged(context.userId,"text",async mode=>{
     const { data: project } = await supabase.from("projects").select("name, description").eq("id", map.project_id).single();
     let place = "";
     if (map.lore_entry_id) {
-      const { data: e } = await supabase.from("lore_entries").select("name, type, summary").eq("id", map.lore_entry_id).single();
+      const { data: e } = await supabase.from("lore_entries").select("name, type, summary").eq("project_id",map.project_id).eq("id", map.lore_entry_id).single();
       if (e) place = `${e.name} (${e.type}): ${e.summary ?? ""}`;
     }
     const { data: names } = await supabase.from("lore_entries").select("name, type").eq("project_id", map.project_id).order("updated_at", { ascending: false }).limit(60);
@@ -42,4 +46,5 @@ export const suggestMapSeed = createServerFn({ method: "POST" })
     } catch (e) {
       return { ok: false as const, error: e instanceof GatewayError ? e.message : "The AI couldn't make a suggestion." };
     }
-  }));
+    });
+  });

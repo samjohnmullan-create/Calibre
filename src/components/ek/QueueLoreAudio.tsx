@@ -23,6 +23,9 @@ export function QueueLoreAudio({projectId,entryId,request,disabled}:{projectId:s
   }catch{if(mounted.current&&current.current===scope)setNotice("Submission not confirmed. Refresh Activity before retrying.");}
   finally{running.current=false;if(mounted.current)setBusy(false);}
  }
- if(!availability.data?.[request.kind])return null;
+ if(!owner)return null;
+ if(availability.isPending)return <p className="text-xs text-muted-foreground">Checking background audio availability…</p>;
+ if(availability.isError)return <div className="space-y-1"><p role="alert" className="text-xs text-destructive">Could not check background audio availability.</p><button type="button" className="text-xs underline" onClick={()=>void availability.refetch()}>Retry availability check</button></div>;
+ if(!availability.data?.[request.kind])return <p className="text-xs text-muted-foreground">{request.kind==="sound"?"Background sounds require a configured sound provider.":request.kind==="music-pro"?"Full-song generation is currently unavailable.":"Background music is currently unavailable."} No request has been submitted.</p>;
  return <div className="space-y-1"><SparkButton type="button" actions={[request.kind==="music-pro"?"music_pro":"write"]} disabled={busy||disabled} onClick={queue}>{busy?"Submitting…":request.kind==="music-pro"?"Generate full song in background":"Generate in background"}</SparkButton>{notice&&<p role="status" className="text-xs">{notice}</p>}</div>;
 }

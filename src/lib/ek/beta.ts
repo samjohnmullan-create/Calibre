@@ -53,7 +53,9 @@ export const useCoinAccess = () => {
 
 export const pricesQuery = queryOptions({
   queryKey: ["coins", "prices"],
-  queryFn: async () => (await supabase.rpc("list_coin_prices")).data ?? [],
+  staleTime: 60_000,
+  retry: 2,
+  queryFn: async () => { const {data,error}=await supabase.rpc("list_coin_prices"); if(error||!data)throw new Error("Spark prices could not be loaded."); return data; },
 });
 
 export const useIsAdmin = () => {
