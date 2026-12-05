@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { inspectMcpRequest, inspectMcpResponse } from "./lib/mcp/discovery-diagnostics";
 import { DIRECT_MCP_PATH, DIRECT_MCP_METADATA_PATH, directMcpMetadata, directMcpChallenge, directMcpFailure } from "./lib/mcp/direct-connection";
 
 type ServerEntry = {
@@ -56,10 +57,15 @@ export default {
         return directMcpMetadata(request, import.meta.env.VITE_SUPABASE_PROJECT_ID);
       }
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
       if (pathname === DIRECT_MCP_PATH) {
-        return directMcpChallenge(request, response);
+        const started = Date.now();
+        const info = await inspectMcpRequest(request);
+        const response = directMcpChallenge(request, await handler.fetch(request, env, ctx));
+        const details = await inspectMcpResponse(info, response);
+        console.info("[calibre-mcp] discovery", { ...info, ...details, durationMs: Date.now() - started });
+        return response;
       }
+      const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);
     } catch (error) {
       console.error(error);
