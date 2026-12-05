@@ -116,7 +116,7 @@ export const getAudioCapabilities=defineAppTool({
     let catalog=STATIC_VOICE_CATALOG,live=false;
     try{catalog=await (await import("@/lib/ek/ai/speech-catalog.server")).speechCatalog();live=true;}catch{/* fallback */}
     const music=Boolean(process.env.OPENROUTER_API_KEY?.trim()),sound=Boolean(process.env.ELEVENLABS_API_KEY?.trim());
-    return reply({paid_mcp_audio_enabled:paidEnabled(),library_enabled:process.env.WORLD_AUDIO_ENABLED==="true",background_narration:a.durableAudioEnabled()&&music,background_music:a.durableLoreAudioEnabled()&&music,background_sound:a.durableLoreAudioEnabled()&&sound,full_song:a.durableMusicProEnabled()&&music,voice_catalog_live:live,voices:catalog.map(m=>({id:m.id,label:m.label,voices:m.voices}))});
+    return reply({paid_mcp_audio_enabled:paidEnabled(),library_enabled:process.env.WORLD_AUDIO_ENABLED==="true",background_narration:a.durableAudioEnabled()&&music,background_scenes:a.durableSceneEnabled()&&music,full_chapter_narration:a.durableSceneEnabled()&&music&&process.env.CALIBRE_CHAPTER_AUDIO==="1",private_pcm_mixing:process.env.WORLD_AUDIO_ENABLED==="true",reviewed_audiobook_plans:process.env.WORLD_AUDIO_ENABLED==="true",background_music:a.durableLoreAudioEnabled()&&music,background_sound:a.durableLoreAudioEnabled()&&sound,full_song:a.durableMusicProEnabled()&&music,voice_catalog_live:live,voices:catalog.map(m=>({id:m.id,label:m.label,voices:m.voices}))});
   }
 });
 export const listAudioJobs=defineAppTool({
