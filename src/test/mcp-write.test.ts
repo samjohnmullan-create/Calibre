@@ -921,6 +921,26 @@ describe("advanced audio batches and reviewed private exports",()=>{
     await expect(previewNarrationBatch.handler({...args,request:{kind:"chapter",speaker:{kind:"character",entryId:user}},char_offset:0,max_chars:12000},ctx)).rejects.toThrow("changed");
     expect(mock.db.from).toHaveBeenCalledTimes(2);
   });
+  it("previews exact spoken clips and queues only a matching approved batch",async()=>{
+    vi.stubEnv("CALIBRE_DURABLE_AUDIO","1");vi.stubEnv("CALIBRE_DURABLE_SCENES","1");vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","true");vi.stubEnv("OPENROUTER_API_KEY","test-only");
+    const coins=await import("@/lib/ek/ai/coins.server"),adapter=await import("@/lib/ek/ai/durable-audio.server");
+    const mode=vi.spyOn(coins,"sparkModeOf").mockResolvedValue("lite"),submit=vi.spyOn(adapter,"startAudioScene").mockResolvedValue({ok:true,id:user});
+    try{
+      const speaker={kind:"narrator" as const,profile:{model:"x-ai/grok-voice-tts-1.0" as const,voice:"eve",description:"",accent:"",pronunciation:"",pronunciationRules:"Kael = Kale"}};
+      const req={...args,request:{kind:"scene" as const,label:"Crossing",parts:[{text:"Kael crossed the bridge.",speaker}]}};
+      function inputs(){mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(chapter)).mockReturnValueOnce(query({coins:2}));}
+      inputs();const preview=await previewNarrationBatch.handler({...req,char_offset:0,max_chars:12000},ctx);
+      expect(preview.structuredContent).toMatchObject({clip_count:1,estimated_total_coins:2,mode:"lite"});
+      expect(JSON.parse(preview.structuredContent.json_chunk as string)).toMatchObject([{position:1,speaker:"Narrator",spoken_text:"Kale crossed the bridge."}]);
+      expect(submit).not.toHaveBeenCalled();
+      inputs();await expect(queueNarrationBatch.handler({...req,review_digest:"a".repeat(64),approval:"queue_one_reviewed_audio_batch",accept_worker_price_variation:true},ctx)).rejects.toThrow("changed");
+      expect(submit).not.toHaveBeenCalled();
+      inputs();const queued=await queueNarrationBatch.handler({...req,review_digest:preview.structuredContent.review_digest as string,approval:"queue_one_reviewed_audio_batch",accept_worker_price_variation:true},ctx);
+      expect(queued.structuredContent).toMatchObject({accepted:true,batch_id:user,clip_count:1});
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({owner:user,projectId:world,chapterId:entry,sceneId:user}),[expect.objectContaining({speaker:"Narrator",payload:expect.objectContaining({input:"Kale crossed the bridge."})})]);
+    }finally{mode.mockRestore();submit.mockRestore();}
+  });
   it("does not queue a paid batch with the audio gate disabled",async()=>{
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO","false");
     mock.db.from.mockReturnValueOnce(query({id:world}));
