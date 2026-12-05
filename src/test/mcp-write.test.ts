@@ -8,6 +8,8 @@ import updateLore from "@/lib/mcp/tools/update-lore-entry";
 import { createWorld, updateWorld } from "@/lib/mcp/tools/worlds";
 import { canWriteLore, openOwnedWorld } from "@/lib/mcp/access";
 import { appendBody, mergeFacts, validateFacts } from "@/lib/mcp/lore-write";
+import { documentRecoveryTools, validateRichNode, editRichDocument, previewDocumentEdit, applyDocumentEdit, previewRevision, restoreRevision, removeFact } from "@/lib/mcp/tools/document-recovery";
+import searchWorldContent from "@/lib/mcp/tools/search-world-content";
 import { worldAdministrationTools, inspectCollaborators, createWorldInvite, manageWorldInvite, changeWorldMember, saveRealm, saveCustomType, saveEra, removeEra, removeRelationship, inviteReference, pgTextArray } from "@/lib/mcp/tools/world-administration";
 import { advancedAudioTools, previewNarrationBatch, queueNarrationBatch, previewAudioMix, saveAudioMix, prepareAudiobook, exportAudiobook, importRecording } from "@/lib/mcp/tools/advanced-audio";
 import { decodePcmWav, joinPcmClips } from "@/lib/ek/audio-pcm";
@@ -119,7 +121,7 @@ describe("admin-only assistant writing", () => {
 
 describe("actual tools/list discovery", () => {
   afterEach(() => vi.unstubAllEnvs());
-  for (const admin of [false, true]) it(`advertises ${admin ? 153 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
+  for (const admin of [false, true]) it(`advertises ${admin ? 158 : 24} tools for ${admin ? "admin" : "ordinary"} callers`, async () => {
     vi.stubEnv("CALIBRE_MCP_PAID_GENERATION", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_AUDIO", "false");
     vi.stubEnv("CALIBRE_MCP_PAID_WRITING", "false");
@@ -132,7 +134,7 @@ describe("actual tools/list discovery", () => {
       }
       return tools;
     });
-    expect(names).toHaveLength(admin ? 153 : 24);
+    expect(names).toHaveLength(admin ? 158 : 24);
     expect(names).toContain("get_lore_entry");
     for (const tool of [...ownerWorkspaceTools,...atlasWritingTools,...characterWorkspaceTools,...wardrobeSceneTools.filter(t=>t!==generateSceneDraft)]) expect(names.includes(tool.name)).toBe(admin);
     expect(names.includes("generate_scene_draft")).toBe(false);
@@ -142,7 +144,7 @@ describe("actual tools/list discovery", () => {
     expect(names).not.toContain("generate_reviewed_spark_writing");
     for(const tool of advancedAudioTools.filter(t=>t!==queueNarrationBatch))expect(names.includes(tool.name)).toBe(admin);
     expect(names).not.toContain("queue_reviewed_narration_batch");
-    for(const tool of worldAdministrationTools)expect(names.includes(tool.name)).toBe(admin);
+    for(const tool of [...worldAdministrationTools,...documentRecoveryTools])expect(names.includes(tool.name)).toBe(admin);
     expect(names).toContain("get_mcp_access_report");
     expect(names).not.toContain("queue_lore_audio");expect(names).not.toContain("queue_chapter_narration_segment");
     for (const name of ["list_image_models","get_model_cost","get_system_health","list_gallery","get_generation_status"]) expect(names.includes(name)).toBe(admin);
@@ -158,7 +160,7 @@ describe("actual tools/list discovery", () => {
     for(const admin of [false,true]) {
       const handler=createTanStackMcpHandler({...server,auth:undefined,createAppContext:async()=>({canWriteLore:admin})});
       const names=await withMcpClient({endpoint:"https://app.invalid/mcp",handler:request=>handler({request})},async client=>(await client.listTools()).tools.map(t=>t.name));
-      expect(names).toHaveLength(admin?163:24);
+      expect(names).toHaveLength(admin?168:24);
       expect(names.includes("generate_scene_draft")).toBe(admin);
       expect(names.includes("generate_reviewed_spark_writing")).toBe(admin);
       expect(names.includes("queue_reviewed_narration_batch")).toBe(admin);
@@ -1100,5 +1102,81 @@ describe("owner world collaboration and definition administration",()=>{
     mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query({id:entry,...expected,target_id:world}));
     await expect(removeRelationship.handler({...args,relationship_id:entry,expected,approval:"delete_one_lore_relationship"},ctx)).rejects.toThrow("current relationship snapshot");
     expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("reviewed document editing and revision recovery",()=>{
+  beforeEach(()=>{mock.db.from.mockReset();});
+  const stamp="2026-11-19T00:00:00Z",args={project_id:world,record_id:entry,expected_updated_at:stamp};
+  const visible={type:"paragraph",content:[{type:"text",text:"Visible",marks:[{type:"bold"}]}]};
+  const secret={type:"secret",content:[{type:"paragraph",content:[{type:"text",text:"Hidden"}]}]};
+  const body={type:"doc",content:[visible,secret]};
+  const lore={id:entry,name:"Vale",type:"character",summary:"Current summary",body,body_text:"Visible Hidden",properties:[{key:"Motto",value:"Old"},{key:"_character_voice",value:"preserve"}],tags:["Current"],updated_at:stamp};
+  const revision={id:user,created_at:stamp,snapshot:{name:"Older Vale",summary:"Older summary",body:{type:"doc",content:[visible]},type:"region",properties:[],tags:["Older"]}};
+  const change={operation:"remove" as const,index:1};
+  function writable(row:unknown){
+    const q={...query(row),insert:vi.fn(),update:vi.fn(),single:vi.fn(async()=>({data:row,error:null}))};
+    q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.insert.mockReturnValue(q);q.update.mockReturnValue(q);return q;
+  }
+  for(const tool of documentRecoveryTools)it(tool.name+" rechecks administrator permissions",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(tool.handler({project_id:world} as never,ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("preserves existing marks and hidden blocks during a block rearrangement",()=>{
+    expect(editRichDocument(body,null,{operation:"move",index:1,to_index:0})).toEqual({type:"doc",content:[secret,visible]});
+    expect(editRichDocument(body,null,{operation:"insert",index:1,block_json:JSON.stringify({type:"heading",attrs:{level:2},content:[{type:"text",text:"New"}]})})).toMatchObject({content:[visible,{type:"heading"},secret]});
+    expect(()=>editRichDocument(body,null,{operation:"remove",index:9})).toThrow("no longer exists");
+    expect(()=>editRichDocument(null,"Legacy prose",{operation:"replace_document",document_json:JSON.stringify(body)})).toThrow("legacy text");
+  });
+  it("rejects unsupported nodes and illegal block structure",()=>{
+    expect(()=>validateRichNode({type:"doc",content:[{type:"image",attrs:{src:"https://example.invalid/image"}}]})).toThrow("Unsupported");
+    expect(()=>validateRichNode({type:"doc",content:[{type:"bulletList",content:[visible]}]})).toThrow("Unsupported");
+    expect(()=>validateRichNode(body)).not.toThrow();
+  });
+  it("requires explicit hidden-content approval before any backup or write",async()=>{
+    const request={...args,subject:"lore" as const,change};
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(lore));
+    const r=await previewDocumentEdit.handler({...request,char_offset:0,max_chars:12000},ctx);
+    expect(r.structuredContent).toMatchObject({hidden_changed:true,newly_visible_secret:false});
+    mock.db.from.mockClear();
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(lore));
+    await expect(applyDocumentEdit.handler({...request,review_digest:r.structuredContent.review_digest as string,approval:"apply_reviewed_document_edit"},ctx)).rejects.toThrow("Explicit approval for changes to hidden content");
+    expect(mock.db.from).toHaveBeenCalledTimes(2);
+  });
+  it("rejects new lore references outside the world",async()=>{
+    const mentions={...query(null),in:vi.fn(async()=>({data:[],error:null}))};mentions.select.mockReturnValue(mentions);mentions.eq.mockReturnValue(mentions);
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(lore)).mockReturnValueOnce(mentions);
+    await expect(previewDocumentEdit.handler({...args,subject:"lore",change:{operation:"insert",index:1,block_json:JSON.stringify({type:"paragraph",content:[{type:"mention",attrs:{id:user,label:"Other"}}]})},char_offset:0,max_chars:12000},ctx)).rejects.toThrow("entries in this world");
+    expect(mentions.eq).toHaveBeenCalledWith("project_id",world);
+  });
+  it("restores only selected revision fields and backs up the exact current version",async()=>{
+    const request={...args,revision_id:user,fields:["summary","tags"] as ("summary"|"tags")[]};
+    const backup=writable({id:user}),save=writable({id:entry,name:lore.name,updated_at:stamp});
+    function reads(){mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(lore)).mockReturnValueOnce(query(revision));}
+    reads();const r=await previewRevision.handler({...request,char_offset:0,max_chars:12000},ctx);
+    expect(JSON.parse(r.structuredContent.json_chunk as string)).toEqual({before:{summary:lore.summary,tags:lore.tags},after:{summary:revision.snapshot.summary,tags:revision.snapshot.tags}});
+    reads();mock.db.from.mockReturnValueOnce(backup).mockReturnValueOnce(save);
+    await restoreRevision.handler({...request,review_digest:r.structuredContent.review_digest as string,approval:"restore_reviewed_revision_fields"},ctx);
+    expect(backup.insert).toHaveBeenCalledWith(expect.objectContaining({project_id:world,lore_entry_id:entry,snapshot:expect.objectContaining({properties:lore.properties,body:lore.body})}));
+    expect(save.update).toHaveBeenCalledWith({summary:revision.snapshot.summary,tags:revision.snapshot.tags});
+    expect(save.eq).toHaveBeenCalledWith("updated_at",stamp);
+  });
+  it("does not erase specialist fields when removing an ordinary fact",async()=>{
+    const backup=writable({id:user}),save=writable({id:entry,name:lore.name,updated_at:stamp});
+    mock.db.from.mockReturnValueOnce(query({id:world})).mockReturnValueOnce(query(lore)).mockReturnValueOnce(backup).mockReturnValueOnce(save);
+    await removeFact.handler({...args,key:"Motto",expected_value:"Old",approval:"remove_one_ordinary_lore_fact"},ctx);
+    expect(save.update).toHaveBeenCalledWith({properties:[lore.properties[1]]});
+  });
+  it("requires fresh owner administrator rights for private document index searches",async()=>{
+    mock.db.rpc.mockResolvedValue({data:false,error:null});
+    await expect(searchWorldContent.handler({project_id:world,query:"Hidden",types:["lore_entry"],include_private_document_text:true,limit:10},ctx)).rejects.toThrow("administrators");
+    expect(mock.db.from).not.toHaveBeenCalled();
+  });
+  it("excludes the unfiltered body index from standard search",async()=>{
+    const q={...query(null),or:vi.fn(),limit:vi.fn(async()=>({data:[],error:null}))};q.select.mockReturnValue(q);q.eq.mockReturnValue(q);q.or.mockReturnValue(q);
+    mock.db.from.mockReturnValueOnce(query({id:world,name:"World",description:"",template:"world"})).mockReturnValueOnce(q);
+    await searchWorldContent.handler({project_id:world,query:"Hidden",types:["lore_entry"],include_private_document_text:false,limit:10},ctx);
+    expect(q.or).toHaveBeenCalledWith(expect.not.stringContaining("body_text"));
   });
 });
