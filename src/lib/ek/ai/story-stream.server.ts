@@ -1,4 +1,5 @@
 import {packStoryPrompt,jsonBytes} from "../story-prompt-budget";
+import {createHash} from "node:crypto";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { structuredModel } from "./seed.server";
@@ -9,7 +10,7 @@ import { clientFromRequest } from "./user-client.server";
 import { sparkModeOf, reserveCoins, refundCoins, userTier } from "./coins.server";
 import { storyContext } from "./story-context.server";
 import { storyInput, isLongStory, sceneLengths, suggestedNames } from "@/lib/ek/story";
-import { modelFor, effortFor } from "@/lib/ek/spark-modes";
+import { modelFor, effortFor, resolveAction } from "@/lib/ek/spark-modes";
 import { writingQuote, sceneTokenBudget, writingSettlement } from "@/lib/ek/writing-pricing";
 import { wordCount } from "@/lib/ek/writing";
 
@@ -55,8 +56,26 @@ export async function handleStoryStream(request: Request) {
  const previewLore=(packedPreview.context.lore??[]) as {id:string}[];
  const previewPersonal=(packedPreview.context.personalContext??[]) as {id:string}[];
  const previewThreads=(packedPreview.context.storyThreads??[]) as {title:string;kind:string;currentPayoff:boolean}[];
- if(body?.preview === true) return Response.json({sources:ctx.sources.filter(s=>previewLore.some(l=>l.id===s.id)),personalSources:ctx.personalSources.filter(s=>previewPersonal.some(l=>l.id===s.id)),storyThreads:previewThreads.map(t=>({title:t.title,kind:t.kind,currentPayoff:t.currentPayoff})),year:ctx.chapter.year,loreBytes:jsonBytes(previewLore),promptBytes:jsonBytes(packedPreview),omitted:packedPreview.omitted},{headers:{"Cache-Control":"no-store"}});
- const mode=await sparkModeOf(caller.userId), long=isLongStory(input.action);
+ // MCP requests can bind explicit approval to the exact packed context, chapter,
+ // current Spark mode and quote. Ordinary website requests retain their existing flow.
+ let review:{digest:string;mode:Awaited<ReturnType<typeof sparkModeOf>>;maximum:number;estimate:number;chapter_updated_at:string;project_id:string}|undefined;
+ if(body?.reviewWriting===true||body?.expectedReviewDigest!==undefined){
+  const mode=await sparkModeOf(caller.userId);
+  if(input.expectedMode&&input.expectedMode!==mode)return new Response("Your Spark mode changed. Review the updated price.",{status:409});
+  let maximum:number,estimate:number;
+  if(isLongStory(input.action)){const q=writingQuote(input.words,mode);maximum=q.maximum;estimate=q.estimate;}
+  else{
+   const action=resolveAction(input.action==="beats"?"quick":"write",mode);
+   const {data,error}=await caller.supabase.from("coin_prices").select("coins").eq("action",action).maybeSingle();
+   if(error||!data||!Number.isFinite(data.coins)||data.coins<0)return new Response("Current writing price unavailable.",{status:503});
+   maximum=estimate=data.coins;
+  }
+  const digest=createHash("sha256").update(JSON.stringify(["reviewed-writing-v1",caller.userId,ctx.chapter.project_id,ctx.chapter.id,ctx.chapter.updated_at,{...input,expectedMode:mode},packedPreview,mode,maximum,estimate])).digest("hex");
+  review={digest,mode,maximum,estimate,chapter_updated_at:ctx.chapter.updated_at,project_id:ctx.chapter.project_id};
+  if(body?.expectedReviewDigest!==undefined&&(typeof body.expectedReviewDigest!=="string"||body.expectedReviewDigest!==digest))return new Response("Writing context, price or chapter changed. Review a new preview.",{status:409});
+ }
+ if(body?.preview === true) return Response.json({sources:ctx.sources.filter(s=>previewLore.some(l=>l.id===s.id)),personalSources:ctx.personalSources.filter(s=>previewPersonal.some(l=>l.id===s.id)),storyThreads:previewThreads.map(t=>({title:t.title,kind:t.kind,currentPayoff:t.currentPayoff})),year:ctx.chapter.year,loreBytes:jsonBytes(previewLore),promptBytes:jsonBytes(packedPreview),omitted:packedPreview.omitted,...(review?{review}:{})},{headers:{"Cache-Control":"no-store"}});
+ const mode=review?.mode??await sparkModeOf(caller.userId), long=isLongStory(input.action);
  if(input.expectedMode && input.expectedMode!==mode) return new Response("Your Spark mode changed. Review the updated price, then try again.",{status:409});
  const task=input.action==="outline" ? "outline" : input.action==="beats" ? "beats" : long ? "draft" : "write";
  const routerKey=process.env.OPENROUTER_API_KEY?.trim();

@@ -9,7 +9,8 @@ export default defineTool({
     const { db } = await openWorld(ctx, project_id);
     const { data: c } = await db.from("chapters").select("id,manuscript_id,title,content,content_text,word_count,updated_at").eq("project_id", project_id).eq("id", chapter_id).maybeSingle();
     if (!c) fail("Chapter not found in this world, or you do not have access to it.");
-    const full = c.content ? safeLoreText(c.content) || c.content_text : c.content_text;
+    // An entirely hidden rich document must not fall back to its unfiltered text index.
+    const full = c.content == null ? c.content_text : safeLoreText(c.content);
     const text = full.slice(offset, offset + max_chars);
     const end = offset + text.length;
     return reply({ chapter: { id: c.id, object_type: "chapter", manuscript_id: c.manuscript_id, title: c.title, updated_at: c.updated_at, word_count: c.word_count }, text, section: { offset, returned_chars: text.length, total_chars: full.length, has_more: end < full.length, next_offset: end < full.length ? end : null } });

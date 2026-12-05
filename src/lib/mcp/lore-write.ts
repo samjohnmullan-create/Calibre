@@ -12,7 +12,7 @@ export const loreFields = {
 };
 export function validateFacts(properties: { key: string; value: string }[]) {
   for (const p of properties) {
-    if (/path|url|image|banner|figure|artwork|overlay|clothing|sigil|portrait|token|culture|wardrobe/i.test(p.key)) {
+    if (p.key.trim().startsWith("_") || /path|url|image|banner|figure|artwork|overlay|clothing|sigil|portrait|token|culture|wardrobe/i.test(p.key)) {
       throw new ToolError("Use lore facts only; artwork and system properties cannot be changed by assistants.");
     }
   }
