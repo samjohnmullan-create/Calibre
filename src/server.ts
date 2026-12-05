@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { NATIVE_MCP_PATH, NATIVE_MCP_METADATA_PATH, nativeIssuer, nativeMetadata } from "./lib/mcp/native-auth";
 import { DIRECT_MCP_PATH, DIRECT_MCP_METADATA_PATH, directMcpMetadata, directMcpChallenge, directMcpFailure } from "./lib/mcp/direct-connection";
 
 type ServerEntry = {
@@ -52,6 +53,11 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     const pathname = new URL(request.url).pathname;
     try {
+      if (pathname === NATIVE_MCP_METADATA_PATH) return nativeMetadata(request, nativeIssuer());
+      if (pathname === NATIVE_MCP_PATH) {
+        const { handleNativeMcp } = await import("./lib/mcp/native-http");
+        return handleNativeMcp(request);
+      }
       if (pathname === DIRECT_MCP_METADATA_PATH) {
         return directMcpMetadata(request, import.meta.env.VITE_SUPABASE_PROJECT_ID);
       }
@@ -63,7 +69,7 @@ export default {
       return await normalizeCatastrophicSsrResponse(response);
     } catch (error) {
       console.error(error);
-      if (pathname === DIRECT_MCP_PATH || pathname === DIRECT_MCP_METADATA_PATH) return directMcpFailure();
+      if (pathname === DIRECT_MCP_PATH || pathname === DIRECT_MCP_METADATA_PATH || pathname === NATIVE_MCP_PATH || pathname === NATIVE_MCP_METADATA_PATH) return directMcpFailure();
       return new Response(renderErrorPage(), {
         status: 500,
         headers: { "content-type": "text/html; charset=utf-8" },
