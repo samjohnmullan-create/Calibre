@@ -1,5 +1,6 @@
 import {REL_TYPES} from "./lore-types";
 import type {Edge} from "./graph";
+import {TYPED_RELATIONSHIPS} from "./relationship-semantics";
 
 export type RelationshipScope="all"|"family"|"other";
 export type RelativeRelationshipChoice={key:string;type:string;incoming:boolean;label:string};
@@ -7,7 +8,7 @@ const FAMILY_TYPES=new Set(["parent_of","adoptive_parent_of","sibling_of","half_
 export function relationshipInScope(type:string,scope:RelationshipScope){
  return scope==="all"||(scope==="family"?FAMILY_TYPES.has(type):!FAMILY_TYPES.has(type));
 }
-function symmetric(type:string){
+export function isSymmetricRelationship(type:string){
  const definition=REL_TYPES.find(r=>r.key===type);
  return !!definition&&definition.label===definition.inverse;
 }
@@ -15,7 +16,7 @@ function symmetric(type:string){
 export function relativeRelationshipChoices(scope:RelationshipScope):RelativeRelationshipChoice[]{
  return REL_TYPES.filter(r=>relationshipInScope(r.key,scope)).flatMap(r=>[
   {key:r.key+":out",type:r.key,incoming:false,label:r.label},
-  ...(symmetric(r.key)?[]:[{key:r.key+":in",type:r.key,incoming:true,label:r.inverse}]),
+  ...(isSymmetricRelationship(r.key)?[]:[{key:r.key+":in",type:r.key,incoming:true,label:r.inverse}]),
  ]).sort((a,b)=>a.label.localeCompare(b.label));
 }
 export function relationshipYears(from:string,to:string){
@@ -38,16 +39,16 @@ export function relativeRelationshipDraft(entryId:string,otherId:string,choice:R
 export function equivalentRelationship<T extends Edge>(existing:readonly T[],draft:Edge):T|undefined{
  return existing.find(r=>r.rel_type===draft.rel_type&&(
   r.source_id===draft.source_id&&r.target_id===draft.target_id||
-  symmetric(draft.rel_type)&&r.source_id===draft.target_id&&r.target_id===draft.source_id
+  isSymmetricRelationship(draft.rel_type)&&r.source_id===draft.target_id&&r.target_id===draft.source_id
  ));
 }
 
-/** Optional picker restrictions from a linked field, with capital endpoints
- * checked even when the editor is opened without a linked-field shortcut. */
+/** Intersect typed endpoints with the current linked-field shortcut. */
 export function relationshipTargetTypes(choice:RelativeRelationshipChoice,subjectType:string|undefined,requested?:readonly string[]):readonly string[]|undefined{
- if(choice.type!=="capital_of")return requested;
- const subject=choice.incoming?"kingdom":"settlement";
- const target=choice.incoming?"settlement":"kingdom";
- if(subjectType!==subject)return [];
- return requested?requested.filter(t=>t===target):[target];
+ const spec=TYPED_RELATIONSHIPS[choice.type];
+ if(!spec)return requested;
+ const source=choice.incoming?spec.target:spec.source;
+ const target=choice.incoming?spec.source:spec.target;
+ if(!subjectType||!source.includes(subjectType))return [];
+ return requested?requested.filter(t=>target.includes(t)):target;
 }

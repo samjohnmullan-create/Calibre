@@ -5,6 +5,7 @@ import { Plus, X, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createRelationship, qk, useLoreIndex, useRelationships } from "@/lib/ek/api";
 import { relLabel } from "@/lib/ek/lore-types";
+import {isCanonical} from "@/lib/ek/canon-status";
 import { equivalentRelationship,relativeRelationshipChoices,relativeRelationshipDraft,relationshipInScope,relationshipYears,relationshipTargetTypes,type RelationshipScope } from "@/lib/ek/relationship-editor";
 import { LoreTokenBadge } from "./LoreToken";
 import { EntryPicker } from "./EntryPicker";
@@ -13,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 
-export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all", launch }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope; launch?:{choiceKey:string;sequence:number;targetTypes?:readonly string[]} }) {
+export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOnly, scope="all", launch, beforeSave }: { projectId: string; entryId: string; compact?: boolean; onOpen?: (id: string) => void; readOnly?: boolean; scope?:RelationshipScope; launch?:{choiceKey:string;sequence:number;targetTypes?:readonly string[];canonicalOnly?:boolean}; beforeSave?:()=>Promise<void> }) {
   const { data: rels = [], isSuccess:linksReady,isError:linksError } = useRelationships(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
   const qc = useQueryClient();
@@ -26,6 +27,7 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
   const choice=choices.find(c=>c.key===choiceKey)??choices[0];
   const [otherId,setOtherId]=useState("");
   const [targetTypes,setTargetTypes]=useState<readonly string[]|undefined>();
+  const [canonicalOnly,setCanonicalOnly]=useState(false);
   const lastLaunch=useRef<number>();
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   const [editing,setEditing]=useState("");
@@ -34,20 +36,22 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
   const submitting=useRef(false);
   const title=scope==="family"?"Family relationships":scope==="other"?"Other relationships":"Relationships";
   const allowedTypes=choice?relationshipTargetTypes(choice,subjectType,targetTypes):undefined;
-  const eligible=lore.filter(e=>e.project_id===projectId&&e.id!==entryId&&(!allowedTypes||allowedTypes.includes(e.type)));
+  const eligible=lore.filter(e=>e.project_id===projectId&&e.id!==entryId&&(!allowedTypes||allowedTypes.includes(e.type))&&(!canonicalOnly||!e.is_secret&&isCanonical(e.properties)));
   const other=eligible.find(e=>e.id===otherId);
-  function resetAdd(){setOtherId("");setFrom("");setTo("");setTargetTypes(undefined);}
+  function resetAdd(){setOtherId("");setFrom("");setTo("");setTargetTypes(undefined);setCanonicalOnly(false);}
   useEffect(()=>{
     if(!launch||readOnly||!linksReady||lastLaunch.current===launch.sequence)return;
     const requested=relativeRelationshipChoices(scope).find(c=>c.key===launch.choiceKey);
     if(!requested||relationshipTargetTypes(requested,subjectType,launch.targetTypes)?.length===0)return;
     lastLaunch.current=launch.sequence;
-    setOtherId("");setFrom("");setTo("");setTargetTypes(launch.targetTypes);setChoiceKey(launch.choiceKey);setOpen(true);
+    setOtherId("");setFrom("");setTo("");setTargetTypes(launch.targetTypes);setCanonicalOnly(!!launch.canonicalOnly);setChoiceKey(launch.choiceKey);setOpen(true);
   },[launch,readOnly,linksReady,scope,subjectType]);
   async function add() {
     if(readOnly||!linksReady||submitting.current||!other||!choice)return;
     submitting.current=true;setBusy(true);
     try {
+      await beforeSave?.();
+      if(canonicalOnly&&!lore.some(e=>e.id===entryId&&!e.is_secret&&isCanonical(e.properties)))throw new Error("The source must be established, non-secret lore.");
       const draft=relativeRelationshipDraft(entryId,other.id,choice,from,to);
       const current=await qc.fetchQuery({queryKey:qk.rels(projectId),staleTime:0,queryFn:async()=>{
         const {data,error}=await supabase.from("entity_relationships").select("*").eq("project_id",projectId);
@@ -89,7 +93,7 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
           <PopoverTrigger asChild><Button type="button" size="sm" variant="outline" disabled={!linksReady} className="min-h-10"><Plus className="mr-1 h-3.5 w-3.5" />Add {scope==="family"?"family link":"relationship"}</Button></PopoverTrigger>
           <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-3" align="end">
             <label className="block text-xs font-medium">Relationship to this entry
-              <select aria-label="Relationship to this entry" className="mt-1 min-h-11 w-full rounded border bg-background px-2 text-sm" value={choice?.key??""} disabled={busy} onChange={e=>{setChoiceKey(e.target.value);setTargetTypes(undefined);setOtherId("");}}>
+              <select aria-label="Relationship to this entry" className="mt-1 min-h-11 w-full rounded border bg-background px-2 text-sm" value={choice?.key??""} disabled={busy||canonicalOnly} onChange={e=>{setChoiceKey(e.target.value);setTargetTypes(undefined);setOtherId("");}}>
                 {choices.map(c=><option key={c.key} value={c.key}>{c.label.charAt(0).toUpperCase()+c.label.slice(1)}</option>)}
               </select>
             </label>
