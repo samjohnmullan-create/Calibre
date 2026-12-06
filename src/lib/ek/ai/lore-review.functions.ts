@@ -23,12 +23,12 @@ export const reviewLore = createServerFn({ method: "POST" })
       return { ok: false as const, error: "Only world editors can review lore." };
     }
     const { data: source, error } = await context.supabase.from("lore_entries")
-      .select("id,name,type,summary,body,body_text,properties,updated_at").eq("project_id", data.projectId).eq("id", data.entryId).maybeSingle();
+      .select("id,name,type,summary,body,body_text,properties,updated_at,tags").eq("project_id", data.projectId).eq("id", data.entryId).maybeSingle();
     if (!source || error) return { ok: false as const, error: "This lore entry could not be read." };
     if (source.type !== data.type) return { ok: false as const, error: "Save the entry type before reviewing." };
 
     if(data.reviewAll){
-      const saved={name:source.name,type:source.type,summary:source.summary,body:source.body as JSONContent|null,properties:loreProperties(source.properties)};
+      const saved={name:source.name,type:source.type,summary:source.summary,body:source.body as JSONContent|null,properties:loreProperties(source.properties),tags:source.tags??[]};
       if(await reviewSnapshot(saved)!==data.snapshot)return {ok:false as const,error:"Save and reload this entry before reviewing; the saved version differs from the editor."};
       data={...data,name:saved.name,summary:saved.summary??"",text:saved.body?characterStoryText(saved.body):source.body_text??"",properties:[],scope:data.scope==="full"&&JSON.stringify(saved.body).includes('"type":"secret"')?"facts":data.scope};
     }
@@ -86,9 +86,9 @@ export const validateReviewedChanges=createServerFn({method:"POST"}).middleware(
    const {loreReviewJobs}=await import("./lore-review-jobs.server");
    const job=(await loreReviewJobs().list(context.userId,data.projectId)).find(j=>j.id===data.jobId&&j.entryId===data.entryId&&j.status==="ready");
    if(!job?.review?.contextSnapshot)return {ok:false as const,error:"The original specialist review is no longer available."};
-   const {data:row,error}=await context.supabase.from("lore_entries").select("name,type,summary,properties,body,updated_at").eq("project_id",data.projectId).eq("id",data.entryId).single();
+   const {data:row,error}=await context.supabase.from("lore_entries").select("name,type,summary,properties,body,updated_at,tags").eq("project_id",data.projectId).eq("id",data.entryId).single();
    if(error||!row)throw Error("The reviewed entry is unavailable.");
-   const subject={name:row.name,type:row.type,summary:row.summary,properties:loreProperties(row.properties),body:row.body as JSONContent|null};
+   const subject={name:row.name,type:row.type,summary:row.summary,properties:loreProperties(row.properties),body:row.body as JSONContent|null,tags:row.tags??[]};
    if(await reviewSnapshot(subject)!==job.snapshot)throw Error("The saved entry changed. Run a fresh review.");
    const {loadSpecialistReviewContext}=await import("./lore-review-prepared.server");
    const contextData=await loadSpecialistReviewContext(context.supabase,data.projectId,data.entryId,subject);
@@ -96,7 +96,10 @@ export const validateReviewedChanges=createServerFn({method:"POST"}).middleware(
    const choices=new Set(data.selected),available=job.review.changes??[];
    if(data.selected.some(id=>!available.some(c=>c.id===id)))throw Error("A selected change is not in the original review.");
    const {applySpecialistChanges}=await import("@/lib/ek/specialist-review");
-   const properties=applySpecialistChanges(subject,contextData.ctx,available.filter(c=>choices.has(c.id)));
-   return {ok:true as const,properties,updatedAt:row.updated_at};
+   const {isExtraReviewChange,applyReviewExtras}=await import("@/lib/ek/review-extras");
+   const chosen=available.filter(c=>choices.has(c.id));
+   const properties=applySpecialistChanges(subject,contextData.ctx,chosen.filter(c=>!isExtraReviewChange(c)));
+   const next=applyReviewExtras(subject,contextData.ctx,properties,subject.tags,chosen.filter(isExtraReviewChange));
+   return {ok:true as const,...next,updatedAt:row.updated_at};
   }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Spark could not validate the selected changes."};}
  });

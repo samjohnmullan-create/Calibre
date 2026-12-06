@@ -1,4 +1,5 @@
 import type {Property} from "./api";
+import {BLUEPRINTS} from "./blueprints";
 import {BODY_FORMS,hasBodyForm,type EntryShape} from "./archetypes";
 import {reviewFields,normaliseReviewValue,type ReviewField} from "./review-fields";
 import {loreFact,loreProperties,setLoreFact,type VisualLoreEntry} from "./visual-lore";
@@ -57,7 +58,7 @@ export function specialistTargets(subject:SpecialistSubject,ctx:SpecialistContex
  const flat=(field:ReviewField,area:string,label=field.key,writer?:Candidate["write"])=>{
   const key=field.key,before=own(p,key);
   if(isVisualDNALocked(p,key)||sensitive(key)||privateDeepKeys.has(key))return;
-  add({id:"field:"+key,area,label,before,hint:field.hint,options:field.options,restricted:field.restricted,multi:field.multi,kind:"text",field,fillOnlyWithEvidence:/\bage\b|\bsex\b|height|weight|count|measurements|lifespan|population/i.test(key),normalize:v=>normaliseReviewValue(field,v)||null,write:writer??((props,v)=>setLoreFact(props,key,v))});
+  add({id:"field:"+key,area,label,before,hint:field.hint,options:field.options,restricted:field.restricted,multi:field.multi,kind:"text",field,fillOnlyWithEvidence:/\bage\b|\bsex\b|height|weight|count|measurements|lifespan|population|notable members/i.test(key),normalize:v=>normaliseReviewValue(field,v)||null,write:writer??((props,v)=>setLoreFact(props,key,v))});
  };
  const questionnaire=new Map(SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions.map(q=>[q.key,s.title] as const)));
  const extras:ReviewField[]=[...(ctx.template??[]),...p.map(x=>x.key)].filter(k=>!reservedSpecialistText(k)).map(k=>({key:k,hint:k}));
@@ -65,7 +66,7 @@ export function specialistTargets(subject:SpecialistSubject,ctx:SpecialistContex
  const linked=new Set(linkedFieldDefinitions(kind).map(f=>norm(f.key)));
  for(const f of reviewFields(subject,ctx.species,true,extras)){
   if(reservedSpecialistText(f.key)||linked.has(norm(f.key))||people&&legacyCharacterMeasurement(p,f.key).trim())continue;
-  flat(f,kind==="species"&&questionnaire.has(f.key)?"Species · "+questionnaire.get(f.key):kind==="instrument"&&INSTRUMENT_FIELDS.some(x=>x.key===f.key)?"Instrument Forge":economicFields.some(k=>k===f.key)?"Commerce":kind==="language"?"Language Forge":f.section??"Lore fields");
+  flat(f,kind==="species"&&questionnaire.has(f.key)?"Species · "+questionnaire.get(f.key):kind==="instrument"&&INSTRUMENT_FIELDS.some(x=>x.key===f.key)?"Instrument Forge":economicFields.some(k=>k===f.key)?"Commerce":kind==="language"?"Language Forge":f.section??((BLUEPRINTS[kind]?.fields.some(b=>norm(b.key)===norm(f.key))||(ctx.template??[]).some(k=>norm(k)===norm(f.key)))?"Details / Blueprint":"Your own fields"));
  }
  if(hasBodyForm(kind)&&(!people||!ctx.species)&&!isVisualDNALocked(p,"Body form"))text("body-form","Species & anatomy","Body form",own(p,"Body form"),"Choose the recorded overall body form.",(props,v)=>setLoreFact(props,"Body form",v),100,BODY_FORMS.map(f=>f.id),true);
  if(people){
@@ -176,7 +177,7 @@ export function cleanSpecialistChanges(proposals:readonly {id:string;value:strin
  const available=new Map(targets.map(t=>[t.id,t])),seen=new Set<string>(),out:ReviewChange[]=[];
  for(const proposal of proposals){const t=available.get(proposal.id),evidence=proposal.evidence.trim();
   const value=t?.field?normaliseReviewValue(t.field,proposal.value):proposal.value.trim();
-  if(!t||seen.has(t.id)||!value||value===t.before.trim()||!evidence||value.length>(t.maxLength??2000)||(!suggestMissing||t.fillOnlyWithEvidence)&&/^suggested\s*[—:-]/i.test(evidence)&&!t.before.trim())continue;
+  if(!t||seen.has(t.id)||!value||value===t.before.trim()||!evidence||value.length>(t.maxLength??2000)||/^suggested\s*[—:-]/i.test(evidence)&&(!suggestMissing||t.fillOnlyWithEvidence||!!t.before.trim()))continue;
   if(t.kind==="number"&&isNumber(value,t.min??-1e9,t.max??1e9,t.integer??true)===null)continue;
   if(t.restricted&&t.options?.length&&!(t.multi?value.split(","): [value]).every(v=>t.options!.some(o=>norm(o)===norm(v))))continue;
   seen.add(t.id);out.push({id:t.id,area:t.area,label:t.label,before:t.before,value,evidence:evidence.slice(0,500)});

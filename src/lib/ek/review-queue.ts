@@ -22,8 +22,8 @@ function canonical(value: unknown): unknown {
 }
 
 export async function reviewSnapshot(subject: ReviewSubject): Promise<string> {
-  const { name, type, summary, properties, body } = subject;
-  const source = JSON.stringify(canonical({ name, type, summary: summary ?? "", properties, body }));
+  const { name, type, summary, properties, body,tags } = subject;
+  const source = JSON.stringify(canonical({ name, type, summary: summary ?? "", properties, body,...(tags===undefined?{}:{tags}) }));
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
