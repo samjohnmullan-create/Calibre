@@ -1,6 +1,8 @@
 import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
-import { loreIndexQuery } from "@/lib/ek/api";
+import { loreIndexQuery, realmsQuery, useRealms } from "@/lib/ek/api";
+import { entriesForRealm, parseYear } from "@/lib/ek/chronology";
+import { ParallelTimeline } from "@/components/ek/ParallelTimeline";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -17,7 +19,7 @@ import { EmptyPrimer } from "@/components/ek/EmptyPrimer";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/timeline")({
   // Start reads early (also on link hover/tap) without blocking the page.
-  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId)); },
+  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(loreIndexQuery(params.projectId)); void context.queryClient.prefetchQuery(realmsQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false },
@@ -51,17 +53,25 @@ function useEras(projectId: string) {
 
 function Timeline() {
   const { projectId } = Route.useParams();
-  const { data: lore = [] } = useLoreIndex(projectId);
-  const { data: cal } = useCalendar(projectId);
-  const { data: eras = [] } = useEras(projectId);
+  const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
+  const { data: realms = [], isLoading: realmsLoading, isError: realmsError } = useRealms(projectId);
+  const { data: projectCal } = useCalendar(projectId);
+  const { data: projectEras = [] } = useEras(projectId);
   const invalidate = useInvalidateLore(projectId);
-  const [tab, setTab] = useState<"history" | "calendar">("history");
+  const [tab, setTab] = useState<"history" | "compare" | "calendar">("history");
+  const [scope, setScope] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
   const [name, setName] = useState(""); const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   const [eraFilter, setEraFilter] = useState<string | null>(null);
 
-  const dated = lore.filter((e) => e.start_year !== null).sort((a, b) => (a.start_year! - b.start_year!) || a.name.localeCompare(b.name));
-  const undated = lore.filter((e) => e.type === "event" && e.start_year === null);
-  const range = useMemo(() => timelineRange(dated.map((e) => e.start_year!), eras), [dated, eras]);
+  const activeRealmId = scope === "__unassigned" ? null : (realms.find(r => r.id === scope)?.id ?? realms.find(r => lore.some(e => e.realm_id === r.id))?.id ?? null);
+  const scopedLore = entriesForRealm(lore, activeRealmId);
+  // Never apply a project-level calendar or era to a multi-realm history without an explicit association.
+  const cal = realms.length <= 1 ? projectCal : null;
+  const eras = realms.length <= 1 ? projectEras : [];
+  const dated = scopedLore.filter((e) => e.start_year !== null).sort((a, b) => (a.start_year! - b.start_year!) || a.name.localeCompare(b.name));
+  const undated = scopedLore.filter((e) => e.type === "event" && e.start_year === null);
+  const range = useMemo(() => timelineRange(dated.flatMap((e) => [e.start_year!, e.end_year ?? e.start_year!]), eras), [dated, eras]);
   const activeEra = eras.find((e) => e.id === eraFilter) ?? null;
   const shown = activeEra ? dated.filter((e) => e.start_year! <= (activeEra.end_year ?? Infinity) && (e.end_year ?? e.start_year!) >= activeEra.start_year) : dated;
 
@@ -75,21 +85,39 @@ function Timeline() {
 
   async function add(e: React.FormEvent) {
     e.preventDefault(); if (!name.trim()) return;
-    if (from && to && Number(to) < Number(from)) return toast.error("The end year is before the start year.");
-    try { await createEntry({ project_id: projectId, type: "event", name: name.trim(), start_year: from ? Number(from) : null, end_year: to ? Number(to) : null }); setName(""); setFrom(""); setTo(""); invalidate(); toast.success("Event added"); }
+    const start = from.trim() ? parseYear(from) : null, end = to.trim() ? parseYear(to) : null;
+    if ((from.trim() && start === null) || (to.trim() && end === null)) return toast.error("Enter whole local years.");
+    if (end !== null && (start === null || end < start)) return toast.error("The end year requires a start year and cannot precede it.");
+    try { await createEntry({ project_id: projectId, realm_id: activeRealmId, type: "event", name: name.trim(), start_year: start, end_year: end }); setName(""); setFrom(""); setTo(""); invalidate(); toast.success("Event added"); }
     catch (err) { toast.error((err as Error).message); }
   }
 
+  async function moveEntry(id: string, realmId: string | null) {
+    if (moving || (realmId !== null && !realms.some(r => r.id === realmId))) return;
+    setMoving(id);
+    try {
+      const r = await supabase.from("lore_entries").update({ realm_id: realmId }).eq("project_id", projectId).eq("id", id).select("id").single();
+      if (r.error) throw r.error;
+      invalidate(); toast.success("World assignment updated. Stored dates were not changed.");
+    } catch (error) { toast.error((error as Error).message); }
+    finally { setMoving(null); }
+  }
+  if (loreError || realmsError) return <p className="p-6 text-sm text-destructive">Could not load the timeline and its worlds. Refresh to try again.</p>;
+  if (loreLoading || realmsLoading) return <p className="p-6 text-sm text-muted-foreground">Loading timeline…</p>;
+  function worldAssignment(entry: {id:string;realm_id:string|null;name:string}) {
+    return realms.length > 0 ? <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">World / realm<select aria-label={`World for ${entry.name}`} className="min-h-9 max-w-full rounded-md border bg-background px-2 text-foreground" value={entry.realm_id ?? "__unassigned"} disabled={moving !== null} onChange={ev => void moveEntry(entry.id, ev.target.value === "__unassigned" ? null : ev.target.value)}><option value="__unassigned">Unassigned</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label> : null;
+  }
   return (
-    <div className="mx-auto max-w-4xl px-5 py-8 md:px-10">
+    <div className="mx-auto max-w-5xl px-3 py-6 sm:px-5 md:px-10">
       <p className="eyebrow">History</p><h1 className="mt-1 text-3xl font-semibold">Timeline</h1>
-      <div className="mt-4 inline-flex rounded-lg border p-1">
-        {(["history", "calendar"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={cn("rounded-md px-4 py-1.5 text-sm", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{t === "history" ? "History" : "Calendar & eras"}</button>
+      <div className="mt-4 inline-flex max-w-full flex-wrap rounded-lg border p-1">
+        {(["history", "compare", "calendar"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)} className={cn("rounded-md px-4 py-1.5 text-sm", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{t === "history" ? "History" : t === "compare" ? "Compare worlds" : "Calendar & eras"}</button>
         ))}
       </div>
 
-      {tab === "calendar" ? <CalendarEditor key={cal?.id ?? "new"} projectId={projectId} cal={cal ?? null} eras={eras} /> : <>
+      {tab === "calendar" ? <><p className="mt-4 text-sm text-muted-foreground">These are the existing project calendar and eras. They are preserved, but are not automatically assigned to individual realms in multi-world projects.</p><CalendarEditor key={projectCal?.id ?? "new"} projectId={projectId} cal={projectCal ?? null} eras={projectEras} /></> : tab === "compare" ? <ParallelTimeline projectId={projectId} realms={realms} lore={lore} /> : <>
+        {realms.length > 0 && <div className="mt-5 space-y-2"><label className="block text-sm font-medium">World / realm<select aria-label="Timeline world" className="mt-1 min-h-11 w-full rounded-md border bg-background px-3 text-sm" value={activeRealmId ?? "__unassigned"} onChange={e => {setScope(e.target.value);setEraFilter(null);}}><option value="__unassigned">Unassigned ({lore.filter(e => e.realm_id === null && e.start_year !== null).length} dated)</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name} ({lore.filter(e => e.realm_id === r.id && e.start_year !== null).length} dated)</option>)}</select></label><p className="text-xs text-muted-foreground">Assign entries to their world using the selector on each entry. Dates are not converted when moving an entry. {realms.length > 1 && "Local year numbers are shown until world calendars are configured."}</p></div>}
         <form onSubmit={add} className="mt-6 flex flex-wrap gap-2">
           <Input className="h-11 min-w-48 flex-1" placeholder="New event, e.g. The Siege of Halewick" value={name} onChange={(e) => setName(e.target.value)} />
           <Input className="h-11 w-24" inputMode="numeric" placeholder="Year" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -113,10 +141,10 @@ function Timeline() {
         )}
 
         <div className="mt-8 space-y-8">
-          {shown.length === 0 && (activeEra || undated.length > 0 || eras.length > 0) && <p className="text-sm text-muted-foreground">No dated entries {activeEra ? "in this era" : "yet"}. Any lore entry with a year appears here.</p>}
+          {shown.length === 0 && (activeEra || undated.length > 0 || eras.length > 0) && <p className="text-sm text-muted-foreground">No dated entries {activeEra ? "in this era" : "yet"}. Dated lore entries assigned to this world appear here.</p>}
           {dated.length === 0 && undated.length === 0 && eras.length === 0 && (
             <EmptyPrimer className="mt-0" icon={Clock} chapter="timeline" title="Begin your history"
-              intro="The timeline gathers every dated moment in your world — events, reigns, foundings and wars — counted in your own calendar."
+              intro="The timeline gathers dated moments assigned to this world — events, reigns, foundings and wars. Switch worlds or review unassigned entries above."
               points={["Add an event above with a year, or give any lore entry a year.", "Name your calendar, months and weekdays under Calendar & eras.", "Add coloured eras, then tap one to show only that age."]}>
               <Button variant="outline" onClick={() => setTab("calendar")}>Set up your calendar</Button>
             </EmptyPrimer>
@@ -131,12 +159,13 @@ function Timeline() {
                     <div className="font-display text-primary">{formatSpan(e.start_year!, e.end_year, cal)}</div>
                     <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="inline-flex min-w-0 items-center gap-2 text-lg hover:text-primary"><LoreEntryIcon type={e.type} properties={e.properties} className="size-6"/><span className="break-words">{e.name}</span></Link>
                     <div className="text-xs text-muted-foreground">{T.label}{e.summary ? ` · ${e.summary}` : ""}</div>
+                    {worldAssignment(e)}
                   </li>); })}
               </ol>
             </section>
           ))}
         </div>
-        {undated.length > 0 && <div className="mt-8"><p className="eyebrow">Events without a date</p><ul className="mt-2 space-y-1">{undated.map((e) => <li key={e.id}><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="inline-flex items-center gap-2 text-sm hover:text-primary"><LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/><span className="break-words">{e.name}</span></Link></li>)}</ul></div>}
+        {undated.length > 0 && <div className="mt-8"><p className="eyebrow">Events without a date</p><ul className="mt-2 space-y-1">{undated.map((e) => <li key={e.id}><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="inline-flex items-center gap-2 text-sm hover:text-primary"><LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/><span className="break-words">{e.name}</span></Link>{worldAssignment(e)}</li>)}</ul></div>}
       </>}
     </div>
   );
