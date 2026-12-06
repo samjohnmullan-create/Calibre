@@ -2,6 +2,7 @@ import {LoreCatalogueNav} from "@/components/ek/LoreCatalogueNav";
 import {validCollection,matchesCollection,classifyLore,type LoreCollection} from "@/lib/ek/lore-catalogue";
 import {NaturalForgeWorkspace} from "@/components/ek/NaturalForgeWorkspace";
 import {handoffId} from "@/lib/ek/studio-handoff";
+import {ProjectMediaGallery} from "@/components/ek/ProjectMediaGallery";
 import { AudioStudio } from "@/components/ek/AudioStudio";
 import { SceneLibrary } from "@/components/ek/SceneLibrary";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -27,9 +28,9 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/")({
   loader: async ({ context, params }) => { await context.queryClient.ensureQueryData(loreIndexQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
-  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio" | "herbalist" | "alchemist"; subject?: string; book?: string; chapter?: string; audioTool?: "sounds" | "music"; collection?:LoreCollection } => ({
+  validateSearch: (s: Record<string, unknown>): { tag?: string; cat?: string; studio?: "scenes" | "audio" | "herbalist" | "alchemist" | "media"; subject?: string; book?: string; chapter?: string; audioTool?: "sounds" | "music"; collection?:LoreCollection } => ({
     subject: handoffId(s.subject), book: handoffId(s.book), chapter: handoffId(s.chapter), audioTool:s.audioTool==="sounds"||s.audioTool==="music"?s.audioTool:undefined,collection:validCollection(s.collection),
-    ...(s.studio==="scenes"||s.studio==="audio"||s.studio==="herbalist"||s.studio==="alchemist"?{studio:s.studio}:{}),
+    ...(s.studio==="scenes"||s.studio==="audio"||s.studio==="herbalist"||s.studio==="alchemist"||s.studio==="media"?{studio:s.studio}:{}),
     ...(typeof s.tag === "string" && s.tag ? { tag: s.tag } : {}),
     ...(typeof s.cat === "string" && s.cat ? { cat: s.cat } : {}),
   }),
@@ -63,6 +64,7 @@ function LoreLibrary() {
   useEffect(()=>setPage(0),[projectId,cat,tag,q,filters,collection]);
   const types=[...new Set(lore.filter(e=>(!cat||typeDef(e.type).category===cat)&&matchesCollection(e,collection)).map(e=>e.type))].sort((a,b)=>typeDef(a).label.localeCompare(typeDef(b).label));
   const filterCount=Number(!!filters.type)+Number(filters.canon!=="all")+Number(filters.favourite)+Number(filters.secret!=="all");
+  if(search.studio==="media")return <ProjectMediaGallery key={projectId} projectId={projectId} entries={lore} canEdit={canEdit}/>;
   if(search.studio==="audio")return <AudioStudio key={[projectId,search.subject,search.book,search.chapter,search.audioTool].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject} bookId={search.book} chapterId={search.chapter} audioTool={search.audioTool}/>;
   if(search.studio==="herbalist"||search.studio==="alchemist")return <NaturalForgeWorkspace key={[projectId,search.studio,search.subject].join(":")} projectId={projectId} mode={search.studio} entries={lore} canEdit={canEdit} subjectId={search.subject}/>;
   if(search.studio==="scenes")return <SceneLibrary key={[projectId,search.subject].join(":")} projectId={projectId} entries={lore} canEdit={canEdit} subjectId={search.subject}/>;
