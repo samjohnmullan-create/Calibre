@@ -11,6 +11,7 @@ export const reviewInput = projectInput.extend({
   model: loreReviewModelSchema.default("auto"),
   scope: loreReviewScopeSchema.default("facts"),
   suggestMissing: z.boolean().default(true),
+  reviewAll: z.boolean().default(false),
   snapshot: z.string().regex(/^[0-9a-f]{64}$/),
 }).refine((data) => JSON.stringify(data).length <= 181000, "This entry exceeds the review context limit. Review it in sections.");
 
