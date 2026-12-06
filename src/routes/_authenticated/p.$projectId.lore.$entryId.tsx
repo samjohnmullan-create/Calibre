@@ -14,6 +14,9 @@ import {LanguageForge} from "@/components/ek/LanguageForge";
 import {CulturalDossier} from "@/components/ek/CulturalDossier";
 import {GroupConversation} from "@/components/ek/GroupConversation";
 import {CharacterLifeTimeline} from "@/components/ek/CharacterLifeTimeline";
+import {LoreDateEditor} from "@/components/ek/LoreDateEditor";
+import {calendarForRealm} from "@/lib/ek/chronology";
+import {formatSpan,formatYear,type YearFormat} from "@/lib/ek/calendar";
 import {EventImpactPanel} from "@/components/ek/EventImpactPanel";
 import {applyEventImpact,type ImpactReview} from "@/lib/ek/event-impact";
 import {CharacterAttitudes} from "@/components/ek/CharacterAttitudes";
@@ -54,7 +57,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { Star, Trash2, ImagePlus, History, Check, Loader2, AlertCircle, X, EyeOff, BookOpenText, PencilLine } from "lucide-react";
 import type { JSONContent } from "@tiptap/react";
 import { supabase } from "@/integrations/supabase/client";
-import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useRelationships, useMyRole, useSignedUrl, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
+import { qk, entryQuery, loreIndexQuery, useInvalidateLore, useLoreIndex, useRelationships, useMyRole, useSignedUrl, useRealms, type LoreEntry, type Property, ALLOWED_IMAGE_TYPES, MAX_UPLOAD_BYTES } from "@/lib/ek/api";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { typeDef } from "@/lib/ek/lore-types";
 import { loreDeleteAction } from "@/lib/ek/lore-delete-action";
@@ -123,7 +126,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/lore/$entryId
   component: EntryPage,
 });
 
-type Draft = Pick<LoreEntry, "name" | "type" | "summary" | "tags" | "is_favorite" | "start_year" | "end_year"> & { properties: Property[]; body: JSONContent | null };
+type Draft = Pick<LoreEntry, "name" | "type" | "summary" | "tags" | "is_favorite" | "start_year" | "end_year" | "realm_id"> & { properties: Property[]; body: JSONContent | null };
 
 function EntryPage() {
   const { projectId, entryId } = Route.useParams();
@@ -132,10 +135,10 @@ function EntryPage() {
   return <EntryEditor key={entry.id} projectId={projectId} entry={entry} activity={spark} activityJob={sparkJob} />;
 }
 
-function yearsLabel(from: number | null, to: number | null): string | null {
+function yearsLabel(from: number | null, to: number | null,cal?:YearFormat|null): string | null {
   if (from === null && to === null) return null;
-  if (from === null) return `until ${to}`;
-  return to !== null && to !== from ? `${from}–${to}` : String(from);
+  if (from === null) return `until ${formatYear(to!,cal)}`;
+  return formatSpan(from,to,cal);
 }
 
 export function EntryEditor({ projectId, entry, activity, activityJob }: { projectId: string; entry: LoreEntry; activity?: SparkActivityTool; activityJob?: string }) {
@@ -144,6 +147,11 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const qc = useQueryClient();
   const invalidate = useInvalidateLore(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
+  const {data:dateRealms=[],isLoading:dateRealmsLoading,isError:dateRealmsError}=useRealms(projectId);
+  const dateContext=useQuery({queryKey:["lore-date-context",projectId],queryFn:async()=>{
+    const [c,a]=await Promise.all([supabase.from("calendars").select("*").eq("project_id",projectId).order("created_at"),supabase.from("chronology_anchors").select("*").eq("project_id",projectId)]);
+    if(c.error)throw c.error;if(a.error)throw a.error;return {calendars:c.data,anchors:a.data};
+  }});
   const {data:linkedEdges=[],isPending:linkedPending,isError:linkedError}=useRelationships(projectId);
   const { data: role } = useMyRole(projectId);
   const { owner: queueOwner } = useReviewQueue();
@@ -160,7 +168,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   }
   const [draft, setDraft] = useState<Draft>(() => ({
     name: entry.name, type: entry.type, summary: entry.summary, tags: entry.tags, is_favorite: entry.is_favorite,
-    start_year: entry.start_year, end_year: entry.end_year,
+    start_year: entry.start_year, end_year: entry.end_year, realm_id: entry.realm_id,
     properties: Array.isArray(entry.properties) ? (entry.properties as unknown as Property[]) : [],
     body: (entry.body as JSONContent) ?? null,
   }));
@@ -225,12 +233,12 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     try {
       if (!snapshotDone.current) {
         snapshotDone.current = true;
-        await supabase.from("revisions").insert({ project_id: projectId, lore_entry_id: entry.id, snapshot: { name: entry.name, type: entry.type, summary: entry.summary, body: entry.body, properties: entry.properties, tags: entry.tags } as never });
+        await supabase.from("revisions").insert({ project_id: projectId, lore_entry_id: entry.id, snapshot: { name: entry.name, type: entry.type, summary: entry.summary, body: entry.body, properties: entry.properties, tags: entry.tags, start_year:entry.start_year,end_year:entry.end_year,realm_id:entry.realm_id } as never });
       }
       const bodyIndex = approvedDraft?.unchangedBody ?? { body_text: extractText(d.body), mentions: extractMentions(d.body) };
       const write = supabase.from("lore_entries").update({
         name: d.name.trim(), type: d.type, summary: d.summary, tags: d.tags, is_favorite: d.is_favorite,
-        start_year: d.start_year, end_year: d.end_year, properties: d.properties as never, body: d.body as never,
+        start_year: d.start_year, end_year: d.end_year, realm_id:d.realm_id, properties: d.properties as never, body: d.body as never,
         ...bodyIndex,
       }).eq("id", entry.id);
       if (approvedDraft) {
@@ -293,7 +301,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     latest.current = next; setDraft(next); setStatus("saving");
     const { error } = await supabase.from("lore_entries").update({
       name: next.name.trim(), type: next.type, summary: next.summary, tags: next.tags, is_favorite: next.is_favorite,
-      start_year: next.start_year, end_year: next.end_year, properties: properties as never, body: next.body as never,
+      start_year: next.start_year, end_year: next.end_year, realm_id:next.realm_id, properties: properties as never, body: next.body as never,
       body_text: extractText(next.body), mentions: extractMentions(next.body),
     }).eq("id", entry.id).eq("project_id", projectId).select("id").single();
     if (error) { setStatus("error"); throw error; }
@@ -393,7 +401,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   async function applyCharacterDraft(mode: "fill" | "revise", suggestions: CharacterSuggestion[], updatedAt: string) {
     if (!canEdit || reading) throw new Error("Editing is unavailable.");
     const { data: row, error } = await supabase.from("lore_entries")
-      .select("name,type,summary,tags,is_favorite,start_year,end_year,properties,body,body_text,mentions")
+      .select("name,type,summary,tags,is_favorite,start_year,end_year,realm_id,properties,body,body_text,mentions")
       .eq("project_id", projectId).eq("id", entry.id).eq("updated_at", updatedAt).maybeSingle();
     if (error) throw new Error(error.message);
     if (!row) throw new Error("This character changed while the draft was open. Generate fresh suggestions.");
@@ -411,7 +419,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     const before=latest.current;
     const {data:rows,error:sourceError}=await supabase.from("lore_entries").select("id,type,is_secret,updated_at").eq("project_id",projectId).in("id",[review.eventId,...(review.targetId?[review.targetId]:[])]);
     if(sourceError||!rows?.some(e=>e.id===review.eventId&&e.type==="event"&&!e.is_secret&&e.updated_at===review.eventUpdatedAt)||(review.targetId&&!rows?.some(e=>e.id===review.targetId&&!e.is_secret&&e.updated_at===review.targetUpdatedAt)))throw new Error("The event or relationship target changed. Generate a fresh review.");
-    const {data:row,error}=await supabase.from("lore_entries").select("name,type,summary,tags,is_favorite,start_year,end_year,properties,body,body_text,mentions").eq("project_id",projectId).eq("id",entry.id).eq("updated_at",review.subjectUpdatedAt).maybeSingle();
+    const {data:row,error}=await supabase.from("lore_entries").select("name,type,summary,tags,is_favorite,start_year,end_year,realm_id,properties,body,body_text,mentions").eq("project_id",projectId).eq("id",entry.id).eq("updated_at",review.subjectUpdatedAt).maybeSingle();
     if(error||!row||latest.current!==before)throw new Error("The character changed. Generate a fresh review.");
     const next={...row,body:row.body as JSONContent|null,properties:applyEventImpact(loreProperties(row.properties),review,selected,()=>crypto.randomUUID())};
     clearTimeout(timer.current);
@@ -434,7 +442,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
   const isOwnField = (k: string) => !linkedKeys.includes(k) && (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
   const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
-  const years = yearsLabel(draft.start_year, draft.end_year);
+  const years = yearsLabel(draft.start_year, draft.end_year,calendarForRealm(dateContext.data?.calendars??[],draft.realm_id));
   const hasBody = extractText(draft.body).trim().length > 0;
   const hasDetails = reading
     ? (Array.isArray(shape.properties) ? shape.properties as Property[] : draft.properties).some(p => p.value?.trim() && p.key !== FIGURE_KEY && !isBannerProperty(p.key) && !isTokenProperty(p.key) && !isClothingProperty(p.key) && !p.key.startsWith("_"))
@@ -520,7 +528,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
          <span className="text-muted-foreground">Non-canon entries are excluded from Writing Studio's structured lore context. This is not a privacy setting.</span>
        </div>
        <DossierVitals entry={linkedShape} label={T.label} years={years} />
-      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret,hasToken:!!tokenPath(draft.properties)}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret,hasToken:!!tokenPath(draft.properties)}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={draft.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
@@ -568,7 +576,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {hasSound&&<EntrySection id="sound-forge" hidden={hiddenTab("gallery")} title="Saved sound brief"><p className="text-sm">{SOUND_LABELS[readSoundBrief(draft.properties,draft.type).kind]}</p><p className="text-xs text-muted-foreground mt-1">Edit the brief and create audio in Audio Studio.</p>{studioActions.some(a=>a.id==="sounds")&&<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio(studioActions.find(a=>a.id==="sounds")!)}>Open Sound Forge</Button>}</EntrySection>}
           {hasMusic&&<EntrySection id="music-forge" hidden={hiddenTab("gallery")} title="Saved music brief"><p className="text-sm">{readMusicBrief(draft.properties).genre} · {readMusicBrief(draft.properties).mood}</p><p className="mt-1 text-xs text-muted-foreground capitalize">{readSongPlan(draft.properties).purpose.replace(/-/g," ")} · Compose and review music in Audio Studio.</p>{studioActions.some(a=>a.id==="music")&&<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio(studioActions.find(a=>a.id==="music")!)}>Open Music Studio</Button>}</EntrySection>}
           {characterWorkspace&&<EntrySection id="character-personality" hidden={hiddenTab("mind")} loadOn="visible" title="Personality & speaking style"><CharacterPersonality entries={lore} properties={draft.properties} type={draft.type} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {characterWorkspace&&canEdit&&<EntrySection id="character-life-timeline" hidden={hiddenTab("history")} loadOn="visible" title="Life timeline"><CharacterLifeTimeline projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,start_year:draft.start_year,end_year:draft.end_year,is_secret:secret}} properties={draft.properties} entries={lore} onInterview={year=>{setHistoryInterview(old=>({year,sequence:(old?.sequence??0)+1}));setCharacterTab("mind");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("character-conversation")?.scrollIntoView?.({block:"start"})));}} onPortrait={reading?undefined:stageId=>{setHistoryPortrait(old=>({stageId,sequence:(old?.sequence??0)+1}));setCharacterTab("art");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("cover-artwork")?.scrollIntoView?.({block:"start"})));}} onOpenSection={id=>{const tab=CHARACTER_SECTION_TABS[id];if(tab)setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection(id)?.scrollIntoView?.({block:"start"})));}}/></EntrySection>}
+          {characterWorkspace&&canEdit&&<EntrySection id="character-life-timeline" hidden={hiddenTab("history")} loadOn="visible" title="Life timeline"><CharacterLifeTimeline projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,start_year:draft.start_year,end_year:draft.end_year,realm_id:draft.realm_id,is_secret:secret}} properties={draft.properties} entries={lore} onChange={reading||!canEdit?undefined:properties=>update({properties})} onInterview={year=>{setHistoryInterview(old=>({year,sequence:(old?.sequence??0)+1}));setCharacterTab("mind");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("character-conversation")?.scrollIntoView?.({block:"start"})));}} onPortrait={reading?undefined:stageId=>{setHistoryPortrait(old=>({stageId,sequence:(old?.sequence??0)+1}));setCharacterTab("art");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("cover-artwork")?.scrollIntoView?.({block:"start"})));}} onOpenSection={id=>{const tab=CHARACTER_SECTION_TABS[id];if(tab)setCharacterTab(tab);requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection(id)?.scrollIntoView?.({block:"start"})));}}/></EntrySection>}
           {characterWorkspace&&<EntrySection id="character-memories" hidden={hiddenTab("mind")} loadOn="visible" title="Past events & memories"><CharacterMemories projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {characterWorkspace&&<EntrySection id="character-knowledge" hidden={hiddenTab("mind")} loadOn="visible" title="Knowledge & beliefs"><CharacterKnowledge key={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
           {characterWorkspace&&!reading&&canEdit&&<EntrySection id="event-impact" hidden={hiddenTab("history")} loadOn="open" title="Review event consequences"><EventImpactPanel projectId={projectId} entryId={entry.id} entries={lore} beforeReview={flush} onApply={applyImpact}/></EntrySection>}
@@ -602,10 +610,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
             {BANNER_GROUPS.includes(draft.type) && <EntrySection id="heraldry" hidden={hiddenTab("art")} title="Heraldry"><BannerCreator launchRequest={sparkLaunch.banner} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
             <EntrySection id="map-token" hidden={hiddenTab("art")} title="Token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} coverPath={coverPath} properties={draft.properties} onCommit={commitToken} onBeforeGenerate={flush} /></EntrySection>
             <EntrySection id="active-period" hidden={hiddenTab("history")} title={T.category === "History" ? "When" : "Active period"}>
-              <div className="mt-2 flex gap-2">
-                <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
-                <Input inputMode="numeric" aria-label="To year" placeholder="To year" value={draft.end_year ?? ""} onChange={(e) => update({ end_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
-              </div>
+              {dateRealmsLoading||dateContext.isLoading?<p className="text-xs text-muted-foreground">Loading local calendars…</p>:dateRealmsError||dateContext.isError?<p role="alert" className="text-xs text-destructive">World calendars could not be loaded; dates have not changed.</p>:<LoreDateEditor key={entry.id+":"+String(draft.realm_id)+":"+String(draft.start_year)+":"+String(draft.end_year)} dates={draft} realms={dateRealms} calendars={dateContext.data?.calendars??[]} anchors={dateContext.data?.anchors??[]} readOnly={!canEdit} onChange={update}/>}
             </EntrySection>
           </>}
           <EntrySection id="entry-tags" hidden={hiddenTab("profile")} title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
@@ -712,7 +717,7 @@ function Revisions({ entry, onRestore }: { entry: LoreEntry; onRestore: (s: Part
         {data.map((r) => { const s = r.snapshot as Record<string, unknown>; return (
           <li key={r.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="truncate">{new Date(r.created_at).toLocaleString()} · {String(s.name)}</span>
-            <Button size="sm" variant="ghost" className="h-7" onClick={() => onRestore({ name: String(s.name), summary: (s.summary as string) ?? null, body: (s.body as JSONContent) ?? null, properties: (s.properties as Property[]) ?? [], tags: (s.tags as string[]) ?? [] })}>Restore</Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => onRestore({ name: String(s.name), summary: (s.summary as string) ?? null, body: (s.body as JSONContent) ?? null, properties: (s.properties as Property[]) ?? [], tags: (s.tags as string[]) ?? [], ...(typeof s.start_year==="number"||s.start_year===null?{start_year:s.start_year}:{}), ...(typeof s.end_year==="number"||s.end_year===null?{end_year:s.end_year}:{}), ...(typeof s.realm_id==="string"||s.realm_id===null?{realm_id:s.realm_id}:{}) })}>Restore</Button>
           </li>); })}
       </ul>}
     </div>

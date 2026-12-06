@@ -1,4 +1,5 @@
 import {canonState} from "./canon-status";
+import {readLivingChronology,journeySchedule,LIVING_CHRONOLOGY_KEY} from "./living-chronology";
 import {chronologyAxis,convertRealmYear,calendarForRealm,type StoredAnchor,type SharedEvent} from "./chronology";
 import {mapIntegrity} from "./atlas-integrity";
 import {selectedSpeciesId,loreFact} from "./visual-lore";
@@ -75,6 +76,14 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
  const names=new Map<string,AuditData["entries"]>();
  for(const e of d.entries){
   const ref=[loreRef(e)],severity=canon(e)?"conflict":"review";
+  if(person(e)){
+   const chronology=readLivingChronology(e.properties);
+   if(loreFact(e.properties,LIVING_CHRONOLOGY_KEY)&&!chronology)add("living-chronology-format","Chronology","review","Character chronology cannot be interpreted","The saved age checkpoint or journey records are invalid.","Review Living chronology in the character's Life timeline.",ref);
+   if(chronology){
+    const schedule=journeySchedule(chronology,realmIds,anchors);
+    for(const [i,message] of schedule.errors.entries())add("living-chronology","Chronology","review","Character journey needs review",message,"Review the checkpoint, local dates, journey order and temporal anchors.",ref,String(i));
+   }
+  }
   if(realmIds.length>1&&e.start_year!==null&&!e.realm_id)add("unassigned-date","Chronology","review","Dated lore has no world","The recorded year has no identified world calendar.","Assign the correct world before comparing dates.",ref);
   if(realmIds.length>1&&e.start_year!==null&&e.realm_id&&realms.has(e.realm_id)&&!calendarForRealm(d.calendars??[],e.realm_id))add("missing-calendar","Chronology","review","Dated world has no configured calendar","The entry has a world but no local calendar has been defined.","Set up its calendar in Timeline.",ref);
   if(!validRange(e.start_year,e.end_year))add("entry-date","Chronology",severity,"Reversed active period",e.start_year+" → "+e.end_year,"Review the start and end years.",ref);
