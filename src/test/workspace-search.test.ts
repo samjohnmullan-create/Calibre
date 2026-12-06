@@ -10,3 +10,5 @@ describe("workspace command launcher",()=>{
 it("finds the dedicated herbalist and alchemist workspaces",()=>{expect(WORKSPACE_NAV.filter(w=>workspaceMatches(w,"alchemy")).map(w=>w.id)).toContain("alchemist");expect(workspaceTarget("herbalist","abc").search).toBe("?studio=herbalist");expect(workspaceTarget("alchemist","abc").search).toBe("?studio=alchemist");});
 
 it("finds and opens the project media gallery",()=>{expect(WORKSPACE_NAV.filter(w=>workspaceMatches(w,"gallery")).map(w=>w.id)).toContain("media");expect(workspaceTarget("media","abc")).toEqual({pathname:"/p/abc/lore",search:"?studio=media"});});
+
+it("finds and opens World Audit",()=>{expect(WORKSPACE_NAV.filter(w=>workspaceMatches(w,"audit")).map(w=>w.id)).toContain("audit");expect(workspaceTarget("audit","abc")).toEqual({pathname:"/p/abc/lore",search:"?studio=audit"});});
