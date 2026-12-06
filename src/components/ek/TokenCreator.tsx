@@ -6,7 +6,9 @@ import { Loader2, Save, Stamp, Trash2 } from "lucide-react";
 import { streamImage } from "@/lib/ek/ai/stream-image";
 import { useStyles } from "@/lib/ek/ai/map-gen-client";
 import { BUILTIN_STYLES, DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
-import { TOKEN_SIZE, tokenPath, tokenProperties, tokenStyle } from "@/lib/ek/token";
+import { SparkSelect } from "./SparkGenerationControls";
+import {TENCENT_IMAGE_MODEL} from "@/lib/ek/ai/cloud-artwork-models";
+import { TOKEN_SIZE,TOKEN_ENGINES,tokenEngineSettings,type TokenEngine, tokenPath, tokenProperties, tokenStyle } from "@/lib/ek/token";
 import { useMyRole, useSignedUrl, type Property } from "@/lib/ek/api";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -31,17 +33,19 @@ const TOKEN_ART_NAMES: Record<string, string> = {
   "builtin:satellite": "Naturalistic realism",
 };
 
-/** Downscale Spark's 1024px transparent render to a small WebP stamp. */
-async function toToken(source: string, requireTransparency = false): Promise<Blob> {
+/** Export a 256px WebP. Opaque Tencent output is cropped to a circle with alpha outside it. */
+async function toToken(source: string, requireTransparency = false,circularCrop=false): Promise<Blob> {
   const img = new Image(); img.src = source; await img.decode();
   const c = document.createElement("canvas"); c.width = TOKEN_SIZE; c.height = TOKEN_SIZE;
   const ctx = c.getContext("2d"); if (!ctx) throw new Error("Could not prepare the token.");
   if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 32_000_000) throw new Error("Use an image under 32 megapixels.");
-  const scale = TOKEN_SIZE / Math.max(img.naturalWidth, img.naturalHeight);
+  const scale = TOKEN_SIZE / (circularCrop?Math.min(img.naturalWidth,img.naturalHeight):Math.max(img.naturalWidth,img.naturalHeight));
   const width = Math.round(img.naturalWidth * scale);
   const height = Math.round(img.naturalHeight * scale);
   ctx.imageSmoothingQuality = "high";
+  if(circularCrop){ctx.save();ctx.beginPath();ctx.arc(TOKEN_SIZE/2,TOKEN_SIZE/2,TOKEN_SIZE/2-1,0,2*Math.PI);ctx.clip();}
   ctx.drawImage(img, (TOKEN_SIZE - width) / 2, (TOKEN_SIZE - height) / 2, width, height);
+  if(circularCrop)ctx.restore();
   const pixels = ctx.getImageData(0, 0, TOKEN_SIZE, TOKEN_SIZE).data;
   let visible = false;
   let transparent = false;
@@ -71,6 +75,8 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
   const [styleRef, setStyleRef] = useState(tokenStyle(properties) ?? DEFAULT_STYLE_REF);
   const resolvedStyleRef = styles.some((style) => style.ref === styleRef) ? styleRef : DEFAULT_STYLE_REF;
   const [useReferences, setUseReferences] = useState(true);
+  const [engine,setEngine]=useState<TokenEngine>("auto");
+  const engineSettings=tokenEngineSettings(engine);
   const [brief, setBrief] = useState("");
   const [frame, setFrame] = useState<string>();
   const [draft, setDraft] = useState<{ url: string; styleRef?: string }>();
@@ -87,9 +93,9 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
       const { data } = await supabase.auth.getSession();
       if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-token", { project_id: projectId, entry_id: entryId, brief, style_ref: resolvedStyleRef, use_references: useReferences }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-token", { project_id: projectId, entry_id: entryId, brief, style_ref: resolvedStyleRef, use_references: useReferences,engine }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this token.");
-      setDraft({ url: URL.createObjectURL(await toToken(final, true)), styleRef: resolvedStyleRef }); setFrame(undefined);
+      setDraft({ url: URL.createObjectURL(await toToken(final, true,engineSettings.circularCrop)), styleRef: resolvedStyleRef }); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); }
     finally { setGenerating(false); }
   }
@@ -156,7 +162,7 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
         <div className="grid gap-6 md:grid-cols-[1fr_240px]">
           <div className="heraldry-preview relative grid min-h-56 place-items-center rounded-md border">
             <TokenCircle diameter="large">{preview ? <img src={preview} alt="Token preview" className={`h-full w-full object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}</TokenCircle>
-            {generating && <span role="status" className="absolute bottom-3 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is inking…</span>}
+            {generating && <span role="status" className="absolute bottom-3 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Generating token…</span>}
           </div>
           <div className="min-w-0 space-y-3">
             <Tabs value={source} onValueChange={setSource}>
@@ -166,6 +172,7 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
                 <TabsTrigger value="upload" className="min-h-9 px-1 text-xs" disabled={generating || busy}>Upload</TabsTrigger>
               </TabsList>
               <TabsContent value="spark" className="space-y-3">
+                <SparkSelect label="Generation engine" value={engine} disabled={generating||busy} onChange={value=>{const selected=TOKEN_ENGINES.find(e=>e===value);if(selected)setEngine(selected);}} hint={engine===TENCENT_IMAGE_MODEL?"Tencent generates a square image at 1K. Forge & Ink crops it to a 256px circular WebP with transparent corners. The background inside the circle is retained.":"GPT Image creates an isolated token with a transparent background. Spark Lite/Thinking selects the existing model."}><option value="auto">Automatic · GPT Image (transparent)</option><option value={TENCENT_IMAGE_MODEL}>Tencent HY Image 3.5 Preview</option></SparkSelect>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={useReferences} disabled={generating || busy} onChange={(event) => setUseReferences(event.target.checked)} />
                   Use saved reference artwork

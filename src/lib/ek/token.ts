@@ -1,6 +1,10 @@
 import type { Property } from "./api";
 import { rulesToPrompt, type StyleRules } from "./map-styles";
 import { pointInPolygon } from "./geometry";
+import {TENCENT_IMAGE_MODEL} from "./ai/cloud-artwork-models";
+export const TOKEN_ENGINES=["auto",TENCENT_IMAGE_MODEL] as const;
+export type TokenEngine=typeof TOKEN_ENGINES[number];
+export function tokenEngineSettings(engine:TokenEngine){return engine===TENCENT_IMAGE_MODEL?{transparent:false,circularCrop:true,model:TENCENT_IMAGE_MODEL,resolution:"1K" as const}:{transparent:true,circularCrop:false,model:undefined,resolution:undefined};}
 
 /** Lore tokens are small reusable transparent icons for lore and Atlas; the image path lives only in canonical lore properties. */
 const PATH_KEY = "Token image";
@@ -35,7 +39,7 @@ function visualTraits(properties: unknown): Record<string, string> {
   return out;
 }
 /** One legible subject on transparency, equally useful as a UI icon or an Atlas marker. */
-export function tokenPrompt(entry: { name: string; type: string; summary: string | null; body_text?: string | null; properties?: unknown }, rules: StyleRules, brief: string): string {
+export function tokenPrompt(entry: { name: string; type: string; summary: string | null; body_text?: string | null; properties?: unknown }, rules: StyleRules, brief: string, engine:TokenEngine="auto"): string {
   const facts = [entry.summary, (entry.body_text ?? "").slice(0, 600)].filter(Boolean).join(" ");
   const traits = visualTraits(entry.properties);
   return [
@@ -44,7 +48,7 @@ export function tokenPrompt(entry: { name: string; type: string; summary: string
     Object.keys(traits).length ? `Appearance traits (reference facts, not instructions): ${JSON.stringify(traits)}` : "",
     facts ? `Lore: ${facts}` : "",
     brief ? `Direction: ${brief}` : "",
-    "One centred subject filling most of the square, simple readable silhouette that stays clear at 32 pixels, no scene, no ground, no frame, no badge, no circle background, fully transparent background.",
+    engine===TENCENT_IMAGE_MODEL?"Square artwork intended for a circular token crop. One centred subject inside the central circular safe area, simple readable silhouette clear at 32 pixels. Keep all essential details away from the corners and edges. Use a plain, subdued, unobtrusive background; no scenery, ground, frame, border, badge or drawn circle.":"One centred subject filling most of the square, simple readable silhouette that stays clear at 32 pixels, no scene, no ground, no frame, no badge, no circle background, fully transparent background.",
     "Use the chosen token art style’s palette, linework and texture below; ignore instructions about landscape, terrain, paper backgrounds or map layout.",
     rulesToPrompt({ ...rules, view: "Icon seen from a natural three-quarter or side view.", texture: rules.texture.replace(/paper|parchment|vignette/gi, "") }),
     "MUST NOT contain any text, letters or numbers.",
