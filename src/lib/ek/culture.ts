@@ -67,6 +67,20 @@ export const CULTURE_SECTIONS: TraitSection[] = [
     { key: "Writing", label: "Writing", options: ["None (oral)", "Pictographic", "Runic", "Alphabetic", "Widespread literacy"] },
     { key: "Specialities", label: "Specialities", multi: true, options: ["Seafaring", "Architecture", "Medicine", "Astronomy", "Siegecraft", "Agriculture", "Smithing", "Beast taming", "Navigation"] },
   ] },
+  { id: "sexual_physiology", label: "Sexual physiology (optional)", fields: [
+    { key: "Breast structure", label: "Breast / secondary sexual structure", multi: true, options: ["None", "Single pair", "Multiple pairs", "Variable number", "Internal only", "External only", "Lactating", "Non-lactating", "Magical equivalent", "Size-difference responsive"] },
+    { key: "Breast size range", label: "Typical breast size range", options: ["Flat", "Small", "Medium", "Large", "Very large", "Variable by individual", "Variable by form", "Not applicable"] },
+    { key: "Primary anatomy", label: "Primary sexual anatomy", multi: true, options: ["Human-analogue penis", "Human-analogue vagina", "Cloaca", "Multi-orifice", "Internal storage", "External only", "Hermaphroditic", "Seasonal", "Form-dependent", "None / asexual"] },
+    { key: "Functional notes", label: "How the organs function", multi: true, options: ["Self-lubricating", "Knotting / locking", "Oviposition capable", "Internal fertilisation", "External fertilisation", "Energy / aether component", "Size-difference compatible", "High sensitivity", "Low sensitivity", "Multiple orgasms common"] },
+    { key: "Variation", label: "Variation across the race", multi: true, options: ["By sex", "By subrace", "By caste", "By age", "By individual", "By form (human/seal/etc.)", "Hybrid viable", "Hybrid non-viable", "Magical influence"] },
+    { key: "Race-level attitudes", label: "Race-level sexual attitudes", multi: true, options: ["Size difference neutral", "Size difference erotic", "Form preference for mating", "Public / private distinction", "Ritual / sacred component", "No cultural taboo", "Strong cultural taboo"] },
+  ] },
+  { id: "character_sexual", label: "Character sexual (optional)", fields: [
+    { key: "Kinks", label: "Kinks & preferred dynamics", multi: true, options: ["Size difference", "Power exchange", "Oviposition", "Multi-partner", "Public", "Ritual", "Gentle", "Rough", "Sensory play", "Role preference dominant", "Role preference submissive", "None recorded"] },
+    { key: "Limits", label: "Limits", multi: true, options: ["No hard limits recorded", "Soft limits only", "Hard limits present", "Form-restricted", "Partner-restricted"] },
+    { key: "Sexual secrets", label: "Sexual secrets", multi: true, options: ["Hidden from partners", "Hidden from own people", "Hidden from reader until reveal", "None recorded"] },
+    { key: "Deviations from race", label: "Personal deviations from race baseline", multi: true, options: ["Finds multi-breast cumbersome", "Dislikes size difference", "Prefers one form only", "Higher / lower drive than typical", "None"] },
+  ] },
 ];
 
 export const CULTURE_FIELDS = CULTURE_SECTIONS.flatMap((s) => s.fields);
@@ -123,5 +137,6 @@ export function figurePrompt(entry: { name: string; type: string; summary?: stri
     options?.mode === "references" ? "Use the selected reference images as the primary visual identity and style, while explicit canonical traits take precedence when a reference conflicts." : options?.mode === "custom" ? `CUSTOM APPEARANCE (takes priority over conflicting unlocked lore traits; locked visual DNA remains unchanged; unspecified fields use lore): ${JSON.stringify(Object.fromEntries(Object.entries(options.custom ?? {}).filter(([,value]) => value.trim())))}` : "Use recorded lore and physical traits as the visual identity.",
     `Creator's direction: ${brief || "Represent a typical member faithfully to the traits."}`,
     "Always keep the fixed neutral front-facing A-pose, complete uncropped silhouette, modest base garments and transparent background. Match the chosen visual style without changing this framing.",
+    "Do not include explicit sexual anatomy or genitalia in the figure; keep the modest base garment covering chest and hips. Sexual physiology details are for lore reference only and are not to be visualised here.",
   ].join("\n\n");
 }
