@@ -30,15 +30,15 @@ export function sceneUsesSubject(scene:{properties:unknown;mentions?:readonly st
 }
 
 type SceneSubject=Subject&{is_secret:boolean;cover_path?:string|null;properties?:unknown};
-type SceneSeed={castIds:string[];locationId?:string;direction?:string;year?:number;bookId?:string;chapterId?:string};
+type SceneSeed={castIds:string[];locationId?:string;direction?:string;year?:number;yearRealmId?:string;bookId?:string;chapterId?:string};
 const SEED="_scene_handoff";
 function validYear(value:unknown):number|undefined{return typeof value==="number"&&Number.isInteger(value)&&Math.abs(value)<=1000000000?value:undefined;}
 export function readSceneSeed(properties:unknown):SceneSeed{
   try{const x=JSON.parse(loreFact(properties,SEED)||"null");if(!x||typeof x!=="object")return {castIds:[]};
-  return {castIds:Array.isArray(x.castIds)?[...new Set<string>(x.castIds.map(handoffId).filter(Boolean))].slice(0,4):[],locationId:handoffId(x.locationId),direction:typeof x.direction==="string"?x.direction.slice(0,1800):undefined,year:validYear(x.year),bookId:handoffId(x.bookId),chapterId:handoffId(x.chapterId)};
+  return {castIds:Array.isArray(x.castIds)?[...new Set<string>(x.castIds.map(handoffId).filter(Boolean))].slice(0,4):[],locationId:handoffId(x.locationId),direction:typeof x.direction==="string"?x.direction.slice(0,1800):undefined,year:validYear(x.year),yearRealmId:handoffId(x.yearRealmId),bookId:handoffId(x.bookId),chapterId:handoffId(x.chapterId)};
   }catch{return {castIds:[]};}
 }
-export function seedSceneFromContext(entries:readonly SceneSubject[],projectId:string,input:{subjectId?:string;castIds?:readonly string[];locationId?:string|null;passage?:string;year?:number|null;bookId?:string;chapterId?:string}):Property[]{
+export function seedSceneFromContext(entries:readonly SceneSubject[],projectId:string,input:{subjectId?:string;castIds?:readonly string[];locationId?:string|null;passage?:string;year?:number|null;yearRealmId?:string|null;bookId?:string;chapterId?:string}):Property[]{
   const permitted=entries.filter(e=>e.project_id===projectId&&!e.is_secret&&handoffId(e.id));
   const isPerson=(e:SceneSubject)=>["character","ruler"].includes(e.type);
   const isPlace=(e:SceneSubject)=>(SCENE_LOCATIONS as readonly string[]).includes(e.type);
@@ -48,14 +48,14 @@ export function seedSceneFromContext(entries:readonly SceneSubject[],projectId:s
   const locationId=[...linked,input.locationId,input.subjectId].find(id=>permitted.some(e=>e.id===id&&isPlace(e)));
   const direction=readableWriting(input.passage??"").trim();
   if(direction.length>1800)throw new Error("Choose a shorter scene passage (up to 1,800 characters).");
-  return setLoreFact([],SEED,JSON.stringify({castIds,locationId,direction:direction||undefined,year:validYear(input.year),bookId:handoffId(input.bookId),chapterId:handoffId(input.chapterId)}));
+  return setLoreFact([],SEED,JSON.stringify({castIds,locationId,direction:direction||undefined,year:validYear(input.year),yearRealmId:handoffId(input.yearRealmId),bookId:handoffId(input.bookId),chapterId:handoffId(input.chapterId)}));
 }
 export function initialScenePlan(properties:unknown,entries:readonly SceneSubject[],projectId:string):ScenePlan{
   if(loreFact(properties,SCENE_KEY))return readScene(properties);
   const seed=readSceneSeed(properties), allowed=entries.filter(e=>e.project_id===projectId&&!e.is_secret);
   const cast=seed.castIds.flatMap(id=>{const e=allowed.find(e=>e.id===id&&["character","ruler"].includes(e.type));return e?[{...newSceneMember(id,0),useIdentity:!!(loreFact(e.properties,"_identity_face")||e.cover_path)}]:[];}).map((m,i)=>({...m,position:newSceneMember(m.entryId,i).position}));
   const location=allowed.find(e=>e.id===seed.locationId&&(SCENE_LOCATIONS as readonly string[]).includes(e.type));
-  return {...emptyScene(),cast,locationId:location?.id,year:seed.year,direction:seed.direction??""};
+  return {...emptyScene(),cast,locationId:location?.id,year:seed.year,yearRealmId:seed.yearRealmId,direction:seed.direction??""};
 }
 
 export type EntryStudioAction={id:string;label:string;studio:"audio"|"scenes"|"herbalist"|"alchemist";audioTool?:"sounds"|"music"};

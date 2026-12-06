@@ -32,7 +32,7 @@ import { type StoryAction,type StoryInput,isLongStory,proseDocument } from "@/li
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povId,locationId,year,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{passage:ScenePassage|null;children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;year?:number|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
+export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povId,locationId,year,yearRealmId,lore,chapters,editor,beforeGenerate,dock,zen,director,setDirector}:{passage:ScenePassage|null;children:ReactNode;projectId:string;bookId:string;chapterId:string;povId:string|null;locationId:string|null;year?:number|null;yearRealmId?:string|null;lore:LoreEntry[];chapters:{id:string;title:string}[];editor:React.MutableRefObject<Editor|null>;beforeGenerate:()=>Promise<boolean>;dock:boolean;zen:boolean;director:boolean;setDirector:(v:boolean)=>void}){
  const qc=useQueryClient(),navigate=useNavigate(),[mode]=useSparkMode(),{data:unlimited}=useCoinAccess();
  const [creatingScene,setCreatingScene]=useState(false),sceneLock=useRef(false);
  const [tab,setTab]=useState("lore"),[mobile,setMobile]=useState(false),[words,setWords]=useState(800),[freedom,setFreedom]=useState(50),[direction,setDirection]=useState("");
@@ -48,7 +48,7 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
  const excludedLoreIds=exclusions.map(s=>s.id);
  function changeExclusions(items:{id:string;name:string}[]){previewVersion.current++;setPreview(null);setPreviewError(null);setExclusionState({chapterId,items});}
  const previewVersion=useRef(0);
- useEffect(()=>{previewVersion.current++;setPreview(null);setPreviewError(null);},[chapterId,direction,context,previewAction]);
+ useEffect(()=>{previewVersion.current++;setPreview(null);setPreviewError(null);},[chapterId,direction,context,previewAction,year,yearRealmId]);
  const [sources,setSources]=useState<{id:string;name:string}[]>([]),[accepted,setAccepted]=useState(false),[applying,setApplying]=useState(false),[createName,setCreateName]=useState<string|null>(null);
  const {data:cast=[]}=useStoryCast(projectId),quote=writingQuote(words,mode),running=useRef(false),controller=useRef<AbortController|null>(null),savedSelection=useRef<{from:number;to:number;text:string}|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
@@ -58,7 +58,7 @@ export function StoryWorkbench({passage,children,projectId,bookId,chapterId,povI
   if(!selected?.text.trim()){toast.info("Highlight the passage you want to turn into a scene.");return;}
   sceneLock.current=true;setCreatingScene(true);
   try{
-   const properties=seedSceneFromContext(lore,projectId,{passage:selected.text,castIds:[...(povId?[povId]:[]),...cast.filter(c=>c.chapter_id===chapterId).map(c=>c.lore_entry_id)],locationId,year,bookId,chapterId});
+   const properties=seedSceneFromContext(lore,projectId,{passage:selected.text,castIds:[...(povId?[povId]:[]),...cast.filter(c=>c.chapter_id===chapterId).map(c=>c.lore_entry_id)],locationId,year,yearRealmId,bookId,chapterId});
    if(!await beforeGenerate())throw new Error("Save the chapter first.");
    const row=await supabase.from("lore_entries").insert({project_id:projectId,type:"story",name:("Scene from "+(chapters.find(c=>c.id===chapterId)?.title||"chapter")).slice(0,120),is_secret:true,properties:properties as never}).select("id").single();
    if(row.error||!row.data)throw new Error(row.error?.message??"Scene could not be created.");

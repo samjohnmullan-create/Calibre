@@ -42,7 +42,7 @@ export function auditSources(input:AuditData,mode:AuditMode,includeSecret:boolea
  }
  for(const c of d.chapters){
   if(!includeSecret&&[c.pov_character_id,c.location_id,...(c.mentions??[])].some(id=>id&&secretIds.has(id)))continue;
-  push(chapterRef(c),[line("Chapter",c.title),line("Recorded chapter year (location calendar candidate, verify)",dateContext(c.location_id?byId.get(c.location_id)?.realm_id??null:null,c.year,null)),line("Summary",c.summary??""),line("Recap",c.recap??""),line("Saved manuscript prose",c.content_text)].join("\n"),["book:"+c.manuscript_id,...safeRefs([c.pov_character_id,c.location_id,...(c.mentions??[])])],"manuscript (may contain viewpoint, invention or non-linear narrative)");
+  push(chapterRef(c),[line("Chapter",c.title),line(c.year_realm_id?"Recorded chapter year (selected calendar)":"Recorded chapter year (location calendar candidate, verify)",dateContext(c.year_realm_id??(c.location_id?byId.get(c.location_id)?.realm_id??null:null),c.year,null)),line("Summary",c.summary??""),line("Recap",c.recap??""),line("Saved manuscript prose",c.content_text)].join("\n"),["book:"+c.manuscript_id,...safeRefs([c.pov_character_id,c.location_id,...(c.mentions??[])])],"manuscript (may contain viewpoint, invention or non-linear narrative)");
  }
  for(const b of d.books)push({kind:"book",id:b.id,label:b.title},[line("Manuscript",b.title),line("Synopsis",b.synopsis??"")].join("\n"),[],"manuscript");
  for(const r of d.relationships){

@@ -8,6 +8,8 @@ import { BookOpen, Plus, ChevronUp, ChevronDown, Trash2, Maximize2, Minimize2, C
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useLoreIndex } from "@/lib/ek/api";
+import { useProjectChronology } from "@/lib/ek/use-project-chronology";
+import { ChapterDateField } from "@/components/ek/write/ChapterDateField";
 import { typeDef } from "@/lib/ek/lore-types";
 import { WRITING_STATUSES, statusLabel, wordCount, readingMinutes, goalProgress, moveItem } from "@/lib/ek/writing";
 import { serializeChapterWrite, waitForChapterWrites } from "@/lib/ek/chapter-save";
@@ -61,7 +63,7 @@ function Studio() {
   const book = books.find((b) => b.id === search.book) ?? books[0] ?? null;
   const { data: chapters = [], isLoading: chaptersLoading, isError: chaptersError, refetch: reloadChapters } = useQuery({ queryKey: chKey(book?.id ?? "none"), enabled: !!book, queryFn: async () => {
     if (!book) return [];
-    const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).eq("project_id",projectId).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
+    const { data, error } = await supabase.from("chapters").select("id,project_id,manuscript_id,title,summary,word_count,status,sort_order,pov_character_id,location_id,year,year_realm_id,mentions,created_at,updated_at,recap").eq("manuscript_id", book.id).eq("project_id",projectId).order("sort_order").order("created_at"); if (error) throw error; return data as ChapterMeta[]; } });
   const chapter = chapters.find((c) => c.id === search.chapter) ?? chapters[0] ?? null;
   const guide = useFieldGuide();
   const [mode, setMode] = useState<"write" | "outline" | "dump" | "style" | "development">("write");
@@ -78,7 +80,7 @@ function Studio() {
   }
   async function newChapter() {
     if (!book) return;
-    const { data, error } = await supabase.from("chapters").insert({ project_id: projectId, manuscript_id: book.id, title: `Chapter ${chapters.length + 1}`, sort_order: chapters.length, pov_character_id: chapter?.pov_character_id ?? null, location_id: chapter?.location_id ?? null, year: chapter?.year ?? null }).select("id").single();
+    const { data, error } = await supabase.from("chapters").insert({ project_id: projectId, manuscript_id: book.id, title: `Chapter ${chapters.length + 1}`, sort_order: chapters.length, pov_character_id: chapter?.pov_character_id ?? null, location_id: chapter?.location_id ?? null, year: chapter?.year ?? null, year_realm_id: chapter?.year_realm_id ?? null }).select("id").single();
     if (error) return toast.error(error.message);
     await qc.invalidateQueries({ queryKey: chKey(book.id) }); setMode("write"); go(book.id, data.id);
   }
@@ -201,7 +203,7 @@ function Studio() {
   </div></WritingLore.Provider>;
 }
 
-type Draft = Pick<Chapter, "title" | "summary" | "status" | "pov_character_id" | "location_id" | "year"> & { content: JSONContent | null };
+type Draft = Pick<Chapter, "title" | "summary" | "status" | "pov_character_id" | "location_id" | "year"> & { year_realm_id?: string | null; content: JSONContent | null };
 
 function isRecoveryDraft(value: unknown): value is Draft {
   if (!value || typeof value !== "object") return false;
@@ -209,7 +211,7 @@ function isRecoveryDraft(value: unknown): value is Draft {
   const nullableText = (v: unknown) => v === null || typeof v === "string";
   return typeof d.title === "string" && nullableText(d.summary) &&
     typeof d.status === "string" && WRITING_STATUSES.some(s => s.id === d.status) &&
-    nullableText(d.pov_character_id) && nullableText(d.location_id) &&
+    nullableText(d.pov_character_id) && nullableText(d.location_id) && (d.year_realm_id === undefined || nullableText(d.year_realm_id)) &&
     (d.year === null || (typeof d.year === "number" && Number.isInteger(d.year))) &&
     (d.content === null || (typeof d.content === "object" && d.content?.type === "doc"));
 }
@@ -224,7 +226,8 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const { data: full, error: loadError, isFetching: loadingBody, refetch } = useQuery({ queryKey: ["chapterBody", meta.id], staleTime: 0, queryFn: async () => {
     // Reopening a chapter must not hydrate from a snapshot older than a pending write.
     await waitForChapterWrites(meta.id);
-    const { data, error } = await supabase.from("chapters").select("title,summary,status,pov_character_id,location_id,year,content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
+    const { data, error } = await supabase.from("chapters").select("title,summary,status,pov_character_id,location_id,year,year_realm_id,content,content_text").eq("id", meta.id).single(); if (error) throw error; return data; } });
+  const chronology=useProjectChronology(projectId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | "error">("saved");
   const latest = useRef<Draft | null>(null);
@@ -282,7 +285,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
 
   useEffect(() => {
     if (!recoveryReady || !full || loadingBody || latest.current) return;
-    const initial: Draft = { title: full.title, summary: full.summary, status: full.status, pov_character_id: full.pov_character_id, location_id: full.location_id, year: full.year, content: (full.content as JSONContent) ?? null };
+    const initial: Draft = { title: full.title, summary: full.summary, status: full.status, pov_character_id: full.pov_character_id, location_id: full.location_id, year: full.year, year_realm_id: full.year_realm_id, content: (full.content as JSONContent) ?? null };
     latest.current = initial;
     lastSaved.current = initial;
     setDraft(initial);
@@ -315,7 +318,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
     const result = serializeChapterWrite(meta.id, async () => {
       try {
         const text = extractText(snapshot.content, Number.MAX_SAFE_INTEGER);
-        const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
+        const row = { title: snapshot.title, summary: snapshot.summary, status: snapshot.status, pov_character_id: snapshot.pov_character_id, location_id: snapshot.location_id, year: snapshot.year, year_realm_id: snapshot.year_realm_id ?? null, content: snapshot.content as never, content_text: text, word_count: wordCount(text), mentions: extractMentions(snapshot.content) };
         const { data: saved, error } = await supabase.from("chapters").update(row).eq("id", meta.id).select("id").maybeSingle();
         if (error || !saved) throw new Error(error?.message ?? "Chapter could not be saved. Check your editing access.");
         if (localKey && savedCopyId) {
@@ -323,7 +326,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
         }
         lastSaved.current = snapshot;
         qc.setQueryData<ChapterMeta[]>(chKey(meta.manuscript_id), (l) => l?.map((c) => c.id === meta.id ? { ...c, ...row, content: undefined, content_text: undefined } as ChapterMeta : c));
-        qc.setQueryData(["chapterBody", meta.id], { title: row.title, summary: row.summary, status: row.status, pov_character_id: row.pov_character_id, location_id: row.location_id, year: row.year, content: row.content, content_text: text });
+        qc.setQueryData(["chapterBody", meta.id], { title: row.title, summary: row.summary, status: row.status, pov_character_id: row.pov_character_id, location_id: row.location_id, year: row.year, year_realm_id: row.year_realm_id, content: row.content, content_text: text });
         if (mounted.current && latest.current === snapshot) setStatus("saved");
         return true;
       } catch (error) {
@@ -385,7 +388,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
   const Status = { saved: [Check, "Saved"], saving: [Loader2, "Saving…"], dirty: [Loader2, "Editing…"], error: [AlertCircle, "Not saved"] }[status];
   const [SIcon, sLabel] = Status as [typeof Check, string];
   return (
-    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} year={draft.year} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
+    <StoryWorkbench passage={passage} projectId={projectId} bookId={meta.manuscript_id} chapterId={meta.id} povId={draft.pov_character_id} locationId={draft.location_id} year={draft.year} yearRealmId={draft.year_realm_id} lore={lore} chapters={chapters} editor={editorRef} beforeGenerate={save} dock={docket} zen={zen} director={panels.director} setDirector={(director) => setPanels({ director })}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-1.5", status === "error" && "text-destructive")}><SIcon className={cn("h-3.5 w-3.5", status === "saving" && "animate-spin")} />{sLabel}{(status === "error" || status === "dirty") && <button type="button" className="underline" onClick={() => void save()}>{status === "error" ? "Retry" : "Save now"}</button>}</span>
         {status !== "saved" && <span className={cn(!locallyProtected && "text-destructive")}>{locallyProtected ? "Recovery copy on this device" : "Local recovery unavailable"}</span>}
@@ -398,7 +401,7 @@ function ChapterEditor({ projectId, meta, lore, chapters, panels, setPanels, zen
         {panels.header && <><div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <LorePick label="Point of view" value={draft.pov_character_id} options={people} onChange={(v) => update({ pov_character_id: v })} />
           <LorePick label="Setting" value={draft.location_id} options={places} onChange={(v) => update({ location_id: v })} />
-          <label className="text-xs text-muted-foreground">In-world year<Input inputMode="numeric" className="mt-1" placeholder="—" value={draft.year ?? ""} onValueChange={value => update({ year: value === "" || value === "-" ? null : Number(value) || 0 })} /></label>
+          <div className="min-w-0 sm:col-span-2">{chronology.isError?<p className="text-xs text-destructive">Calendar information could not be loaded. Existing dates are preserved.</p>:!chronology.data?<p className="text-xs text-muted-foreground">Loading calendars…</p>:<ChapterDateField key={meta.id+":"+String(draft.year)+":"+String(draft.year_realm_id)} year={draft.year} realmId={draft.year_realm_id??null} locationRealm={lore.find(e=>e.id===draft.location_id)?.realm_id} chronology={chronology.data} onChange={(year,year_realm_id)=>update({year,year_realm_id})}/>}</div>
           <label className="text-xs text-muted-foreground">Status
             <Select value={draft.status} onValueChange={(v) => update({ status: v })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
               <SelectContent>{WRITING_STATUSES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent></Select></label>
