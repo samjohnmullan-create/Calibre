@@ -1,4 +1,5 @@
 import {canonState} from "./canon-status";
+import {chronologyAxis,convertRealmYear,calendarForRealm,type StoredAnchor,type SharedEvent} from "./chronology";
 import {mapIntegrity} from "./atlas-integrity";
 import {selectedSpeciesId,loreFact} from "./visual-lore";
 import {readRaces,selectedRaceId} from "./species-races";
@@ -19,7 +20,10 @@ export type AuditData={
  chapters:Pick<Row<"chapters">,"id"|"project_id"|"manuscript_id"|"title"|"summary"|"recap"|"content_text"|"year"|"location_id"|"pov_character_id"|"mentions"|"updated_at">[];
  books:Pick<Row<"manuscripts">,"id"|"project_id"|"title"|"synopsis"|"updated_at">[];
  realms:Pick<Row<"realms">,"id"|"project_id"|"name"|"description"|"parent_realm_id"|"kind">[];
- eras:Pick<Row<"eras">,"id"|"project_id"|"name"|"description"|"start_year"|"end_year">[];
+ eras:(Pick<Row<"eras">,"id"|"project_id"|"name"|"description"|"start_year"|"end_year">&{calendar_id?:string|null})[];
+ calendars?:Pick<Row<"calendars">,"id"|"project_id"|"realm_id"|"name"|"year_format"|"year_suffix"|"before_year_label"|"year_zero_label"|"is_default">[];
+ anchors?:StoredAnchor[];
+ sharedEvents?:SharedEvent[];
  gallery:Pick<Row<"lore_gallery_images">,"id"|"project_id"|"lore_entry_id"|"caption"|"storage_path">[];
 };
 export const AUDIT_AREAS=["Chronology","Characters & species","Relationships","Atlas","Alchemy","Writing","Media","Lore & canon","World logic"] as const;
@@ -38,7 +42,7 @@ export const uniq=<T,>(a:T[])=>[...new Set(a)];
 export function refsUnique(refs:AuditRef[]){return [...new Map(refs.map(r=>[r.kind+":"+r.id,r])).values()];}
 export function scopedAuditData(input:AuditData):AuditData{
  const local=<T extends {project_id:string}>(rows:T[])=>rows.filter(r=>r.project_id===input.projectId);
- return {...input,entries:local(input.entries),relationships:local(input.relationships),maps:local(input.maps),features:local(input.features),chapters:local(input.chapters),books:local(input.books),realms:local(input.realms),eras:local(input.eras),gallery:local(input.gallery)};
+ return {...input,entries:local(input.entries),relationships:local(input.relationships),maps:local(input.maps),features:local(input.features),chapters:local(input.chapters),books:local(input.books),realms:local(input.realms),eras:local(input.eras),gallery:local(input.gallery),calendars:local(input.calendars??[]),anchors:local(input.anchors??[]),sharedEvents:local(input.sharedEvents??[])};
 }
 /** Structural problems are separate from interpretive candidates. Never assumes
  * Earth biology, mortality, monogamy, or linear storytelling. */
@@ -50,9 +54,29 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
   findings.push({id:code+":"+stable.map(r=>r.kind+":"+r.id).sort().join(",")+":"+key,area,severity,title,detail,suggestion,refs:stable,evidence:[],origin:"rules",confidence:severity==="conflict"?"high":"medium"});
  }
  const canon=(e:AuditData["entries"][number])=>canonState(e.properties)==="canon";
+ const realmIds=d.realms.map(r=>r.id),anchors=d.anchors??[];
+ const realmRef=(id:string):AuditRef=>({kind:"realm",id,label:realms.get(id)?.name??"Unavailable realm"});
+ // Legacy single-calendar projects retain their existing date checks.
+ const convert=(year:number,from:string|null,to:string|null)=>realmIds.length<=1&&(!from||!to)?year:convertRealmYear(year,from,to,realmIds,anchors);
+ const checked=new Set<string>();
+ for(const id of realmIds){
+  if(checked.has(id))continue;
+  const axis=chronologyAxis(realmIds,anchors,id);
+  for(const linked of axis.transforms.keys())checked.add(linked);
+  if(axis.conflicts.length)add("anchor-conflict","Chronology","conflict","Inconsistent temporal anchors","Two or more saved paths through this group of worlds imply different date conversions.","Review the saved anchors before comparing dates.",[...axis.transforms.keys()].map(realmRef));
+ }
+ for(const s of d.sharedEvents??[]){
+  const e=entries.get(s.entry_id);
+  if(!e)continue;
+  if(!e.realm_id||!realms.has(s.realm_id)||e.realm_id===s.realm_id||e.start_year===null||convert(e.start_year,e.realm_id,s.realm_id)===null)
+   add("shared-event","Chronology","review","Shared event cannot be aligned","The source event has no usable date, distinct realm or consistent calendar connection.","Review its world assignment and temporal anchors.",[loreRef(e)],s.realm_id);
+ }
+
  const names=new Map<string,AuditData["entries"]>();
  for(const e of d.entries){
   const ref=[loreRef(e)],severity=canon(e)?"conflict":"review";
+  if(realmIds.length>1&&e.start_year!==null&&!e.realm_id)add("unassigned-date","Chronology","review","Dated lore has no world","The recorded year has no identified world calendar.","Assign the correct world before comparing dates.",ref);
+  if(realmIds.length>1&&e.start_year!==null&&e.realm_id&&realms.has(e.realm_id)&&!calendarForRealm(d.calendars??[],e.realm_id))add("missing-calendar","Chronology","review","Dated world has no configured calendar","The entry has a world but no local calendar has been defined.","Set up its calendar in Timeline.",ref);
   if(!validRange(e.start_year,e.end_year))add("entry-date","Chronology",severity,"Reversed active period",e.start_year+" → "+e.end_year,"Review the start and end years.",ref);
   if(e.realm_id&&!realms.has(e.realm_id))add("realm-link","Lore & canon","conflict","Missing realm link","The entry references a realm unavailable in this project.","Select an existing realm or clear the link.",ref,e.realm_id);
   if(!e.summary?.trim()&&!e.body_text?.trim()&&(!Array.isArray(e.properties)||!e.properties.length))add("empty-lore","Lore & canon","opportunity","Undeveloped lore","No summary, written lore or structured properties are recorded.","Add the details that are useful for your world.",ref);
@@ -81,7 +105,11 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
   if(!validRange(r.valid_from,r.valid_to))add("relationship-date","Chronology","conflict","Reversed relationship period",r.valid_from+" → "+r.valid_to,"Correct the relationship dates.",refs,r.id);
   if(!canon(a)||!canon(b))continue;
   if(r.rel_type==="capital_of"&&(a.type!=="settlement"||b.type!=="kingdom"))add("capital-type","Relationships","review","Unexpected capital relationship","The source is not a settlement or the target is not a kingdom.","Check the direction and types.",refs,r.id);
-  if(r.rel_type==="participated_in"&&b.type==="event"&&person(a)&&b.start_year!=null&&((a.end_year!=null&&b.start_year>a.end_year)||(a.start_year!=null&&(b.end_year??b.start_year)<a.start_year)))add("event-period","Chronology","review","Participation outside active period","The event does not overlap the character's recorded active period.","Check event dates or explain the unusual participation.",refs,r.id);
+  if(r.rel_type==="participated_in"&&b.type==="event"&&person(a)&&b.start_year!=null&&(a.start_year!==null||a.end_year!==null)){
+   const start=convert(b.start_year,b.realm_id,a.realm_id),end=convert(b.end_year??b.start_year,b.realm_id,a.realm_id);
+   if(start===null||end===null)add("event-axis","Chronology","review","Participation dates cannot be compared","The character and event lack a confirmed common chronology.","Assign calendars or reconcile the temporal anchors; do not compare raw years.",refs,r.id);
+   else if((a.end_year!=null&&start>a.end_year)||(a.start_year!=null&&end<a.start_year))add("event-period","Chronology","review","Participation outside active period","The event does not overlap the character's recorded active period after calendar conversion.","Check event dates or explain the unusual participation.",refs,r.id);
+  }
  }
  // Iterative DFS detects parentage and containment cycles even in large projects.
  for(const kind of ["parent_of","located_within"]){
@@ -106,10 +134,15 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
  for(const e of d.eras)if(!validRange(e.start_year,e.end_year))add("era-date","Chronology","conflict","Reversed era dates",e.start_year+" → "+e.end_year,"Review the era in Timeline.",[{kind:"era",id:e.id,label:e.name}]);
  for(const c of d.chapters){
   const refs=[chapterRef(c)];
+  const locationRealm=c.location_id?entries.get(c.location_id)?.realm_id??null:null;
   if(!books.has(c.manuscript_id))add("chapter-book","Writing","conflict","Unavailable manuscript","The chapter has no matching manuscript.","Repair the manuscript link.",refs,c.manuscript_id);
   for(const [role,id] of [["POV",c.pov_character_id],["Location",c.location_id]] as const){if(!id)continue;const e=entries.get(id);if(!e)add("chapter-link","Writing","conflict",role+" link unavailable","The chapter links to unavailable lore.","Select the correct entry.",refs,id);
    else if(role==="POV"&&!person(e))add("chapter-pov-type","Writing","review","Unexpected POV type","The selected POV is not a character or ruler.","Confirm that this point of view is intended.",[...refs,loreRef(e)]);
-   else if(c.year!=null&&canon(e)&&outside(e.start_year,e.end_year,c.year))add("chapter-period","Writing","review",role+" outside recorded active period","Chapter year "+c.year+" falls outside the linked entry's recorded active period.","Check the timeline; flashbacks, ghosts and unusual world rules may be deliberate.",[...refs,loreRef(e)],role);
+   else if(c.year!=null&&canon(e)&&(e.start_year!==null||e.end_year!==null)){
+    const localYear=convert(c.year,locationRealm,e.realm_id);
+    if(localYear===null)add("chapter-axis","Chronology","review","Chapter date needs a calendar","The chapter location does not establish a comparable date for this linked entry.","Review the chapter's calendar and temporal anchors before judging its active period.",[...refs,loreRef(e)],role);
+    else if(outside(e.start_year,e.end_year,localYear))add("chapter-period","Writing","review",role+" outside recorded active period","The chapter year, interpreted in the location calendar, falls outside the linked entry's recorded active period.","Confirm the chapter calendar; flashbacks, ghosts and unusual world rules may be deliberate.",[...refs,loreRef(e)],role);
+   }
   }
   for(const id of uniq(c.mentions??[]))if(!entries.has(id))add("chapter-mention","Writing","conflict","Unavailable chapter mention","A saved mention points to unavailable lore.","Repair or remove the obsolete mention.",refs,id);
  }

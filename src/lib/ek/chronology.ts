@@ -83,3 +83,69 @@ export function calendarForRealm<T extends {realm_id:string|null;is_default:bool
   const matches=calendars.filter(c=>c.realm_id===realmId);
   return matches.find(c=>c.is_default) ?? matches[0] ?? null;
 }
+
+/** Positive affine transforms: local = reference * scale + offset.
+ * Conflicting paths disable cross-world conversion for their connected component. */
+export type RealmTransform={scale:number;offset:number};
+export type ChronologyAxis={reference:string;transforms:Map<string,RealmTransform>;conflicts:StoredAnchor[]};
+const near=(a:number,b:number,absolute:number)=>Math.abs(a-b)<=Math.max(absolute,Number.EPSILON*32*Math.max(Math.abs(a),Math.abs(b)));
+export function chronologyAxis(realmIds:readonly string[],anchors:readonly StoredAnchor[],reference:string):ChronologyAxis {
+  const known=new Set(realmIds),transforms=new Map<string,RealmTransform>(),conflicts=new Set<StoredAnchor>();
+  if(!known.has(reference))return {reference,transforms,conflicts:[]};
+  const edges=new Map<string,{target:string;anchor:TemporalAnchor;row:StoredAnchor}[]>();
+  for(const row of anchors){
+    if(!known.has(row.left_realm_id)||!known.has(row.right_realm_id)||row.left_realm_id===row.right_realm_id)continue;
+    const rate=Number(row.right_years_per_left_year);
+    if(!Number.isFinite(rate)||rate<=0||!Number.isFinite(row.left_year)||!Number.isFinite(row.right_year))continue;
+    for(const [from,to] of [[row.left_realm_id,row.right_realm_id],[row.right_realm_id,row.left_realm_id]] as const){
+      const list=edges.get(from)??[];list.push({target:to,anchor:orientAnchor(row,from,to)!,row});edges.set(from,list);
+    }
+  }
+  transforms.set(reference,{scale:1,offset:0});
+  const queue=[reference];
+  for(let i=0;i<queue.length;i++){
+    const source=queue[i]!,t=transforms.get(source)!;
+    for(const {target,anchor:a,row} of edges.get(source)??[]){
+      const next={scale:t.scale*a.rightYearsPerLeftYear,offset:toRightYear(t.offset,a)};
+      if(!Number.isFinite(next.scale)||next.scale<=0||!Number.isFinite(next.offset)){conflicts.add(row);continue;}
+      const prev=transforms.get(target);
+      if(prev){if(!near(prev.scale,next.scale,Number.MIN_VALUE)||!near(prev.offset,next.offset,1e-6))conflicts.add(row);}
+      else {transforms.set(target,next);queue.push(target);}
+    }
+  }
+  return {reference,transforms,conflicts:[...conflicts]};
+}
+function snapYear(year:number){const round=Math.round(year);return Math.abs(year-round)<=1e-8?round:year;}
+export function yearOnAxis(axis:ChronologyAxis,realmId:string,year:number):number|null{
+  if(!Number.isFinite(year))return null;
+  if(realmId===axis.reference&&axis.transforms.has(realmId))return year;
+  const t=axis.transforms.get(realmId);
+  if(!t||axis.conflicts.length)return null;
+  const value=(year-t.offset)/t.scale;
+  return Number.isFinite(value)?snapYear(value):null;
+}
+export function localYearOnAxis(axis:ChronologyAxis,realmId:string,year:number):number|null{
+  if(!Number.isFinite(year))return null;
+  if(realmId===axis.reference&&axis.transforms.has(realmId))return year;
+  const t=axis.transforms.get(realmId);
+  if(!t||axis.conflicts.length)return null;
+  const value=t.scale*year+t.offset;
+  return Number.isFinite(value)?snapYear(value):null;
+}
+export function convertRealmYear(year:number,from:string|null,to:string|null,realmIds:readonly string[],anchors:readonly StoredAnchor[]):number|null{
+  if(!Number.isFinite(year)||!from||!to||!realmIds.includes(from)||!realmIds.includes(to))return null;
+  if(from===to)return year;
+  return yearOnAxis(chronologyAxis(realmIds,anchors,to),from,year);
+}
+export function masterTimeline<T extends DatedRealmEntry>(entries:readonly T[],axis:ChronologyAxis){
+  const aligned:{entry:T&{start_year:number};start:number;end:number|null}[]=[],unaligned:(T&{start_year:number})[]=[];
+  // Pass only authoritative source records. Shared occurrences are represented on their source row.
+  for(const entry of datedEntries(entries)){
+    const start=entry.realm_id?yearOnAxis(axis,entry.realm_id,entry.start_year):null;
+    const end=entry.end_year===null?null:entry.realm_id?yearOnAxis(axis,entry.realm_id,entry.end_year):null;
+    if(start===null||(entry.end_year!==null&&end===null))unaligned.push(entry);
+    else aligned.push({entry,start,end});
+  }
+  aligned.sort((a,b)=>a.start-b.start||a.entry.name.localeCompare(b.entry.name)||a.entry.id.localeCompare(b.entry.id));
+  return {aligned,unaligned};
+}
