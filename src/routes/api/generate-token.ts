@@ -2,10 +2,10 @@ import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { imageQuality } from "@/lib/ek/spark-modes";
-import { tokenPath, tokenPrompt } from "@/lib/ek/token";
+import { TOKEN_ENGINES,tokenEngineSettings,tokenPath, tokenPrompt } from "@/lib/ek/token";
 import { builtinStyle, isStyleRules, DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
 
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), style_ref: z.string().max(80).default(DEFAULT_STYLE_REF), use_references: z.boolean().default(true) });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), style_ref: z.string().max(80).default(DEFAULT_STYLE_REF), use_references: z.boolean().default(true), engine:z.enum(TOKEN_ENGINES).default("auto") });
 export const Route = createFileRoute("/api/generate-token")({
   staticData: { sitemap: false },
   server: { handlers: { POST: async ({ request }) => {
@@ -13,8 +13,9 @@ export const Route = createFileRoute("/api/generate-token")({
     const caller = await clientFromRequest(request);
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, style_ref, use_references } = parsed.data;
+    if (!parsed.success) return new Response("Choose a supported token engine and keep the direction under 2,000 characters.", { status: 400 });
+    const { project_id, entry_id, brief, style_ref, use_references,engine } = parsed.data;
+    const settings=tokenEngineSettings(engine);
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
     if (permissionError || !canEdit) return new Response("Only world editors can generate tokens.", { status: 403 });
     const { data: entry } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
@@ -26,7 +27,7 @@ export const Route = createFileRoute("/api/generate-token")({
     if (!key) return new Response("Spark token generation is not configured on this server.", { status: 503 });
     const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
-    try { references = use_references ? await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, tokenPath(entry.properties), { limit: 4 }) : []; }
+    try { references = use_references ? await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, tokenPath(entry.properties), { limit: 4,preferIdentity:["character","ruler"].includes(entry.type) }) : []; }
     catch (e) { return new Response((e as Error).message, { status: 400 }); }
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     const { ArtworkProviderError, generateOpenRouterArtwork } = await import("@/lib/ek/ai/openrouter-artwork.server");
@@ -41,10 +42,11 @@ export const Route = createFileRoute("/api/generate-token")({
     if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
-      return await generateOpenRouterArtwork(key, tokenPrompt(entry, rules, brief), "1024x1024", true,
-        references, request.signal, undefined, {
+      return await generateOpenRouterArtwork(key, tokenPrompt(entry, rules, brief,engine), "1024x1024", settings.transparent,
+        references, request.signal, settings.model, {
           legacyModel: mode === "thinking" ? "openai/gpt-image-2.6-sunburst" : "openai/gpt-image-2.6-flare",
-          quality: imageQuality(mode), requirePngAlpha: true,
+          quality: imageQuality(mode), requirePngAlpha: settings.transparent,
+          ...(settings.model?{cloudResolution:settings.resolution,tencent:{aspectRatio:"1:1" as const}}:{}),
         });
     } catch (error) {
       await refundCoins(coinId);
