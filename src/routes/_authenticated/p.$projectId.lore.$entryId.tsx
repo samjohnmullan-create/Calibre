@@ -1,4 +1,6 @@
 import {CommerceForge} from "@/components/ek/CommerceForge";
+import {economicEditorKeys} from "@/lib/ek/commerce-forge";
+import {INSTRUMENT_FIELDS} from "@/lib/ek/instrument-forge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {SpecimenCatalogue} from "@/components/ek/SpecimenCatalogue";
 import {DomainForge} from "@/components/ek/DomainForge";
@@ -82,7 +84,7 @@ import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
 import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 import { templateFields } from "@/lib/ek/blueprints";
-import { specialistEditorKeys, genericEditorFields, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
+import { specialistEditorKeys, genericEditorFields, speciesQuestionOwnsField, splitCharacterCultureSections, specialistOnlyKeys } from "@/lib/ek/lore-editor-fields";
 import { TraitChecklist } from "@/components/ek/TraitChecklist";
 import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
@@ -169,7 +171,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const deleteInFlight = useRef(false);
   const [outfitRequest, setOutfitRequest] = useState(0);
   const [characterTab,setCharacterTab]=useState<CharacterTab>("profile");
-  const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number;targetTypes?:readonly string[]}>();
+  const [relationshipLaunch,setRelationshipLaunch]=useState<{choiceKey:string;sequence:number;targetTypes?:readonly string[];canonicalOnly?:boolean}>();
   const [galleryOpen,setGalleryOpen]=useState(false);
   const [sparkLaunch,setSparkLaunch]=useState({artwork:0,figure:0,banner:0,token:0});
   const [artworkLaunchJob, setArtworkLaunchJob] = useState<string>();
@@ -381,7 +383,8 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   function requestOutfit(){if(characterWorkspace)setCharacterTab("wardrobe");requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("figure-wardrobe")?.scrollIntoView?.({block:"start"})));setOutfitRequest(n=>n+1);}
   const sections = cultureSectionIds(shape);
   const traitGroups = traitGroupsFor(shape);
-  const attributeVisible = (key:string) => speciesVisible(key) && !speciesQuestionOwnsField(draft.type,key);
+  const linkedKeys=linkedFieldDefinitions(draft.type).map(f=>f.key);
+  const attributeVisible = (key:string) => speciesVisible(key) && !speciesQuestionOwnsField(draft.type,key) && !linkedKeys.includes(key);
   const editableTraitGroups = traitGroups.filter(g=>attributeVisible(g.key));
   const editableCultureSections = sections.filter(id=>CULTURE_SECTIONS.some(s=>s.id===id&&s.fields.some(f=>attributeVisible(f.key))));
   const characterCulture = splitCharacterCultureSections(editableCultureSections);
@@ -417,20 +420,22 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     toast.success("Selected event consequences saved");
   }
   const templateKeys = templateFields(draft.type, savedTemplate);
-  const linkedKeys=linkedFieldDefinitions(draft.type).map(f=>f.key);
   const linkedFacts=resolveLinkedFacts(draft.type,entry.id,projectId,draft.properties,lore,linkedEdges,canEdit);
   const hasLinkedFacts=linkedFacts.length>0&&(!reading||linkedPending||linkedError||linkedFacts.some(f=>f.note.trim()||f.links.length));
   const linkedShape={...shape,properties:linkedDossierProperties(loreProperties(shape.properties),linkedFacts)};
-  function openLinkedRelationship(choiceKey:string,targetTypes?:readonly string[]){
+  function openLinkedRelationship(choiceKey:string,targetTypes?:readonly string[],canonicalOnly?:boolean){
     if(reading||!canEdit)return;
     if(characterWorkspace)setCharacterTab("family");
-    setRelationshipLaunch(old=>({choiceKey,targetTypes,sequence:(old?.sequence??0)+1}));
+    setRelationshipLaunch(old=>({choiceKey,targetTypes,canonicalOnly,sequence:(old?.sequence??0)+1}));
     requestAnimationFrame(()=>requestAnimationFrame(()=>revealEntrySection("connections")?.scrollIntoView?.({block:"start"})));
   }
-  const editorOwnedKeys = [...specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible),...linkedKeys];
+  const hasCommerce=(commerceTypes as readonly string[]).includes(draft.type);
+  const economyKeys=hasCommerce?economicEditorKeys(templateKeys,draft.properties):[];
+  const specialistKeys=[...linkedKeys,...economyKeys,...specialistOnlyKeys(draft.type)];
+  const editorOwnedKeys = [...specialistEditorKeys(draft.type, identityKeys, traitGroups, sections, speciesVisible),...specialistKeys];
   const genericTemplateKeys = genericEditorFields(templateKeys, editorOwnedKeys).filter(speciesVisible);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
-  const isOwnField = (k: string) => !linkedKeys.includes(k) && (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
+  const isOwnField = (k: string) => !specialistKeys.includes(k) && (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
   const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
   const years = yearsLabel(draft.start_year, draft.end_year);
   const hasBody = extractText(draft.body).trim().length > 0;
@@ -459,6 +464,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     ...(draft.type === "species" ? [{ id: "species-editor", label: "Species editor" }] : []),
     ...(["story","event"].includes(draft.type)?[{id:"scene-studio",label:"Scene Studio"}]:[]),
     ...(draft.type==="language"?[{id:"language-forge",label:"Language Forge"}]:[]),
+    ...(draft.type==="instrument"?[{id:"instrument-design",label:"Instrument design"}]:[]),
     ...(draft.type==="flora"?[{id:"herbalist",label:"Herbalist"}]:[]),
     ...(["religion","deity"].includes(draft.type)?[{id:"faith-forge",label:"Faith & mythology"}]:[]),
     ...(["species","fauna","flora","biome","region"].includes(draft.type)?[{id:"ecology-forge",label:"Bestiary & ecology"}]:[]),
@@ -540,15 +546,16 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           </EntrySection>}
           {["story","event"].includes(draft.type)&&<EntrySection id="scene-studio" title="Scene studio"><SceneStudio key={entry.id} projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onBeforeGenerate={flush}/></EntrySection>}
           {draft.type==="language"&&<EntrySection id="language-forge" title="Language Forge"><LanguageForge projectId={projectId} entryId={entry.id} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeReview={flush}/></EntrySection>}
+          {draft.type==="instrument"&&<EntrySection id="instrument-design" title="Instrument design & acoustics"><p className="text-xs text-muted-foreground">The original construction, tuning and performance details are maintained in Audio Studio's Instrument Designer. Linked makers and cultural origins remain in Linked lore.</p><dl className="mt-3 grid gap-3 sm:grid-cols-2">{INSTRUMENT_FIELDS.filter(f=>!linkedKeys.includes(f.key)).flatMap(f=>{const value=draft.properties.find(p=>p.key===f.key)?.value;return value?.trim()?[<div key={f.key}><dt className="text-xs text-muted-foreground">{f.key}</dt><dd className="whitespace-pre-wrap break-words text-sm">{value}</dd></div>]:[];})}</dl><Button type="button" size="sm" variant="outline" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio({id:"instrument",label:"Open Instrument Designer",studio:"audio"})}>Open Instrument Designer</Button></EntrySection>}
           {["civilisation","kingdom","religion","species","biome"].includes(draft.type)&&<EntrySection id="cultural-dossier" title="Connected cultural & natural world"><CulturalDossier projectId={projectId} entry={entry} entries={lore}/></EntrySection>}
           {draft.type==="flora"&&<EntrySection id="herbalist" title="Herbalist · botanical field guide"><HerbalistFieldGuide projectId={projectId} entryId={entry.id} properties={draft.properties} entries={lore}/><Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio({id:"herbalist",label:"Open in Herbalist",studio:"herbalist"})}>Open Herbalist properties & components</Button></EntrySection>}
           {draft.type==="artefact"&&preparation&&!wardrobeAssetKind(draft.properties)&&<EntrySection id="alchemist" title="Fictional preparation"><p className="text-sm font-medium">{preparation.kind} · {preparationSelections(preparation).length} selected components</p>{preparation.effect&&<p className="mt-2 text-sm whitespace-pre-wrap">{preparation.effect}</p>}{preparation.limitations&&<p className="mt-2 text-xs text-muted-foreground">{preparation.limitations}</p>}{readIngredientProfile(draft.properties)&&<div className="mt-3 space-y-2"><p className="text-xs text-muted-foreground">{productSnapshotStatus(draft.properties,lore,projectId,entry.id)==="stale"?"Saved profile is stale; reapprove before reusing it.":productSnapshotStatus(draft.properties,lore,projectId,entry.id)==="current"?"Approved calculated product profile.":"Manually recorded ingredient profile."}</p><IngredientLoreSummary properties={draft.properties} includeParts={false}/></div>}<Button type="button" variant="outline" size="sm" className="mt-3" disabled={status==="saving"} onClick={()=>openStudio({id:"alchemist",label:"Open in Alchemist",studio:"alchemist"})}>Open preparation workbench</Button></EntrySection>}
-          {["religion","deity"].includes(draft.type)&&<EntrySection id="faith-forge" title="Faith & mythology"><DomainForge key={entry.id+":faith"} domain="faith" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
-          {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
+          {["religion","deity"].includes(draft.type)&&<EntrySection id="faith-forge" title="Faith & mythology"><DomainForge key={entry.id+":faith"} domain="faith" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onLink={openLinkedRelationship}/></EntrySection>}
+          {["species","fauna","flora","biome","region"].includes(draft.type)&&<EntrySection id="ecology-forge" title="Bestiary & ecological relationships"><DomainForge key={entry.id+":ecology"} domain="ecology" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onLink={openLinkedRelationship}/></EntrySection>}
           {["species","fauna"].includes(draft.type)&&<EntrySection id="specimen-catalogue" title="Cadaver & scientific specimen catalogue">{draft.type==="fauna"&&<p className="mb-3 text-xs text-muted-foreground">Individual observations belong here. Manage usable fictional components and numerical properties in <a href="#creature-materials" className="text-primary underline">Harvestable materials</a>.</p>}<SpecimenCatalogue key={entry.id} projectId={projectId} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/>{draft.type==="fauna"&&<div className="mt-4"><SpeciesScientificView subjectType="fauna" projectId={projectId} entryId={entry.id} name={draft.name} coverPath={coverPath} properties={draft.properties} onBeforeGenerate={reading||!canEdit?undefined:flush} onCalloutsChange={reading||!canEdit?undefined:(path,labels)=>update({properties:setAnatomyCallouts(latest.current.properties,path,labels)})}/></div>}</EntrySection>}
           {draft.type==="fauna"&&<EntrySection id="creature-materials" title="Harvestable materials & alchemy" loadOn="open"><CreatureMaterials projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading||!canEdit} onChange={properties=>update({properties})}/></EntrySection>}
-          {["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)&&<EntrySection id="artisan-forge" title="Artisan & architecture"><DomainForge key={entry.id+":artisan"} domain="artisan" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} beforeSave={flush}/></EntrySection>}
-          {(commerceTypes as readonly string[]).includes(draft.type)&&<EntrySection id="commerce-forge" title="Commerce & economic systems"><CommerceForge key={entry.id} projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} beforeSave={flush}/></EntrySection>}
+          {["artefact","instrument","settlement","landmark","civilisation","faction"].includes(draft.type)&&<EntrySection id="artisan-forge" title="Artisan & architecture"><DomainForge key={entry.id+":artisan"} domain="artisan" projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onLink={openLinkedRelationship}/></EntrySection>}
+          {(commerceTypes as readonly string[]).includes(draft.type)&&<EntrySection id="commerce-forge" title="Commerce & economic systems"><CommerceForge key={entry.id} projectId={projectId} entry={{...entry,type:draft.type,name:draft.name,is_secret:secret}} properties={draft.properties} entries={lore} readOnly={reading||!canEdit} onChange={properties=>update({properties})} onLink={openLinkedRelationship} fieldKeys={economyKeys}/></EntrySection>}
           <EntrySection id="story" hidden={hiddenTab("profile")} title={characterWorkspace?"Biography":reading ? "Story" : "Writing"}>
             {reading ? (hasBody ? <LoreEditor key="reader" readOnly projectId={projectId} content={draft.body} onChange={() => {}} entries={lore.filter((e) => e.id !== entry.id)}
               onOpenMention={(id) => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: id } })} />
@@ -577,7 +584,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {draft.type==="artefact"&&wardrobeAssetKind(draft.properties)&&<EntrySection title="Wardrobe asset"><WardrobeAssetDetails properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></EntrySection>}
           <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
           {hasLinkedFacts&&<EntrySection id="linked-lore" hidden={hiddenTab("profile")} title="Linked lore"><LinkedLoreFields projectId={projectId} facts={linkedFacts} readOnly={reading||!canEdit} loading={linkedPending} error={linkedError} onLink={openLinkedRelationship} onNote={(key,value)=>update({properties:setProp(latest.current.properties,key,value)})}/></EntrySection>}
-          {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys.filter(k=>!linkedKeys.includes(k))} looseKeys={looseKeys} /></EntrySection>) : <>
+          {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys} looseKeys={looseKeys} excludedKeys={specialistKeys} /></EntrySection>) : <>
             {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
             {hasPhysicalAttributes && <EntrySection id="physical-attributes" hidden={hiddenTab("biology")} title="Physical appearance & natural traits"><div className="space-y-4">
               <TraitChecklist visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={editableTraitGroups} title="Body & abilities" properties={draft.properties} onChange={(properties) => update({ properties })} />
@@ -606,7 +613,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
             </EntrySection>
           </>}
           <EntrySection id="entry-tags" hidden={hiddenTab("profile")} title="Tags"><TagEditor projectId={projectId} entryId={entry.id} entry={shape} label={T.label} tags={draft.tags} onChange={(tags) => update({ tags })} readOnly={reading} onBeforeSpark={flush} /></EntrySection>
-          {!reading && ((T.geographic && !["landmark", "world", "continent"].includes(draft.type)) || ["faction", "civilisation"].includes(draft.type)) && (() => { const have = resourcesOf(draft.properties); return (
+          {!reading && !hasCommerce && T.geographic && !["landmark", "world", "continent"].includes(draft.type) && (() => { const have = resourcesOf(draft.properties); return (
           <EntrySection title={["region", "biome", "territory"].includes(draft.type) ? "Natural resources & forage" : "Exports & trade"}>
             <p className="mt-1 text-xs text-muted-foreground">{["region", "biome", "territory"].includes(draft.type) ? "What the land yields — shown on the map's Economy view." : "What its markets sell — shown on the map's Economy & trade view."}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">{RESOURCES.map((r) => { const on = have.includes(r.id); return (
@@ -614,7 +621,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                 className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition", on ? "border-primary bg-primary/15 text-foreground" : "text-muted-foreground hover:border-primary")}>
                 <r.icon className="h-3.5 w-3.5" />{r.label}</button>); })}</div>
           </EntrySection>); })()}
-          <EntrySection id="connections" hidden={hiddenTab("family")} loadOn="visible" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} scope={characterWorkspace?"other":"all"} readOnly={reading||!canEdit} launch={relationshipLaunch} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
+          <EntrySection id="connections" hidden={hiddenTab("family")} loadOn="visible" title="Connections"><RelationshipsPanel projectId={projectId} entryId={entry.id} scope={characterWorkspace?"other":"all"} readOnly={reading||!canEdit} launch={relationshipLaunch} beforeSave={flush} />{characterWorkspace&&canEdit&&<div className="mt-4 border-t pt-4"><h3 className="mb-2 font-medium">Personal attitudes &amp; relationship history</h3><CharacterAttitudes projectId={projectId} entryId={entry.id} entries={lore} properties={draft.properties} readOnly={reading} onChange={properties=>update({properties})}/></div>}</EntrySection>
           {T.geographic&&<EntrySection id="atlas-facts" title="Atlas · locations & measurements" loadOn="open"><EntryAtlasFacts projectId={projectId} entryId={entry.id} type={draft.type}/></EntrySection>}
           <EntrySection id="appears" hidden={hiddenTab("history")} loadOn="open" title="Appears in"><EntryPoints projectId={projectId} entry={entry} name={draft.name} type={draft.type} includeMaps={!T.geographic} /></EntrySection>
           {!reading && <>
