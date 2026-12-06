@@ -96,6 +96,10 @@ export type Database = {
           updated_at: string
           weekdays: Json
           year_suffix: string | null
+          realm_id: string | null
+          year_format: string
+          before_year_label: string | null
+          year_zero_label: string | null
         }
         Insert: {
           created_at?: string
@@ -107,6 +111,10 @@ export type Database = {
           updated_at?: string
           weekdays?: Json
           year_suffix?: string | null
+          realm_id?: string | null
+          year_format?: string
+          before_year_label?: string | null
+          year_zero_label?: string | null
         }
         Update: {
           created_at?: string
@@ -118,6 +126,10 @@ export type Database = {
           updated_at?: string
           weekdays?: Json
           year_suffix?: string | null
+          realm_id?: string | null
+          year_format?: string
+          before_year_label?: string | null
+          year_zero_label?: string | null
         }
         Relationships: [
           {
@@ -323,6 +335,51 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      chronology_anchors: {
+        Row: {
+          project_id: string
+          left_realm_id: string
+          right_realm_id: string
+          left_year: number
+          right_year: number
+          right_years_per_left_year: number
+        }
+        Insert: {
+          project_id: string
+          left_realm_id: string
+          right_realm_id: string
+          left_year: number
+          right_year: number
+          right_years_per_left_year: number
+        }
+        Update: {
+          project_id?: string
+          left_realm_id?: string
+          right_realm_id?: string
+          left_year?: number
+          right_year?: number
+          right_years_per_left_year?: number
+        }
+        Relationships: []
+      }
+      chronology_shared_events: {
+        Row: {
+          project_id: string
+          entry_id: string
+          realm_id: string
+        }
+        Insert: {
+          project_id: string
+          entry_id: string
+          realm_id: string
+        }
+        Update: {
+          project_id?: string
+          entry_id?: string
+          realm_id?: string
+        }
+        Relationships: []
       }
       coin_ledger: {
         Row: {

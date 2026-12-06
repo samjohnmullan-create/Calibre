@@ -1,5 +1,6 @@
 export interface Month { name: string; days: number }
-export interface CalendarDef { name: string; year_suffix: string | null; months: Month[]; weekdays: string[] }
+export interface YearFormat { year_suffix: string | null; year_format?: string; before_year_label?: string | null; year_zero_label?: string | null }
+export interface CalendarDef extends YearFormat { name: string; months: Month[]; weekdays: string[] }
 export interface EraDef { id: string; name: string; start_year: number; end_year: number | null; color: string }
 
 export const DEFAULT_MONTHS: Month[] = Array.from({ length: 12 }, (_, i) => ({ name: `Month ${i + 1}`, days: 30 }));
@@ -9,16 +10,35 @@ export function daysInYear(cal: Pick<CalendarDef, "months">): number {
   return cal.months.reduce((s, m) => s + Math.max(0, Math.floor(m.days || 0)), 0);
 }
 
-/** "412 AR", or "Year 412" style plain number when no suffix. Negative years show as "12 before AR". */
-export function formatYear(year: number, cal?: Pick<CalendarDef, "year_suffix"> | null): string {
+/** Gregorian coordinates use astronomical years: 1 BC is 0, 2 BC is -1. No stored years are rewritten by formatting. */
+export function formatYear(year: number, cal?: YearFormat | null): string {
+  if (!Number.isFinite(year)) return "Unknown year";
+  const approximate = !Number.isInteger(year);
+  const y = approximate && cal?.year_format === "gregorian" ? Math.floor(year) : approximate ? Number(year.toPrecision(12)) : year;
+  const prefix = approximate ? "≈ " : "";
+  if (cal?.year_format === "gregorian") return prefix + (y <= 0 ? `${1-y} BC` : `${y} AD`);
+  if (cal?.year_format === "era") {
+    if (y === 0) return prefix + (cal.year_zero_label?.trim() || "Year 0");
+    const label = y < 0 ? cal.before_year_label?.trim() : cal.year_suffix?.trim();
+    return prefix + (label ? `${Math.abs(y)} ${label}` : String(y));
+  }
   const s = cal?.year_suffix?.trim();
-  if (!s) return String(year);
-  return year < 0 ? `${Math.abs(year)} before ${s}` : `${year} ${s}`;
+  if (!s) return prefix + String(y);
+  return prefix + (y < 0 ? `${Math.abs(y)} before ${s}` : `${y} ${s}`);
 }
 
-export function formatSpan(start: number, end: number | null, cal?: Pick<CalendarDef, "year_suffix"> | null): string {
+export function formatSpan(start: number, end: number | null, cal?: YearFormat | null): string {
   if (end === null || end === start) return formatYear(start, cal);
   return `${formatYear(start, cal)} – ${formatYear(end, cal)}`;
+}
+
+/** Explicit era labels are accepted for Gregorian inputs; bare signed integers are storage coordinates. */
+export function parseCalendarYear(input: string, cal?: YearFormat | null): number | null {
+  const text = input.trim();
+  const match = cal?.year_format === "gregorian" ? /^(\d+)\s*(BC|BCE|AD|CE)$/i.exec(text) : null;
+  const n = match ? (/^BC/i.test(match[2]!) ? 1-Number(match[1]) : Number(match[1])) : /^[-+]?\d+$/.test(text) ? Number(text) : NaN;
+  if (match && Number(match[1]) === 0) return null;
+  return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 ? n : null;
 }
 
 /** The era containing a year (latest-starting wins on overlap); open-ended eras run forever. */

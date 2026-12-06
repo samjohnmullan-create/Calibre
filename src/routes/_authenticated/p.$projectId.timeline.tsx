@@ -1,7 +1,7 @@
 import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
-import { loreIndexQuery, realmsQuery, useRealms } from "@/lib/ek/api";
-import { entriesForRealm, parseYear } from "@/lib/ek/chronology";
+import { loreIndexQuery, realmsQuery, useRealms, qk, type LoreEntry } from "@/lib/ek/api";
+import { entriesForRealm, projectSharedEntries, calendarForRealm, type ChronologyEntry } from "@/lib/ek/chronology";
 import { ParallelTimeline } from "@/components/ek/ParallelTimeline";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { createEntry, useInvalidateLore, useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
-import { DEFAULT_MONTHS, daysInYear, eraFor, formatSpan, timelineRange, toPct, validateEra, type EraDef, type Month } from "@/lib/ek/calendar";
+import { DEFAULT_MONTHS, daysInYear, eraFor, formatSpan, parseCalendarYear, timelineRange, toPct, validateEra, type EraDef, type Month, type YearFormat } from "@/lib/ek/calendar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -33,15 +33,14 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/timeline")({
   component: Timeline,
 });
 
-type Era = EraDef & { description: string | null };
-type Cal = { id: string; name: string; year_suffix: string | null; months: Month[]; weekdays: string[] };
+type Era = EraDef & { description: string | null; calendar_id: string | null };
+type Cal = YearFormat & { id: string; name: string; realm_id: string | null; is_default: boolean; months: Month[]; weekdays: string[] };
 
-function useCalendar(projectId: string) {
+function useCalendars(projectId: string) {
   return useQuery({ queryKey: ["calendar", projectId], queryFn: async () => {
-    const r = await supabase.from("calendars").select("*").eq("project_id", projectId).order("created_at").limit(1);
+    const r = await supabase.from("calendars").select("*").eq("project_id", projectId).order("created_at");
     if (r.error) throw r.error;
-    const c = r.data[0];
-    return c ? ({ ...c, months: (c.months as unknown as Month[]) ?? [], weekdays: (c.weekdays as unknown as string[]) ?? [] } as Cal) : null;
+    return r.data.map(c => ({ ...c, months: Array.isArray(c.months) ? c.months as unknown as Month[] : [], weekdays: Array.isArray(c.weekdays) ? c.weekdays as unknown as string[] : [] }) as Cal);
   } });
 }
 function useEras(projectId: string) {
@@ -51,12 +50,24 @@ function useEras(projectId: string) {
   } });
 }
 
+function useChronology(projectId: string) {
+  return useQuery({ queryKey: ["chronology", projectId], queryFn: async () => {
+    const [anchors, shares] = await Promise.all([supabase.from("chronology_anchors").select("*").eq("project_id",projectId), supabase.from("chronology_shared_events").select("*").eq("project_id",projectId)]);
+    if (anchors.error) throw anchors.error;
+    if (shares.error) throw shares.error;
+    return {anchors:anchors.data,shares:shares.data};
+  }});
+}
+
 function Timeline() {
   const { projectId } = Route.useParams();
   const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
   const { data: realms = [], isLoading: realmsLoading, isError: realmsError } = useRealms(projectId);
-  const { data: projectCal } = useCalendar(projectId);
-  const { data: projectEras = [] } = useEras(projectId);
+  const { data: calendars = [], isLoading: calLoading, isError: calError } = useCalendars(projectId);
+  const { data: projectEras = [], isLoading: erasLoading, isError: erasError } = useEras(projectId);
+  const { data: chronology, isLoading: chronologyLoading, isError: chronologyError } = useChronology(projectId);
+  const anchors = chronology?.anchors ?? [], shares = chronology?.shares ?? [];
+  const allLore = useMemo(() => projectSharedEntries(lore, shares, anchors), [lore,shares,anchors]);
   const invalidate = useInvalidateLore(projectId);
   const [tab, setTab] = useState<"history" | "compare" | "calendar">("history");
   const [scope, setScope] = useState<string | null>(null);
@@ -65,10 +76,11 @@ function Timeline() {
   const [eraFilter, setEraFilter] = useState<string | null>(null);
 
   const activeRealmId = scope === "__unassigned" ? null : (realms.find(r => r.id === scope)?.id ?? realms.find(r => lore.some(e => e.realm_id === r.id))?.id ?? null);
-  const scopedLore = entriesForRealm(lore, activeRealmId);
-  // Never apply a project-level calendar or era to a multi-realm history without an explicit association.
-  const cal = realms.length <= 1 ? projectCal : null;
-  const eras = realms.length <= 1 ? projectEras : [];
+  const scopedLore = entriesForRealm(allLore, activeRealmId);
+  const selectedCalendar = calendarForRealm(calendars,activeRealmId);
+  const cal = activeRealmId === null && realms.length > 1 ? null : selectedCalendar;
+  const scopedEras = projectEras.filter(e => selectedCalendar ? e.calendar_id === selectedCalendar.id || (activeRealmId === null && e.calendar_id === null) : activeRealmId === null && e.calendar_id === null);
+  const eras = activeRealmId === null && realms.length > 1 ? [] : scopedEras;
   const dated = scopedLore.filter((e) => e.start_year !== null).sort((a, b) => (a.start_year! - b.start_year!) || a.name.localeCompare(b.name));
   const undated = scopedLore.filter((e) => e.type === "event" && e.start_year === null);
   const range = useMemo(() => timelineRange(dated.flatMap((e) => [e.start_year!, e.end_year ?? e.start_year!]), eras), [dated, eras]);
@@ -85,7 +97,7 @@ function Timeline() {
 
   async function add(e: React.FormEvent) {
     e.preventDefault(); if (!name.trim()) return;
-    const start = from.trim() ? parseYear(from) : null, end = to.trim() ? parseYear(to) : null;
+    const start = from.trim() ? parseCalendarYear(from,cal) : null, end = to.trim() ? parseCalendarYear(to,cal) : null;
     if ((from.trim() && start === null) || (to.trim() && end === null)) return toast.error("Enter whole local years.");
     if (end !== null && (start === null || end < start)) return toast.error("The end year requires a start year and cannot precede it.");
     try { await createEntry({ project_id: projectId, realm_id: activeRealmId, type: "event", name: name.trim(), start_year: start, end_year: end }); setName(""); setFrom(""); setTo(""); invalidate(); toast.success("Event added"); }
@@ -102,9 +114,10 @@ function Timeline() {
     } catch (error) { toast.error((error as Error).message); }
     finally { setMoving(null); }
   }
-  if (loreError || realmsError) return <p className="p-6 text-sm text-destructive">Could not load the timeline and its worlds. Refresh to try again.</p>;
-  if (loreLoading || realmsLoading) return <p className="p-6 text-sm text-muted-foreground">Loading timeline…</p>;
-  function worldAssignment(entry: {id:string;realm_id:string|null;name:string}) {
+  if (loreError || realmsError || calError || erasError || chronologyError) return <p className="p-6 text-sm text-destructive">Could not load the timeline and its worlds. Refresh to try again.</p>;
+  if (loreLoading || realmsLoading || calLoading || erasLoading || chronologyLoading) return <p className="p-6 text-sm text-muted-foreground">Loading timeline…</p>;
+  function worldAssignment(entry: ChronologyEntry<LoreEntry>) {
+    if (entry.chronology_source_realm) return <p className="mt-2 text-xs text-muted-foreground">Shared event · source: {realms.find(r=>r.id===entry.chronology_source_realm)?.name ?? "Another world"}</p>;
     return realms.length > 0 ? <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">World / realm<select aria-label={`World for ${entry.name}`} className="min-h-9 max-w-full rounded-md border bg-background px-2 text-foreground" value={entry.realm_id ?? "__unassigned"} disabled={moving !== null} onChange={ev => void moveEntry(entry.id, ev.target.value === "__unassigned" ? null : ev.target.value)}><option value="__unassigned">Unassigned</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label> : null;
   }
   return (
@@ -116,12 +129,12 @@ function Timeline() {
         ))}
       </div>
 
-      {tab === "calendar" ? <><p className="mt-4 text-sm text-muted-foreground">These are the existing project calendar and eras. They are preserved, but are not automatically assigned to individual realms in multi-world projects.</p><CalendarEditor key={projectCal?.id ?? "new"} projectId={projectId} cal={projectCal ?? null} eras={projectEras} /></> : tab === "compare" ? <ParallelTimeline projectId={projectId} realms={realms} lore={lore} /> : <>
-        {realms.length > 0 && <div className="mt-5 space-y-2"><label className="block text-sm font-medium">World / realm<select aria-label="Timeline world" className="mt-1 min-h-11 w-full rounded-md border bg-background px-3 text-sm" value={activeRealmId ?? "__unassigned"} onChange={e => {setScope(e.target.value);setEraFilter(null);}}><option value="__unassigned">Unassigned ({lore.filter(e => e.realm_id === null && e.start_year !== null).length} dated)</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name} ({lore.filter(e => e.realm_id === r.id && e.start_year !== null).length} dated)</option>)}</select></label><p className="text-xs text-muted-foreground">Assign entries to their world using the selector on each entry. Dates are not converted when moving an entry. {realms.length > 1 && "Local year numbers are shown until world calendars are configured."}</p></div>}
+      {tab !== "compare" && realms.length > 0 && <div className="mt-5 space-y-2"><label className="block text-sm font-medium">World / realm<select aria-label="Timeline world" className="mt-1 min-h-11 w-full rounded-md border bg-background px-3 text-sm" value={activeRealmId ?? "__unassigned"} onChange={e => {setScope(e.target.value);setEraFilter(null);}}><option value="__unassigned">{tab === "calendar" ? "Legacy project calendar" : `Unassigned (${lore.filter(e => e.realm_id === null && e.start_year !== null).length} dated)`}</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name} ({allLore.filter(e => e.realm_id === r.id && e.start_year !== null).length} dated)</option>)}</select></label>{tab === "history" && <p className="text-xs text-muted-foreground">{cal ? `Calendar: ${cal.name}. ` : "No local calendar configured. "}World assignment preserves stored dates; review their meaning if you move an entry.</p>}</div>}
+      {tab === "calendar" ? <CalendarEditor key={(activeRealmId ?? "legacy")+":"+(selectedCalendar?.id ?? "new")} projectId={projectId} realmId={activeRealmId} cal={selectedCalendar} eras={scopedEras} /> : tab === "compare" ? <ParallelTimeline projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares} /> : <>
         <form onSubmit={add} className="mt-6 flex flex-wrap gap-2">
           <Input className="h-11 min-w-48 flex-1" placeholder="New event, e.g. The Siege of Halewick" value={name} onChange={(e) => setName(e.target.value)} />
-          <Input className="h-11 w-24" inputMode="numeric" placeholder="Year" value={from} onChange={(e) => setFrom(e.target.value)} />
-          <Input className="h-11 w-24" inputMode="numeric" placeholder="Until" value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input className="h-11 w-28" placeholder={cal?.year_format === "gregorian" ? "1200 BC" : "Year"} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <Input className="h-11 w-28" placeholder="Until" value={to} onChange={(e) => setTo(e.target.value)} />
           <Button className="h-11" type="submit" disabled={!name.trim()}>Add</Button>
         </form>
 
@@ -171,10 +184,13 @@ function Timeline() {
   );
 }
 
-function CalendarEditor({ projectId, cal, eras }: { projectId: string; cal: Cal | null; eras: Era[] }) {
+function CalendarEditor({ projectId, realmId, cal, eras }: { projectId: string; realmId: string | null; cal: Cal | null; eras: Era[] }) {
   const qc = useQueryClient();
   const [calName, setCalName] = useState(cal?.name ?? "Reckoning");
   const [suffix, setSuffix] = useState(cal?.year_suffix ?? "");
+  const [yearFormat,setYearFormat] = useState(cal?.year_format ?? "number");
+  const [beforeLabel,setBeforeLabel] = useState(cal?.before_year_label ?? "");
+  const [zeroLabel,setZeroLabel] = useState(cal?.year_zero_label ?? "");
   const [months, setMonths] = useState<Month[]>(cal?.months.length ? cal.months : DEFAULT_MONTHS);
   const [weekdays, setWeekdays] = useState((cal?.weekdays ?? []).join(", "));
   const [saving, setSaving] = useState(false);
@@ -183,7 +199,7 @@ function CalendarEditor({ projectId, cal, eras }: { projectId: string; cal: Cal 
     if (!calName.trim()) return toast.error("Name the calendar.");
     if (months.some((m) => !m.name.trim() || !(m.days > 0))) return toast.error("Every month needs a name and at least one day.");
     setSaving(true);
-    const row = { project_id: projectId, name: calName.trim(), year_suffix: suffix.trim() || null, months: months as never, weekdays: weekdays.split(",").map((s) => s.trim()).filter(Boolean) as never, is_default: true };
+    const row = { project_id: projectId, realm_id:realmId, year_format:yearFormat, before_year_label:beforeLabel.trim() || null, year_zero_label:zeroLabel.trim() || null, name: calName.trim(), year_suffix: suffix.trim() || null, months: months as never, weekdays: weekdays.split(",").map((s) => s.trim()).filter(Boolean) as never, is_default: true };
     const r = cal ? await supabase.from("calendars").update(row).eq("id", cal.id) : await supabase.from("calendars").insert(row);
     setSaving(false);
     if (r.error) return toast.error(r.error.message);
@@ -193,7 +209,9 @@ function CalendarEditor({ projectId, cal, eras }: { projectId: string; cal: Cal 
   const [en, setEn] = useState(""); const [es, setEs] = useState(""); const [ee, setEe] = useState(""); const [ec, setEc] = useState("#c8913a");
   async function addEra(e: React.FormEvent) {
     e.preventDefault();
-    const s = es === "" ? null : Number(es), t = ee === "" ? null : Number(ee);
+    if (!cal) return toast.error("Save the calendar before adding eras.");
+    const s = es.trim() ? parseCalendarYear(es,cal) : null, t = ee.trim() ? parseCalendarYear(ee,cal) : null;
+    if (ee.trim() && t === null) return toast.error("Enter a valid end year.");
     const err = validateEra(en, s, t); if (err) return toast.error(err);
     const r = await supabase.from("eras").insert({ project_id: projectId, calendar_id: cal?.id ?? null, name: en.trim(), start_year: s!, end_year: t, color: ec });
     if (r.error) return toast.error(r.error.message);
@@ -209,11 +227,13 @@ function CalendarEditor({ projectId, cal, eras }: { projectId: string; cal: Cal 
     <div className="mt-6 grid gap-8 lg:grid-cols-2">
       <section className="rounded-xl border bg-card p-5">
         <h2 className="font-display text-xl">Calendar</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Define how your world counts time. Years stay whole numbers so maps and the era filter keep working.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Define this world’s local calendar. Formatting never changes stored years. Gregorian years use 0 for 1 BC, and -1 for 2 BC; enter explicit BC/AD labels to avoid ambiguity.</p>
+        <label className="mt-3 block text-sm">Year notation<select className="mt-1 min-h-11 w-full rounded-md border bg-background px-3" value={yearFormat} onChange={e=>setYearFormat(e.target.value)}><option value="number">Signed years / suffix</option><option value="gregorian">Gregorian BC / AD</option><option value="era">Before / after an epoch</option></select></label>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Name<Input className="mt-1 h-11" value={calName} onChange={(e) => setCalName(e.target.value)} /></label>
-          <label className="text-sm">Year label<Input className="mt-1 h-11" placeholder="e.g. AR" value={suffix} onChange={(e) => setSuffix(e.target.value)} /></label>
+          <label className="text-sm">Year label / after epoch<Input className="mt-1 h-11" placeholder="e.g. AR" value={suffix} onChange={(e) => setSuffix(e.target.value)} /></label>
         </div>
+        {yearFormat === "era" && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">Before epoch label<Input className="mt-1 h-11" value={beforeLabel} onChange={e=>setBeforeLabel(e.target.value)}/></label><label className="text-sm">Year zero label<Input className="mt-1 h-11" value={zeroLabel} onChange={e=>setZeroLabel(e.target.value)}/></label></div>}
         <label className="mt-3 block text-sm">Weekdays (comma separated)<Input className="mt-1 h-11" placeholder="Emberday, Ashday, …" value={weekdays} onChange={(e) => setWeekdays(e.target.value)} /></label>
         <div className="mt-4 flex items-center justify-between"><p className="text-sm font-medium">Months · {daysInYear({ months })} days a year</p>
           <Button size="sm" variant="outline" onClick={() => setMonths([...months, { name: `Month ${months.length + 1}`, days: 30 }])}>Add month</Button></div>
@@ -235,8 +255,8 @@ function CalendarEditor({ projectId, cal, eras }: { projectId: string; cal: Cal 
         <form onSubmit={addEra} className="mt-4 grid grid-cols-[1fr_auto] gap-2">
           <Input className="col-span-2 h-11" placeholder="Era name, e.g. Age of Embers" value={en} onChange={(e) => setEn(e.target.value)} />
           <div className="flex gap-2">
-            <Input className="h-11" inputMode="numeric" placeholder="From" value={es} onChange={(e) => setEs(e.target.value)} />
-            <Input className="h-11" inputMode="numeric" placeholder="Until" value={ee} onChange={(e) => setEe(e.target.value)} />
+            <Input className="h-11" placeholder="From" value={es} onChange={(e) => setEs(e.target.value)} />
+            <Input className="h-11" placeholder="Until" value={ee} onChange={(e) => setEe(e.target.value)} />
           </div>
           <input type="color" aria-label="Era colour" value={ec} onChange={(e) => setEc(e.target.value)} className="h-11 w-11 cursor-pointer rounded-md border bg-transparent" />
           <Button className="col-span-2 h-11" type="submit">Add era</Button>
