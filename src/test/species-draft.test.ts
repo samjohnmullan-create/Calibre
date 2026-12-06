@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanSpeciesDraft, draftSpeciesProperties, SPECIES_DRAFT_MODELS, speciesDraftInput, type SpeciesDraft } from "@/lib/ek/species-draft";
 import { generateSpeciesDraft } from "@/lib/ek/ai/species-draft.server";
 import { readRaces, raceResolvedProperties, setRace } from "@/lib/ek/species-races";
+import {inheritedSpeciesFacts} from "@/lib/ek/visual-lore";
 import { readSpeciesRules } from "@/lib/ek/species-questionnaire";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -48,8 +49,10 @@ describe("OpenRouter species drafts", () => {
     const stored = draftSpeciesProperties(draft, () => "stable-group-id");
     const [group] = readRaces(stored);
     expect(group).toMatchObject({ id: "stable-group-id", kind: "subspecies" });
-    expect(group.properties).toEqual([{ key: "Eyes", value: "Green" }]);
+    expect(group.properties).toContainEqual({ key: "Eyes", value: "Green" });
+    expect(readSpeciesRules(group.properties).Eyes).toEqual({mode:"choice",options:["Blue","Green"]});
     expect(raceResolvedProperties(stored, setRace([], group))).toContainEqual({ key: "Eyes", value: "Green" });
+    expect(inheritedSpeciesFacts(setRace([],group),{name:"Tideglass",properties:stored}).some(p=>p.key==="Eyes")).toBe(false);
     expect(readSpeciesRules(stored).Eyes).toMatchObject({ options: ["Blue", "Green"], defaultValue: "Blue" });
     expect(draft.traits.some(fact => fact.key === "_species_races")).toBe(false);
     expect(draft.warnings.join(" ")).toContain("omitted differences");
@@ -113,3 +116,5 @@ it("reports a genuinely truncated response without saving or retrying it", async
   await expect(generateSpeciesDraft("mock", "deepseek/deepseek-v4.1-flash", "Cliff people", 3)).rejects.toThrow("cut off its draft");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it("treats new species appearance as population variation while preserving explicit universal defaults",()=>{const d=cleanSpeciesDraft({...example,traits:[...example.traits,{key:"Skin tone",value:"Fair"},{key:"Hair",value:"Black, Brown"}],variations:[{key:"Eyes",choices:["Blue"],defaultValue:"Blue"}]},0);const p=draftSpeciesProperties(d,()=>"id");expect(readSpeciesRules(p)["Skin tone"]).toEqual({mode:"choice",options:[]});expect(readSpeciesRules(p).Hair).toEqual({mode:"choice",options:["Black","Brown"]});expect(readSpeciesRules(p).Eyes).toEqual({mode:"choice",options:["Blue"],defaultValue:"Blue"});});

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Property } from "./api";
 import { BODY_FORMS, BODY_FORM_KEY } from "./archetypes";
 import { SPECIES_QUESTIONNAIRE, setSpeciesRule } from "./species-questionnaire";
+import {isPopulationTrait} from "./species-group-draft";
 import { anatomyTraitIrrelevant, saveRace, speciesGroupAccess } from "./species-races";
 
 export const SPECIES_DRAFT_MODELS = [
@@ -72,11 +73,20 @@ export function cleanSpeciesDraft(draft: SpeciesDraft, requestedGroups: number):
     const field = keys.get(normalized(variation.key));
     if (!field || field.rule === false || !speciesTrait(traits, field.key) || variations.has(field.key)) continue;
     const choices = [...new Set(variation.choices.map(choice => choice.trim().slice(0, 160)).filter(Boolean))].slice(0, 12);
-    if (choices.length < 2) continue;
+    if (choices.length < 2 && !(isPopulationTrait(field.key)&&(choices.length===0||choices.length===1&&choices[0]===variation.defaultValue.trim()))) continue;
     const selected = variation.defaultValue.trim();
     variations.set(field.key, { key: field.key, choices, defaultValue: choices.includes(selected) ? selected : "" });
   }
 
+  // A list of possible appearances is population context, not one individual's value.
+  // Preserve an explicit rule when supplied; do not infer a single default from the first option.
+  for(const t of traits){
+    const q=keys.get(normalized(t.key));
+    if(!q||q.rule===false||!isPopulationTrait(t.key)||variations.has(q.key))continue;
+    const choices=[...new Set(t.value.split(",").map(v=>v.trim()).filter(Boolean))];
+    const listed=choices.length>=2&&q.options&&choices.every(v=>q.options!.some(o=>normalized(o)===normalized(v)))?choices:[];
+    variations.set(q.key,{key:q.key,choices:listed,defaultValue:""});
+  }
   const seenGroups = new Set<string>();
   const groups = draft.groups.slice(0, requestedGroups).flatMap(group => {
     const groupName = group.name.trim().slice(0, 120);
@@ -112,7 +122,17 @@ export function draftSpeciesProperties(draft: ValidatedSpeciesDraft, groupId: ()
     });
   }
   for (const group of draft.groups) {
-    properties = saveRace(properties, { id: groupId(), name: group.name, kind: group.kind, description: group.description, properties: group.traits });
+    let groupProperties=group.traits;
+    for(const t of group.traits){
+      const q=keys.get(normalized(t.key));
+      if(!q||!isPopulationTrait(t.key))continue;
+      const parent=draft.variations.find(v=>v.key===q.key);
+      const values=[...new Set(t.value.split(",").map(v=>v.trim()).filter(Boolean))];
+      const options=values.length>=2&&q.options&&values.every(v=>q.options!.some(o=>normalized(o)===normalized(v)))?values:[];
+      const bounded=parent?.choices.length?options.filter(v=>parent.choices.some(o=>normalized(o)===normalized(v))):options;
+      groupProperties=setSpeciesRule(groupProperties,t.key,{mode:"choice",options:bounded.length>=2?bounded:parent?.choices??[]});
+    }
+    properties = saveRace(properties, { id: groupId(), name: group.name, kind: group.kind, description: group.description, properties: groupProperties });
   }
   return properties;
 }

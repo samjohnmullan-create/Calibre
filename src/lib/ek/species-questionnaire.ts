@@ -72,7 +72,7 @@ export function setSpeciesRule(properties:Property[],key:string,rule:TraitRule|n
  return [...properties.filter(p=>p.key!==KEY),...(Object.keys(rules).length?[{key:KEY,value:JSON.stringify(rules)}]:[])];
 }
 export function speciesRuleSummary(rule:TraitRule):string {
- if(rule.mode==="choice")return "Allowed choices: "+(rule.options.join(", ")||"not set")+(rule.defaultValue?"; default: "+rule.defaultValue:"; no default");
+ if(rule.mode==="choice")return rule.options.length?"Allowed choices: "+rule.options.join(", ")+(rule.defaultValue?"; default: "+rule.defaultValue:"; no default"):"Open variation · no fixed individual value";
  if(rule.mode==="range")return `${rule.min}–${rule.max} ${rule.unit}`+(rule.typical!==undefined?`; typical: ${rule.typical} ${rule.unit}`:"; no typical value");
  return rule.conditions.map(c=>c.field+" = "+c.equals+": "+c.value).join("; ")||"No conditions configured";
 }

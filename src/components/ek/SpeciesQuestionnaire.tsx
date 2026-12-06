@@ -1,4 +1,5 @@
 import {useMemo,useState} from "react";
+import {isPopulationTrait} from "@/lib/ek/species-group-draft";
 import type {Property} from "@/lib/ek/api";
 import {loreFact,setLoreFact} from "@/lib/ek/visual-lore";
 import {SPECIES_BODY_PLAN,SPECIES_QUESTIONNAIRE,readSpeciesRules,setSpeciesRule,speciesRuleSummary,type TraitRule,type SpeciesQuestion} from "@/lib/ek/species-questionnaire";
@@ -9,7 +10,7 @@ import {cn} from "@/lib/utils";
 import {anatomyTraitIrrelevant,setSpeciesTraitScope,speciesGroupAccess,TRAIT_SCOPES,type TraitScope,type SpeciesGroupKind} from "@/lib/ek/species-races";
 
 function RuleEditor({question,rule,value,onSave,onCancel}:{question:SpeciesQuestion;rule?:TraitRule;value:string;onSave:(r:TraitRule|null)=>void;onCancel:()=>void}){
- const [mode,setMode]=useState<"fixed"|TraitRule["mode"]>(rule?.mode??"fixed");
+ const [mode,setMode]=useState<"fixed"|"open"|TraitRule["mode"]>(rule?.mode==="choice"&&!rule.options.length?"open":rule?.mode??"fixed");
  const [options,setOptions]=useState(rule?.mode==="choice"?rule.options.join("\n"):value.split(",").map(x=>x.trim()).filter(Boolean).join("\n"));
  const [newOption,setNewOption]=useState("");
  const [defaultValue,setDefault]=useState(rule?.mode==="choice"?rule.defaultValue??"":"");
@@ -22,6 +23,7 @@ function RuleEditor({question,rule,value,onSave,onCancel}:{question:SpeciesQuest
  function apply(){
   setError("");
   if(mode==="fixed")return onSave(null);
+  if(mode==="open")return onSave({mode:"choice",options:[]});
   if(mode==="choice"){
    const choices=[...new Set(options.split(/\n|,/).map(x=>x.trim()).filter(Boolean))];
    if(!choices.length||defaultValue.trim()&&!choices.includes(defaultValue.trim()))return setError("Enter choices and an optional default matching one choice exactly.");
@@ -43,7 +45,8 @@ function RuleEditor({question,rule,value,onSave,onCancel}:{question:SpeciesQuest
   if(!next.includes(defaultValue))setDefault("");
  }
  return <div className="rounded-md border bg-muted/20 p-3 space-y-2">
-  <label className="block text-xs font-medium">Trait behaviour<select className="mt-1 w-full rounded border bg-background p-2 text-sm" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="fixed">Fixed · inherit recorded value</option><option value="choice">Variable · character chooses</option><option value="range">Range · minimum and maximum</option><option value="conditional">Conditional · sex or life stage</option></select></label>
+  <label className="block text-xs font-medium">Trait behaviour<select className="mt-1 w-full rounded border bg-background p-2 text-sm" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="fixed">Fixed · inherit recorded value</option><option value="open">Open variation · no fixed individual value</option><option value="choice">Variable · character chooses</option><option value="range">Range · minimum and maximum</option><option value="conditional">Conditional · sex or life stage</option></select></label>
+  {mode==="open"&&<p className="text-xs text-muted-foreground">Keep the species or group description as population context. Individuals choose their own value; no inherited default or restricted choice list is imposed.</p>}
   {mode==="choice"&&<>
    <p className="text-xs font-medium">Allowed choices</p>
    <OptionButtons options={[...new Set([...(question.options??[]),...allowed])]} selected={allowed} onSelect={toggleOption}/>
@@ -172,9 +175,9 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
     </select>
    </label>}
    <p className="text-xs text-muted-foreground">{question.hint}</p>
-   {parent&&(inherited||parentRule)&&<p className="rounded bg-muted p-2 text-xs break-words">Species default · {[inherited,parentRule&&speciesRuleSummary(parentRule)].filter(Boolean).join(" · ")}</p>}
+   {parent&&(inherited||parentRule)&&<p className="rounded bg-muted p-2 text-xs break-words">Species context · {[inherited,parentRule&&speciesRuleSummary(parentRule)].filter(Boolean).join(" · ")}</p>}
    {groupBlocked&&<p className="text-xs font-medium text-muted-foreground">Saved difference · inactive under the species rule</p>}
-   <QuestionValue question={question} value={value} readOnly={fieldReadOnly} onChange={next=>onChange(setLoreFact(properties,key,next))}/>
+   <QuestionValue question={question} value={value} readOnly={fieldReadOnly} onChange={next=>{let updated=setLoreFact(properties,key,next);if(!value&&next.trim()&&!rule&&question.rule!==false&&isPopulationTrait(key)){const initial:TraitRule=parentRule?.mode==="choice"?{mode:"choice",options:parentRule.options}:parentRule?.mode==="range"?{mode:"range",min:parentRule.min,max:parentRule.max,unit:parentRule.unit}:parentRule?.mode==="conditional"?parentRule:{mode:"choice",options:[]};updated=setSpeciesRule(updated,key,initial);}onChange(updated);}}/>
    {hasNotes&&(!fieldReadOnly||notes)&&<details className="text-xs">
     <summary className="w-fit cursor-pointer py-1 text-muted-foreground">{notes?"Notes":"Add notes"}</summary>
     <Textarea rows={2} aria-label={notesKey} value={notes} readOnly={fieldReadOnly} onChange={e=>onChange(setLoreFact(properties,notesKey,e.target.value))}/>
@@ -197,7 +200,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
  return <section className={cn("space-y-3",!parent&&"rounded-xl border bg-card p-4")} aria-label={parent?"Group differences":"Species creator"}>
   {!parent&&<>
    <h2 className="font-display text-2xl">Species creator</h2>
-   {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies.</p>}
+   {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies. New population appearance fields start with open variation. Choose Fixed only when the characteristic is genuinely universal; choices and ranges can narrow the individual possibilities.</p>}
    <label className="flex min-h-10 w-fit items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>Show all fields</label>
    <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}</div></details>
   </>}
