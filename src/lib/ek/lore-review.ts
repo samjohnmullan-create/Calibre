@@ -10,7 +10,7 @@ export const LORE_REVIEW_MODELS = [
 ] as const;
 export const loreReviewModelSchema=z.enum(["auto",...LORE_REVIEW_MODELS.map(m=>m.id)] as const);
 export type LoreReviewModel=z.infer<typeof loreReviewModelSchema>;
-export const loreReviewScopeSchema=z.enum(["facts","full"]);
+export const loreReviewScopeSchema=z.enum(["facts","full","revise"]);
 export function reviewProperties(properties:Property[]):Property[]{return properties.filter(p=>!p.key.trim().startsWith("_")&&p.value.trim());}
 
 const fact = z.object({ key: z.string(), value: z.string(), evidence: z.string() });
@@ -23,10 +23,12 @@ export const loreReviewSchema = z.object({
   relationships: z.array(z.object({ source: z.string(), target: z.string(), type: z.string(), evidence: z.string() })),
   warnings: z.array(z.string()),
 });
-export type LoreReview = z.infer<typeof loreReviewSchema>;
+export const specialistChangeSchema=z.object({id:z.string().max(600),area:z.string().max(240),label:z.string().max(300),before:z.string().max(6000),value:z.string().max(2000),evidence:z.string().max(500)});
+export const specialistReviewOutput=loreReviewSchema.extend({changes:z.array(z.object({id:z.string().max(600),value:z.string().max(2000),evidence:z.string().max(500)})).max(240)});
+export type LoreReview = z.infer<typeof loreReviewSchema> & {changes?:z.infer<typeof specialistChangeSchema>[];coverage?:{areas:{name:string;targets:number}[];considered:number;unresolved:number;notes:string[]};contextSnapshot?:string};
 export type ReviewSubject = { name: string; type: string; summary: string | null; properties: Property[]; body: JSONContent | null };
 
-export function reviewChoiceIds(review:LoreReview):string[]{return [...new Set([...(review.sections.length?["organise"]:[]),...(review.summary.trim()?["summary"]:[]),...review.facts.map((_,i)=>"fact:"+i),...review.mentions.map(m=>"mention:"+m.entryId),...review.entries.map(e=>e.key),...review.relationships.map((_,i)=>"rel:"+i)])];}
+export function reviewChoiceIds(review:LoreReview):string[]{return [...new Set([...(review.sections.length?["organise"]:[]),...(review.summary.trim()?["summary"]:[]),...review.facts.map((_,i)=>"fact:"+i),...(review.changes??[]).map((_,i)=>"change:"+i),...review.mentions.map(m=>"mention:"+m.entryId),...review.entries.map(e=>e.key),...review.relationships.map((_,i)=>"rel:"+i)])];}
 
 /** Only empty facts are filled; authored values remain authoritative. */
 export function mergeReviewFacts(properties: Property[], facts: { key: string; value: string }[]): Property[] {

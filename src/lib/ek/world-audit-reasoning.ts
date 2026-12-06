@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {safeReviewFacts,specialistReviewContext} from "./specialist-review";
 import {calendarForRealm,chronologyAxis} from "./chronology";
 import {formatSpan} from "./calendar";
 import {canonState} from "./canon-status";
@@ -32,13 +33,9 @@ export function auditSources(input:AuditData,mode:AuditMode,includeSecret:boolea
  for(const e of entries){
   // Private memory and attitude fields are omitted from ordinary reviews; even when included
   // the prompt treats them as personal accounts, never objective canon.
-  const props=Array.isArray(e.properties)?e.properties.filter(p=>{
-   if(!p||typeof p!=="object"||Array.isArray(p))return false;
-   const key=String(p.key??"");
-   if(/^(Token image|Token style|Figure image|Clothing image|Banner image|_identity_(face|body|profile|back))$/.test(key))return false;
-   return includeSecret||!(/memory|memories|attitude/i.test(key)&&key.startsWith("_"))&&!JSON.stringify(p).includes('"private":true')&&!JSON.stringify(p).includes('"excludeFromSpark":true');
-  }):[];
-  push(loreRef(e),[line("Name",e.name),line("Type",e.type),line("Canon status",canonState(e.properties)),line("Recorded active period (local calendar)",dateContext(e.realm_id,e.start_year,e.end_year)),line("Shared event worlds",(d.sharedEvents??[]).filter(s=>s.entry_id===e.id).map(s=>realmNames.get(s.realm_id)??"Unavailable")),line("Summary",e.summary??""),line("Properties (personal claims are not objective canon)",props),line("Authored lore",e.body_text??"")].join("\n"),[...safeRefs([...(e.mentions??[]),selectedSpeciesId(e.properties),...(readPreparation(e.properties)?.ingredientIds??[])]),...(connections.get(e.id)??[]),...(e.realm_id?["realm:"+e.realm_id]:[])],canonState(e.properties));
+  const props=safeReviewFacts(e.properties);
+  const specialists=specialistReviewContext(e.properties,entries.map(x=>x.id),includeSecret);
+  push(loreRef(e),[line("Name",e.name),line("Type",e.type),line("Canon status",canonState(e.properties)),line("Recorded active period (local calendar)",dateContext(e.realm_id,e.start_year,e.end_year)),line("Shared event worlds",(d.sharedEvents??[]).filter(s=>s.entry_id===e.id).map(s=>realmNames.get(s.realm_id)??"Unavailable")),line("Summary",e.summary??""),line("Properties (personal claims are not objective canon)",props),line("Saved specialist sections",specialists),line("Authored lore",e.body_text??"")].join("\n"),[...safeRefs([...(e.mentions??[]),selectedSpeciesId(e.properties),...(readPreparation(e.properties)?.ingredientIds??[])]),...(connections.get(e.id)??[]),...(e.realm_id?["realm:"+e.realm_id]:[])],canonState(e.properties));
  }
  for(const c of d.chapters){
   if(!includeSecret&&[c.pov_character_id,c.location_id,...(c.mentions??[])].some(id=>id&&secretIds.has(id)))continue;
