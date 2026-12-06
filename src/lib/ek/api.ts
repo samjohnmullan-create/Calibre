@@ -69,7 +69,7 @@ export const loreIndexQuery = (projectId: string) => queryOptions({
 export function useLoreIndex(projectId: string, enabled = true) { return useQuery({ ...loreIndexQuery(projectId), enabled }); }
 export const entryQuery = (id: string) => queryOptions({ queryKey: qk.entry(id), retry: 1, queryFn: async ({ signal }) => unwrap(await supabase.from("lore_entries").select("*").eq("id", id).abortSignal(signal).single()) });
 export function useEntry(id: string) { return useQuery(entryQuery(id)); }
-export const relationshipsQuery = (projectId: string) => queryOptions({ queryKey: qk.rels(projectId), queryFn: async () => unwrap(await supabase.from("entity_relationships").select("*").eq("project_id", projectId)) });
+export const relationshipsQuery = (projectId: string) => queryOptions({ queryKey: qk.rels(projectId), queryFn: ({signal}) => readAllPages(async (offset,size)=>unwrap(await supabase.from("entity_relationships").select("*").eq("project_id", projectId).order("id").range(offset,offset+size-1).abortSignal(signal))) });
 export function useRelationships(projectId: string) { return useQuery(relationshipsQuery(projectId)); }
 export const mapsQuery = (projectId: string) => queryOptions({ queryKey: qk.maps(projectId), retry: 1, queryFn: async ({ signal }) => unwrap(await supabase.from("maps").select("*").eq("project_id", projectId).order("created_at").abortSignal(signal)) });
 export function useMaps(projectId: string, enabled = true) { return useQuery({ ...mapsQuery(projectId), enabled }); }
