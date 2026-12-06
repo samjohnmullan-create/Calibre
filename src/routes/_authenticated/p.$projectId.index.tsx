@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -87,7 +88,7 @@ function Dashboard() {
             {lore.length === 0 && <li className="p-4 text-sm text-muted-foreground">Nothing yet.</li>}
             {lore.slice(0, 8).map((e) => { const T = typeDef(e.type); return (
               <li key={e.id}><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="flex items-center gap-3 px-4 py-3 hover:bg-accent/40">
-                <T.icon className="h-4 w-4 text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{e.name}</span><span className="text-xs text-muted-foreground">{T.label}</span>
+                <LoreEntryIcon type={e.type} properties={e.properties} className="size-6"/><span className="min-w-0 flex-1 truncate">{e.name}</span><span className="text-xs text-muted-foreground">{T.label}</span>
               </Link></li>); })}
           </ul>
         </section>

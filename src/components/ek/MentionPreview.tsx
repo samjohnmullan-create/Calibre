@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { ArrowUpRight, MapPin } from "lucide-react";
 import { useEntryFeatures, useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
@@ -22,7 +23,7 @@ export function MentionPreview({ projectId, entryId, rect, onOpen, onEnter, onLe
       style={{ left, width, ...(below ? { top: rect.bottom + 6 } : { bottom: window.innerHeight - rect.top + 6 }) }}
       className="fixed z-[90] rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg">
       <EntryArtwork entry={e} />
-      <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><T.icon className="h-3.5 w-3.5" />{T.label}
+      <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><LoreEntryIcon type={e.type} properties={e.properties} className="size-6"/>{T.label}
         {e.start_year !== null && <span className="ml-auto">{e.start_year}{e.end_year !== null ? `–${e.end_year}` : ""}</span>}</div>
       <p className="mt-1 font-display text-xl leading-snug">{e.name}</p>
       {e.summary && <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">{e.summary}</p>}

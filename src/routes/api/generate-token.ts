@@ -16,12 +16,12 @@ export const Route = createFileRoute("/api/generate-token")({
     if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
     const { project_id, entry_id, brief, style_ref, use_references } = parsed.data;
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
-    if (permissionError || !canEdit) return new Response("Only world editors can generate map tokens.", { status: 403 });
+    if (permissionError || !canEdit) return new Response("Only world editors can generate tokens.", { status: 403 });
     const { data: entry } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (!entry) return new Response("Entry not found or access denied.", { status: 403 });
     let rules = builtinStyle(style_ref)?.rules;
     if (!rules) { const { data: row } = await caller.supabase.from("map_styles").select("rules").eq("project_id", project_id).eq("id", style_ref).maybeSingle(); if (row && isStyleRules(row.rules)) rules = row.rules; }
-    if (!rules) return new Response("That map style was not found.", { status: 400 });
+    if (!rules) return new Response("That token art style was not found.", { status: 400 });
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) return new Response("Spark token generation is not configured on this server.", { status: 503 });
     const { loadArtworkReferences } = await import("@/lib/ek/ai/artwork-reference.server");
@@ -48,7 +48,7 @@ export const Route = createFileRoute("/api/generate-token")({
         });
     } catch (error) {
       await refundCoins(coinId);
-      return new Response(error instanceof ArtworkProviderError ? error.message : "Spark could not create this map token.",
+      return new Response(error instanceof ArtworkProviderError ? error.message : "Spark could not create this token.",
         { status: error instanceof ArtworkProviderError ? error.status : 502 });
     }
   } } },

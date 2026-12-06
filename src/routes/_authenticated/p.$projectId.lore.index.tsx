@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import {LoreCatalogueNav} from "@/components/ek/LoreCatalogueNav";
 import {validCollection,matchesCollection,classifyLore,type LoreCollection} from "@/lib/ek/lore-catalogue";
 import {NaturalForgeWorkspace} from "@/components/ek/NaturalForgeWorkspace";
@@ -107,13 +108,13 @@ function LoreLibrary() {
         {list.length === 0 && <p className="text-sm text-muted-foreground">No entries match.</p>}
         {paging.items.map((e) => { const T = typeDef(e.type); return (
           <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="group min-w-0 rounded-lg border bg-card p-3 transition hover:border-primary/60">
-            <EntryArtwork entry={e} /><div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><T.icon className="h-3.5 w-3.5" />{classifyLore(e).label}{e.is_secret&&<EyeOff className="size-3.5" aria-label="Secret"/>}{e.is_favorite && <Star className="ml-auto h-3.5 w-3.5 fill-primary text-primary" />}</div>
+            <EntryArtwork entry={e} /><div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/>{classifyLore(e).label}{e.is_secret&&<EyeOff className="size-3.5" aria-label="Secret"/>}{e.is_favorite && <Star className="ml-auto h-3.5 w-3.5 fill-primary text-primary" />}</div>
             <div className="mt-2 break-words font-display text-2xl leading-snug group-hover:text-primary">{e.name}</div>
             {canonState(e.properties)!=="canon"&&<p className="mt-1 text-xs text-muted-foreground">{CANON_LABELS[canonState(e.properties)]}</p>}{e.summary && <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{e.summary}</p>}
             {e.tags.length > 0 && <p className="mt-3 truncate text-xs text-muted-foreground">{e.tags.slice(0, 4).map((t) => `#${t}`).join("  ")}{e.tags.length > 4 ? `  +${e.tags.length - 4}` : ""}</p>}
           </Link>); })}
       </div>}
-      {view==="list"&&<div className="mt-2 divide-y rounded-xl border bg-card">{paging.items.map(e=>{const T=typeDef(e.type);return <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}} className="flex min-h-14 min-w-0 items-center gap-3 p-3 hover:bg-accent/40"><T.icon className="size-5 shrink-0 text-primary"/><span className="min-w-0 flex-1"><span className="block font-medium break-words">{e.name}</span><span className="block text-xs text-muted-foreground">{classifyLore(e).label}{canonState(e.properties)!=="canon"?" · "+CANON_LABELS[canonState(e.properties)]:""}{e.is_secret?" · Secret":""}</span>{e.summary&&<span className="block truncate text-xs text-muted-foreground">{e.summary}</span>}</span>{e.is_favorite&&<Star className="size-4 shrink-0 fill-primary text-primary"/>}<ChevronRight className="size-4 shrink-0"/></Link>})}{!list.length&&<p className="p-3 text-sm text-muted-foreground">No entries match.</p>}</div>}
+      {view==="list"&&<div className="mt-2 divide-y rounded-xl border bg-card">{paging.items.map(e=>{const T=typeDef(e.type);return <Link key={e.id} to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}} className="flex min-h-14 min-w-0 items-center gap-3 p-3 hover:bg-accent/40"><LoreEntryIcon type={e.type} properties={e.properties} className="size-7 text-primary"/><span className="min-w-0 flex-1"><span className="block font-medium break-words">{e.name}</span><span className="block text-xs text-muted-foreground">{classifyLore(e).label}{canonState(e.properties)!=="canon"?" · "+CANON_LABELS[canonState(e.properties)]:""}{e.is_secret?" · Secret":""}</span>{e.summary&&<span className="block truncate text-xs text-muted-foreground">{e.summary}</span>}</span>{e.is_favorite&&<Star className="size-4 shrink-0 fill-primary text-primary"/>}<ChevronRight className="size-4 shrink-0"/></Link>})}{!list.length&&<p className="p-3 text-sm text-muted-foreground">No entries match.</p>}</div>}
       {view!=="tree"&&paging.count>1&&<div className="mt-4 flex justify-end gap-2"><Button variant="outline" disabled={paging.page===0} onClick={()=>setPage(paging.page-1)}>Previous</Button><Button variant="outline" disabled={paging.page+1>=paging.count} onClick={()=>setPage(paging.page+1)}>Next page</Button></div>}
       </div></div>
       {canEdit&&open&&<NewEntryDialog projectId={projectId} open={open} onOpenChange={setOpen} />}
@@ -132,7 +133,7 @@ function LoreTree({ projectId, list, rels }: { projectId: string; list: LoreEntr
     return <li key={n.id}>
       <div className="flex min-h-10 items-center gap-1.5 rounded-md pr-2 hover:bg-accent/50" style={{ paddingLeft: depth * 20 + 4 }}>
         {n.children.length ? <button aria-label={isClosed ? `Expand ${e.name}` : `Collapse ${e.name}`} aria-expanded={!isClosed} onClick={() => setClosed((s) => { const x = new Set(s); x.has(n.id) ? x.delete(n.id) : x.add(n.id); return x; })} className="grid h-7 w-7 place-items-center rounded text-muted-foreground"><ChevronRight className={cn("h-4 w-4 transition", !isClosed && "rotate-90")} /></button> : <span className="w-7" />}
-        <T.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/>
         <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: n.id }} className="truncate font-medium hover:text-primary">{e.name}</Link>
         <span className="truncate text-xs text-muted-foreground">{T.label}{n.children.length ? ` · ${n.children.length}` : ""}</span>
       </div>

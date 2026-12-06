@@ -2,13 +2,13 @@ import {SparkIcon} from "./SparkIcon";
 import {Button} from "@/components/ui/button";
 import {type ReactNode,useState} from "react";
 export type SparkEntryTool={id:string;label:string;description:string;section:string;launch?:"artwork"|"figure"|"outfit"|"banner"|"token";speciesSection?:"references"|"science";nested?:string};
-export type SparkEntryCapabilities={type:string;artworkLabel:string;portrait:boolean;individual:boolean;wardrobe:boolean;culture:boolean;heraldry:boolean;hasFigure:boolean;secret:boolean};
+export type SparkEntryCapabilities={type:string;artworkLabel:string;portrait:boolean;individual:boolean;wardrobe:boolean;culture:boolean;heraldry:boolean;hasFigure:boolean;secret:boolean;hasToken?:boolean};
 export function sparkEntryTools(c:SparkEntryCapabilities):SparkEntryTool[]{
  const tools:SparkEntryTool[]=[
  {id:"artwork",label:c.artworkLabel,description:c.portrait?"Portraits, poses, expressions, life stages and reference images.":"Generate artwork from the entry’s lore.",section:"cover-artwork",launch:"artwork"},
  {id:"tags",label:"Suggest tags",description:"Review suggested tags for this entry.",section:"entry-tags"},
  {id:"context",label:"Generation intelligence",description:"Preview lore and inherited traits Spark reads.",section:"generation-intelligence",nested:"generation-profile"},
- {id:"token",label:"Map token",description:"Generate or assign artwork for this entry’s map token.",section:"map-token",launch:"token"}
+ {id:"token",label:c.hasToken?"Edit token":"Create token",description:"Generate, upload or assign a reusable icon for this lore item.",section:"map-token",launch:"token"}
  ];
  if(c.culture)tools.push({id:"culture",label:"Fill culture & appearance",description:"Fill empty guided culture and appearance traits.",section:"attributes"});
  if(c.heraldry)tools.push({id:"banner",label:"Banner & heraldry",description:"Create a lore-based banner.",section:"heraldry",launch:"banner"});

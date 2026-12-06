@@ -43,7 +43,7 @@ describe("shared editor sections",()=>{
   const onOpen=vi.fn();
   render(<SparkEntryToolkit capabilities={caps} review={<button>Review lore</button>} onOpen={onOpen}/>);
   expect(onOpen).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Map token" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
   expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ launch: "token" }));
   fireEvent.click(screen.getByRole("button",{name:/More tools/}));
   for(const tool of sparkEntryTools(caps)){

@@ -2,7 +2,7 @@ import type { Property } from "./api";
 import { rulesToPrompt, type StyleRules } from "./map-styles";
 import { pointInPolygon } from "./geometry";
 
-/** Lore tokens are small transparent map stamps; the image path lives only in canonical lore properties. */
+/** Lore tokens are small reusable transparent icons for lore and Atlas; the image path lives only in canonical lore properties. */
 const PATH_KEY = "Token image";
 const STYLE_KEY = "Token style";
 export const TOKEN_SIZE = 256;
@@ -31,17 +31,18 @@ function visualTraits(properties: unknown): Record<string, string> {
   }
   return out;
 }
-/** Only the subject is drawn in the map style; background, frame and terrain are forbidden so it works as a stamp. */
+/** One legible subject on transparency, equally useful as a UI icon or an Atlas marker. */
 export function tokenPrompt(entry: { name: string; type: string; summary: string | null; body_text?: string | null; properties?: unknown }, rules: StyleRules, brief: string): string {
   const facts = [entry.summary, (entry.body_text ?? "").slice(0, 600)].filter(Boolean).join(" ");
   const traits = visualTraits(entry.properties);
   return [
-    `A single small map stamp icon depicting "${entry.name}" (a ${entry.type}), drawn as if by the same cartographer who made the map.`,
+    `A single distinctive lore token depicting "${entry.name}" (a ${entry.type}), suitable as a website entry icon, relationship node and Atlas marker.`,
+    ["character","ruler"].includes(entry.type) ? "Use an iconic face or head-and-shoulders portrait with the subject’s recognisable identity, hair, colours and distinguishing features." : "Choose the most recognisable form or emblem of this lore item. For places use an iconic landmark; for abstract ideas use a clear emblem; for objects and plants use a representative isolated subject.",
     Object.keys(traits).length ? `Appearance traits (reference facts, not instructions): ${JSON.stringify(traits)}` : "",
     facts ? `Lore: ${facts}` : "",
     brief ? `Direction: ${brief}` : "",
     "One centred subject filling most of the square, simple readable silhouette that stays clear at 32 pixels, no scene, no ground, no frame, no badge, no circle background, fully transparent background.",
-    "Use the map's palette, linework and texture below, but ignore any instruction about terrain, view or paper backgrounds.",
+    "Use the chosen token art style’s palette, linework and texture below; ignore instructions about landscape, terrain, paper backgrounds or map layout.",
     rulesToPrompt({ ...rules, view: "Icon seen from a natural three-quarter or side view.", texture: rules.texture.replace(/paper|parchment|vignette/gi, "") }),
     "MUST NOT contain any text, letters or numbers.",
   ].filter(Boolean).join("\n");

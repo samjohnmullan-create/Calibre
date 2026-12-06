@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import {useEffect,useMemo,useState} from "react";
 import {useNavigate} from "@tanstack/react-router";
 import {useQuery} from "@tanstack/react-query";
@@ -28,7 +29,7 @@ export function SearchPalette({projectId,open,onOpenChange,workspaces,onWorkspac
  <CommandEmpty>{search.isFetching?"Searching lore text…":"No matching results."}</CommandEmpty>
  {destinations.length>0&&<CommandGroup heading="Workspaces">{destinations.map(w=>{const Icon=WORKSPACE_ICONS[w.id];return <CommandItem key={w.id} value={"workspace:"+w.id} onSelect={()=>go(()=>onWorkspace(w))}><Icon className="text-primary"/><span className="min-w-0"><span className="block font-medium">{w.label}</span><span className="block text-xs text-muted-foreground">{WORKSPACE_DESCRIPTIONS[w.id].description}</span></span></CommandItem>})}</CommandGroup>}
  {!!mapResults.length&&<CommandGroup heading="Maps">{mapResults.map(m=><CommandItem key={m.id} value={"map:"+m.id} onSelect={()=>go(()=>navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id}}))}><MapIcon/><span className="truncate">{m.name}</span></CommandItem>)}</CommandGroup>}
- {!!results.length&&<CommandGroup heading={q.trim()?"Lore results":"Recent lore"}>{results.map(e=>{const T=typeDef(e.type);return <CommandItem key={e.id} value={"lore:"+e.id} onSelect={()=>go(()=>navigate({to:"/p/$projectId/lore/$entryId",params:{projectId,entryId:e.id}}))}><T.icon className="text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate">{e.name}</span><span className="block text-xs text-muted-foreground">{T.label}{e.is_secret?" · Secret":""}</span></span></CommandItem>})}</CommandGroup>}
+ {!!results.length&&<CommandGroup heading={q.trim()?"Lore results":"Recent lore"}>{results.map(e=>{const T=typeDef(e.type);return <CommandItem key={e.id} value={"lore:"+e.id} onSelect={()=>go(()=>navigate({to:"/p/$projectId/lore/$entryId",params:{projectId,entryId:e.id}}))}><LoreEntryIcon type={e.type} properties={e.properties} className="size-6"/><span className="min-w-0 flex-1"><span className="block truncate">{e.name}</span><span className="block text-xs text-muted-foreground">{T.label}{e.is_secret?" · Secret":""}</span></span></CommandItem>})}</CommandGroup>}
  </CommandList>
  <div className="border-t px-3 py-2 text-xs text-muted-foreground" role="status">{loreError||mapsError||search.isError?"Some results could not be loaded.":search.isFetching?"Searching entry text…":"Search names, summaries, tags and entry text. Ctrl/⌘ K to open."}</div>
  </CommandDialog>;

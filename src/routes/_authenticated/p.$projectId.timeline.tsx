@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { loreIndexQuery } from "@/lib/ek/api";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -128,14 +129,14 @@ function Timeline() {
                   <li key={e.id} className="mb-5">
                     <span className="absolute -left-[5px] mt-2 h-2.5 w-2.5 rounded-full bg-primary" />
                     <div className="font-display text-primary">{formatSpan(e.start_year!, e.end_year, cal)}</div>
-                    <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="text-lg hover:text-primary">{e.name}</Link>
+                    <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="inline-flex min-w-0 items-center gap-2 text-lg hover:text-primary"><LoreEntryIcon type={e.type} properties={e.properties} className="size-6"/><span className="break-words">{e.name}</span></Link>
                     <div className="text-xs text-muted-foreground">{T.label}{e.summary ? ` · ${e.summary}` : ""}</div>
                   </li>); })}
               </ol>
             </section>
           ))}
         </div>
-        {undated.length > 0 && <div className="mt-8"><p className="eyebrow">Events without a date</p><ul className="mt-2 space-y-1">{undated.map((e) => <li key={e.id}><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="text-sm hover:text-primary">{e.name}</Link></li>)}</ul></div>}
+        {undated.length > 0 && <div className="mt-8"><p className="eyebrow">Events without a date</p><ul className="mt-2 space-y-1">{undated.map((e) => <li key={e.id}><Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="inline-flex items-center gap-2 text-sm hover:text-primary"><LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/><span className="break-words">{e.name}</span></Link></li>)}</ul></div>}
       </>}
     </div>
   );

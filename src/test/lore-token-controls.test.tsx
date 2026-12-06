@@ -54,7 +54,7 @@ it("previews saved artwork from this lore entry and assigns it only when approve
   const saved = screen.getByRole("tab", { name: "Saved art" });
   fireEvent.mouseDown(saved, { button: 0, ctrlKey: false });
   expect(screen.queryByRole("button", { name: /Other world/ })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Use Owl drawing as map token" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Use Owl drawing as token" }));
   expect(await screen.findByRole("img", { name: "Token preview" })).toBeVisible();
   expect(download).toHaveBeenCalledWith("world/gallery/entry/owl.png");
   expect(commit).not.toHaveBeenCalled();

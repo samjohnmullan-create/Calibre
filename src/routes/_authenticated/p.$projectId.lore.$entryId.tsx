@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import {CommerceForge} from "@/components/ek/CommerceForge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {SpecimenCatalogue} from "@/components/ek/SpecimenCatalogue";
@@ -302,7 +303,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   }
 
   async function commitToken(properties: Property[]) {
-    if (reading) throw new Error("Only world editors can assign map tokens.");
+    if (reading) throw new Error("Only world editors can assign tokens.");
     await flush();
     const before = latest.current;
     const { data: current, error: readError } = await supabase.from("lore_entries").select("properties,updated_at")
@@ -479,6 +480,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
     { id: "appears", label: "Appears in" },
     ...(["character","ruler"].includes(draft.type) ? [{ id:"identity", label:"Identity" }] : []),
     { id: "gallery", label: "Gallery" },
+    ...(!reading ? [{id:"map-token",label:"Token"}] : []),
     ...(hasDeepDive ? [{ id: "deep-dive", label: "Deep dive" }] : []),
   ];
 
@@ -504,7 +506,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
         <button aria-label={secret ? "Secret entry — hidden from viewers" : "Mark secret (hide from viewers)"} aria-pressed={secret} title={secret ? "Secret: hidden from viewers" : "Hide from viewers"} onClick={toggleSecret} className={cn("inline-flex min-h-11 items-center gap-1.5 rounded-md border px-2.5 text-xs hover:bg-accent", secret && "border-primary text-primary")}><EyeOff className="h-4 w-4" />{secret ? "Secret" : "Hide from viewers"}</button>
 
       </div>}
-      <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><T.icon className="h-3.5 w-3.5" />{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
+      <p className="eyebrow mt-5 inline-flex items-center gap-1.5"><LoreEntryIcon type={draft.type} properties={draft.properties} className="size-6"/>{dossier.title}{T.label !== dossier.title ? ` · ${T.label}` : ""}{secret && canEdit ? " · Secret" : ""}</p>
       {reading ? <h1 className="mt-1 break-words font-display text-3xl sm:text-4xl md:text-5xl">{draft.name}</h1>
         : <input value={draft.name} onChange={(e) => update({ name: e.target.value })} aria-label="Name"
           className="mt-1 w-full bg-transparent font-display rounded-sm text-3xl sm:text-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-5xl" />}
@@ -517,7 +519,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
          <span className="text-muted-foreground">Non-canon entries are excluded from Writing Studio's structured lore context. This is not a privacy setting.</span>
        </div>
        <DossierVitals entry={linkedShape} label={T.label} years={years} />
-      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
+      {!reading&&<SparkEntryToolkit capabilities={{type:draft.type,artworkLabel:artworkSpec(shape).label,portrait:artworkSpec(shape).kind==="portrait"&&!artworkSpec(shape).transparent,individual:characterWorkspace,wardrobe:wardrobeAvailable,culture:sections.length>0,heraldry:BANNER_GROUPS.includes(draft.type),hasFigure:draft.properties.some(p=>p.key===FIGURE_KEY&&!!p.value),secret,hasToken:!!tokenPath(draft.properties)}} character={characterWorkspace && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => { setCharacterDraftId(undefined); setCharacterSparkOpen(true); }}>Character Spark</Button>} review={<LoreReviewPanel launchRequest={reviewLaunch} projectId={projectId} entryId={entry.id} realmId={entry.realm_id} subject={draft} lore={lore} onApply={async (patch) => { clearTimeout(timer.current); const next = { ...latest.current, ...patch }; latest.current = next; setDraft(next); await save(true); }} />} onOpen={openSparkTool}/>}
 
       {characterWorkspace?<CharacterTabs value={selectedTab} onChange={setCharacterTab} wardrobeAvailable={wardrobeAvailable}/>:<SectionNav items={nav} />}
 
@@ -597,7 +599,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {reading ? (((humanoid && draft.properties.some(p => p.key === FIGURE_KEY && p.value)) || bannerPath(draft.properties) || tokenPath(draft.properties)) && <EntrySection hidden={hiddenTab("art")} title="Artwork"><ReaderArtwork name={draft.name} properties={draft.properties} humanoid={humanoid} /></EntrySection>) : <>
             {humanoid && CULTURE_TYPES.includes(draft.type) && <EntrySection id="figure-wardrobe" hidden={hiddenTab("wardrobe")} title="Figure & clothing generation"><FigureCreator launchRequest={sparkLaunch.figure} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} outfitRequest={outfitRequest} onBeforeGenerate={flush} /></EntrySection>}
             {BANNER_GROUPS.includes(draft.type) && <EntrySection id="heraldry" hidden={hiddenTab("art")} title="Heraldry"><BannerCreator launchRequest={sparkLaunch.banner} projectId={projectId} entryId={entry.id} name={draft.name} properties={draft.properties} onCommit={commitBanner} onBeforeGenerate={flush} /></EntrySection>}
-            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Map token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} coverPath={coverPath} properties={draft.properties} onCommit={commitToken} onBeforeGenerate={flush} /></EntrySection>
+            <EntrySection id="map-token" hidden={hiddenTab("art")} title="Token"><TokenCreator launchRequest={sparkLaunch.token} projectId={projectId} entryId={entry.id} name={draft.name} type={draft.type} coverPath={coverPath} properties={draft.properties} onCommit={commitToken} onBeforeGenerate={flush} /></EntrySection>
             <EntrySection id="active-period" hidden={hiddenTab("history")} title={T.category === "History" ? "When" : "Active period"}>
               <div className="mt-2 flex gap-2">
                 <Input inputMode="numeric" aria-label="From year" placeholder="From year" value={draft.start_year ?? ""} onChange={(e) => update({ start_year: e.target.value === "" ? null : Number(e.target.value) || 0 })} />
@@ -639,7 +641,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   );
 }
 
-/** Reader mode artwork: figure (with its clothing layer), heraldry and map token, read-only. */
+/** Reader mode artwork: figure (with its clothing layer), heraldry and token, read-only. */
 function ReaderArtwork({ name, properties, humanoid }: { name: string; properties: Property[]; humanoid: boolean }) {
   const figure = humanoid ? properties.find((p) => p.key === FIGURE_KEY)?.value || null : null;
   const { data: figureUrl } = useSignedUrl(figure);
@@ -651,7 +653,7 @@ function ReaderArtwork({ name, properties, humanoid }: { name: string; propertie
     <div className="space-y-5">
       {figureUrl && <div><p className="eyebrow">Figure</p><div className="relative mx-auto mt-2 h-64 w-fit max-w-full"><img src={figureUrl} alt={`${name} figure`} className="h-full w-auto max-w-full object-contain" />{clothingUrl && <img src={clothingUrl} alt="" className="absolute inset-0 h-full w-full object-contain" />}</div></div>}
       {bannerUrl && <div><p className="eyebrow">Heraldry</p><img src={bannerUrl} alt={`${name} banner`} className="mx-auto mt-2 h-40 w-auto max-w-full object-contain" /></div>}
-      {tokenUrl && <div><p className="eyebrow">Map token</p><img src={tokenUrl} alt={`${name} map token`} className="mx-auto mt-2 h-16 w-16 object-contain" /></div>}
+      {tokenUrl && <div><p className="eyebrow">Token</p><img src={tokenUrl} alt={`${name} token`} className="mx-auto mt-2 h-16 w-16 object-contain" /></div>}
     </div>
   );
 }
