@@ -3,10 +3,12 @@ import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
 import { loreIndexQuery, realmsQuery, useRealms, qk, type LoreEntry } from "@/lib/ek/api";
 import { entriesForRealm, projectSharedEntries, calendarForRealm, type ChronologyEntry } from "@/lib/ek/chronology";
 import { ParallelTimeline } from "@/components/ek/ParallelTimeline";
+import {MultiTimeline} from "@/components/ek/MultiTimeline";
+import {parseYear} from "@/lib/ek/chronology";
 import { MasterTimeline } from "@/components/ek/MasterTimeline";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect,useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { createEntry, useInvalidateLore, useLoreIndex } from "@/lib/ek/api";
 import { typeDef } from "@/lib/ek/lore-types";
@@ -31,6 +33,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/timeline")({
     { property: "og:description", content: "Your world's history across fictional calendars and eras." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" },
   ] }),
+  validateSearch:(s:Record<string,unknown>):{realm?:string;year?:number;focus?:string;view?:"compare"}=>({realm:typeof s.realm==="string"?s.realm:undefined,year:typeof s.year==="number"||typeof s.year==="string"?parseYear(String(s.year))??undefined:undefined,focus:typeof s.focus==="string"?s.focus:undefined,view:s.view==="compare"?"compare":undefined}),
   component: Timeline,
 });
 
@@ -62,6 +65,7 @@ function useChronology(projectId: string) {
 
 function Timeline() {
   const { projectId } = Route.useParams();
+  const search=Route.useSearch();
   const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
   const { data: realms = [], isLoading: realmsLoading, isError: realmsError } = useRealms(projectId);
   const { data: calendars = [], isLoading: calLoading, isError: calError } = useCalendars(projectId);
@@ -70,14 +74,15 @@ function Timeline() {
   const anchors = chronology?.anchors ?? [], shares = chronology?.shares ?? [];
   const allLore = useMemo(() => projectSharedEntries(lore, shares, anchors), [lore,shares,anchors]);
   const invalidate = useInvalidateLore(projectId);
-  const [tab, setTab] = useState<"history" | "compare" | "master" | "calendar">("history");
-  const [scope, setScope] = useState<string | null>(null);
+  const [tab, setTab] = useState<"history" | "compare" | "master" | "calendar" | "align">(search.view==="compare"||search.year!==undefined?"compare":"history");
+  const [scope, setScope] = useState<string | null>(search.realm??null);
   const [moving, setMoving] = useState<string | null>(null);
   const qc=useQueryClient();
   const [newRealm,setNewRealm]=useState("");
   const [registering,setRegistering]=useState(false);
   const [name, setName] = useState(""); const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   const [eraFilter, setEraFilter] = useState<string | null>(null);
+  useEffect(()=>{if(search.view==="compare"||search.year!==undefined)setTab("compare");if(search.realm)setScope(search.realm);},[search.realm,search.year,search.view,search.focus]);
 
   const activeRealmId = scope === "__unassigned" ? null : (realms.find(r => r.id === scope)?.id ?? realms.find(r => lore.some(e => e.realm_id === r.id))?.id ?? null);
   const scopedLore = entriesForRealm(allLore, activeRealmId);
@@ -116,7 +121,7 @@ function Timeline() {
     try{
       const r=await supabase.from("realms").insert({project_id:projectId,name:title,kind:"world",coordinate_system:"lat_lon"}).select("id").single();
       if(r.error)throw r.error;
-      setNewRealm(""); await qc.invalidateQueries({queryKey:qk.realms(projectId)});setScope(r.data.id);setEraFilter(null);toast.success("World registered. Assign its lore and calendar next.");
+      setNewRealm(""); await qc.invalidateQueries({queryKey:qk.realms(projectId)});await qc.invalidateQueries({queryKey:["chronology",projectId]});setScope(r.data.id);setEraFilter(null);toast.success("World registered. Assign its lore and calendar next.");
     }catch(err){toast.error((err as Error).message);}
     finally{setRegistering(false);}
   }
@@ -137,17 +142,17 @@ function Timeline() {
     return realms.length > 0 ? <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">World / realm<select aria-label={`World for ${entry.name}`} className="min-h-9 max-w-full rounded-md border bg-background px-2 text-foreground" value={entry.realm_id ?? "__unassigned"} disabled={moving !== null} onChange={ev => void moveEntry(entry.id, ev.target.value === "__unassigned" ? null : ev.target.value)}><option value="__unassigned">Unassigned</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label> : null;
   }
   return (
-    <div className="mx-auto max-w-5xl px-3 py-6 sm:px-5 md:px-10">
+    <div className={cn("mx-auto min-w-0 px-3 py-6 sm:px-5 md:px-10",tab==="compare"?"max-w-[1600px]":"max-w-5xl")}>
       <p className="eyebrow">History</p><h1 className="mt-1 text-3xl font-semibold">Timeline</h1>
       <div className="mt-4 inline-flex max-w-full flex-wrap rounded-lg border p-1">
-        {(["history", "compare", "master", "calendar"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={cn("rounded-md px-4 py-1.5 text-sm", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{t === "history" ? "History" : t === "compare" ? "Compare worlds" : t === "master" ? "Master timeline" : "Calendar & eras"}</button>
+        {(["history", "compare", "master", "align", "calendar"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)} className={cn("rounded-md px-4 py-1.5 text-sm", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{t === "history" ? "History" : t === "compare" ? "Parallel timelines" : t === "master" ? "Master timeline" : t==="align"?"Align calendars":"Calendar & eras"}</button>
         ))}
       </div>
 
       {(tab === "history" || tab === "calendar") && realms.length > 0 && <div className="mt-5 space-y-2"><label className="block text-sm font-medium">World / realm<select aria-label="Timeline world" className="mt-1 min-h-11 w-full rounded-md border bg-background px-3 text-sm" value={activeRealmId ?? "__unassigned"} onChange={e => {setScope(e.target.value);setEraFilter(null);}}><option value="__unassigned">{tab === "calendar" ? "Legacy project calendar" : `Unassigned (${lore.filter(e => e.realm_id === null && e.start_year !== null).length} dated)`}</option>{realms.map(r => <option key={r.id} value={r.id}>{r.name} ({allLore.filter(e => e.realm_id === r.id && e.start_year !== null).length} dated)</option>)}</select></label>{tab === "history" && <p className="text-xs text-muted-foreground">{cal ? `Calendar: ${cal.name}. ` : "No local calendar configured. "}World assignment preserves stored dates; review their meaning if you move an entry.</p>}</div>}
       {tab === "calendar" && <details className="mt-4 rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Register another world</summary><form className="mt-3 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void registerRealm();}}><Input className="h-11 min-w-0 flex-1" value={newRealm} onChange={e=>setNewRealm(e.target.value)} placeholder="World name"/><Button type="submit" disabled={!newRealm.trim()||registering}>{registering?"Registering…":"Register world"}</Button></form><p className="mt-2 text-xs text-muted-foreground">Creates a realm in the existing world structure. It does not create duplicate lore or infer dates.</p></details>}
-      {tab === "calendar" ? <CalendarEditor key={(activeRealmId ?? "legacy")+":"+(selectedCalendar?.id ?? "new")} projectId={projectId} realmId={activeRealmId} cal={selectedCalendar} eras={scopedEras} /> : tab === "master" ? <MasterTimeline projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares}/> : tab === "compare" ? <ParallelTimeline projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares} /> : <>
+      {tab === "calendar" ? <CalendarEditor key={(activeRealmId ?? "legacy")+":"+(selectedCalendar?.id ?? "new")} projectId={projectId} realmId={activeRealmId} cal={selectedCalendar} eras={scopedEras} /> : tab === "master" ? <MasterTimeline projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares}/> : tab === "compare" ? <MultiTimeline key={projectId+":"+String(search.realm)+":"+String(search.year)+":"+String(search.focus)} projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares} eras={projectEras} initialRealm={search.realm} initialYear={search.year} initialFocus={search.focus}/> : tab==="align"?<ParallelTimeline projectId={projectId} realms={realms} lore={lore} calendars={calendars} anchors={anchors} shares={shares}/>: <>
         <form onSubmit={add} className="mt-6 flex flex-wrap gap-2">
           <Input className="h-11 min-w-48 flex-1" placeholder="New event, e.g. The Siege of Halewick" value={name} onChange={(e) => setName(e.target.value)} />
           <Input className="h-11 w-28" placeholder={cal?.year_format === "gregorian" ? "1200 BC" : "Year"} value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -220,7 +225,7 @@ function CalendarEditor({ projectId, realmId, cal, eras }: { projectId: string; 
     const r = cal ? await supabase.from("calendars").update(row).eq("id", cal.id) : await supabase.from("calendars").insert(row);
     setSaving(false);
     if (r.error) return toast.error(r.error.message);
-    toast.success("Calendar saved"); qc.invalidateQueries({ queryKey: ["calendar", projectId] });
+    toast.success("Calendar saved"); qc.invalidateQueries({ queryKey: ["calendar", projectId] }); qc.invalidateQueries({queryKey:["chronology",projectId]});
   }
 
   const [en, setEn] = useState(""); const [es, setEs] = useState(""); const [ee, setEe] = useState(""); const [ec, setEc] = useState("#c8913a");

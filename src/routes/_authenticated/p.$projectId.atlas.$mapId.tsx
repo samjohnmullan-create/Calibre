@@ -926,6 +926,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <div className="mt-3 flex gap-2"><input className="h-9 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-sm" disabled={!chronologyReady} value={yearText} placeholder={mapCal?.year_format==="gregorian"?"1200 BC":"Local year"} onChange={e=>setYearText(e.target.value)} onBlur={applyYearText} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.currentTarget.blur();}}}/>
                 <Button size="sm" variant="ghost" onClick={() => {setYear(null);shareYear(null);}}>All time</Button></div>
               <p className="mt-3 text-xs text-muted-foreground">Dates belong to this map’s calendar. Linked lore dates are converted using saved temporal anchors. A connected destination receives its equivalent whole year; unaligned or fractional dates open without a historical filter. Undated records remain visible.</p>
+               {year!==null&&mapRealm&&chronologyReady&&<div className="mt-3 flex flex-wrap gap-1.5"><Button asChild size="sm" variant="outline"><Link to="/p/$projectId/timeline" params={{projectId}} search={{realm:mapRealm,year,view:"compare"}}>Timeline</Link></Button><Button asChild size="sm" variant="outline"><Link to="/p/$projectId/relationships" params={{projectId}} search={{realm:mapRealm,year}}>Relationships</Link></Button></div>}
             </PopoverContent>
           </Popover>
           <Popover open={displayOpen} onOpenChange={setDisplayOpen}>
