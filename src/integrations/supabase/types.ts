@@ -266,6 +266,7 @@ export type Database = {
           updated_at: string
           word_count: number
           year: number | null
+          year_realm_id: string | null
         }
         Insert: {
           content?: Json | null
@@ -285,6 +286,7 @@ export type Database = {
           updated_at?: string
           word_count?: number
           year?: number | null
+          year_realm_id?: string | null
         }
         Update: {
           content?: Json | null
@@ -304,6 +306,7 @@ export type Database = {
           updated_at?: string
           word_count?: number
           year?: number | null
+          year_realm_id?: string | null
         }
         Relationships: [
           {

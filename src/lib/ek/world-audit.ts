@@ -18,7 +18,7 @@ export type AuditData={
  relationships:Pick<Row<"entity_relationships">,"id"|"project_id"|"source_id"|"target_id"|"rel_type"|"valid_from"|"valid_to"|"notes">[];
  maps:Pick<Row<"maps">,"id"|"project_id"|"name"|"description"|"parent_map_id"|"realm_id"|"image_path"|"coverage"|"transform"|"calibration_status"|"span_km"|"width"|"height"|"lore_entry_id">[];
  features:Pick<Row<"map_features">,"id"|"project_id"|"map_id"|"lore_entry_id"|"kind"|"label"|"note"|"geometry"|"valid_from"|"valid_to"|"is_secret">[];
- chapters:Pick<Row<"chapters">,"id"|"project_id"|"manuscript_id"|"title"|"summary"|"recap"|"content_text"|"year"|"location_id"|"pov_character_id"|"mentions"|"updated_at">[];
+ chapters:(Pick<Row<"chapters">,"id"|"project_id"|"manuscript_id"|"title"|"summary"|"recap"|"content_text"|"year"|"location_id"|"pov_character_id"|"mentions"|"updated_at">&{year_realm_id?:string|null})[];
  books:Pick<Row<"manuscripts">,"id"|"project_id"|"title"|"synopsis"|"updated_at">[];
  realms:Pick<Row<"realms">,"id"|"project_id"|"name"|"description"|"parent_realm_id"|"kind">[];
  eras:(Pick<Row<"eras">,"id"|"project_id"|"name"|"description"|"start_year"|"end_year">&{calendar_id?:string|null})[];
@@ -143,14 +143,14 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
  for(const e of d.eras)if(!validRange(e.start_year,e.end_year))add("era-date","Chronology","conflict","Reversed era dates",e.start_year+" → "+e.end_year,"Review the era in Timeline.",[{kind:"era",id:e.id,label:e.name}]);
  for(const c of d.chapters){
   const refs=[chapterRef(c)];
-  const locationRealm=c.location_id?entries.get(c.location_id)?.realm_id??null:null;
+  const locationRealm=c.year_realm_id??(c.location_id?entries.get(c.location_id)?.realm_id??null:null);
   if(!books.has(c.manuscript_id))add("chapter-book","Writing","conflict","Unavailable manuscript","The chapter has no matching manuscript.","Repair the manuscript link.",refs,c.manuscript_id);
   for(const [role,id] of [["POV",c.pov_character_id],["Location",c.location_id]] as const){if(!id)continue;const e=entries.get(id);if(!e)add("chapter-link","Writing","conflict",role+" link unavailable","The chapter links to unavailable lore.","Select the correct entry.",refs,id);
    else if(role==="POV"&&!person(e))add("chapter-pov-type","Writing","review","Unexpected POV type","The selected POV is not a character or ruler.","Confirm that this point of view is intended.",[...refs,loreRef(e)]);
    else if(c.year!=null&&canon(e)&&(e.start_year!==null||e.end_year!==null)){
     const localYear=convert(c.year,locationRealm,e.realm_id);
-    if(localYear===null)add("chapter-axis","Chronology","review","Chapter date needs a calendar","The chapter location does not establish a comparable date for this linked entry.","Review the chapter's calendar and temporal anchors before judging its active period.",[...refs,loreRef(e)],role);
-    else if(outside(e.start_year,e.end_year,localYear))add("chapter-period","Writing","review",role+" outside recorded active period","The chapter year, interpreted in the location calendar, falls outside the linked entry's recorded active period.","Confirm the chapter calendar; flashbacks, ghosts and unusual world rules may be deliberate.",[...refs,loreRef(e)],role);
+    if(localYear===null)add("chapter-axis","Chronology","review","Chapter date needs a calendar","The chapter calendar and saved anchors do not establish a comparable date for this linked entry.","Review the chapter's calendar and temporal anchors before judging its active period.",[...refs,loreRef(e)],role);
+    else if(outside(e.start_year,e.end_year,localYear))add("chapter-period","Writing","review",role+" outside recorded active period","The chapter year, interpreted in the selected or setting calendar, falls outside the linked entry's recorded active period.","Confirm the chapter calendar; flashbacks, ghosts and unusual world rules may be deliberate.",[...refs,loreRef(e)],role);
    }
   }
   for(const id of uniq(c.mentions??[]))if(!entries.has(id))add("chapter-mention","Writing","conflict","Unavailable chapter mention","A saved mention points to unavailable lore.","Repair or remove the obsolete mention.",refs,id);

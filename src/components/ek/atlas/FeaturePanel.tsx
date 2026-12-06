@@ -1,3 +1,4 @@
+import type {YearFormat} from "@/lib/ek/calendar";
 import {validFeatureYears} from "@/lib/ek/atlas-display";
 import {supportsSoundForge} from "@/lib/ek/sound-forge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
@@ -32,9 +33,9 @@ import { isBannerProperty } from "@/lib/ek/banner";
 import { EntryArtwork } from "../EntryArtwork";
 import { markerLink } from "@/lib/ek/marker-library";
 
-export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef }: {
+export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef, calendar, calendarReady=true }: {
   /** Reference-grid square(s) this object sits in, shown while the grid is on. */
-  gridRef?: string | null;
+  gridRef?: string | null; calendar?: YearFormat|null; calendarReady?: boolean;
   projectId: string; map: MapRow; feature: Feature; layers: Layer[]; onClose: () => void; presetType?: string; towns?: Feature[]; onConnectRoad?: (to: Feature) => void;
   onCollapse?: () => void; onAddRegion?: () => void; onSplitRegions?: () => void; splitting?: boolean;
   run: (op: Op) => Promise<void>; onEditShape: () => void; isNew: boolean; onDetail?: () => void; readOnly?: boolean; onTrace?: () => Promise<void>; spanKm?: number | null; aspect?: number;
@@ -44,7 +45,7 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
   const entry = lore.find((e) => e.id === feature.lore_entry_id);
   const layer = layers.find((l) => l.id === feature.layer_id);
   const [tracing, setTracing] = useState(false),[tab,setTab]=useState<"lore"|"geometry">("lore"),[fromYear,setFromYear]=useState(String(feature.valid_from??"")),[toYear,setToYear]=useState(String(feature.valid_to??""));
-  const years=validFeatureYears(fromYear,toYear);
+  const years=validFeatureYears(fromYear,toYear,calendar);
   const shown = browse.length ? browse[browse.length - 1] : entry?.id;
 
   const update = async (after: Partial<Feature>) => {
@@ -147,12 +148,12 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
                 {feature.kind === "area" && <div><p className="eyebrow mb-2">Fill opacity</p><Slider value={[feature.style.fill ?? 0.25]} min={0} max={0.8} step={0.05} onValueCommit={([v]) => upd({ style: { ...feature.style, fill: v } })} /></div>}
               </div>
             )}
-            <div><p className="eyebrow mb-1">Exists from / until (year)</p>
+            <div><p className="eyebrow mb-1">Exists from / until (map calendar)</p>
               <div className="flex gap-2">
-                <Input inputMode="numeric" aria-label="Exists from year" placeholder="Always" value={fromYear} onChange={e=>setFromYear(e.target.value)} />
-                <Input inputMode="numeric" aria-label="Exists until year" placeholder="Still" value={toYear} onChange={e=>setToYear(e.target.value)} />
+                <Input disabled={!calendarReady} aria-label="Exists from year" placeholder="Always" value={fromYear} onChange={e=>setFromYear(e.target.value)} />
+                <Input disabled={!calendarReady} aria-label="Exists until year" placeholder="Still" value={toYear} onChange={e=>setToYear(e.target.value)} />
               </div>
-              {!years&&<p className="text-xs text-destructive mt-1">Use whole years; start must not follow end.</p>}<Button size="sm" variant="outline" className="mt-2" disabled={!years||years.valid_from===feature.valid_from&&years.valid_to===feature.valid_to} onClick={()=>{if(years)upd(years);}}>Save dates</Button>
+              {!years&&<p className="text-xs text-destructive mt-1">Use whole years; start must not follow end.</p>}<Button size="sm" variant="outline" className="mt-2" disabled={!calendarReady||!years||years.valid_from===feature.valid_from&&years.valid_to===feature.valid_to} onClick={()=>{if(years)upd(years);}}>Save dates</Button>
             </div>
             <div className="flex flex-wrap gap-2">
               {feature.kind === "area" && layer?.category === "landmass" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Add state / region</Button>}
