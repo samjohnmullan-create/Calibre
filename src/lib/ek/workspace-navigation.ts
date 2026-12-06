@@ -2,7 +2,7 @@ import type { FeatureId } from "./theme";
 
 type WorkspaceRoute = "/p/$projectId" | "/p/$projectId/atlas" | "/p/$projectId/lore" | "/p/$projectId/species" | "/p/$projectId/timeline" | "/p/$projectId/relationships" | "/p/$projectId/write" | "/p/$projectId/explore" | "/p/$projectId/universe";
 export type WorkspaceGroup = "Overview" | "Worldbuilding" | "Living Atlas" | "Natural Forge" | "World Connections" | "Creative Studio" | "Publishing";
-export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "herbalist" | "alchemist" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "media" | "explore" | "universe";
+export type WorkspaceId = "home" | "atlas" | "lore" | "species" | "herbalist" | "alchemist" | "timeline" | "relationships" | "write" | "scenes" | "audio" | "media" | "audit" | "explore" | "universe";
 export type WorkspaceItem = { id: WorkspaceId; to: WorkspaceRoute; label: string; group: WorkspaceGroup; feature?: FeatureId; mobile?: boolean };
 export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "home", to: "/p/$projectId", label: "Home", group: "Overview", mobile: true },
@@ -14,6 +14,7 @@ export const WORKSPACE_NAV: readonly WorkspaceItem[] = [
   { id: "universe", to: "/p/$projectId/universe", label: "Living Universe", group: "World Connections" },
   { id: "timeline", to: "/p/$projectId/timeline", label: "Timeline", group: "World Connections", feature: "timeline" },
   { id: "relationships", to: "/p/$projectId/relationships", label: "Relationships", group: "World Connections", feature: "relationships" },
+  { id: "audit", to: "/p/$projectId/lore", label: "World Audit", group: "World Connections" },
   { id: "write", to: "/p/$projectId/write", label: "Writing Studio", group: "Creative Studio", feature: "write", mobile: true },
   { id: "audio", to: "/p/$projectId/lore", label: "Audio Studio", group: "Creative Studio" },
   { id: "media", to: "/p/$projectId/lore", label: "Media Gallery", group: "Creative Studio" },
@@ -34,10 +35,11 @@ export function activeWorkspace(projectId: string, pathname: string, search = ""
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "scenes") return "scenes";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "audio") return "audio";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "media") return "media";
+  if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "audit") return "audit";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "herbalist") return "herbalist";
   if (normalized === root + "/lore" && new URLSearchParams(search).get("studio") === "alchemist") return "alchemist";
   return WORKSPACE_NAV.find(n => {
-    if (n.id === "home" || n.id === "scenes" || n.id === "audio" || n.id === "media" || n.id === "herbalist" || n.id === "alchemist") return false;
+    if (n.id === "home" || n.id === "scenes" || n.id === "audio" || n.id === "media" || n.id === "audit" || n.id === "herbalist" || n.id === "alchemist") return false;
     const path = n.to.replace("$projectId", projectId);
     return normalized === path || normalized.startsWith(path + "/");
   })?.id;
@@ -57,6 +59,7 @@ export const WORKSPACE_DESCRIPTIONS: Record<WorkspaceId,{description:string;keyw
  write:{description:"Books, outlines, chapters and writing tools",keywords:"manuscript novel writing plot mind dump"},
  scenes:{description:"Direct scenes and illustrated storyboards",keywords:"scene composition film illustration storyboards"},
  audio:{description:"Instruments, music, voices and narration",keywords:"sound music song instruments speech audiobook voice"},
+ audit:{description:"Check continuity, project-wide conflicts, missing information and canon",keywords:"spark world audit contradictions consistency chronology conflicts continuity integrity review logic"},
  media:{description:"Browse and reuse saved project artwork, maps and recordings",keywords:"gallery media assets images photos pictures video illustrations recordings favourites"},
  explore:{description:"Curate and publish a reader edition",keywords:"share publish public reader invitation discovery"}
 };
@@ -67,7 +70,7 @@ export function workspaceMatches(item:WorkspaceItem,query:string){
 }
 export function workspaceTarget(id:WorkspaceId,projectId:string){
  const item=WORKSPACE_NAV.find(x=>x.id===id)!;
- return {pathname:item.to.replace("$projectId",projectId),search:["audio","scenes","herbalist","alchemist","media"].includes(id)?"?studio="+id:""};
+ return {pathname:item.to.replace("$projectId",projectId),search:["audio","scenes","herbalist","alchemist","media","audit"].includes(id)?"?studio="+id:""};
 }
 
 export function workspaceGroupOpen(group:WorkspaceGroup,collapsed:readonly WorkspaceGroup[],active?:WorkspaceId){return group==="Overview"||!collapsed.includes(group)||WORKSPACE_NAV.some(n=>n.group===group&&n.id===active);}

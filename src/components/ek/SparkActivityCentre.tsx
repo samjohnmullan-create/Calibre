@@ -1,3 +1,4 @@
+import {useWorldAudit} from "@/components/ek/WorldAuditProvider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -74,6 +75,7 @@ function AudioActivityResult({projectId,job}:{projectId:string;job:ActivityItem}
 
 export function SparkActivityCentre({ projectId, compact=false }: { projectId: string; compact?:boolean }) {
   const [open, setOpen] = useState(false);
+  const audit=useWorldAudit();
   const [filter, setFilter] = useState<Filter>("All");
   const [search, setSearch] = useState("");
   const [newCharacterDraft, setNewCharacterDraft] = useState<string>();
@@ -217,6 +219,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
         <DialogDescription>Jobs and results for this world. Results never change your lore until you approve them.</DialogDescription>
       </DialogHeader>
       <div className="space-y-2 border-b pb-3">
+        {audit?.ready&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-xs"><div><p className="font-medium">World Audit</p><p className="text-muted-foreground">{audit.busy==="run"?"Reviewing batch "+((audit.currentBatch??0)+1):audit.busy?"Preparing world check…":audit.plan?audit.plan.completed.length+" / "+audit.plan.selected.length+" selected batches checked":audit.check?audit.check.findings.length+" rule-based findings":"Check the consistency of your world."}</p></div><Button asChild variant="outline" size="sm"><Link to="/p/$projectId/lore" params={{projectId}} search={{studio:"audit"}} onClick={()=>setOpen(false)}>Open audit</Link></Button></div>}
         <div className="grid grid-cols-3 gap-2" aria-label="Activity summary">
           {(["Active","Ready","Failed"] as const).map(group => <button key={group} type="button"
             onClick={() => setFilter(group)} aria-pressed={filter === group}

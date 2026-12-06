@@ -11,8 +11,8 @@ describe("workspace navigation", () => {
   it("honors disabled features without filling mobile tabs with unrelated workspaces", () => {
     const { visible, tabs, more } = workspaceNavigation({ atlas: false, write: false, timeline: false, relationships: false });
     expect(tabs.map(n => n.id)).toEqual(["home","lore"]);
-    expect(more.map(n => n.id)).toEqual(["species","herbalist","alchemist","universe","audio","media","scenes","explore"]);
-    expect(visible).toHaveLength(10);
+    expect(more.map(n => n.id)).toEqual(["species","herbalist","alchemist","universe","audit","audio","media","scenes","explore"]);
+    expect(visible).toHaveLength(11);
   });
   it("distinguishes lore and scenes, including trailing slashes and nested entries", () => {
     expect(activeWorkspace("abc", "/p/abc/lore/", "?studio=audio")).toBe("audio");
@@ -37,3 +37,5 @@ it("exposes natural forge studios without changing mobile primary tabs",()=>{exp
 it("keeps specialist tools together and active groups visible",()=>{expect(WORKSPACE_NAV.filter(n=>n.group==="Natural Forge").map(n=>n.id)).toEqual(["herbalist","alchemist"]);expect(workspaceGroupOpen("Natural Forge",["Natural Forge"],"herbalist")).toBe(true);expect(workspaceGroupOpen("Natural Forge",["Natural Forge"],"atlas")).toBe(false);});
 
 it("exposes Media Gallery without changing primary mobile tabs",()=>{expect(activeWorkspace("abc","/p/abc/lore","?studio=media")).toBe("media");expect(activeWorkspace("abc","/p/abc/lore/entry","?studio=media")).toBe("lore");expect(workspaceNavigation().more.map(n=>n.id)).toContain("media");});
+
+it("opens the project audit without changing primary mobile tabs",()=>{expect(activeWorkspace("abc","/p/abc/lore","?studio=audit")).toBe("audit");expect(activeWorkspace("abc","/p/abc/lore/entry","?studio=audit")).toBe("lore");expect(workspaceNavigation().more.map(n=>n.id)).toContain("audit");});

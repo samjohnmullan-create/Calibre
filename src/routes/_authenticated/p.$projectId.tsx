@@ -1,3 +1,4 @@
+import {WorldAuditProvider} from "@/components/ek/WorldAuditProvider";
 import { ReviewQueueProvider } from "@/components/ek/ReviewQueue";
 import { SparkActivityCentre } from "@/components/ek/SparkActivityCentre";
 import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
@@ -74,11 +75,11 @@ function ProjectShell() {
   const { visible: nav, tabs, more } = workspaceNavigation(prefs?.features);
   const canEdit=role==="owner"||role==="editor";
   const active=nav.find(n=>n.id===selected);
-  const goWorkspace=(item:WorkspaceItem)=>{const params={projectId};if(item.id==="audio"||item.id==="scenes"||item.id==="herbalist"||item.id==="alchemist"||item.id==="media")void navigate({to:"/p/$projectId/lore",params,search:{studio:item.id}});else if(item.id==="lore")void navigate({to:"/p/$projectId/lore",params,search:{}});else void navigate({to:item.to,params});};
+  const goWorkspace=(item:WorkspaceItem)=>{const params={projectId};if(item.id==="audio"||item.id==="scenes"||item.id==="herbalist"||item.id==="alchemist"||item.id==="media"||item.id==="audit")void navigate({to:"/p/$projectId/lore",params,search:{studio:item.id}});else if(item.id==="lore")void navigate({to:"/p/$projectId/lore",params,search:{}});else void navigate({to:item.to,params});};
 
 
   return (
-    <ReviewQueueProvider projectId={projectId}><FieldGuideProvider projectId={projectId}>
+    <ReviewQueueProvider projectId={projectId}><WorldAuditProvider projectId={projectId} canEdit={canEdit}><FieldGuideProvider projectId={projectId}>
     <div className="material-workspace creative-workspace flex h-[100dvh] min-w-0 overflow-hidden bg-background">
       {/* Desktop sidebar */}
       <aside className={cn("hidden shrink-0 flex-col overflow-y-auto border-r bg-sidebar/30 lg:flex",compact?"w-[68px]":"w-60")}>
@@ -170,6 +171,6 @@ function ProjectShell() {
       <SearchPalette key={projectId} projectId={projectId} open={searchOpen} onOpenChange={setSearchOpen} workspaces={nav} onWorkspace={goWorkspace}/>
       {canEdit&&newOpen&&<NewEntryDialog key={projectId} projectId={projectId} open={newOpen} onOpenChange={setNewOpen}/>}
     </div>
-    </FieldGuideProvider></ReviewQueueProvider>
+    </FieldGuideProvider></WorldAuditProvider></ReviewQueueProvider>
   );
 }
