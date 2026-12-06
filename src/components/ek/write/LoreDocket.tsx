@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -32,7 +33,7 @@ function LoreCard({ projectId, id, role, onUnpin }: { projectId: string; id: str
         <div className="min-w-0 flex-1">
           {role && <p className="eyebrow">{role}</p>}
           <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: e.id }} className="block truncate font-display text-lg hover:text-primary">{e.name}</Link>
-          <p className="flex items-center gap-1 text-xs text-muted-foreground"><T.icon className="h-3 w-3" />{T.label}{e.start_year != null && ` · ${e.start_year}${e.end_year != null ? `–${e.end_year}` : ""}`}</p>
+          <p className="flex items-center gap-1 text-xs text-muted-foreground"><LoreEntryIcon type={e.type} properties={e.properties} className="size-5"/>{T.label}{e.start_year != null && ` · ${e.start_year}${e.end_year != null ? `–${e.end_year}` : ""}`}</p>
         </div>
         {onUnpin && <button aria-label={`Unpin ${e.name}`} onClick={onUnpin} className="text-muted-foreground hover:text-foreground"><PinOff className="h-4 w-4" /></button>}
       </div>

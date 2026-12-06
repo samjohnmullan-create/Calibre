@@ -3,7 +3,7 @@ import {galleryLinkedPaths} from "./gallery-cleanup";
 import {identitySlots} from "./character-identity";
 import {wardrobeAssetKind} from "./wardrobe";
 
-export const MEDIA_COLLECTIONS=["All media","Characters","Species","Wardrobe","Scenes","Atlas","Audio","Books","Video","Other artwork","Favourites"] as const;
+export const MEDIA_COLLECTIONS=["All media","Tokens","Characters","Species","Wardrobe","Scenes","Atlas","Audio","Books","Video","Other artwork","Favourites"] as const;
 export type MediaCollection=typeof MEDIA_COLLECTIONS[number];
 export type MediaKind="image"|"audio"|"video";
 export type MediaBucket="project-files"|"character-audio"|"world-audio";
@@ -33,7 +33,8 @@ function categories(entry:Entry,caption:string,path:string,kind:MediaKind):Media
  if(["species","fauna","flora","biome"].includes(entry.type))c.push("Species");
  if(wardrobeAssetKind(entry.properties)||/clothing|wardrobe|garment|outfit|armou?r/i.test(caption)||/\/(?:clothing|wardrobe)[-/]/i.test(path))c.push("Wardrobe");
  if(/scene studio|storyboard|scene artwork|shot\b/i.test(caption)||/\/scene-/i.test(path)||entry.type==="event")c.push("Scenes");
- if(/token|map artwork/i.test(caption)||/\/tokens\//i.test(path))c.push("Atlas");
+ if(/\btoken\b/i.test(caption)||/\/tokens\//i.test(path))c.push("Tokens","Atlas");
+ if(/map artwork/i.test(caption))c.push("Atlas");
  if(entry.type==="story"||/book cover|chapter illustration/i.test(caption))c.push("Books");
  if(kind==="audio")c.push("Audio");if(kind==="video")c.push("Video");
  return c.length?unique(c):["Other artwork"];
@@ -67,7 +68,7 @@ export function buildProjectArtwork(projectId:string,entries:readonly Entry[],ga
  for(const e of visible.values()){
   if(e.cover_path)add(e,e.cover_path,"Cover",e.updated_at);
   const props=Array.isArray(e.properties)?e.properties:[];
-  const slots=[{key:"Figure image",label:"Figure"},{key:"Clothing image",label:"Clothing"},{key:"Banner image",label:"Banner"},{key:"Token image",label:"Map token"},...identitySlots];
+  const slots=[{key:"Figure image",label:"Figure"},{key:"Clothing image",label:"Clothing"},{key:"Banner image",label:"Banner"},{key:"Token image",label:"Token"},...identitySlots];
   const assigned=new Set<string>(e.cover_path?[e.cover_path]:[]);
   for(const slot of slots){const path=props.find(p=>p?.key===slot.key)?.value;if(typeof path==="string"&&path){assigned.add(path);add(e,path,slot.label,e.updated_at);}}
   for(const path of galleryLinkedPaths(e.cover_path,e.properties))if(!assigned.has(path))add(e,path,"Specialist reference",e.updated_at);

@@ -1,3 +1,4 @@
+import {TokenCircle} from "@/components/ek/TokenCircle";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
@@ -128,33 +129,33 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
       const { error } = await supabase.storage.from("project-files").upload(uploaded, blob, { contentType: "image/webp" });
       if (error) throw error;
       await onCommit(tokenProperties(properties, uploaded, draft.styleRef));
-      toast.success(`Map token assigned to ${name}`); setOpen(false); setDraft(undefined);
+      toast.success(`Token assigned to ${name}`); setOpen(false); setDraft(undefined);
     } catch (e) { if (uploaded) await supabase.storage.from("project-files").remove([uploaded]); setError((e as Error).message); }
     finally { setBusy(false); }
   }
   async function remove() {
     if (!canEdit) return;
     setBusy(true);
-    try { await onCommit(tokenProperties(properties)); toast.success("Map token removed"); }
+    try { await onCommit(tokenProperties(properties)); toast.success("Token removed"); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   const preview = frame ?? draft?.url ?? url;
   if (!canEdit) return null;
   return <section className="space-y-3">
-    <p className="eyebrow">Map token</p>
-    {url ? <img src={url} alt={`${name} map token`} className="mx-auto h-20 w-20 object-contain" /> : <LoreTokenBadge type={type} name={name} className="mx-auto h-16 w-16" />}
-    {!path && <p className="text-center text-xs text-muted-foreground">This entry uses a default marker until you assign artwork.</p>}
-    <p className="text-xs text-muted-foreground">Linked markers use this entry’s token.</p>
+    <p className="eyebrow">Token</p>
+    <LoreTokenBadge properties={properties} type={type} name={name} diameter="preview" className="mx-auto"/>
+    {!path && <p className="text-center text-xs text-muted-foreground">This entry uses its default icon until you assign a token.</p>}
+    <p className="text-xs text-muted-foreground">This token replaces the default icon in supported lore views, search, relationships and linked Atlas markers.</p>
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={() => { setError(""); setOpen(true); }}><Stamp className="h-4 w-4" />{path ? "Edit token" : "Create token"}</Button>
-      {path && <Button variant="ghost" size="icon" aria-label="Remove map token" disabled={busy} onClick={remove}><Trash2 className="h-4 w-4" /></Button>}
+      {path && <Button variant="ghost" size="icon" aria-label="Remove token" disabled={busy} onClick={remove}><Trash2 className="h-4 w-4" /></Button>}
     </div>
     <Dialog open={open} onOpenChange={(v) => { if (!busy && !generating) setOpen(v); }}>
       <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-auto">
-        <DialogHeader><DialogTitle className="font-display text-2xl">Map token</DialogTitle><DialogDescription>{name} · {TOKEN_SIZE} × {TOKEN_SIZE} WebP</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle className="font-display text-2xl">Token</DialogTitle><DialogDescription>{name} · {TOKEN_SIZE} × {TOKEN_SIZE} WebP · Reusable entry icon</DialogDescription></DialogHeader>
         <div className="grid gap-6 md:grid-cols-[1fr_240px]">
           <div className="heraldry-preview relative grid min-h-56 place-items-center rounded-md border">
-            {preview ? <img src={preview} alt="Token preview" className={`h-48 w-48 object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}
+            <TokenCircle diameter="large">{preview ? <img src={preview} alt="Token preview" className={`h-full w-full object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}</TokenCircle>
             {generating && <span role="status" className="absolute bottom-3 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is inking…</span>}
           </div>
           <div className="min-w-0 space-y-3">
@@ -176,7 +177,7 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
                     <SelectContent>{styles.map((s) => <SelectItem key={s.ref} value={s.ref}>{TOKEN_ART_NAMES[s.ref] ?? s.name}</SelectItem>)}</SelectContent>
                   </Select></div>
                 <div className="space-y-1.5"><Label htmlFor="token-brief">Details (optional)</Label>
-                  <Textarea id="token-brief" value={brief} maxLength={2000} disabled={generating} onChange={(e) => setBrief(e.target.value)} placeholder="A heavy bunch of dusky purple grapes with two leaves…" className="min-h-28" /></div>
+                  <Textarea id="token-brief" value={brief} maxLength={2000} disabled={generating} onChange={(e) => setBrief(e.target.value)} placeholder="A recognisable silhouette, distinctive colours or signature features…" className="min-h-28" /></div>
                 <SparkButton actions={["token"]} variant="spark" onClick={generate} disabled={generating || busy} className="w-full"><Flame className="h-4 w-4" />{draft ? "Generate another" : "Generate with Spark"}</SparkButton>
               </TabsContent>
               <TabsContent value="saved">
@@ -228,7 +229,7 @@ function SavedTokenTile({ art, disabled, onPick }: {
 }) {
   const { data: url } = useSignedUrl(art.path);
   return <button type="button" className="grid min-w-0 gap-1 rounded border p-1 text-xs hover:bg-accent disabled:opacity-50"
-    aria-label={`Use ${art.label} as map token`} disabled={disabled} onClick={() => void onPick(art)}>
+    aria-label={`Use ${art.label} as token`} disabled={disabled} onClick={() => void onPick(art)}>
     {url ? <img src={url} alt="" className="h-16 w-full object-contain" loading="lazy" />
       : <Stamp aria-hidden className="my-5 size-6 justify-self-center text-muted-foreground" />}
     <span className="truncate">{art.label}</span>

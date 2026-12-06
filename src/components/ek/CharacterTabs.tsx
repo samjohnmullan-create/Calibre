@@ -6,7 +6,7 @@ export const CHARACTER_TABS=[
  {id:"family",label:"Relationships",description:"Family, offspring, bloodlines and personal attitudes",icon:Users},
  {id:"history",label:"History",description:"Life timeline, life stages, event consequences and revisions",icon:History},
  {id:"biology",label:"Biology & DNA",description:"Physical appearance, measurements, inherited species traits and markings",icon:Dna},
- {id:"art",label:"Artwork",description:"Portraits, identity references, poses and map tokens",icon:Palette},
+ {id:"art",label:"Artwork",description:"Portraits, identity references, poses and tokens",icon:Palette},
  {id:"wardrobe",label:"Wardrobe",description:"Clothing design, figures, outfits and fitting",icon:Shirt},
  {id:"gallery",label:"Media",description:"Saved artwork and audio references",icon:Images},
 ] as const;

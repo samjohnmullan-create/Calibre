@@ -50,7 +50,7 @@ export function extractText(doc: JSONContent | null | undefined, limit = 20000):
 export function LoreEditor({ projectId, content, onChange, entries, onOpenMention, placeholder, readOnly = false, onEditorReady, onIllustrate }: {
   projectId: string;
   content: JSONContent | null; onChange: (doc: JSONContent) => void;
-  entries: Pick<LoreEntry, "id" | "name" | "type">[]; onOpenMention: (id: string) => void; placeholder?: string;
+  entries: (Pick<LoreEntry, "id" | "name" | "type"> & Partial<Pick<LoreEntry,"properties">>)[]; onOpenMention: (id: string) => void; placeholder?: string;
   /** Reader mode: the same document rendered without the toolbar or editing. */
   readOnly?: boolean;
   onIllustrate?: () => void;

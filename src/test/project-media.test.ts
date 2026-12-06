@@ -5,7 +5,7 @@ const entry=(overrides:Record<string,unknown>={})=>({id:"hero",project_id:projec
 describe("project media gallery",()=>{
  it("deduplicates a cover, gallery and specialist assignments while keeping their collections",()=>{
   const result=buildProjectArtwork(project,[entry()],[{project_id:project,lore_entry_id:"hero",storage_path:path,caption:"Portrait",created_at:"2026-01-02"}],[],[],true);
-  expect(result).toHaveLength(1);expect(result[0].collections).toEqual(expect.arrayContaining(["Characters","Wardrobe","Atlas"]));expect(result[0].captions).toContain("Portrait");expect(result[0].links).toHaveLength(1);
+  expect(result).toHaveLength(1);expect(result[0].collections).toEqual(expect.arrayContaining(["Characters","Wardrobe","Atlas","Tokens"]));expect(result[0].captions).toContain("Portrait");expect(result[0].links).toHaveLength(1);
  });
  it("rejects foreign paths, foreign rows, hidden entries and non-media documents",()=>{
   const other=entry({id:"secret",is_secret:true,cover_path:"world/gallery/secret/hidden.png",properties:[]});
@@ -30,3 +30,5 @@ describe("project media gallery",()=>{
   const merged=mergeMedia([a,b,c]);expect(merged).toHaveLength(2);expect(merged.find(x=>x.id===a.id)?.links).toHaveLength(2);
  });
 });
+
+it("includes historical token artwork and keeps it in its original project",()=>{const results=buildProjectArtwork(project,[entry({cover_path:null,properties:[]})],[{project_id:project,lore_entry_id:"hero",storage_path:"world/tokens/hero/previous.webp",caption:"",created_at:"2026-01-02"}],[],[],true);expect(filterProjectMedia(results,"Tokens","image","hero",new Set(),"recent")).toHaveLength(1);});

@@ -1,4 +1,4 @@
-export type LinkEntry = { id: string; name: string; type: string };
+export type LinkEntry = { id: string; name: string; type: string; properties?: unknown };
 export type LinkChoice = { kind: "entry"; entry: LinkEntry } | { kind: "create"; name: string };
 
 export function normalizedLoreName(name: string) {

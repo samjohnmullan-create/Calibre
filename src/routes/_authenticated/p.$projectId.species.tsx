@@ -1,3 +1,4 @@
+import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import { parseSparkActivity, type SparkActivitySearch } from "@/lib/ek/spark-activity";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
@@ -73,7 +74,7 @@ function SpeciesLibrary({ projectId }: { projectId: string }) {
             <Link key={entry.id} to="/p/$projectId/species" params={{ projectId }} search={{ entry: entry.id }}
               className="group min-w-0 space-y-3 rounded-lg border bg-card p-4 transition hover:border-primary/60">
               <EntryArtwork entry={entry} />
-              <div className="break-words font-display text-2xl group-hover:text-primary">{entry.name}</div>
+              <div className="flex items-center gap-2 break-words font-display text-2xl group-hover:text-primary"><LoreEntryIcon type={entry.type} properties={entry.properties} className="size-8"/><span className="min-w-0 break-words">{entry.name}</span></div>
               {entry.summary && <p className="line-clamp-3 text-sm text-muted-foreground">{entry.summary}</p>}
             </Link>
           ))}

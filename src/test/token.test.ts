@@ -36,3 +36,5 @@ describe("lore tokens", () => {
     expect(tokenPrompt({ name: "Deer", type: "fauna", summary: null, properties: [] }, rules, "")).not.toContain("Appearance traits");
   });
 });
+
+it("generates general-purpose reusable token artwork without forcing a map setting",()=>{const p=tokenPrompt({name:"Archivist",type:"character",summary:null},rules,"");expect(p).toContain("website entry icon");expect(p).toContain("head-and-shoulders portrait");expect(p).not.toContain("same cartographer");expect(p).toContain("fully transparent background");});
