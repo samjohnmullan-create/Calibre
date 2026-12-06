@@ -10,3 +10,8 @@ The comparison is a year-level, two-realm preview. Each side has an independent 
 - Support Gregorian BC/AD without a civil year zero, custom labels, and separate local dates from a shared axis. Do not infer that 1989 belongs to any particular calendar or that an offset in existing summaries is canon.
 - Add multi-anchor/segment validation, travel and cross-world event occurrences, master and character timelines, era bands, and cross-world date checks in Spark, Atlas, Writing Studio and MCP. Existing raw date consumers must not assume cross-realm comparability.
 - Test migration against a copy, verify access policies and test in an authenticated browser before enabling production.
+
+## Persistent realm chronology
+Each realm may have a default calendar. Legacy project calendars remain separate. Gregorian formatting uses astronomical integer coordinates (1 BC = 0, 2 BC = -1), and labelled inputs convert without inventing a civil year zero. Custom epoch calendars may name the before/after labels and year zero. No existing data is changed by the additive schema migration.
+
+A saved pairwise temporal anchor is unique in canonical UUID order and reverses automatically when viewing the worlds in reverse order. Shared-event links project an existing lore record into another world using its direct saved anchor. The source record remains authoritative and unreadable/absent sources or missing anchors produce no projection. The current UI reads shared links and saves anchors; editing shared links, segmented time, multiple calendar conversion, and master timeline traversal remain follow-up work. Existing consumers of raw years must be made realm-aware separately.
