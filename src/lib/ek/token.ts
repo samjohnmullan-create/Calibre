@@ -6,6 +6,9 @@ import { pointInPolygon } from "./geometry";
 const PATH_KEY = "Token image";
 const STYLE_KEY = "Token style";
 export const TOKEN_SIZE = 256;
+/** Normal visual diameter in CSS pixels / SVG marker units; original files remain 256px WebP. */
+export const TOKEN_DISPLAY_SIZE = 32;
+export const TOKEN_DISPLAY_RADIUS = TOKEN_DISPLAY_SIZE / 2;
 export function isTokenProperty(key: string) { return key === PATH_KEY || key === STYLE_KEY; }
 export function tokenPath(properties: unknown): string | undefined {
   if (!Array.isArray(properties)) return;

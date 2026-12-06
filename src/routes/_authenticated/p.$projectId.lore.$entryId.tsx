@@ -1,3 +1,4 @@
+import {TokenCircle} from "@/components/ek/TokenCircle";
 import {LoreEntryIcon} from "@/components/ek/LoreEntryIcon";
 import {CommerceForge} from "@/components/ek/CommerceForge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
@@ -653,7 +654,7 @@ function ReaderArtwork({ name, properties, humanoid }: { name: string; propertie
     <div className="space-y-5">
       {figureUrl && <div><p className="eyebrow">Figure</p><div className="relative mx-auto mt-2 h-64 w-fit max-w-full"><img src={figureUrl} alt={`${name} figure`} className="h-full w-auto max-w-full object-contain" />{clothingUrl && <img src={clothingUrl} alt="" className="absolute inset-0 h-full w-full object-contain" />}</div></div>}
       {bannerUrl && <div><p className="eyebrow">Heraldry</p><img src={bannerUrl} alt={`${name} banner`} className="mx-auto mt-2 h-40 w-auto max-w-full object-contain" /></div>}
-      {tokenUrl && <div><p className="eyebrow">Token</p><img src={tokenUrl} alt={`${name} token`} className="mx-auto mt-2 h-16 w-16 object-contain" /></div>}
+      {tokenUrl && <div><p className="eyebrow">Token</p><TokenCircle diameter="preview" className="mx-auto mt-2 flex"><img src={tokenUrl} alt={`${name} token`} className="h-full w-full object-contain"/></TokenCircle></div>}
     </div>
   );
 }

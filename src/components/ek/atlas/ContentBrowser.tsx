@@ -1,3 +1,4 @@
+import {TokenCircle} from "@/components/ek/TokenCircle";
 import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Building2, Leaf, Crown, Route, History, BookOpen, ChevronRight, Search, MapPin, X } from "lucide-react";
@@ -61,7 +62,7 @@ function LibraryItem({ projectId, entry, linked, onPlace, onCreateToken }: { pro
   const { data: url, isError } = useSignedUrl(art.token ?? art.banner ?? art.cover);
   return <article className="min-w-0 rounded-md border p-2">
     <Button variant="ghost" aria-label={`Place ${entry.name}`} disabled={!onPlace} onClick={() => onPlace?.(entry)} className="h-auto w-full flex-col gap-1 whitespace-normal px-1 py-2">
-      <span className="grid h-20 w-full place-items-center">{url && !isError ? <img src={url} alt={`${entry.name} artwork`} loading="lazy" className="h-20 w-full object-contain" /> : <MapPin className="h-7 w-7 text-muted-foreground" />}</span>
+      <span className="grid h-20 w-full place-items-center">{art.token?<TokenCircle diameter="preview">{url&&!isError?<img src={url} alt={`${entry.name} token`} loading="lazy" className="h-full w-full object-contain"/>:<MapPin className="size-7 text-muted-foreground"/>}</TokenCircle>:url && !isError ? <img src={url} alt={`${entry.name} artwork`} loading="lazy" className="h-20 w-full object-contain" /> : <TokenCircle diameter="preview"><MapPin className="size-7 text-muted-foreground"/></TokenCircle>}</span>
       <span className="w-full break-words text-center text-xs font-medium">{entry.name}</span>
     </Button>
     <p className="break-words text-center text-[11px] text-muted-foreground">{entry.type}{linked ? " · On map" : ""}</p>

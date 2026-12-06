@@ -1,3 +1,4 @@
+import {TokenCircle} from "@/components/ek/TokenCircle";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
@@ -142,7 +143,7 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
   if (!canEdit) return null;
   return <section className="space-y-3">
     <p className="eyebrow">Token</p>
-    {url ? <img src={url} alt={`${name} token`} className="mx-auto h-20 w-20 object-contain" /> : <LoreTokenBadge type={type} name={name} className="mx-auto h-16 w-16" />}
+    <LoreTokenBadge properties={properties} type={type} name={name} diameter="preview" className="mx-auto"/>
     {!path && <p className="text-center text-xs text-muted-foreground">This entry uses its default icon until you assign a token.</p>}
     <p className="text-xs text-muted-foreground">This token replaces the default icon in supported lore views, search, relationships and linked Atlas markers.</p>
     <div className="flex flex-wrap gap-2">
@@ -154,7 +155,7 @@ export function TokenCreator({ launchRequest = 0, projectId, entryId, name, type
         <DialogHeader><DialogTitle className="font-display text-2xl">Token</DialogTitle><DialogDescription>{name} · {TOKEN_SIZE} × {TOKEN_SIZE} WebP · Reusable entry icon</DialogDescription></DialogHeader>
         <div className="grid gap-6 md:grid-cols-[1fr_240px]">
           <div className="heraldry-preview relative grid min-h-56 place-items-center rounded-md border">
-            {preview ? <img src={preview} alt="Token preview" className={`h-48 w-48 object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}
+            <TokenCircle diameter="large">{preview ? <img src={preview} alt="Token preview" className={`h-full w-full object-contain transition-[filter] ${frame ? "blur-xl" : "blur-0"}`} /> : <Stamp className="h-14 w-14 text-muted-foreground" />}</TokenCircle>
             {generating && <span role="status" className="absolute bottom-3 flex items-center gap-2 bg-background px-3 py-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Spark is inking…</span>}
           </div>
           <div className="min-w-0 space-y-3">

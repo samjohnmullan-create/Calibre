@@ -14,13 +14,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, ArrowUpLeft, Check, X, LogIn, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
 import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
 import { splitPolygon } from "@/lib/ek/landmass";
-import { GenericTokenSvg } from "@/components/ek/LoreToken";
+import { GenericTokenSvg, TokenArtworkSvg } from "@/components/ek/LoreToken";
 import { canSlice, archetype, inLens, isRevealed, layerForTool, lensOf, symbolOf, toolAllowed, type DrawTool } from "@/lib/ek/lenses";
 import { resourcesOf } from "@/lib/ek/economy";
 import { AUTO_FOUND_NOTE, MULTI_PLACE_TYPES, PLACE_PRESETS, anchorOf, enclosingEntries, foundInChanges, nearestMarker, presetOf } from "@/lib/ek/placement";
 import { isRealm, realmColor } from "@/lib/ek/realm";
 import { bannerPath } from "@/lib/ek/banner";
-import { tokenPath } from "@/lib/ek/token";
+import { tokenPath, TOKEN_DISPLAY_RADIUS } from "@/lib/ek/token";
 import { nestedRegionFeature, territoryGroup, withRegionBoundaries } from "@/lib/ek/territories";
 import { createEntry } from "@/lib/ek/api";
 import type { Property } from "@/lib/ek/api";
@@ -946,7 +946,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
-            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
+            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1133,7 +1133,7 @@ function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; o
   );
 }
 
-function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
+function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
   inherited: (Feature & { childGeom: Pt[] })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[] })[]; parentName: string;
   resourcesFor: (f: Feature) => string[]; ghosts: { name: string; x: number; y: number; geometry?: Pt[] }[]; detailRect: Rect | null; fog: { reveals: Pt[][]; opaque: boolean } | null;
   features: Feature[]; layers: Map<string, { color: string; opacity: number; category: string }>; nameOf: (f: Feature) => string; selected: string | null;
@@ -1200,9 +1200,10 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
         }
         const [x, y] = [geom[0][0] * W, geom[0][1] * H];
         const ms = markerScale(f);
-        const artworkSize = (tokenPathOf(f) ? 34 : bannerPathOf(f) ? 32 : 20) * ms;
+        const circular=!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon));
+        const artworkSize = (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
         return <g key={f.id} data-marker-id={f.id} transform={`translate(${x} ${y}) scale(${s})`} opacity={op}>
-          {sel && <rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />}
+          {sel && (circular?<circle r={artworkSize/2+3} fill="none" className="stroke-primary" strokeWidth={1.5}/>:<rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
           <g transform={`scale(${ms})`}>
           <MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={name} icon={f.style.icon} color={color} />
           </g>
@@ -1252,7 +1253,7 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
         </g>
       )}
       {placementPreview && <g aria-label="Marker preview" pointerEvents="none" transform={`translate(${placementPreview.point[0] * W} ${placementPreview.point[1] * H}) scale(${s})`} opacity={0.65}>
-        {placementPreview.path ? <MapBanner path={placementPreview.path} name={placementPreview.name} x={-17} y={-17} size={34} /> : <circle r={8} className="fill-primary stroke-background" strokeWidth={2} />}
+        {placementPreview.token||!placementPreview.path?<TokenArtworkSvg path={placementPreview.token?placementPreview.path:undefined} type={placementPreview.type??""} name={placementPreview.name}/>:<MapBanner path={placementPreview.path} name={placementPreview.name} x={-16} y={-16} size={32}/>}
       </g>}
       {editGeom && editGeom.map((p, i) => <Handle key={i} p={p} onMove={(np) => setEditGeom(editGeom.map((q, j) => (j === i ? np : q)))} />)}
     </>
@@ -1284,10 +1285,10 @@ function MapBanner({ path, name, x, y, size }: { path?: string; name: string; x:
 }
 
 function MarkerArt({ type, token, banner, name, icon, color }: { type?: string; token?: string; banner?: string; name: string; icon?: string; color: string }) {
-  if (token) return <MapBanner path={token} name={name} x={-17} y={-17} size={34} />;
+  if (token) return <TokenArtworkSvg path={token} type={type??""} name={name} fill={color}/>;
   if (banner) return <MapBanner path={banner} name={name} x={-16} y={-16} size={32} />;
   const symbol = symbolOf(icon);
-  if (!symbol && type) return <GenericTokenSvg type={type} r={11} fill={color} />;
+  if (!symbol && type) return <GenericTokenSvg type={type} r={TOKEN_DISPLAY_RADIUS} fill={color} />;
   return symbol ? <><circle r={10} fill={color} className="stroke-background" strokeWidth={2} /><symbol.icon x={-6} y={-6} width={12} height={12} className="stroke-background" strokeWidth={2.5} /></> : <><circle r={8} fill={color} className="stroke-background" strokeWidth={2} /><circle r={2.5} className="fill-background" /></>;
 }
 

@@ -1,3 +1,4 @@
+import {TOKEN_DISPLAY_RADIUS} from "@/lib/ek/token";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Maximize, Minus, Plus } from "lucide-react";
@@ -48,7 +49,7 @@ export function RelationshipWeb({ projectId, lore, edges }: { projectId: string;
               className={HOSTILE.has(e.rel_type) ? "stroke-destructive" : BONDS.has(e.rel_type) ? "stroke-primary" : "stroke-muted-foreground"} />
             {focus && on && <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 4} textAnchor="middle" className="fill-muted-foreground text-[11px]">{relLabel(e.rel_type, false)}</text>}
           </g>; })}
-        {ids.map((id) => { const p = pos[id]; const L = lore.find((l) => l.id === id); const T = typeDef(L?.type ?? ""); const deg = edges.filter((e) => e.source_id === id || e.target_id === id).length; const r = 12 + Math.min(10, deg * 1.5);
+        {ids.map((id) => { const p = pos[id]; const L = lore.find((l) => l.id === id); const T = typeDef(L?.type ?? ""); const r = TOKEN_DISPLAY_RADIUS;
           return <g key={id} transform={`translate(${p.x},${p.y})`} opacity={near(id) ? 1 : 0.2} className="cursor-pointer" onClick={(ev) => { ev.stopPropagation(); setFocus(focus === id ? null : id); }}>
             {id === focus && <circle r={r + 4} fill="none" className="stroke-primary" strokeWidth={3} />}
             <LoreTokenSvg properties={L?.properties} type={L?.type ?? ""} name={name(id)} r={r} />
