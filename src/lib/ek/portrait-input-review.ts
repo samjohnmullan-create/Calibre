@@ -15,6 +15,7 @@ export type VisualProfileReview = {
 
 export type PortraitInputReview = VisualProfileReview & {
   model: string;
+  style?: string;
   output?: string;
   delivery: "background" | "foreground";
   outfit: string;

@@ -1,3 +1,4 @@
+import {artStyleDirection,type ArtStyle} from "./artwork-controls";
 import { visualLoreContext, withSpeciesDefaults, type VisualLoreEntry } from "./visual-lore";
 import { identityDescription } from "./character-identity";
 import type { Property } from "./api";
@@ -142,6 +143,20 @@ const RULES: Record<ArtworkKind, string> = {
   illustration: "One evocative fantasy illustration that captures this idea, its mood and key images from the lore. Painterly, no text.",
 };
 
+/** Medium-neutral subject requirements for explicit style choices. Legacy default rules remain unchanged. */
+const SUBJECT_RULES:Record<ArtworkKind,string>={
+ portrait:"Depict ONE individual. Waist-up, three-quarter view unless explicitly requested otherwise. Preserve identity, canonical age, anatomy, distinctive features and recorded clothing. When unspecified, use plain everyday clothing suited to the subject; no invented armour, weapons or jewellery. Backdrop consistent with the subject's lore.",
+ creature:"Depict ONE complete creature, with all anatomy, limbs, tail and distinctive features faithfully represented. Natural posture for its anatomy; not a person. No clothing, armour, accessories or human posing. Fully transparent background, no scenery, ground or shadow.",
+ botanical:"Depict ONE complete plant or fungus specimen with roots, leaves, stems, flowers and other documented parts. Preserve botanical details. Fully transparent background, no pot, scenery, ground or labels.",
+ relic:"Depict ONE complete isolated object, centred, with its recorded materials, construction, wear and details. Fully transparent background, no table, stand, hands or shadow.",
+ divine:"Depict the deity's recorded manifestation and domain faithfully, not necessarily human. Preserve symbols, scale and elemental features; no worshippers obscuring the subject.",
+ architecture:"Depict the actual recorded place, its structures, materials and surrounding terrain. Show spatial relationships and architectural detail; no map labels.",
+ landscape:"Depict the recorded land, terrain, waterways, vegetation, weather and scale faithfully; no map borders or labels.",
+ culture:"Depict everyday life among this people, using their recorded dress, architecture, crafts, food and customs. Preserve cultural identity.",
+ scene:"Depict the decisive moment of this historical event as recorded, with its participants, setting, weather and stakes. Respect chronology, individual identities and lore; do not invent a different event.",
+ emblem:"Create ONE centred emblem or sigil using recorded motifs, a crisp readable silhouette and the requested medium. Fully transparent background, no banner, frame or text.",
+ illustration:"Depict the central idea and its specific recorded subjects, atmosphere and details faithfully."
+};
 const FORM_NOTES: Partial<Record<BodyForm, string>> = {
   "Dragon / wyrm": "Body form: dragon — reptilian, scaled, horned head, long neck and tail; wings only if the lore does not say otherwise.",
   Beast: "Body form: beast — a natural animal body, standing or moving on its limbs.",
@@ -161,17 +176,18 @@ export function loreClothing(properties: unknown): string {
 }
 
 /** The full prompt Spark paints from. Built only from the entry's own canon plus the creator's direction. */
-export function artworkPrompt(entry: EntryShape, brief = "", portraitRules?: string, species?: VisualLoreEntry|null): string {
+export function artworkPrompt(entry: EntryShape, brief = "", portraitRules?: string, species?: VisualLoreEntry|null, style?:ArtStyle): string {
   const effective = withSpeciesDefaults(entry,species);
   const spec = artworkSpec(effective);
   const form = hasBodyForm(entry.type) ? bodyForm(effective) : null;
   const asset=entry.type==="artefact"?wardrobeAssetKind(entry.properties):null;
   const assetDirection=asset==="garment"?"Create one isolated garment or accessory, complete and fully visible, showing construction, fabric, stitching and fastenings. No wearer, body parts, mannequin, hanger, scenery, ground, labels or drop shadow. Fully transparent background.":asset==="outfit"?"Create a coherent flat lay of the recorded garments and accessories, individually visible with space between pieces. No wearer, mannequin, human body, scenery, labels or shadow. Fully transparent background. Follow every specified slot; None means no garment in that slot.":" ";
   return [
-    asset ? assetDirection : spec.kind === "portrait" && portraitRules ? portraitRules : RULES[spec.kind],
+    asset ? assetDirection : spec.kind === "portrait" && portraitRules ? portraitRules : style&&style!=="default" ? SUBJECT_RULES[spec.kind] : RULES[spec.kind],
+    artStyleDirection(style),
     asset==="outfit"?wardrobeDesignText(wardrobeOf(propsOf(entry.properties))):"",
     form && FORM_NOTES[form] ? FORM_NOTES[form] : "",
-    `SUBJECT: "${entry.name}" (${entry.type}). Make it unmistakably THIS ${entry.type}, distinct from generic ${spec.kind === "portrait" && portraitRules ? "stock imagery" : "fantasy stock"} — use every specific detail below.`,
+    `SUBJECT: "${entry.name}" (${entry.type}). Make it unmistakably THIS ${entry.type}, distinct from generic ${(spec.kind === "portrait" && portraitRules || style&&style!=="default") ? "stock imagery" : "fantasy stock"} — use every specific detail below.`,
     ["character","ruler"].includes(entry.type) ? identityDescription(entry.properties) : "",
     visualLoreContext(entry,species),
     !portraitRules && (spec.kind==="portrait"||spec.kind==="culture") && loreClothing(entry.properties) ? "Recorded wardrobe design: "+loreClothing(entry.properties)+". Fit the specified clothing to this subject and preserve their individual identity." : "",

@@ -12,3 +12,8 @@ describe("Spark preferences",()=>{
  expect(sparkPreferenceKey("a","portrait")).not.toBe(sparkPreferenceKey("a","landscape"));
  });
 });
+
+it("remembers the chosen art style, format and composition while preserving legacy preferences",()=>{
+ expect(parseSparkPreferences(JSON.stringify({artStyle:"oil",artFormat:"square",artComposition:"wide"}))).toMatchObject({artStyle:"oil",artFormat:"square",artComposition:"wide"});
+ expect(parseSparkPreferences(JSON.stringify({artStyle:"unknown",artFormat:"bad",artComposition:"bad"}))).toEqual(DEFAULT_SPARK_PREFERENCES);
+});
