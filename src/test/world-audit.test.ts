@@ -1,6 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {quickWorldAudit,type AuditData} from "@/lib/ek/world-audit";
 import {auditSources,auditBatches,verifyAuditFindings,changedAuditBatches,type AuditBatchInfo} from "@/lib/ek/world-audit-reasoning";
+import {storedAnchor} from "@/lib/ek/chronology";
 import {SPECIES_LINK_KEY} from "@/lib/ek/species-link-keys";
 const projectId="world";
 const lore=(id:string,extra:Partial<AuditData["entries"][number]>={}):AuditData["entries"][number]=>({id,project_id:projectId,name:id,type:"character",summary:"A named character",body_text:null,properties:[],start_year:null,end_year:null,mentions:[],realm_id:null,cover_path:null,is_secret:false,updated_at:"2026-01-01",tags:[],...extra});
@@ -57,5 +58,25 @@ describe("evidence-based Spark review",()=>{
   expect(changedAuditBatches(batches,old,old)).toEqual([]);
   expect(changedAuditBatches(batches,[{id:"a",version:"1"}],old)).toEqual([0,1]);
   expect(changedAuditBatches(batches,old)).toEqual([0,1]);
+ });
+});
+
+describe("realm-aware chronology audit",()=>{
+ const realm=(id:string):AuditData["realms"][number]=>({id,project_id:projectId,name:id,description:null,parent_realm_id:null,kind:"world"});
+ const worlds=[realm("earth"),realm("annwn")];
+ const anchor=storedAnchor(projectId,"earth","annwn",{leftYear:-2999,rightYear:0,rightYearsPerLeftYear:1});
+ it("uses aligned rather than raw dates for participation",()=>{
+  const entries=[lore("person",{realm_id:"earth",start_year:1980,end_year:2030}),lore("event",{type:"event",realm_id:"annwn",start_year:4982,end_year:4982})];
+  const d=data({realms:worlds,entries,anchors:[anchor],relationships:[relation("r","person","event","participated_in")]});
+  expect(quickWorldAudit(d).some(f=>f.title==="Participation outside active period")).toBe(false);
+  expect(quickWorldAudit({...d,anchors:[]}).some(f=>f.title==="Participation dates cannot be compared")).toBe(true);
+  expect(quickWorldAudit({...d,entries:[entries[0]!,{...entries[1]!,start_year:4700,end_year:4700}]}).some(f=>f.title==="Participation outside active period")).toBe(true);
+ });
+ it("includes realm anchors in continuity context without exposing hidden lore",()=>{
+  const d=data({realms:worlds,anchors:[anchor],entries:[lore("a",{realm_id:"earth",start_year:1983}),lore("secret",{is_secret:true,realm_id:"annwn",summary:"hidden entry secret"})]});
+  const sources=auditSources(d,"continuity",false);
+  expect(sources.find(s=>s.id==="realm:earth")?.text).toContain("Saved temporal anchors");
+  expect(sources.find(s=>s.id==="lore:a")?.text).toContain("local calendar");
+  expect(JSON.stringify(sources)).not.toContain("hidden entry secret");
  });
 });

@@ -1,4 +1,6 @@
 import {z} from "zod";
+import {calendarForRealm,chronologyAxis} from "./chronology";
+import {formatSpan} from "./calendar";
 import {canonState} from "./canon-status";
 import {selectedSpeciesId} from "./visual-lore";
 import {readPreparation} from "./natural-forge";
@@ -16,6 +18,9 @@ export function auditSources(input:AuditData,mode:AuditMode,includeSecret:boolea
  const d=scopedAuditData(input),secretIds=new Set(d.entries.filter(e=>e.is_secret).map(e=>e.id)),secretMaps=new Set(d.maps.filter(m=>m.lore_entry_id&&secretIds.has(m.lore_entry_id)).map(m=>m.id));
  const entries=d.entries.filter(e=>includeSecret||!e.is_secret),byId=new Map(entries.map(e=>[e.id,e]));
  const sources:AuditSource[]=[];
+ const realmIds=d.realms.map(r=>r.id),anchors=d.anchors??[],realmNames=new Map(d.realms.map(r=>[r.id,r.name]));
+ const calFor=(id:string|null)=>calendarForRealm(d.calendars??[],id);
+ const dateContext=(realm:string|null,start:number|null,end:number|null)=>({realm:realm?realmNames.get(realm)??"Unavailable realm":"Unassigned",realm_id:realm,calendar:calFor(realm)?.name??"Unknown",local:start===null?null:formatSpan(start,end,calFor(realm)),coordinates:[start,end]});
  const loreKey=(id:string)=>"lore:"+id;
  const safeRefs=(ids:(string|null|undefined)[])=>ids.filter((id):id is string=>!!id&&(includeSecret||!secretIds.has(id))).map(loreKey);
  const push=(ref:AuditRef,text:string,related:string[]=[],canon="context")=>sources.push({id:ref.kind+":"+ref.id,ref,text,related:uniq(related).sort(),canon});
@@ -33,11 +38,11 @@ export function auditSources(input:AuditData,mode:AuditMode,includeSecret:boolea
    if(/^(Token image|Token style|Figure image|Clothing image|Banner image|_identity_(face|body|profile|back))$/.test(key))return false;
    return includeSecret||!(/memory|memories|attitude/i.test(key)&&key.startsWith("_"))&&!JSON.stringify(p).includes('"private":true')&&!JSON.stringify(p).includes('"excludeFromSpark":true');
   }):[];
-  push(loreRef(e),[line("Name",e.name),line("Type",e.type),line("Canon status",canonState(e.properties)),line("Recorded active period",[e.start_year,e.end_year]),line("Summary",e.summary??""),line("Properties (personal claims are not objective canon)",props),line("Authored lore",e.body_text??"")].join("\n"),[...safeRefs([...(e.mentions??[]),selectedSpeciesId(e.properties),...(readPreparation(e.properties)?.ingredientIds??[])]),...(connections.get(e.id)??[]),...(e.realm_id?["realm:"+e.realm_id]:[])],canonState(e.properties));
+  push(loreRef(e),[line("Name",e.name),line("Type",e.type),line("Canon status",canonState(e.properties)),line("Recorded active period (local calendar)",dateContext(e.realm_id,e.start_year,e.end_year)),line("Shared event worlds",(d.sharedEvents??[]).filter(s=>s.entry_id===e.id).map(s=>realmNames.get(s.realm_id)??"Unavailable")),line("Summary",e.summary??""),line("Properties (personal claims are not objective canon)",props),line("Authored lore",e.body_text??"")].join("\n"),[...safeRefs([...(e.mentions??[]),selectedSpeciesId(e.properties),...(readPreparation(e.properties)?.ingredientIds??[])]),...(connections.get(e.id)??[]),...(e.realm_id?["realm:"+e.realm_id]:[])],canonState(e.properties));
  }
  for(const c of d.chapters){
   if(!includeSecret&&[c.pov_character_id,c.location_id,...(c.mentions??[])].some(id=>id&&secretIds.has(id)))continue;
-  push(chapterRef(c),[line("Chapter",c.title),line("Recorded world year",c.year),line("Summary",c.summary??""),line("Recap",c.recap??""),line("Saved manuscript prose",c.content_text)].join("\n"),["book:"+c.manuscript_id,...safeRefs([c.pov_character_id,c.location_id,...(c.mentions??[])])],"manuscript (may contain viewpoint, invention or non-linear narrative)");
+  push(chapterRef(c),[line("Chapter",c.title),line("Recorded chapter year (location calendar candidate, verify)",dateContext(c.location_id?byId.get(c.location_id)?.realm_id??null:null,c.year,null)),line("Summary",c.summary??""),line("Recap",c.recap??""),line("Saved manuscript prose",c.content_text)].join("\n"),["book:"+c.manuscript_id,...safeRefs([c.pov_character_id,c.location_id,...(c.mentions??[])])],"manuscript (may contain viewpoint, invention or non-linear narrative)");
  }
  for(const b of d.books)push({kind:"book",id:b.id,label:b.title},[line("Manuscript",b.title),line("Synopsis",b.synopsis??"")].join("\n"),[],"manuscript");
  for(const r of d.relationships){
@@ -48,9 +53,20 @@ export function auditSources(input:AuditData,mode:AuditMode,includeSecret:boolea
  if(mode==="deep"){
   for(const m of d.maps){if(!includeSecret&&secretMaps.has(m.id))continue;push(mapRef(m),[line("Map",m.name),line("Description",m.description??""),line("Width km",m.span_km),line("Calibration",m.calibration_status),line("Coverage",m.coverage),line("Transform",m.transform)].join("\n"),[...safeRefs([m.lore_entry_id]),...(m.parent_map_id&&(includeSecret||!secretMaps.has(m.parent_map_id))?["map:"+m.parent_map_id]:[]),...(m.realm_id?["realm:"+m.realm_id]:[])],"mapped context");}
   for(const f of d.features){if(!includeSecret&&(f.is_secret||secretMaps.has(f.map_id)||!!f.lore_entry_id&&secretIds.has(f.lore_entry_id)))continue;push({kind:"feature",id:f.id,label:f.label??f.kind,mapId:f.map_id},[line("Feature",f.label??f.kind),line("Kind",f.kind),line("Dates",[f.valid_from,f.valid_to]),line("Note",f.note??""),line("Geometry",f.geometry)].join("\n"),["map:"+f.map_id,...safeRefs([f.lore_entry_id])],"mapped context");}
-  for(const r of d.realms)push({kind:"realm",id:r.id,label:r.name},[line("Realm",r.name),line("Kind",r.kind),line("Description",r.description??"")].join("\n"),r.parent_realm_id?["realm:"+r.parent_realm_id]:[]);
-  for(const e of d.eras)push({kind:"era",id:e.id,label:e.name},[line("Era",e.name),line("Dates",[e.start_year,e.end_year]),line("Description",e.description??"")].join("\n"));
+
+
   for(const g of d.gallery){if(!byId.has(g.lore_entry_id))continue;const e=byId.get(g.lore_entry_id)!;push({kind:"media",id:g.id,label:e.name+" · artwork",entryId:e.id},line("Saved artwork caption",g.caption),[loreKey(e.id)],"media metadata only");}
+ }
+ // Calendar/anchor sources are included in continuity and deep reviews.
+ for(const r of d.realms){
+  const axis=chronologyAxis(realmIds,anchors,r.id),calendar=calFor(r.id);
+  const related=anchors.filter(a=>a.left_realm_id===r.id||a.right_realm_id===r.id).map(a=>"realm:"+(a.left_realm_id===r.id?a.right_realm_id:a.left_realm_id));
+  const pairs=anchors.filter(a=>a.left_realm_id===r.id||a.right_realm_id===r.id).map(a=>({left:realmNames.get(a.left_realm_id),right:realmNames.get(a.right_realm_id),leftYear:a.left_year,rightYear:a.right_year,rate:a.right_years_per_left_year}));
+  push({kind:"realm",id:r.id,label:r.name},[line("Realm",r.name),line("Kind",r.kind),line("Description",r.description??""),line("Default calendar",calendar??null),line("Saved temporal anchors (local coordinate pairs, right years per left year)",pairs),line("Alignment status",axis.conflicts.length?"Conflicting paths; do not convert across worlds":"Connected calendars only; unconnected worlds are independent")].join("\n"),[...related,...(r.parent_realm_id?["realm:"+r.parent_realm_id]:[])]);
+ }
+ for(const e of d.eras){
+  const cal=(d.calendars??[]).find(c=>c.id===e.calendar_id);
+  push({kind:"era",id:e.id,label:e.name},[line("Era",e.name),line("Dates",dateContext(cal?.realm_id??null,e.start_year,e.end_year)),line("Description",e.description??"")].join("\n"),cal?.realm_id?["realm:"+cal.realm_id]:[]);
  }
  // Connect every chapter to its book, its neighbours, and related lore, and make
  // relationships bidirectional for context retrieval. All selected sources remain primary.
