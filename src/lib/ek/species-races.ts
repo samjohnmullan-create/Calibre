@@ -170,4 +170,4 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
  return undefined;
 }
 
-export function speciesChoiceIsSingle(key:string,species:unknown,individual:unknown):boolean{const match=characterSpeciesRule(key,species,individual);return !!match?.applies&&match.rule.mode==="choice";}
+export function speciesChoiceIsSingle(key:string,species:unknown,individual:unknown):boolean{const match=characterSpeciesRule(key,species,individual);return !!match?.applies&&match.rule.mode==="choice"&&match.rule.options.length>0;}

@@ -165,7 +165,7 @@ export function SpeciesDraftDialog({ projectId, speciesNames, open, onOpenChange
             {!!draft.variations.length && <details className="rounded border p-2">
               <summary className="cursor-pointer text-sm font-medium">Individual variations · {draft.variations.length}</summary>
               <ul className="mt-2 space-y-1 text-sm">{draft.variations.map(variation =>
-                <li key={variation.key}>{variation.key} · {variation.choices.join(", ")}{variation.defaultValue && ` (default ${variation.defaultValue})`}</li>
+                <li key={variation.key}>{variation.key} · {variation.choices.length?variation.choices.join(", "):"Open individual variation"}{variation.defaultValue?` (default ${variation.defaultValue})`:" · no fixed default"}</li>
               )}</ul>
             </details>}
           </div>

@@ -1,4 +1,4 @@
-import {useMemo,useState} from "react";
+import {useMemo,useState,type ReactNode} from "react";
 import type {Property} from "@/lib/ek/api";
 import {readRaces,saveRace,speciesGroupLabel,setRaceLabel,hiddenTraits,setHiddenTraits,groupTraitKeys,speciesGroupAccess,anatomyTraitIrrelevant,raceResolvedProperties,setRace,SPECIES_GROUP_KINDS,type RaceProfile,type SpeciesGroupKind} from "@/lib/ek/species-races";
 import {SpeciesQuestionnaire} from "./SpeciesQuestionnaire";
@@ -20,7 +20,7 @@ function lineageTraitKey(key:string):string{
  return knownTraits.get(key.toLowerCase())??knownTraits.get(key.toLowerCase().replace(/ notes$/,""))??key;
 }
 
-export function SpeciesRaceManager({properties,onChange,readOnly=false}:{properties:Property[];onChange:(p:Property[])=>void;readOnly?:boolean}){
+export function SpeciesRaceManager({properties,onChange,readOnly=false,spark}:{properties:Property[];onChange:(p:Property[])=>void;readOnly?:boolean;spark?:ReactNode}){
  const [name,setName]=useState("");
  const [kind,setKind]=useState<SpeciesGroupKind>("race");
  const [active,setActive]=useState("");
@@ -57,14 +57,14 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
  }
  return <section className="space-y-4 rounded-xl border bg-card p-4" aria-label="Races and subspecies">
   <h2 className="font-display text-2xl">Races &amp; subspecies</h2>
-  <p className="text-sm text-muted-foreground">Every group starts with the species defaults. Add only the traits that differ.</p>
+  <p className="text-sm text-muted-foreground">Every group shares the parent species biology. Record only meaningful differences and population ranges. A race or subspecies does not define one compulsory appearance.</p>
   {!!races.length&&<label className="block text-sm font-medium">Choose a group
    <select className="mt-1 min-h-11 w-full rounded border bg-background px-3" value={active} onChange={e=>select(e.target.value)}>
     <option value="">Select a race, subspecies, or lineage</option>
     <SpeciesGroupOptions profiles={races}/>
    </select>
   </label>}
-  {!readOnly&&<Button type="button" variant="outline" aria-expanded={adding} onClick={()=>setAdding(!adding)}>{adding?"Cancel":"New race or subspecies"}</Button>}
+  {!readOnly&&<div className="flex flex-wrap gap-2">{spark}<Button type="button" variant="outline" aria-expanded={adding} onClick={()=>setAdding(!adding)}>{adding?"Cancel":"New race or subspecies"}</Button></div>}
   {!readOnly&&adding&&<div className="space-y-3 rounded-lg border p-3">
    <label className="block text-sm font-medium">Group type
     <select className="mt-1 min-h-11 w-full rounded border bg-background px-3" value={kind} onChange={e=>setKind(e.target.value as SpeciesGroupKind)}>
@@ -100,7 +100,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false}:{propert
       ))}
      </select>
     </label>
-    <p className="text-xs text-muted-foreground">Add a value or variation rule under Species traits, then allow this group to change it.</p>
+    <p className="text-xs text-muted-foreground">Define a shared trait or open variation under Species traits, then permit this group to differ. You do not need to set a single species appearance.</p>
     <label className="flex min-h-9 w-fit items-center gap-2 text-xs">
      <input type="checkbox" checked={showAll} onChange={event=>setShowAll(event.target.checked)}/>
      Include traits hidden by anatomy
