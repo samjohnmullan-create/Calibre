@@ -3,9 +3,10 @@ import {Link} from "@tanstack/react-router";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import type {LoreEntry,Property} from "@/lib/ek/api";
+import {CharacterChronologyPanel} from "@/components/ek/CharacterChronologyPanel";
 import {characterLifeTimeline,lifePerspectiveAt,type TimelineKind} from "@/lib/ek/character-life-timeline";
 const filters=["All","Life stage","Memory","Knowledge","Personality","Attitude","Active period"] as const;
-export function CharacterLifeTimeline({projectId,entry,properties,entries,onOpenSection,onInterview,onPortrait}:{projectId:string;entry:Pick<LoreEntry,"id"|"project_id"|"type"|"name"|"is_secret"|"start_year"|"end_year">;properties:Property[];entries:LoreEntry[];onOpenSection:(id:string)=>void;onInterview?:(year:number)=>void;onPortrait?:(stageId:string)=>void}){
+export function CharacterLifeTimeline({projectId,entry,properties,entries,onOpenSection,onInterview,onPortrait,onChange}:{projectId:string;entry:Pick<LoreEntry,"id"|"project_id"|"type"|"name"|"is_secret"|"start_year"|"end_year"|"realm_id">;properties:Property[];entries:LoreEntry[];onOpenSection:(id:string)=>void;onInterview?:(year:number)=>void;onPortrait?:(stageId:string)=>void;onChange?:(p:Property[])=>void}){
  const [filter,setFilter]=useState<typeof filters[number]>("All"),[year,setYear]=useState(""),[limit,setLimit]=useState(24);
  const subject={...entry,properties},items=characterLifeTimeline(subject,entries,projectId);
  const filtered=items.filter(i=>filter==="All"||i.kind===filter);
@@ -13,7 +14,8 @@ export function CharacterLifeTimeline({projectId,entry,properties,entries,onOpen
  const perspective=valid?lifePerspectiveAt(subject,entries,projectId,year.trim()?Number(year):undefined):null;
  return <div className="min-w-0 space-y-4">
  <p className="text-xs text-muted-foreground">A live index of this character's existing records. No new history is created here. Active period is not assumed to mean birth or death. Undated and age-only records appear separately from dated world history.</p>
- <section className="space-y-2 rounded-lg border p-3"><h3 className="font-medium text-sm">Perspective at a point in time</h3><label className="block text-xs">World year<Input type="number" step={1} value={year} onChange={e=>setYear(e.target.value)} placeholder="Current / unspecified"/></label>
+ <CharacterChronologyPanel key={entry.id} projectId={projectId} homeRealmId={entry.realm_id} properties={properties} entries={entries} onChange={onChange}/>
+ <section className="space-y-2 rounded-lg border p-3"><h3 className="font-medium text-sm">Perspective at a point in time</h3><label className="block text-xs">Character record calendar year<Input type="number" step={1} value={year} onChange={e=>setYear(e.target.value)} placeholder="Current / unspecified"/></label>
  {!valid?<p role="alert" className="text-xs text-destructive">Enter a valid whole-number year.</p>:!perspective?<p className="text-xs text-muted-foreground">No canonical perspective is available for this character in the selected year.</p>:<><div className="grid grid-cols-2 gap-2 text-xs">{[["Eligible memories",perspective.memories.length],["Knowledge & beliefs",perspective.knowledge.length],["Attitude records",perspective.attitudes.length],["Personality traits",perspective.personality.length]].map(([label,n])=><div key={label} className="rounded border p-2"><span className="text-muted-foreground">{label}</span><p className="text-lg font-medium">{n}</p></div>)}</div>
  <p className="text-xs">{perspective.stage?"Most recent recorded appearance: "+perspective.stage.name+" · age "+perspective.stage.age+" at year "+perspective.stage.year:"No dated appearance selected."}</p>
  <p className="text-xs text-muted-foreground">Historical previews use dated personality and omit future or unavailable memories. The recorded appearance is a reference, not an inferred age. Generation tools still use their own request-specific context limits.</p>{year.trim()&&<div className="flex flex-wrap gap-2">{onInterview&&<Button type="button" size="sm" variant="outline" onClick={()=>onInterview(Number(year))}>Interview in this year</Button>}{onPortrait&&perspective.stage&&<Button type="button" size="sm" variant="outline" onClick={()=>onPortrait(perspective.stage!.id)}>Open recorded stage portrait</Button>}</div>}</>}
