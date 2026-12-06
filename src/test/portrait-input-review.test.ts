@@ -234,3 +234,22 @@ it("routes durable Tencent reference sheets through the authorised prepared job 
   expect(startDurableTencentJob).toHaveBeenCalledWith(expect.objectContaining({id:requestId,entryId:entry,sheet:expect.objectContaining({name:"Iria",subject:"character"})}),expect.objectContaining({size:"1536x1024",cloudResolution:"4K",prompt:expect.any(String)}),expect.arrayContaining([expect.objectContaining({path:facePath,image:expect.any(Blob)})]));
   expect(startTencentJob).not.toHaveBeenCalled();expect(reserveCoins).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled();
 });
+
+it("reviews explicitly selected historical art style, composition and format on Meta Muse without charging",async()=>{
+ loreType="event";const send=vi.fn();vi.stubGlobal("fetch",send);
+ const r=await handleArtworkRequest(request({portrait:undefined,styleReferencePath:undefined,tencent:undefined,cloudResolution:undefined,cloudModel:"meta/muse-image",cloudReferencePaths:[],artStyle:"photo",artFormat:"portrait",artComposition:"wide"}));
+ expect(r.status).toBe(200);const preview=await r.json();
+ expect(preview).toMatchObject({style:"Photorealistic",model:"meta/muse-image",output:"2:3",composition:"wide view",delivery:"foreground",references:[]});
+ expect(preview.prompt).toContain("A realistic live-action photograph");
+ expect(preview.prompt).toContain("Wide establishing view");
+ expect(preview.prompt).not.toContain("Dramatic history painting");
+ expect(send).not.toHaveBeenCalled();expect(reserveCoins).not.toHaveBeenCalled();
+});
+it("passes the same selected style into the actual queued Tencent generation",async()=>{
+ loreType="event";const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64");
+ const send=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));vi.stubGlobal("fetch",send);
+ const r=await handleArtworkRequest(request({reviewInputs:undefined,portrait:undefined,styleReferencePath:undefined,tencent:undefined,cloudReferencePaths:[],artStyle:"oil",artFormat:"square",artComposition:"medium",background:true,request_id:requestId}));
+ expect(r.status).toBe(202);await startTencentJob.mock.calls[0][1]();
+ const body=JSON.parse(send.mock.calls[0][1].body);
+ expect(body.aspect_ratio).toBe("1:1");expect(body.prompt).toContain("Traditional oil painting");expect(body.prompt).toContain("Medium view");expect(body.prompt).not.toContain("Dramatic history painting");
+});

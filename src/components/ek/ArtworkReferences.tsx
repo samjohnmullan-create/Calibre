@@ -27,7 +27,7 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   const sources = artworkSources(entry ?? {}, orderedGallery).filter((source) => !excludePaths?.includes(source.path));
   if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
-  if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">{excludePaths?.length ? "No other saved artwork is available for identity." : "No saved artwork yet. Add artwork to this character’s gallery first."}</p> : null;
+  if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">{excludePaths?.length ? "No other saved reference artwork is available." : "No saved artwork for this lore entry yet. You can still generate from its lore."}</p> : null;
   const picked = selection ?? (onSelection && entry && ["character","ruler"].includes(entry.type) ? prioritizeIdentity(sources,entry.properties) : sources).slice(0, limit).map(s => s.path);
   const primary = sources.find(source => source.path === picked[0]);
   const validPicked=normalizeReferenceSelection(sources,picked,limit);

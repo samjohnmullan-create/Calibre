@@ -1,3 +1,4 @@
+import {artworkOutputRatio} from "@/lib/ek/artwork-controls";
 import { sceneReferenceDirection } from "@/lib/ek/scene-studio";
 import { visualGuideDirection } from "@/lib/ek/visual-guide";
 import { clothingReferenceDirection } from "@/lib/ek/garment-references";
@@ -96,7 +97,7 @@ export async function generateOpenRouterArtwork(
   if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
   if (!MODELS.has(model) && !cloud && !riverflow) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const recraft = model.startsWith("recraft/");
-  const aspectRatio = size === "1024x1536" ? (recraft ? "3:4" : "2:3") : size === "1536x1024" ? (recraft ? "4:3" : "3:2") : "1:1";
+  const aspectRatio = artworkOutputRatio(size,model);
   const cloudSettings = model === GROK_IMAGE_MODEL ? { resolution: "1K", quality: "low" } :
     recraft || model === MUSE_IMAGE_MODEL ? {} : { resolution: options?.cloudResolution ?? "1K" };
   const references = await Promise.all(refs.map(async ref =>

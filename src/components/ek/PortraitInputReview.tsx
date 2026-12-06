@@ -42,7 +42,7 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
   review?: Review; stale: boolean; loading: boolean; error: string; disabled: boolean; onReview: () => void;
 }) {
   return <section aria-label="Artwork inputs" className="min-w-0 space-y-3 rounded-md border p-3">
-    <SparkContextInspector open scope={review?"resolved":"selected"} stale={!!review&&stale} description="Review the saved lore, reference images and generation settings. The server resolves the actual artwork inputs when you request a review." rows={review?[{label:"Subject",value:review.subject},{label:"Model",value:review.model+" · "+review.delivery},{label:"References",value:String(review.references.length)},{label:"Destination",value:"Review artwork before saving to lore"}]:[]}>
+    <SparkContextInspector open scope={review?"resolved":"selected"} stale={!!review&&stale} description="Review the saved lore, reference images and generation settings. The server resolves the actual artwork inputs when you request a review." rows={review?[{label:"Subject",value:review.subject},{label:"Model",value:review.model+" · "+review.delivery},{label:"Art style",value:review.style??"Artwork default"},{label:"References",value:String(review.references.length)},{label:"Destination",value:"Review artwork before saving to lore"}]:[]}>
     <Button type="button" variant="outline" size="sm" className="min-h-11 w-full"
       disabled={disabled || loading} onClick={onReview}>
       {loading ? "Checking inputs…" : review ? "Refresh input review" : "Review inputs · Free"}
@@ -53,6 +53,7 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
       <dl className="space-y-2 break-words text-xs">
         <div><dt className="font-medium">Subject</dt><dd>{review.subject}</dd></div>
         <div><dt className="font-medium">Model</dt><dd>{review.model} · {review.delivery}{review.output && ` · ${review.output}`}</dd></div>
+        {review.style&&<div><dt className="font-medium">Art style</dt><dd>{review.style}</dd></div>}
         <div><dt className="font-medium">Outfit</dt><dd className="max-h-28 overflow-y-auto whitespace-pre-wrap">{review.outfit}</dd></div>
         <div><dt className="font-medium">Pose and framing</dt><dd>{review.composition}</dd></div>
         {review.direction && <div><dt className="font-medium">Temporary creative direction</dt><dd className="whitespace-pre-wrap">{review.direction}</dd></div>}
