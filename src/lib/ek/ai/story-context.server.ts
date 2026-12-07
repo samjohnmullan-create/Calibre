@@ -9,15 +9,15 @@ import {stageProperties,recordedStageAtYear} from "../character-evolution";
 import {writingCharacterContext} from "../character-intelligence";
 import { isCanonical } from "../canon-status";
 import { resolveWorldContext, budgetContext, automaticContextAllowed, authoredContextFacts, budgetLoreRecords } from "../world-context";
-import { withSpeciesDefaults,selectedSpeciesId } from "../visual-lore";
-import { readSpeciesRules,speciesRuleSummary } from "../species-questionnaire";
+import { selectedSpeciesId } from "../visual-lore";
+import { writingLoreFacts } from "../writing-lore-context";
 import { writingLinks, namedInPassage } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { readProfile } from "../manuscript-style";
 import type { StoryInput } from "@/lib/ek/story";
 import { readAllPages } from "@/lib/ek/pagination";
-import { boundDeepFacts, isDeepProperty, propertiesOf, resolvedDeepProperties } from "@/lib/ek/deep-dive";
+import { boundDeepFacts, propertiesOf, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 
 export async function storyContext(db: SupabaseClient<Database>, input: StoryInput) {
   const { data: chapter, error } = await db.from("chapters").select("*").eq("id", input.chapterId).single();
@@ -91,10 +91,7 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const writingFacts=(l:typeof lore[number])=>{
     const own=historicalProps(l);
     const species=!historicalPerson(l)&&["character","ruler"].includes(l.type)?visibleLore.find(s=>s.id===selectedSpeciesId(own)&&s.type==="species"&&!s.is_secret&&automatic(s)):undefined;
-    const props=species?propertiesOf(withSpeciesDefaults({...l,properties:own},species).properties):own;
-    const facts=authoredContextFacts(props.filter(p=>!isDeepProperty(p.key)));
-    if(l.type==="species")facts.push(...authoredContextFacts(Object.entries(readSpeciesRules(props)).map(([key,rule])=>({key:"Population variation · "+key,value:speciesRuleSummary(rule)}))));
-    return facts;
+    return writingLoreFacts({...l,properties:own},species);
   };
   const loreBudget = budgetLoreRecords(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,realm:realmName(l.realm_id),calendar:calendarForRealm(chronology.calendars,l.realm_id)?.name??null,start_year:l.start_year,end_year:l.end_year,yearInChapterCalendar:chapter.year!==null&&projectedById.has(l.id)?{start:projectedById.get(l.id)?.start_year,end:projectedById.get(l.id)?.end_year}:null,recordYearAtChapter:recordYear(clock,l.realm_id)??null,properties: writingFacts(l), deepDive: historicalPerson(l)?[]:boundDeepFacts(authoredContextFacts(resolvedDeepProperties(l, visibleLore.filter(e=>!e.is_secret||e.id===l.id)))), body_text: l.body_text?.slice(0,2000),...(input.context.lore?{naturalForge:budgetContext((()=>{const projected=projectedById.get(l.id);const v=projected?forgeContext(projected,projectedLore,chapter.project_id,chapter.year):null;return v?[v]:[];})(),1800)}:{}) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500, terms);
   const records = loreBudget.records;
