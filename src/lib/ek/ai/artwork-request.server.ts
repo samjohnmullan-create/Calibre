@@ -1,3 +1,4 @@
+import {GROUP_ART_LAYOUTS,groupArtworkEntry,groupArtworkSpec,groupArtworkPrompt} from "@/lib/ek/species-group-artwork";
 import {ART_STYLES,ART_FORMATS,ART_COMPOSITIONS,artStyleLabel,artworkOutputSize,artworkOutputRatio,compositionDirection,supportsArtworkComposition} from "@/lib/ek/artwork-controls";
 import {loadConnectedContext} from "./connected-context.server";
 import { summarizeVisualProfile, type PortraitInputReview } from "@/lib/ek/portrait-input-review";
@@ -53,7 +54,7 @@ const tencentSchema = z.object({
     jpeg: z.string().min(32).max(TENCENT_FACE_CROP_MAX_LENGTH).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).optional(),
 });
-const inputSchema = z.object({ artStyle:z.enum(ART_STYLES.map(s=>s.id)).optional(), artFormat:z.enum(ART_FORMATS).optional(), artComposition:z.enum(ART_COMPOSITIONS).optional(), manuscriptScene:z.boolean().optional(), scenePassage:z.string().max(16000).optional(), sceneContext:z.string().max(8000).optional(), sceneLoreIds:z.array(z.string().uuid()).max(32).optional(), reviewInputs: z.boolean().optional(), styleReferencePath: z.string().min(1).max(1024).optional(), poseReferencePath: z.string().min(1).max(1024).optional(), sceneStudio:z.boolean().optional(), visualGuide:visualGuideSchema.optional(), posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), includeSheetFacts: z.boolean().default(true), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), useSavedReferences:z.boolean().optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
+const inputSchema = z.object({ lineageArtwork:z.object({lineageId:z.string().min(1).max(120),layout:z.enum(GROUP_ART_LAYOUTS)}).strict().optional(), artStyle:z.enum(ART_STYLES.map(s=>s.id)).optional(), artFormat:z.enum(ART_FORMATS).optional(), artComposition:z.enum(ART_COMPOSITIONS).optional(), manuscriptScene:z.boolean().optional(), scenePassage:z.string().max(16000).optional(), sceneContext:z.string().max(8000).optional(), sceneLoreIds:z.array(z.string().uuid()).max(32).optional(), reviewInputs: z.boolean().optional(), styleReferencePath: z.string().min(1).max(1024).optional(), poseReferencePath: z.string().min(1).max(1024).optional(), sceneStudio:z.boolean().optional(), visualGuide:visualGuideSchema.optional(), posePlan:posePlanSchema.optional(), evolutionStageId:z.string().uuid().optional(), outfitId:z.string().uuid().optional(), parental: z.object({parentIds:z.array(z.string().uuid()).length(2).refine(ids=>ids[0]!==ids[1]),balance:z.number().int().min(0).max(100).default(50)}).optional(), project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), background: z.boolean().default(false), request_id: z.string().uuid().optional(), portrait: portraitSchema.optional(), referenceSheet: z.enum(sheetStyles).optional(), includeSheetFacts: z.boolean().default(true), anatomyDiagram: z.object({ view: z.enum(anatomyDiagramViews), details: z.array(z.enum(anatomyDetails)).max(2).optional(), lineageId: z.string().min(1).max(120).optional() }).optional(), cloudModel: z.string().max(100).optional(), tencent: tencentSchema.optional(), cloudResolution:z.enum(TENCENT_RESOLUTIONS).optional(), useSavedReferences:z.boolean().optional(), cloudReferencePaths: z.array(z.string().min(1).max(1024)).max(4).refine(paths => new Set(paths).size === paths.length, "Duplicate references").optional() });
 
 /** Independent artwork trial. Access, world context and coin accounting stay server-side. */
 export async function handleArtworkRequest(request: Request): Promise<Response> {
@@ -67,8 +68,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (!caller) return new Response("Please sign in again.", { status: 401 });
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Check the artwork settings and keep the direction under 2,000 characters.", { status: 400 });
-    const { artStyle,artFormat,artComposition,reviewInputs, styleReferencePath, poseReferencePath, project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId, posePlan, visualGuide } = parsed.data;
+    const { lineageArtwork,artStyle,artFormat,artComposition,reviewInputs, styleReferencePath, poseReferencePath, project_id, entry_id, brief, portrait, background, request_id, cloudModel, cloudResolution, cloudReferencePaths, referenceSheet, anatomyDiagram, tencent, parental, outfitId, evolutionStageId, posePlan, visualGuide } = parsed.data;
     const advancedPose=posePlan&&hasPosePlan(posePlan)?posePlan:undefined;
+    if(lineageArtwork&&(!cloudModel||background||portrait||referenceSheet||anatomyDiagram||parental||outfitId||evolutionStageId||posePlan||visualGuide||styleReferencePath||poseReferencePath||parsed.data.sceneStudio||parsed.data.manuscriptScene||artComposition&&artComposition!=="automatic"||tencent?.faceCrop||tencent?.bodyPose||tencent?.referenceMode&&tencent.referenceMode!=="shared"))return new Response("Population artwork requires a cloud model, foreground generation, and shared biology references.",{status:400});
     if(advancedPose&&(referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Pose Studio requires a new portrait composition without conflicting legacy pose controls.",{status:400});
     const cloud = cloudModel ? getCloudArtworkModel(cloudModel) : undefined;
     if((visualGuide||poseReferencePath)&&(!cloud||cloud.maxReferences<2||parental||background||referenceSheet||anatomyDiagram||portrait?.mode==="edit"||tencent?.referenceMode==="match"||tencent?.bodyPose))return new Response("Visual guides require a compatible multi-reference cloud portrait engine and new composition mode.",{status:400});
@@ -111,6 +113,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if(parsed.data.sceneStudio){if(background||portrait||referenceSheet||anatomyDiagram||visualGuide||parental||advancedPose||cloudModel)return new Response("Scene Studio uses its own saved composition settings.",{status:400});return (await import("./scene-request.server")).generateScene(request,caller.supabase,caller.userId,project_id,entry_id);}
     const { data: entry, error: entryError } = await caller.supabase.from("lore_entries").select("name,type,summary,properties,body_text,cover_path").eq("project_id", project_id).eq("id", entry_id).maybeSingle();
     if (entryError || !entry) return new Response("Entry not found or access denied.", { status: 403 });
+    const artworkGroup=lineageArtwork&&entry.type==="species"?readRaces(entry.properties).find(g=>g.id===lineageArtwork.lineageId):undefined;
+    if(lineageArtwork&&!artworkGroup)return new Response("The selected population no longer exists in this species.",{status:400});
+    const groupEntry=artworkGroup?groupArtworkEntry(entry,artworkGroup):undefined;
     const evolution=evolutionStageId?lifeStages(entry.properties).find(s=>s.id===evolutionStageId):undefined;
     if(evolutionStageId&&(!evolution||!cloud||background||parental||referenceSheet||anatomyDiagram||!["character","ruler"].includes(entry.type)||tencent?.referenceMode==="match"))return new Response("Choose a saved life stage, a cloud model and a new portrait composition. Family resemblance and close variations are unavailable in life-stage mode.",{status:400});
     let evolutionEvent:string|undefined;
@@ -162,9 +167,9 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     let species, canonicalProfile:string;
     try {
       if (!anatomyDiagram) species=await loadVisualSpecies(caller.supabase,project_id,entry);
-      canonicalProfile=anatomyDiagram ? "" : visualLoreContext(generationEntry,species);
+      canonicalProfile=anatomyDiagram ? "" : visualLoreContext(groupEntry??generationEntry,species);
     } catch(e){return new Response((e as Error).message,{status:400});}
-    const spec = artworkSpec(withSpeciesDefaults(entry,species));
+    const spec = groupEntry&&lineageArtwork?groupArtworkSpec(groupEntry,lineageArtwork.layout):artworkSpec(withSpeciesDefaults(entry,species));
     const selectedStyle=artStyle??(portrait&&spec.kind==="portrait"?"photo":"default");
     const outputSize=artworkOutputSize(spec,artFormat);
     if(portrait&&artStyle&&artStyle!=="photo")return new Response("Photographic portrait controls require the Photorealistic style.",{status:400});
@@ -183,7 +188,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
-      references = parsed.data.useSavedReferences===false&&!parental&&!portrait&&!cloud ? [] : parental ? await (await import("@/lib/ek/ai/parental-references.server")).loadParentalReferences(caller.supabase,project_id,entry_id,entry,parental.parentIds) : cloud ? (cloudReferencePaths?.length === 0 || (anatomyDiagram && !cloudReferencePaths?.length) ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, rolePaths, { paths: cloudReferencePaths, limit: guideIdentityLimit(cloud.maxReferences, identityOnly, !!visualGuide || !!poseReferencePath, !!styleReferencePath), preferIdentity: ["character","ruler"].includes(entry.type) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      references = parsed.data.useSavedReferences===false&&!parental&&!portrait&&!cloud ? [] : parental ? await (await import("@/lib/ek/ai/parental-references.server")).loadParentalReferences(caller.supabase,project_id,entry_id,entry,parental.parentIds) : cloud ? (cloudReferencePaths?.length === 0 || (anatomyDiagram && !cloudReferencePaths?.length) ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, rolePaths, { paths: cloudReferencePaths, limit: guideIdentityLimit(cloud.maxReferences, identityOnly, !!visualGuide || !!poseReferencePath, !!styleReferencePath), preferIdentity: ["character","ruler"].includes(entry.type), ...(artworkGroup?{speciesLineageId:artworkGroup.id,strictGroup:true}:diagramLineage?{speciesLineageId:diagramLineage.id}:{}) })) : portrait?.mode === "generate" ? [] : await loadArtworkReferences(caller.supabase, project_id, entry_id, entry, undefined, portrait ? { paths: portrait.referencePaths, limit: editing ? 3 : 4, preferIdentity: ["character","ruler"].includes(entry.type) } : undefined);
+      if(artworkGroup)references=references.map(r=>({...r,kind:"species" as const}));
       // Automatic cloud references only. Explicit selection and lore-only modes remain unchanged.
       // Runpod identity adapters cannot yet separate species anatomy from individual faces.
       if(!visualGuide&&!rolePaths.length&&!parental&&species&&cloud&&cloudReferencePaths===undefined&&portrait?.mode!=="generate"&&!editing&&!tencent?.referenceMode)references=await appendSpeciesReferences(caller.supabase,project_id,entry,species,references,cloud.maxReferences,12*1024*1024);
@@ -200,7 +206,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     } catch (e) { return new Response(e instanceof Error ? e.message : "References could not be loaded.", { status: 400 }); }
     const wardrobeOverride = Boolean(requestedWardrobe || (portrait && /\b(cloth\w*|outfit|wear\w*|dress\w*|shirt|robe|armou?r|jacket|costume|cloak|trousers|pants|garment\w*|uniform|wardrobe|suit|gown|tunic|coat|vest|skirt)\b/i.test(brief)));
     const diagramFacts = diagramLineage ? raceResolvedProperties(entry.properties, setRace([], diagramLineage)) : entry.properties;
-    let prompt = anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details,entry.type==="fauna"?"fauna":"species") : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species,selectedStyle);
+    let prompt = groupEntry&&lineageArtwork?groupArtworkPrompt(groupEntry,lineageArtwork,selectedStyle,brief).prompt:anatomyDiagram ? anatomyDiagramPrompt(entry.name, diagramLineage?.name, diagramFacts, anatomyDiagram.view, anatomyDiagram.details,entry.type==="fauna"?"fauna":"species") : referenceSheet ? [referenceSheetDirection(referenceSheet, speciesSheet ? "species" : "character"), canonicalProfile, speciesSheet ? "" : identityDescription(entry.properties), brief.trim() ? "Creator direction: " + brief.trim() : ""].filter(Boolean).join("\n\n") : artworkPrompt(generationEntry, brief,undefined,species,selectedStyle);
     const connectedLore: PortraitInputReview["connectedLore"] = [];
     if (portrait && spec.kind === "portrait") {
       const effectiveFraming=advancedPose&&advancedPose.framing!=="automatic"?advancedPose.framing:portrait.framing;
@@ -265,8 +271,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (background && !useRunpod && !queueTencent) return new Response("Background generation requires a compatible Runpod portrait or Tencent cover.", { status: 409 });
     if (!useRunpod && !key) return new Response("No compatible artwork provider is configured on the server.", { status: 503 });
     const tencentOptions = cloud?.id === TENCENT_IMAGE_MODEL ? {
-      aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: tencent?.referenceMode, bodyPose: tencent?.bodyPose,
-      photographic: selectedStyle==="photo"&&spec.kind==="portrait"&&!referenceSheet&&!anatomyDiagram,
+      aspectRatio: tencent?.aspectRatio, seed: tencent?.seed, referenceMode: artworkGroup&&references.length?"shared" as const:tencent?.referenceMode, bodyPose: tencent?.bodyPose,
+      photographic: !artworkGroup&&selectedStyle==="photo"&&spec.kind==="portrait"&&!referenceSheet&&!anatomyDiagram,
     } : undefined;
     const openRouterPrompt = prompt + (wardrobeOverride ? "\nThe requested outfit replaces all previous clothing; use references for physical identity only." : "");
     const model = useRunpod ? (portrait?.model === "auto" ? "realvisxl" : portrait?.model ?? "realvisxl") :
@@ -287,12 +293,13 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
           portrait.model === "auto" ? "realvisxl" : portrait.model, portrait.loras)
         : preparedPrompt!.prompt;
       const preview: PortraitInputReview = {
-        model, style: artStyleLabel(selectedStyle,spec.kind), output: useRunpod ? (portrait?.quality==="draft"?"Draft portrait":"Standard portrait") : [cloud?.id===TENCENT_IMAGE_MODEL?cloudResolution??"1K":cloud?.id==="x-ai/grok-imagine-image-2.0"||cloud?.id==="bytedance-seed/seedream-5-0-pro"?"1K":null,artworkOutputRatio(outputSize,model,tencent?.aspectRatio)].filter(Boolean).join(" · "),
+        model, style: artStyleLabel(artworkGroup&&selectedStyle==="default"?"painted":selectedStyle,spec.kind), output: useRunpod ? (portrait?.quality==="draft"?"Draft portrait":"Standard portrait") : [cloud?.id===TENCENT_IMAGE_MODEL?cloudResolution??"1K":cloud?.id==="x-ai/grok-imagine-image-2.0"||cloud?.id==="bytedance-seed/seedream-5-0-pro"?"1K":null,artworkOutputRatio(outputSize,model,tencent?.aspectRatio)].filter(Boolean).join(" · "),
         ...profile,
+        ...(artworkGroup?{species:entry.name,lineage:artworkGroup.name}:{}),
         delivery: background ? "background" : "foreground",
         direction: brief.trim(), connectedLore: editing ? [] : connectedLore,
         outfit: requestedWardrobe || loreClothing(entry.properties) || "No saved clothing direction",
-        composition: composition || (artComposition&&artComposition!=="automatic"?artComposition+" view":"Automatic framing and pose"),
+        composition: lineageArtwork?lineageArtwork.layout+" · "+artworkGroup?.name:composition || (artComposition&&artComposition!=="automatic"?artComposition+" view":"Automatic framing and pose"),
         references: references.map((ref, index) => ({ label: ref.label,
           role: editing && index === 0 ? "base image to edit" : ref.kind ? artworkReferenceRole(ref)
             : tencent?.referenceMode === "match" ? "close composition reference"

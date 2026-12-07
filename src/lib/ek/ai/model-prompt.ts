@@ -53,12 +53,13 @@ export function compileModelPrompt(prompt:string,model:string,parental=false,gar
   try{parsed=JSON.parse(prompt.slice(line+1).split("\n",1)[0]);}catch{return prompt;}
   if(!parsed||typeof parsed!=="object")return prompt;
   const family=promptFamily(model);
+  const population=prompt.startsWith("POPULATION ARTWORK:");
   const facts=effectiveFacts(parsed);
   // These are factual cues, not a second subject or permission to change an edit.
   // Do not repeat individual facts for overlays or edit tasks in the focus block.
   const contextual=family==="qwen"||/Create ONLY a transparent clothing overlay/i.test(prompt);
   const focus=contextual?[]:facts.filter(f=>priority(f.key)<3).map(f=>family==="sdxl"?f.key+": "+f.value:f.key+" = "+f.value);
-  const note=["MODEL-SPECIFIC GUIDANCE: "+(visualGuide?"A separate pose or expression reference is composition guidance only, not the subject. Do not copy or blend its identity.":garments?"The first reference establishes fitting geometry and the subject; all garment references provide clothing design only. Do not blend the reference identities.":parental?"The references show different relatives, not the same subject. Preserve the offspring’s own canonical identity and use parent images solely for hereditary resemblance.":direction[family]??direction.generic),
+  const note=["MODEL-SPECIFIC GUIDANCE: "+(population?"Use the recorded shared population anatomy and permitted variations; each representative has its own identity. Follow the requested number of subjects.":visualGuide?"A separate pose or expression reference is composition guidance only, not the subject. Do not copy or blend its identity.":garments?"The first reference establishes fitting geometry and the subject; all garment references provide clothing design only. Do not blend the reference identities.":parental?"The references show different relatives, not the same subject. Preserve the offspring’s own canonical identity and use parent images solely for hereditary resemblance.":direction[family]??direction.generic),
     "The requested framing and output constraints always take precedence over this index. Locked visual DNA snapshots take precedence for their specified characteristics; creator overrides and reference rules apply to unlocked traits. Never transfer all species variants to one individual.",
     parsed.lockedTraits?.length?"LOCKED VISUAL DNA (mandatory when visible and relevant; garment-only output stays garment-only): "+JSON.stringify(parsed.lockedTraits):"",
     parsed.anatomicalMarkings?.some(m=>m.locked)?"LOCKED ANATOMICAL MARKINGS (subject’s own left/right; visible areas only; never reproduce body pixels in overlays): "+JSON.stringify(parsed.anatomicalMarkings.filter(m=>m.locked)):"",

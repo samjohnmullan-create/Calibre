@@ -1,3 +1,4 @@
+import {speciesArtworkSources} from "@/lib/ek/species-group-artwork";
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { useEntry, useSignedUrl } from "@/lib/ek/api";
@@ -24,7 +25,8 @@ export function ArtworkReferences({ projectId, entryId, selection, onSelection, 
   const { data: entry, isPending: entryLoading, error: entryError } = useEntry(entryId);
   const { data: gallery = [], error, isPending } = useLoreGallery(projectId, entryId);
   const orderedGallery = onSelection ? [...gallery].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : gallery;
-  const sources = artworkSources(entry ?? {}, orderedGallery).filter((source) => !excludePaths?.includes(source.path));
+  const candidates = artworkSources(entry ?? {}, orderedGallery).filter((source) => !excludePaths?.includes(source.path));
+  const sources=entry?.type==="species"?speciesArtworkSources(candidates,entry.properties):candidates;
   if (error || entryError) return <p role="alert" className="text-xs text-destructive">Reference artwork could not be loaded.</p>;
   if (isPending || entryLoading) return <p className="text-xs text-muted-foreground">Loading reference artwork…</p>;
   if (!sources.length) return onSelection ? <p className="text-xs text-muted-foreground">{excludePaths?.length ? "No other saved reference artwork is available." : "No saved artwork for this lore entry yet. You can still generate from its lore."}</p> : null;

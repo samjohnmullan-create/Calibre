@@ -6,6 +6,7 @@ import {SPECIES_QUESTION_KEYS,SPECIES_QUESTIONNAIRE,readSpeciesRules} from "@/li
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
+import {SpeciesGroupArtwork,type PopulationArtworkContext} from "./SpeciesGroupArtwork";
 import { SpeciesGroupOptions } from "./SpeciesGroupOptions";
 import { loreFact } from "@/lib/ek/visual-lore";
 export function TraitVisibility({properties,onChange,readOnly=false,canChange=()=>true}:{properties:Property[];onChange:(p:Property[])=>void;readOnly?:boolean;canChange?:(key:string)=>boolean}){
@@ -20,7 +21,7 @@ function lineageTraitKey(key:string):string{
  return knownTraits.get(key.toLowerCase())??knownTraits.get(key.toLowerCase().replace(/ notes$/,""))??key;
 }
 
-export function SpeciesRaceManager({properties,onChange,readOnly=false,spark}:{properties:Property[];onChange:(p:Property[])=>void;readOnly?:boolean;spark?:ReactNode}){
+export function SpeciesRaceManager({properties,onChange,readOnly=false,spark,artwork}:{properties:Property[];onChange:(p:Property[])=>void;readOnly?:boolean;spark?:ReactNode;artwork?:PopulationArtworkContext}){
  const [name,setName]=useState("");
  const [kind,setKind]=useState<SpeciesGroupKind>("race");
  const [active,setActive]=useState("");
@@ -84,6 +85,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false,spark}:{p
     </select>
    </label>
    <label className="block text-sm">Description<Textarea value={current.description} readOnly={readOnly} onChange={e=>update({...current,description:e.target.value})}/></label>
+   {artwork&&<SpeciesGroupArtwork key={current.id} context={artwork} group={current} properties={properties} readOnly={readOnly}/>}
    <p className="text-sm text-muted-foreground">{savedCount} active {savedCount===1?"difference":"differences"}{inactiveCount>0&&` · ${inactiveCount} saved but inactive`}</p>
    {!readOnly&&<div className="space-y-2">
     <label className="block text-sm font-medium">Eligible traits

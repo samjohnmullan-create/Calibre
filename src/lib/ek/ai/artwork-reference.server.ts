@@ -1,3 +1,5 @@
+import {speciesArtworkSources} from "@/lib/ek/species-group-artwork";
+import {selectedRaceId} from "@/lib/ek/species-races";
 import { imageSize } from "image-size";
 import { TENCENT_FACE_CROP_SIZE, type TencentFaceCrop } from "./cloud-artwork-models";
 import { matchingSpeciesVisuals, speciesVisualLabel } from "@/lib/ek/species-visual-library";
@@ -9,7 +11,7 @@ import { readAllPages } from "@/lib/ek/pagination";
 
 export type LoadedReference = ArtworkSource & { image: Blob };
 /** Resolve exclusively from caller-readable canonical data and storage, never caller URLs or an admin client. */
-export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry, excludePath?: string | string[], selection?: { paths?: string[]; limit: number; preferIdentity?: boolean }): Promise<LoadedReference[]> {
+export async function loadArtworkReferences(db: SupabaseClient<Database>, projectId: string, entryId: string, entry: ArtworkEntry & {type?:string}, excludePath?: string | string[], selection?: { paths?: string[]; limit: number; preferIdentity?: boolean; speciesLineageId?:string;strictGroup?:boolean }): Promise<LoadedReference[]> {
   const { data: allowed, error: roleError } = await db.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) throw new Error("Only world owners and editors can create artwork.");
   const gallery = await readAllPages(async (offset, size) => {
@@ -18,7 +20,8 @@ export async function loadArtworkReferences(db: SupabaseClient<Database>, projec
     return data ?? [];
   });
   const excluded = new Set(Array.isArray(excludePath) ? excludePath : excludePath ? [excludePath] : []);
-  const available = artworkSources(entry, gallery).filter((source) => !excluded.has(source.path));
+  const candidates = artworkSources(entry, gallery).filter((source) => !excluded.has(source.path));
+  const available = entry.type==="species"||selection?.speciesLineageId!==undefined?speciesArtworkSources(candidates,entry.properties,selection?.speciesLineageId??"",selection?.strictGroup):candidates;
   const automatic = selection?.preferIdentity && selection.paths === undefined ? prioritizeIdentity(available, entry.properties) : available;
   if (selection?.preferIdentity && selection.paths === undefined && identityPaths(entry.properties).some(path => !excluded.has(path) && !available.some(source => source.path === path))) throw new Error("Your pinned identity references are missing. Reassign them or select artwork manually.");
   const sources = selectArtworkSources(automatic, selection?.paths, selection?.limit);
@@ -50,7 +53,7 @@ export async function appendSpeciesReferences(db:SupabaseClient<Database>,projec
   if(added>=2||out.length>=limit)break;
   if(out.some(r=>r.path===candidate.path)||!isWorldArtworkPath(projectId,candidate.path))continue;
   try{
-   const [ref]=await loadArtworkReferences(db,projectId,species.id,species,undefined,{paths:[candidate.path],limit:1});
+   const [ref]=await loadArtworkReferences(db,projectId,species.id,species,undefined,{paths:[candidate.path],limit:1,speciesLineageId:selectedRaceId(individual.properties)});
    if(!ref||bytes+ref.image.size>maxBytes)continue;
    out.push({...ref,label:speciesVisualLabel(candidate),kind:"species"});added++;bytes+=ref.image.size;
   }catch{ /* optional stale or inaccessible reference; do not block generation */ }

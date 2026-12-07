@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { handleArtworkRequest } from "@/lib/ek/ai/artwork-request.server";
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
+import {saveRace,setSpeciesTraitScope} from "@/lib/ek/species-races";
 import { summarizeVisualProfile } from "@/lib/ek/portrait-input-review";
 
 const { rpc, loadReferences, reserveCoins, startTencentJob, startDurableTencentJob, existingTencentJob } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const lore = {
   properties: [{ key: "Eye colour", value: "Copper" }, { key: "Sex", value: "Female" }, { key: "Eyes", value: "Copper" }], cover_path: facePath,
 };
 let loreType = lore.type;
+let loreProperties=lore.properties;
 vi.mock("@/lib/ek/ai/tencent-jobs.server", () => ({ existingTencentJob, startTencentJob }));
 vi.mock("@/lib/ek/ai/durable-tencent-jobs.server", () => ({startDurableTencentJob}));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
@@ -32,7 +34,7 @@ vi.mock("@/lib/ek/ai/user-client.server", () => ({
       const query = {
         select: () => query, eq: () => query, in: () => query, order: () => query,
         limit: async () => ({ data: [], error: null }),
-        maybeSingle: async () => ({ data: table === "lore_entries" ? { ...lore, type: loreType } : null, error: null }),
+        maybeSingle: async () => ({ data: table === "lore_entries" ? { ...lore, type: loreType,properties:loreProperties } : null, error: null }),
       };
       return query;
     },
@@ -67,6 +69,7 @@ function request(options: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   loreType = lore.type;
+  loreProperties=lore.properties;
   vi.stubEnv("CALIBRE_DURABLE_TENCENT", "0");
   vi.stubEnv("OPENROUTER_API_KEY", "mock");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "mock");
@@ -252,4 +255,18 @@ it("passes the same selected style into the actual queued Tencent generation",as
  expect(r.status).toBe(202);await startTencentJob.mock.calls[0][1]();
  const body=JSON.parse(send.mock.calls[0][1].body);
  expect(body.aspect_ratio).toBe("1:1");expect(body.prompt).toContain("Traditional oil painting");expect(body.prompt).toContain("Medium view");expect(body.prompt).not.toContain("Dramatic history painting");
+});
+
+it("reviews a saved population with explicit inherited biology and rejects unknown group identities",async()=>{
+ loreType="species";
+ const group={id:"coastal",name:"Coastal",kind:"race" as const,description:"A river population",properties:[{key:"Skin tone",value:"Blue"},{key:"Arm count",value:"4"}]};
+ loreProperties=saveRace(setSpeciesTraitScope([{key:"Skin tone",value:"Green"},{key:"Arm count",value:"2"},{key:"Body plan",value:"Humanoid"}],"Arm count","species"),group);
+ const send=vi.fn();vi.stubGlobal("fetch",send);
+ const opts={portrait:undefined,styleReferencePath:undefined,tencent:{referenceMode:"shared",aspectRatio:"3:2"},cloudReferencePaths:[],artStyle:"photo",lineageArtwork:{lineageId:"coastal",layout:"diversity"}};
+ const response=await handleArtworkRequest(request(opts));expect(response.status).toBe(200);
+ const preview=await response.json();expect(preview).toMatchObject({subject:"Coastal",species:lore.name,lineage:"Coastal",composition:"diversity · Coastal"});
+ expect(preview.prompt).toContain("three distinct adult representatives");expect(preview.appearance).toContainEqual({key:"Skin tone",value:"Blue"});expect(preview.appearance).toContainEqual({key:"Arm count",value:"2"});
+ expect((await handleArtworkRequest(request({...opts,lineageArtwork:{lineageId:"missing",layout:"diversity"}}))).status).toBe(400);
+ expect((await handleArtworkRequest(request({...opts,background:true,request_id:requestId}))).status).toBe(400);
+ expect(send).not.toHaveBeenCalled();expect(reserveCoins).not.toHaveBeenCalled();
 });
