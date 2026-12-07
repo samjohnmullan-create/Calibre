@@ -8,6 +8,7 @@ import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema } fr
 
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
 import { imageSize } from "image-size";
+import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
@@ -55,6 +56,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const str = (k: string) => { const v = form.get(k); return typeof v === "string" ? v.slice(0, 2000) : ""; };
   const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
   const stream = str("stream") !== "false";
+  const benchmarkModel=str("benchmark_model");
   const worldMap = kind === "world" || kind === "sketch";
   const globeMap = worldMap && isGlobeMapSize(size);
   if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
@@ -100,6 +102,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify(plan));
     } catch { return new Response("Invalid world plan.", { status: 400 }); }
   }
+  if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
   let image: Blob | null = null;
   if (kind === "world") {
     if (geographyReferenceRequired) {
@@ -138,7 +141,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = parts.filter(Boolean).join("\n\n");
+  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap) : parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);
@@ -152,9 +155,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const [width, height] = size.split("x").map(Number);
     const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
     const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
-    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, TENCENT_IMAGE_MODEL, {
-      map: true, binary: !stream, cloudResolution: isHdSize(size) ? "4K" : globeMap ? "2K" : "1.5K", tencent: { aspectRatio },
-    });
+    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||TENCENT_IMAGE_MODEL, benchmarkModel
+      ? {map:true,binary:!stream,mapBenchmark:true}
+      : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});
     if (stream) return result;
     return Response.json({ data: [{ b64_json: Buffer.from(await result.arrayBuffer()).toString("base64") }] },
       { headers: { "Cache-Control": "private, no-store" } });

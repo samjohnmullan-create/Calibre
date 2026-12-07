@@ -14,6 +14,7 @@ import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap } from "@/lib/ek/ai
 import { StylePicker } from "./StylePicker";
 import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
 import { WorldArtworkReview } from "./WorldArtworkReview";
+import { AtlasArtworkComparison } from "./AtlasArtworkComparison";
 import { geographyReferenceFile } from "@/lib/ek/ai/geography-reference";
 import { proposeWorldRegions, type ProposedRegion, type RegionDensity } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const latitudes = LAT_PRESETS.find((p) => p.id === "globe") ?? LAT_PRESETS[0];
   const requestedBiomes: string[] = [];
   const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
+  const [originalArtwork,setOriginalArtwork]=useState<string|null>(null);
+  const comparisonForm=useRef<FormData|null>(null);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [mode, setMode] = useState<"lore" | "sketch">("lore");
   const sketch = useRef<SketchHandle | null>(null);
@@ -66,7 +69,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
 
   async function go() {
-    setBusy(true); setErr(null); setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
+    setBusy(true); setErr(null); setOriginalArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
     try {
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
@@ -102,9 +105,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         setStage("Preparing physical geography…");
         const [w,h] = size.split("x").map(Number);
         form.set("geography_reference", await geographyReferenceFile(result.plan,w/h,globeTexture));
+        comparisonForm.current=form;
       }
       setStage("Rendering the map artwork…");
-      await generateMap(form, (src, f) => { setImg(src); setFinal(f); if(f)setReviewed(false); });
+      await generateMap(form, (src, f) => { setImg(src); setFinal(f); if(f){setReviewed(false);setOriginalArtwork(src);} });
     } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
   }
   async function useMap(includePlan:boolean){
@@ -157,7 +161,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<WorldArtworkReview key={generation} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      {img&&final&&plan?<div className="min-w-0 space-y-3"><WorldArtworkReview key={generation} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
+      {comparisonForm.current&&originalArtwork&&<AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={(src,physical)=>{const meta=generatedMeta.current;if(!meta)return;meta.styleRef=physical?"builtin:topographic":String(comparisonForm.current?.get("style_ref")??meta.styleRef);setImg(src);setReviewed(false);}}/>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
         {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />

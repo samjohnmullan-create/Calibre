@@ -14,6 +14,8 @@ export type ArtworkPlanReview = {
   issues: PlanIssue[];
   warnings: string[];
   reliableMask: boolean;
+  landOverlap: number | null;
+  lakeWaterShare: number | null;
 };
 
 export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: number, height: number, globe = false): ArtworkPlanReview {
@@ -38,11 +40,14 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
   const reliableMask=landFraction>.01&&landFraction<.98;
   const issues:PlanIssue[]=[];
   const warnings=worldPlanWarnings(plan,width/height);
+  let landOverlap:number|null=null,lakeWaterShare:number|null=null;
   if (reliableMask && plan.landmasses?.length) {
     const expected=plannedLandMask(plan,width,height);
     let intersection=0,union=0;
     for(let i=0;i<mask.length;i++){if(expected[i]&&mask[i])intersection++;if(expected[i]||mask[i])union++;}
-    if(union&&intersection/union<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");
+    const plannedCount=expected.reduce((n,v)=>n+v,0);
+    if(plannedCount>0&&plannedCount<expected.length&&union){landOverlap=intersection/union;if(landOverlap<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");}
+    if(plan.lakes.length){const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},width,height);let lake=0,water=0;for(let i=0;i<mask.length;i++)if(mainland[i]&&!expected[i]){lake++;if(!mask[i])water++;}if(lake)lakeWaterShare=water/lake;}
   }
   for(const river of plan.rivers){
     const message=(river.name||"A river")+" crosses rising terrain; review its course.";
@@ -88,7 +93,7 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
     // Only flag substantial mismatch, never require a perfectly dry river trace.
     plan.rivers.forEach((p,index)=>{if(lineShare(p.pts)<.45)issues.push({kind:"river",index,message:(p.name||"River "+(index+1))+" mostly overlaps detected water; inspect its course."});});
   }
-  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask};
+  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask,landOverlap,lakeWaterShare};
 }
 
 /** Check a river's full course, not just endpoint elevations. A line between

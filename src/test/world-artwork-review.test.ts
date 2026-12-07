@@ -48,3 +48,16 @@ describe("world artwork review",()=>{
   expect(riverClimb([[.5,.5],[.8,.5]],plan,2)).toBeLessThan(50);
  });
 });
+
+it("measures expected land and planned lake water without claiming visual terrain recognition",()=>{
+ const square=[{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:.8},{x:.2,y:.8}];
+ const lake=[{x:.4,y:.4},{x:.6,y:.4},{x:.6,y:.6},{x:.4,y:.6}];
+ const plan=makeWorldPlan({...base,landmasses:[square],lakes:[{name:"Lake",pts:lake}]},{},40000);
+ const land=(x:number,y:number)=>x>.2&&x<.8&&y>.2&&y<.8;
+ const water=(x:number,y:number)=>x>.4&&x<.6&&y>.4&&y<.6;
+ const match=reviewWorldArtwork(plan,mask((x,y)=>land(x,y)&&!water(x,y)),width,height);
+ expect(match.landOverlap).toBe(1);expect(match.lakeWaterShare).toBe(1);
+ const missingLake=reviewWorldArtwork(plan,mask(land),width,height);
+ expect(missingLake.landOverlap).toBeLessThan(1);expect(missingLake.lakeWaterShare).toBe(0);
+ expect(reviewWorldArtwork(plan,new Uint8Array(width*height).fill(1),width,height).landOverlap).toBeNull();
+});
