@@ -1,3 +1,5 @@
+import {TENCENT_IMAGE_MODEL} from "@/lib/ek/ai/cloud-artwork-models";
+import {FIGURE_BACKDROPS,FIGURE_BACKDROP_LABELS,prepareTencentFigure,type FigureBackdrop} from "@/lib/ek/figure-backdrop";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
 import { useEffect, useState } from "react";
@@ -84,6 +86,7 @@ export function FigureCreator({ launchRequest = 0, projectId, entryId, name, pro
   const [creationMode, setCreationMode] = useState<FigureMode>("lore");
   const [model, setModel] = useState<FigureModel>(FIGURE_MODELS[0]);
   const [resolution,setResolution]=useState<FigureResolution>("standard");
+  const [backdrop,setBackdrop]=useState<FigureBackdrop>("magenta");
   const [referencePaths, setReferencePaths] = useState<string[] | undefined>();
   const [figureCustom, setFigureCustom] = useState<FigureCustom>({});
   const [frame, setFrame] = useState<string>();
@@ -100,9 +103,9 @@ export function FigureCreator({ launchRequest = 0, projectId, entryId, name, pro
       await onBeforeGenerate?.();
       const { data } = await supabase.auth.getSession(); if (!data.session) throw new Error("Please sign in again.");
       let final: string | undefined;
-      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief, creation_mode: creationMode, model, resolution: model===FIGURE_MODELS[1]?resolution:"standard", reference_paths: creationMode === "references" ? referencePaths : undefined, custom: creationMode === "custom" ? figureCustom : undefined }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
+      await streamImage("/api/generate-figure", { project_id: projectId, entry_id: entryId, brief, creation_mode: creationMode, model, resolution: model===FIGURE_MODELS[1]?resolution:"standard", backdrop:model===TENCENT_IMAGE_MODEL?backdrop:undefined, reference_paths: creationMode === "references" ? referencePaths : undefined, custom: creationMode === "custom" ? figureCustom : undefined }, (img, isFinal) => { setFrame(img); if (isFinal) final = img; }, undefined, { Authorization: `Bearer ${data.session.access_token}` });
       if (!final) throw new Error("Spark did not finish this figure.");
-      setDraft(URL.createObjectURL(await toWebp(final,true))); setFrame(undefined);
+      setDraft(URL.createObjectURL(await (model===TENCENT_IMAGE_MODEL?prepareTencentFigure(final,backdrop):toWebp(final,true)))); setFrame(undefined);
     } catch (e) { setError((e as Error).message); setFrame(undefined); } finally { setGen(false); }
   }
   async function save() {
@@ -151,8 +154,10 @@ export function FigureCreator({ launchRequest = 0, projectId, entryId, name, pro
               <select id="figure-model" className="w-full rounded-md border bg-background px-2 py-2 text-sm" value={model} onChange={e=>setModel(e.target.value as FigureModel)}>
                 <option value={FIGURE_MODELS[0]}>GPT Image 2.6 Flare</option>
                 <option value={FIGURE_MODELS[1]}>Riverflow V2.6 Pro · trial</option>
+                <option value={TENCENT_IMAGE_MODEL}>Tencent HY Image 3.5 Preview</option>
               </select>
-              <p className="text-xs text-muted-foreground">{model===FIGURE_MODELS[1]?"Native WebP trial; reference images must total under 3 MB.":"Native PNG transparency, converted to WebP."} Both use the same full-body wardrobe pose.</p>
+              <p className="text-xs text-muted-foreground">{model===FIGURE_MODELS[1]?"Native WebP trial; reference images must total under 3 MB.":model===TENCENT_IMAGE_MODEL?"1K portrait with local keyed-background removal, exported to the standard 1024 × 1536 transparent WebP canvas.":"Native PNG transparency, converted to WebP."} All use the same full-body wardrobe pose.</p>
+              {model===TENCENT_IMAGE_MODEL&&<><Label htmlFor="figure-backdrop">Background removal colour</Label><select id="figure-backdrop" className="min-h-11 w-full rounded border bg-background px-2 text-sm" value={backdrop} onChange={e=>{const next=FIGURE_BACKDROPS.find(k=>k===e.target.value);if(next)setBackdrop(next);}}>{FIGURE_BACKDROPS.map(k=><option key={k} value={k}>{FIGURE_BACKDROP_LABELS[k]}</option>)}</select><p className="text-xs text-muted-foreground">Choose a colour that is not part of the character’s appearance. Inspect the cutout before saving. Unsuitable backgrounds are rejected; this is not AI-powered matting.</p></>}
               {model===FIGURE_MODELS[1] && <><Label htmlFor="figure-resolution">Output resolution</Label><select id="figure-resolution" className="w-full rounded-md border bg-background px-2 py-2 text-sm" value={resolution} onChange={e=>setResolution(e.target.value as FigureResolution)}>{FIGURE_RESOLUTIONS.map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)} · {FIGURE_SIZES[value].replace("x"," × ")}</option>)}</select><p className="text-xs text-muted-foreground">Larger native images may cost more and take longer. Wardrobe layers must match this canvas; Riverflow reference files must total under 3 MB.</p></>}
             </fieldset>
             {path && <p className="text-xs text-muted-foreground">Saving a replacement figure makes outfits for the previous figure inactive; those saved outfits are retained.</p>}
