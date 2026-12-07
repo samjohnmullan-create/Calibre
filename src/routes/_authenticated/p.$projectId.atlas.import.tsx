@@ -1,6 +1,7 @@
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
 import { elevationPath } from "@/lib/ek/elevation";
 import { worldPlanPath, type WorldPlan } from "@/lib/ek/world-plan";
+import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { mapIdentityFromLore } from "@/lib/ek/map-lore";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -57,7 +58,7 @@ function ImportWizard() {
   const [loreId, setLoreId] = useState<string | null>(null);
   const [createLore, setCreateLore] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [gen, setGen] = useState<{ styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan } | null>(null);
+  const [gen, setGen] = useState<{ styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; regions?: ProposedRegion[]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan } | null>(null);
   const loaded = useRef(false);
 
   const { data: editUrl } = useSignedUrl(editing?.image_path);
@@ -151,6 +152,22 @@ function ImportWizard() {
             qc.setQueryData([key, path], value);
           }));
           missingTerrain = writes.filter((_, index) => results[index].status === "rejected").map(({ label }) => label);
+        }
+        if (gen?.worldPlan && gen.regions?.length && !editId && !missingTerrain.includes("world plan")) {
+          const layerQuery = await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","natural").eq("name","Proposed regions").limit(1).maybeSingle();
+          let regionLayer=layerQuery.data;
+          let failed=!!layerQuery.error;
+          if(!regionLayer&&!failed){
+            const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:"Proposed regions",category:"natural",color:"#d5b875"}).select("id,locked").single();
+            regionLayer=created.data;failed=!!created.error;
+          }
+          if(regionLayer&&!regionLayer.locked&&!failed){
+            const rows=gen.regions.map((r,i)=>({project_id:projectId,map_id:id!,layer_id:regionLayer!.id,kind:"area",geometry:r.geometry as never,label:r.label,note:r.note,style:{border:"dashed",fill:.04} as never,sort:i}));
+            const saved=await supabase.from("map_features").insert(rows);
+            if(saved.error)failed=true;
+            else{qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});}
+          }else failed=true;
+          if(failed)toast.warning("Map saved, but proposed regions could not be saved. Check whether the regions layer is locked.");
         }
         if (gen?.landmasses?.length && !editId) {
           let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();

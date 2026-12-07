@@ -1,0 +1,5 @@
+# Atlas initial region proposals
+
+New original world maps can create geographic draft areas at sparse, moderate, or dense granularity (or off). Subdivision operates on the planned coast polygons, prefers viable cuts aligned with river/ridge segments, and partitions polygons rather than independently drawing overlapping shapes. The generation review initially shows the dashed region overlay; geography remains part of base artwork. Accepting artwork only discards regions. Accepting map and world data saves ordinary editable map features in a separate natural layer named Proposed regions. No canon lore is created automatically; use the existing inspector to link/create lore and edit or slice boundaries. Existing maps and sketches are unchanged.
+
+Limitations: coarse straight-line subdivisions, not full watershed geometry; lakes inside a region are not holes in the single-ring area schema, tiny islands and problematic/overlapping coastline rings may be omitted, and density is a target not a promise. Region creation does not yet implement a new dedicated Spark action or spherical boundary renderer. Paid generation and authenticated visual checks remain required. 
