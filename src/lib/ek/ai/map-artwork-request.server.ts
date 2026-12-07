@@ -98,6 +98,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const plan = worldPlanInputSchema.parse(JSON.parse(raw));
       geographyReferenceRequired = kind === "world" && !!plan.landmasses?.length;
       parts.push(biomeRequestPrompt(plan.requestedBiomes ?? []));
+      if(plan.geology?.oceanDepthModel)parts.push("The physical guide includes an approximate shallow continental shelf and deeper offshore ocean colors. Preserve coastline and inland lake positions; do not depict the depth colors as new islands or political borders.");
       if (kind === "world" && plan.geographyVariation) parts.push(geographyVariationPrompt(plan.geographyVariation));
       parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify(plan));
     } catch { return new Response("Invalid world plan.", { status: 400 }); }

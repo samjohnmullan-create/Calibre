@@ -4,7 +4,7 @@ import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
 import { useServerFn } from "@tanstack/react-start";
 import { planWorld } from "@/lib/ek/ai/world-plan.functions";
-import { worldPlanWarnings, type WorldPlan } from "@/lib/ek/world-plan";
+import { worldPlanWarnings, type WorldPlan, type WorldGeology } from "@/lib/ek/world-plan";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -35,6 +35,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [land, setLand] = useState("balanced");
   const [composition,setComposition]=useState("organic");
   const [regionDensity,setRegionDensity]=useState<RegionDensity>("moderate");
+  const [coastlineDetail,setCoastlineDetail]=useState<WorldGeology["coastlineDetail"]>("natural");
+  const [islandDensity,setIslandDensity]=useState<WorldGeology["islandDensity"]>("lore");
   const [regions,setRegions]=useState<ProposedRegion[]>([]);
   const [continentMode, setContinentModeRaw] = useState<string>("auto");
   const [brief, setBrief] = useState("");
@@ -94,7 +96,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         const url = URL.createObjectURL(sketchFile.current);
         try { imageDataUrl = await downscale(url); } finally { URL.revokeObjectURL(url); }
       }
-      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
+      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null, coastlineDetail, islandDensity } });
       if (!result.ok) throw new Error(result.error);
       const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity,WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect??1.5,globeTexture):[];
       setRegions(proposedRegions);
@@ -139,6 +141,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             <SelectItem value="lore" disabled={!loreContinents.length}>From lore ({loreContinents.length})</SelectItem>{["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent></Select></div></>}
         </div>
         {mode==="lore"&&<div className="space-y-1.5"><Label htmlFor="world-composition">Continent arrangement</Label><Select value={composition} onValueChange={setComposition}><SelectTrigger id="world-composition"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="organic">Organic · varied</SelectItem><SelectItem value="central">Dominant central mainland</SelectItem><SelectItem value="asymmetric">Asymmetric oceans & continents</SelectItem><SelectItem value="hemispheres">Uneven hemispheric groups</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">A creative layout preference. Explicit lore and sketches take priority.</p></div>}
+        {mode==="lore"&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Geological detail</summary><div className="mt-3 space-y-3">
+          <div className="space-y-1.5"><Label htmlFor="coastline-detail">Coastlines</Label><Select value={coastlineDetail} onValueChange={v=>setCoastlineDetail(v as WorldGeology["coastlineDetail"])}><SelectTrigger id="coastline-detail"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="natural">Natural detail</SelectItem><SelectItem value="exact">Preserve planned outline</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Natural detail adds small bays and headlands to safe stretches of newly planned coast. Preserve the outline for exact authored geography.</p></div>
+          <div className="space-y-1.5"><Label htmlFor="island-density">Islands &amp; archipelagos</Label><Select value={islandDensity} onValueChange={v=>setIslandDensity(v as WorldGeology["islandDensity"])}><SelectTrigger id="island-density"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="lore">Follow world lore</SelectItem><SelectItem value="sparse">Sparse islands</SelectItem><SelectItem value="archipelago">More island chains</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Guides Spark's initial geography; existing lore takes priority. Ocean shelf depths are estimated from the resulting coastline.</p></div>
+        </div></details>}
         {mode==="lore"&&<div className="space-y-1.5"><Label htmlFor="region-density">Proposed geographic regions</Label><Select value={regionDensity} onValueChange={v=>setRegionDensity(v as RegionDensity)}><SelectTrigger id="region-density"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">None</SelectItem><SelectItem value="sparse">Sparse</SelectItem><SelectItem value="moderate">Moderate</SelectItem><SelectItem value="dense">Dense</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Draft dashed areas derived from the world geography, not countries. You can edit or link them after accepting the world data.</p></div>}
         {globeTexture && <p className="text-xs text-muted-foreground">A pole-to-pole map for both the flat Atlas and Globe view.</p>}
         <div className="space-y-1.5"><Label>Map of</Label><Select value={focusId} onValueChange={setFocusId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
@@ -157,7 +163,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             {mode==="sketch"&&<Button variant="outline" disabled={busy} onClick={()=>{setImg(null);setPlan(null);setReviewed(false);}}>Back to sketch</Button>}
           </> : <SparkButton actions={mapCoinActions(size, true)} variant="spark" className="w-full" disabled={busy} onClick={go}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? stage : "Ignite with Spark"}</SparkButton>}
         </div>
-        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p><ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
+        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. Island preference is a planning guide, not a guaranteed count.</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>

@@ -59,7 +59,17 @@ export const worldGeographyDraftSchema = worldPlanSchema.extend({
   landmasses: z.array(z.array(point).min(3).max(24)).min(1).max(100),
 });
 type GeographyDraft = WorldPlanDraft & { landmasses?: {x:number;y:number}[][] };
-const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(24);
+// Persisted outlines may contain deterministic refinement vertices, while
+// the model's initial outline remains limited to 24 points per landmass.
+const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(64);
+export const coastlineDetailSchema=z.enum(["exact","natural"]);
+export const islandDensitySchema=z.enum(["lore","sparse","archipelago"]);
+export const geologySchema=z.object({
+  version:z.literal(1),coastlineDetail:coastlineDetailSchema,islandDensity:islandDensitySchema,
+  seed:z.number().int().nonnegative(),refinedLandmasses:z.number().int().min(0).max(100),
+  oceanDepthModel:z.literal("shelf-distance-v1").nullable(),
+});
+export type WorldGeology=z.infer<typeof geologySchema>;
 function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefined {
   if (!raw) return undefined;
   const rings = raw.map(r => landRing.parse(r.map(p => [Math.round(p.x*100000)/100000,Math.round(p.y*100000)/100000])));
@@ -76,6 +86,7 @@ export type WorldPlan = {
   customBiomes?: LoreBiome[];
   requestedBiomes?: string[];
   geographyVariation?: GeographyVariation;
+  geology?: WorldGeology;
 };
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
@@ -84,6 +95,7 @@ export const worldPlanInputSchema = z.object({
   requestedBiomes: requestedBiomesSchema.optional(),
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),
   geographyVariation: geographyVariationSchema.optional(),
+  geology: geologySchema.optional(),
   version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90) }), spanKm: z.number().positive().nullable(),
   elevation: z.object({ sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),
