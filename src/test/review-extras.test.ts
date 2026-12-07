@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
-import {cleanReviewExtras,applyReviewExtras,extraReviewContext,readableReviewValue,type ReviewExtrasOutput} from "@/lib/ek/review-extras";
+import {cleanReviewExtras,applyReviewExtras,extraReviewContext,readableReviewValue,reviewAreaAllowsTarget,speciesSectionReviewArea,type ReviewExtrasOutput} from "@/lib/ek/review-extras";
 import {describeReviewTargets,applySpecialistChanges,type SpecialistSubject} from "@/lib/ek/specialist-review";
 import {speciesBloodlineTemplates,writeSpeciesBloodlineTemplates,BLOODLINE_TEMPLATE_KEY,type BloodlineTemplate} from "@/lib/ek/bloodline";
 import {loreFact} from "@/lib/ek/visual-lore";
@@ -73,5 +73,25 @@ describe("Spark supplemental review areas",()=>{
   expect(extraReviewContext(species,{},["coastal"],["coastal","storm-born"]).tagCandidates).toContain("storm-born");
   const s={...species,summary:"",body:null,tags:[]};
   expect(await reviewSnapshot(s)).not.toBe(await reviewSnapshot({...s,tags:["coastal"]}));
+ });
+});
+
+describe("focused Species Spark",()=>{
+ it("restricts biological review to the requested questionnaire section and species entries",()=>{
+  const anatomy={id:"field:Arm count",area:"Species · Anatomy & proportions"};
+  const unrelated={id:"field:Skin colour",area:"Species · Skin & external covering"};
+  const scope=speciesSectionReviewArea("anatomy");
+  expect(reviewAreaAllowsTarget(scope,"species",anatomy)).toBe(true);
+  expect(reviewAreaAllowsTarget(scope,"species",unrelated)).toBe(false);
+  expect(reviewAreaAllowsTarget(scope,"character",anatomy)).toBe(false);
+  expect(reviewAreaAllowsTarget("species-biology","species",anatomy)).toBe(true);
+ });
+ it("separates populations and deep dive from the species questionnaire",()=>{
+  const group={id:"race:group-id:description",area:"Species · Cliff dwellers"};
+  const deep={id:"field:Deep dive · physiology · example",area:"Deep Dive · Physiology"};
+  expect(reviewAreaAllowsTarget("species-lineages","species",group)).toBe(true);
+  expect(reviewAreaAllowsTarget("species-biology","species",group)).toBe(false);
+  expect(reviewAreaAllowsTarget("species-deep-dive","species",deep)).toBe(true);
+  expect(reviewAreaAllowsTarget("species-deep-dive","species",group)).toBe(false);
  });
 });
