@@ -111,7 +111,8 @@ export function budgetLoreRecords<T extends {id:string;name:string;type:string;p
   const output:{id:string;name:string;type:string;properties:{key:string;value:string}[];deepDive:{key:string;value:string}[];summary?:string|null;body_text?:string|null;omittedFacts:number;partial:boolean}[]=[];
   const selected:T[]=[];
   for(const record of records){
-    const stub={id:record.id,name:record.name,type:record.type,properties:[],deepDive:[],omittedFacts:record.properties.length+record.deepDive.length,partial:true};
+    const {properties,deepDive,summary,body_text,...identity}=record;
+    const stub={...identity,properties:[],deepDive:[],omittedFacts:properties.length+deepDive.length,partial:true};
     if(fits([...output,stub])){output.push(stub);selected.push(record);}
   }
   // Try complete records first, but reserve the identity of other records.
