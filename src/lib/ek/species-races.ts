@@ -1,5 +1,5 @@
 import type {Property} from "./api";
-import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE,resolveSpeciesRule,speciesRuleTarget,speciesRuleAppliesToIndividual} from "./species-questionnaire";
+import {readSpeciesRules,setSpeciesRule,SPECIES_QUESTIONNAIRE,isPopulationTrait,resolveSpeciesRule,speciesRuleTarget,speciesRuleAppliesToIndividual,type TraitRule,type SpeciesQuestion} from "./species-questionnaire";
 export const SPECIES_GROUP_KINDS = [
  {value:"race",label:"Race",plural:"Races"},
  {value:"subspecies",label:"Subspecies",plural:"Subspecies"},
@@ -91,30 +91,132 @@ export function speciesGroupAccess(species:unknown) {
   scope,
   allows,
   canAddDifference(key:string,kind:SpeciesGroupKind="lineage"):boolean {
-   return defined.has(norm(key))&&allows(key,kind);
+   return defined.has(norm(key))&&allows(key,kind)&&speciesChoiceEnvelope(species,key)?.length!==0;
   },
  };
 }
 
+/** A selection is a list of discrete saved values, never the entire built-in catalogue. */
+const questionIndex=new Map(SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions.map(q=>[norm(q.key),q] as const)));
+export const speciesQuestion=(key:string)=>questionIndex.get(norm(key));
+export function speciesChoiceValues(value:string):string[]{return [...new Map(value.split(",").map(v=>v.trim()).filter(Boolean).map(v=>[norm(v),v])).values()];}
+function matchingChoices(values:readonly string[],allowed:readonly string[]):string[]|null{
+ const matches=values.map(v=>allowed.find(x=>norm(x)===norm(v)));return matches.some(v=>!v)?null:[...new Set(matches as string[])];
+}
+export function speciesChoiceEnvelope(species:unknown,key:string):string[]|undefined{
+ const q=speciesQuestion(key),rule=readSpeciesRules(species)[q?.key??key];
+ if(rule?.mode==="range"||rule?.mode==="conditional")return undefined;
+ if(rule?.mode==="choice"&&rule.options.length)return rule.options;
+ if(!q?.options?.length)return undefined;
+ const raw=get(species,q.key);
+ // Legacy button selections are stored as comma-separated values. Explicit open
+ // rules cannot bypass a recorded palette. No recorded values means no buttons.
+ return q.multi||isPopulationTrait(q.key)?speciesChoiceValues(raw):raw.trim()?[raw.trim()]:[];
+}
+export function speciesTraitBoundary(species:unknown,key:string):TraitRule|undefined{
+ const q=speciesQuestion(key),rule=readSpeciesRules(species)[q?.key??key],choices=speciesChoiceEnvelope(species,key);
+ if(choices!==undefined&&choices.length)return {mode:"choice",options:choices,...(rule?.mode==="choice"&&rule.defaultValue&&choices.includes(rule.defaultValue)?{defaultValue:rule.defaultValue}:{})};
+ return rule;
+}
+export function setSpeciesButtonChoices(properties:Property[],question:SpeciesQuestion,value:string):Property[]{
+ const values=speciesChoiceValues(value),next=set(properties,question.key,values.join(", "));
+ if(question.rule===false)return next;
+ const prior=readSpeciesRules(properties)[question.key];
+ // Choice buttons are the canonical envelope for population appearance. Keep
+ // an explicitly selected default only while it remains permitted.
+ if(isPopulationTrait(question.key)||prior?.mode==="choice"){
+  return setSpeciesRule(next,question.key,values.length?{mode:"choice",options:values,...(prior?.mode==="choice"&&prior.defaultValue&&values.includes(prior.defaultValue)?{defaultValue:prior.defaultValue}:{})}:null);
+ }
+ return next;
+}
+export function groupTraitValueAllowed(species:unknown,key:string,value:string):boolean{
+ if(!value.trim())return true;
+ const q=speciesQuestion(key),boundary=speciesTraitBoundary(species,key),choices=speciesChoiceEnvelope(species,key);
+ if(boundary?.mode==="conditional")return false;
+ if(boundary?.mode==="range"){
+  const unit=boundary.unit.trim();const raw=unit&&value.trim().toLowerCase().endsWith(unit.toLowerCase())?value.trim().slice(0,-unit.length).trim():unit?"":value.trim();
+  return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)&&Number(raw)>=boundary.min&&Number(raw)<=boundary.max;
+ }
+ if(choices!==undefined)return !!choices.length&&!!matchingChoices(speciesChoiceValues(value),choices)&&((q?.multi||isPopulationTrait(key)||readSpeciesRules(species)[q?.key??key]?.mode==="choice")||speciesChoiceValues(value).length===1);
+ return true;
+}
+export function groupTraitRuleAllowed(species:unknown,key:string,rule:TraitRule):boolean{
+ const boundary=speciesTraitBoundary(species,key),choices=speciesChoiceEnvelope(species,key);
+ if(boundary?.mode==="conditional")return JSON.stringify(boundary)===JSON.stringify(rule);
+ if(boundary?.mode==="range")return rule.mode==="range"&&rule.unit===boundary.unit&&rule.min>=boundary.min&&rule.max<=boundary.max&&rule.min<=rule.max&&(rule.typical===undefined||rule.typical>=rule.min&&rule.typical<=rule.max);
+ if(choices!==undefined)return rule.mode==="choice"&&!!choices.length&&!!rule.options.length&&!!matchingChoices(rule.options,choices)&&(!rule.defaultValue||!!matchingChoices([rule.defaultValue],rule.options));
+ return true;
+}
+/** One group-specific option subset. An empty selection removes the override
+ * and inherits all parent choices; it does not invent an unrestricted palette. */
+export function setGroupButtonChoices(species:unknown,properties:Property[],question:SpeciesQuestion,value:string):Property[]{
+ const choices=speciesChoiceEnvelope(species,question.key),values=speciesChoiceValues(value);
+ if(choices===undefined)throw Error("Define the species choices first.");
+ const matched=matchingChoices(values,choices);
+ if(!matched||!groupTraitValueAllowed(species,question.key,value))throw Error("Select only options permitted by the species.");
+ let next=set(properties,question.key,matched.join(", "));
+ if(question.rule!==false){
+  const prior=readSpeciesRules(properties)[question.key],boundary=speciesTraitBoundary(species,question.key);
+  next=setSpeciesRule(next,question.key,matched.length&&(isPopulationTrait(question.key)||boundary?.mode==="choice"&&readSpeciesRules(species)[question.key]?.mode==="choice")?{mode:"choice",options:matched,...(prior?.mode==="choice"&&prior.defaultValue&&matched.includes(prior.defaultValue)?{defaultValue:prior.defaultValue}:{})}:null);
+ }
+ return next;
+}
+/** Earlier editors wrote open variation alongside selected buttons. Interpret
+ * those selections as the actual subset, without modifying stored data. */
+export function effectiveGroupRule(species:unknown,properties:unknown,key:string):TraitRule|undefined{
+ const rule=readSpeciesRules(properties)[key],allowed=speciesChoiceEnvelope(species,key);
+ if(rule?.mode==="choice"&&!rule.options.length&&allowed?.length){
+  const values=speciesChoiceValues(get(properties,key)),matched=matchingChoices(values,allowed);
+  if(matched?.length)return {mode:"choice",options:matched};
+ }
+ return rule;
+}
+export function groupTraitIssue(species:unknown,group:RaceProfile,key:string):string|undefined{
+ const access=speciesGroupAccess(species),q=speciesQuestion(key)??speciesQuestion(key.replace(/ notes$/i,"")),trait=q?.key??key,rule=effectiveGroupRule(species,group.properties,trait),value=get(group.properties,trait);
+ if(!access.allows(key,group.kind))return "Species-only or restricted trait";
+ if(q&&speciesChoiceEnvelope(species,trait)?.length===0&&(rule||value))return "No permitted choices are defined on the species";
+ if(rule&&!groupTraitRuleAllowed(species,trait,rule))return "Saved variation exceeds the species definition";
+ if(!rule&&value&&!groupTraitValueAllowed(species,trait,value))return "Saved value is outside the species choices or range";
+ return undefined;
+}
+/** Interpret legacy multiple selected appearance buttons as a choice rule
+ * at read time, without changing existing stored species or character rows. */
+function effectiveParentProperties(species:unknown):Property[]{
+ let base=props(species).filter(p=>![RACES,LABEL,RACE_ID,SCOPE].includes(p.key));
+ const rules=readSpeciesRules(base);
+ for(const q of SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions)){
+  const rule=rules[q.key],choices=speciesChoiceEnvelope(species,q.key);
+  if(choices?.length&&q.rule!==false&&isPopulationTrait(q.key)&&(!rule&&choices.length>1||rule?.mode==="choice"&&!rule.options.length)){
+   base=setSpeciesRule(base,q.key,{mode:"choice",options:choices});
+  }
+ }
+ return base;
+}
 /** Apply eligible group facts, variation rules and visibility to the species baseline. */
 export function raceResolvedProperties(species:unknown,individual:unknown):Property[]{
- const base=props(species).filter(p=>![RACES,LABEL,RACE_ID,SCOPE].includes(p.key));
+ const base=effectiveParentProperties(species);
  const race=selectedRace(species,individual);if(!race)return base;
  const access=speciesGroupAccess(species);
  let out=base;
- const raceRules=readSpeciesRules(race.properties);
+ const raceRules=Object.fromEntries(Object.keys(readSpeciesRules(race.properties)).map(key=>[key,effectiveGroupRule(species,race.properties,key)!]));
  const inheritedRules=new Map(Object.keys(readSpeciesRules(base)).map(key=>[norm(key),key]));
  for(const p of race.properties){
   if(p.key.startsWith("_")||!access.allows(p.key,race.kind))continue;
-  out=set(out,p.key,p.value);
+  const q=speciesQuestion(p.key),rule=raceRules[q?.key??p.key];
+  if(groupTraitIssue(species,race,q?.key??p.key))continue;
+  const choices=speciesChoiceEnvelope(species,p.key);
+  const selected=choices!==undefined&&rule?.mode==="choice"&&rule.options.length?rule.options.join(", "):p.value;
+  out=set(out,p.key,selected);
   const inheritedKey=inheritedRules.get(norm(p.key));
   if(inheritedKey)out=setSpeciesRule(out,inheritedKey,null);
+  if(!rule&&q&&isPopulationTrait(q.key)&&choices!==undefined&&speciesChoiceValues(selected).length>1)out=setSpeciesRule(out,q.key,{mode:"choice",options:speciesChoiceValues(selected)});
  }
  for(const [key,rule] of Object.entries(raceRules)){
-  if(!access.allows(key,race.kind))continue;
+  if(!access.allows(key,race.kind)||!groupTraitRuleAllowed(species,key,rule))continue;
   const inheritedKey=inheritedRules.get(norm(key));
   if(inheritedKey&&inheritedKey!==key)out=setSpeciesRule(out,inheritedKey,null);
   out=setSpeciesRule(out,key,rule);
+  if(rule.mode==="choice"&&rule.options.length&&speciesChoiceEnvelope(species,key)!==undefined)out=set(out,key,rule.options.join(", "));
  }
  return setHiddenTraits(out,[...hiddenTraits(species),...hiddenTraits(race.properties).filter(key=>access.allows(key,race.kind))]);
 }
@@ -162,11 +264,12 @@ export function allowedSpeciesOptions(key:string,species:unknown,individual:unkn
  }
  const match=characterSpeciesRule(key,species,individual);
  if(match){const {rule,applies}=match;if(applies&&rule.mode==="choice"&&rule.options.length)return rule.options;return undefined;}
+ const palette=speciesChoiceEnvelope(effective,key);if(palette?.length)return palette;
  // Only discrete appearance/body traits use a recorded fixed value as a narrowed option set.
  // Do not turn narrative facts or culture into mandatory dropdowns.
  const discrete=SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions).some(q=>q.key===key&&!!q.options)&&["anatomy","covering","face"].some(id=>SPECIES_QUESTIONNAIRE.find(s=>s.id===id)?.questions.some(q=>q.key===key));
  const physical=["Ears","Nose","Face shape","Eye shape","Eye features","Hair texture","Hair length","Facial hair","Stature","Shoulders","Waist","Hips","Limb proportions","Muscle definition","Distinctive features","Body fat distribution","Chest / bust","Markings","Marking placement"].includes(key);
- if(discrete||physical){const values=get(effective,key).split(",").map(s=>s.trim()).filter(Boolean);if(values.length)return values;}
+ if(discrete||physical){const values=speciesChoiceEnvelope(effective,key)??get(effective,key).split(",").map(s=>s.trim()).filter(Boolean);if(values.length)return values;}
  return undefined;
 }
 

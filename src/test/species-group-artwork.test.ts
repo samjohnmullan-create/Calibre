@@ -9,7 +9,7 @@ import {compileModelPrompt} from "@/lib/ek/ai/model-prompt";
 const id="00000000-0000-4000-8000-000000000001";
 const a={id:"coastal",name:"Coastal",kind:"race" as const,description:"River people",properties:[{key:"Skin tone",value:"Blue"},{key:"Arm count",value:"4"}]};
 const b={...a,id:"mountain",name:"Mountain",description:"Mountain people",properties:[{key:"Skin tone",value:"Grey"}]};
-const base=setSpeciesTraitScope([{key:"Skin tone",value:"Green"},{key:"Arm count",value:"2"},{key:"Body plan",value:"Humanoid"}],"Arm count","species");
+const base=setSpeciesTraitScope([{key:"Skin tone",value:"Green, Blue, Grey"},{key:"Arm count",value:"2"},{key:"Body plan",value:"Humanoid"}],"Arm count","species");
 const p=saveRace(saveRace(base,a),b);
 const entry={name:"Riverkin",type:"species",summary:"Aquatic people",properties:p};
 const path=(group:string)=>groupArtworkPath("project","species",group,id);

@@ -3,7 +3,7 @@ import {readLivingChronology,journeySchedule,LIVING_CHRONOLOGY_KEY} from "./livi
 import {chronologyAxis,convertRealmYear,calendarForRealm,type StoredAnchor,type SharedEvent} from "./chronology";
 import {mapIntegrity} from "./atlas-integrity";
 import {selectedSpeciesId,loreFact} from "./visual-lore";
-import {readRaces,selectedRaceId} from "./species-races";
+import {readRaces,selectedRaceId,groupTraitKeys,groupTraitIssue} from "./species-races";
 import {readPreparation,preparationSelections,PREPARATION_KEY} from "./natural-forge";
 import {preparationDependencyIssue,ingredientSelectionProfile,productSnapshotStatus,INGREDIENT_PROFILE_KEY,readIngredientProfile} from "./ingredient-profile";
 import {isWorldArtworkPath} from "./artwork-reference";
@@ -91,6 +91,10 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
   if(!e.summary?.trim()&&!e.body_text?.trim()&&(!Array.isArray(e.properties)||!e.properties.length))add("empty-lore","Lore & canon","opportunity","Undeveloped lore","No summary, written lore or structured properties are recorded.","Add the details that are useful for your world.",ref);
   const nk=e.type+":"+normalize(e.name);if(canon(e)&&normalize(e.name)){const same=names.get(nk)??[];same.push(e);names.set(nk,same);}
   for(const id of uniq(e.mentions??[]))if(!entries.has(id))add("mention","Lore & canon","conflict","Unavailable lore mention","A saved mention points to an entry unavailable in this project.","Repair or remove the obsolete mention.",ref,id);
+  if(e.type==="species")for(const group of readRaces(e.properties))for(const key of groupTraitKeys(group)){
+   const issue=groupTraitIssue(e.properties,group,key);
+   if(issue)add("population-boundary","Characters & species","review","Population trait needs reconciliation",group.name+" · "+key+": "+issue+". The saved difference is retained but not inherited.","Open Races & subspecies and select permitted values, or explicitly expand the parent species definition.",ref,group.id+":"+key);
+  }
   const linked=selectedSpeciesId(e.properties),race=selectedRaceId(e.properties),species=entries.get(linked);
   if(linked&&(!species||species.type!=="species"))add("species","Characters & species","conflict","Invalid species reference","The selected species is missing or not a species entry.","Select the correct species.",ref,linked);
   if(race&&(!species||!readRaces(species.properties).some(r=>r.id===race)))add("race","Characters & species","conflict","Unavailable race or subspecies","The selected race does not belong to the linked species.","Choose a valid race or record a deliberate exception.",[...ref,...(species?[loreRef(species)]:[])],race);

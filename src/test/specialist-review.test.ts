@@ -34,7 +34,7 @@ describe("specialist review destinations",()=>{
   expect(targets.some(t=>t.id==="field:"+key)).toBe(false);
  });
  it("writes approved lineage differences and allowed rule defaults, not arbitrary keys",()=>{
-  const id="coastal",base=setSpeciesRule([{key:"Eyes",value:"Blue"},{key:"Build",value:"Average"}],"Eyes",{mode:"choice",options:["Blue","Green"],defaultValue:"Blue"});
+  const id="coastal",base=setSpeciesRule([{key:"Eyes",value:"Blue"},{key:"Build",value:"Average, Lithe, Athletic"}],"Eyes",{mode:"choice",options:["Blue","Green"],defaultValue:"Blue"});
   const s=subject("species",saveRace(base,{id,name:"Coastal",kind:"race",description:"Old",properties:[{key:"Build",value:"Lithe"}]}));
   const next=applySpecialistChanges(s,{},[change(s,"race:"+id+":trait:Build","Athletic"),change(s,"rule:Eyes:default","Green")]);
   expect(loreFact(readRaces(next)[0]!.properties,"Build")).toBe("Athletic");expect(readSpeciesRules(next).Eyes).toMatchObject({defaultValue:"Green"});
