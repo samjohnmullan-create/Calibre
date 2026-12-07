@@ -43,7 +43,7 @@ export function detailedElevation(base:number,lowland:number,x:number,y:number,a
  }
  const broad=noise(x,y,11,d,71),middle=noise(x,y,29,d,709),fine=noise(x,y,61,d,7109);
  const valley=(1-Math.abs(2*broad-1))*.52+(1-Math.abs(2*middle-1))*.32+fine*.16;
- const rugged=d.mode==="rugged",drop=Math.min(rugged?1050:540,(base-lowland)*(rugged?.34:.21));
+ const rugged=d.mode==="rugged",drop=Math.min(rugged?1050:540,(base-lowland)*(rugged ? .34 : .21));
  return Math.max(lowland,base-drop*weight*valley);
 }
 /** Attach the sampled terrain recipe before fallback drainage is calculated.

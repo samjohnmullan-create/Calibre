@@ -54,6 +54,8 @@ function segDist(px: number, py: number, a: Pt, b: Pt, ax: number) {
 
 /** Altitude in metres at a land point. `aspect` = width/height so distances are uniform on screen. */
 export function heightAt(m: ElevationModel, x: number, y: number, aspect = 1): number {
+  // New detailed terrain retains the original planned aspect, independent of raster rounding.
+  aspect=m.detail?.aspect??aspect;
   let h = m.lowlandM,weight=1;
   for (const p of m.plateaus) if (pointInPolygon([x, y], p.pts)) {h = Math.max(h, p.m);weight=0;}
   const px = x * aspect;

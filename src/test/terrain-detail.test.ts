@@ -38,6 +38,7 @@ describe("canonical terrain detail",()=>{
   const next=prepareWorldTerrain(make(),"natural",123,2,true),grid=physicalGrid(next,2,true);
   expect(grid.width).toBe(128);expect(grid.height).toBe(64);
   expect(grid.heightM).toEqual(heightfield(next.elevation,grid.land,grid.width,grid.height,2));
+  expect(heightAt(next.elevation,.4,.4,1.99)).toBe(heightAt(next.elevation,.4,.4,2));
   expect(physicalGrid(next,2,true,256).width).toBe(256);
   expect(completePhysicalPlan(next,2,true)).toBe(next);
   expect(drainageModel(grid,{routeFlats:true}).downstream.length).toBe(grid.land.length);
