@@ -109,27 +109,28 @@ export function rankContextNeighbors<T extends ContextEntry>(entries:readonly T[
 /** Retain identity for as many authorized lore records as fit, then distribute
  * whole facts in priority order. Omission counts describe the supplied projection,
  * not fields excluded earlier by permission or historical rules. */
-export function budgetLoreRecords<T extends {id:string;name:string;type:string;properties:readonly {key:string;value:string}[];deepDive:readonly {key:string;value:string}[];body_text?:string|null;summary?:string|null}>(records:readonly T[],maxBytes:number,query=""){
+export type LoreBudgetRecord={id:string;name:string;type:string;properties:readonly {key:string;value:string}[];deepDive:readonly {key:string;value:string}[];body_text?:string|null;summary?:string|null;omittedFacts?:number;partial?:boolean;naturalForge?:unknown};
+export function budgetLoreRecords<T extends LoreBudgetRecord>(records:readonly T[],maxBytes:number,query=""){
   if (!Number.isFinite(maxBytes)||maxBytes<2) throw new Error("Invalid context budget");
   const encoder=new TextEncoder();
   const fits=(value:unknown)=>encoder.encode(JSON.stringify(value)).length<=maxBytes;
   const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
   const score=(p:{key:string;value:string})=>[...new Set((p.key+" "+p.value).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])].filter(t=>terms.has(t)).length;
-  const output:{id:string;name:string;type:string;properties:{key:string;value:string}[];deepDive:{key:string;value:string}[];summary?:string|null;body_text?:string|null;omittedFacts:number;partial:boolean}[]=[];
-  const selected:T[]=[];
+  const prior=(record:LoreBudgetRecord)=>Math.max(0,record.omittedFacts??0);
+  const output:{id:string;name:string;type:string;properties:{key:string;value:string}[];deepDive:{key:string;value:string}[];summary?:string|null;body_text?:string|null;naturalForge?:unknown;omittedFacts:number;partial:boolean}[]=[];
+  const selected:T[]=[],packedFull:boolean[]=[];
   for(const record of records){
-    const {properties,deepDive,summary,body_text,...identity}=record;
-    const stub={...identity,properties:[],deepDive:[],omittedFacts:properties.length+deepDive.length,partial:true};
-    if(fits([...output,stub])){output.push(stub);selected.push(record);}
+    const {properties,deepDive,summary,body_text,naturalForge,omittedFacts,partial,...identity}=record;
+    const stub={...identity,properties:[],deepDive:[],omittedFacts:prior(record)+properties.length+deepDive.length,partial:true};
+    if(fits([...output,stub])){output.push(stub);selected.push(record);packedFull.push(false);}
   }
-  // Try complete records first, but reserve the identity of other records.
   for(let i=0;i<selected.length;i++){
-    const record=selected[i]!, previous=output[i]!;
-    const full={...record,properties:[...record.properties],deepDive:[...record.deepDive],omittedFacts:0,partial:false};
+    const record=selected[i]!,previous=output[i]!;
+    const full={...record,properties:[...record.properties],deepDive:[...record.deepDive],omittedFacts:prior(record),partial:record.partial===true||prior(record)>0};
     output[i]=full;
-    if(!fits(output))output[i]=previous;
+    if(!fits(output))output[i]=previous;else packedFull[i]=true;
   }
-  const queues=selected.map((record,i)=>output[i]!.partial?[...record.properties.map(f=>({f,area:"properties" as const})),...record.deepDive.map(f=>({f,area:"deepDive" as const}))].sort((a,b)=>score(b.f)-score(a.f)):[]);
+  const queues=selected.map((record,i)=>!packedFull[i]?[...record.properties.map(f=>({f,area:"properties" as const})),...record.deepDive.map(f=>({f,area:"deepDive" as const}))].sort((a,b)=>score(b.f)-score(a.f)):[]);
   for(let round=0;round<Math.max(0,...queues.map(q=>q.length));round++){
     for(let i=0;i<queues.length;i++){
       const item=queues[i]![round],row=output[i]!;
@@ -140,9 +141,10 @@ export function budgetLoreRecords<T extends {id:string;name:string;type:string;p
   }
   for(let i=0;i<selected.length;i++){
     const row=output[i]!,record=selected[i]!;
-    if(!row.partial)continue;
+    if(packedFull[i])continue;
     if(record.summary){row.summary=record.summary;if(!fits(output))delete row.summary;}
     if(record.body_text){row.body_text=record.body_text;if(!fits(output))delete row.body_text;}
+    if(record.naturalForge!==undefined){row.naturalForge=record.naturalForge;if(!fits(output))delete row.naturalForge;}
   }
   return {records:output,omittedRecords:records.length-output.length};
 }
