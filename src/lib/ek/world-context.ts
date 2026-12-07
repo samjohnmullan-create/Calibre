@@ -1,13 +1,19 @@
 import {isCanonical} from "./canon-status";
-/** Search authored fields without indexing private notes or internal control metadata. */
-function contextWords(entry: ContextEntry): Set<string> {
-  const facts = Array.isArray(entry.properties) ? entry.properties.flatMap((p: unknown) => {
+/** Shared conservative projection of authored text facts, excluding internal and private fields. */
+export function authoredContextFacts(properties: unknown): {key:string;value:string}[] {
+  if (!Array.isArray(properties)) return [];
+  return properties.flatMap((p: unknown) => {
     if (!p || typeof p !== "object") return [];
     const {key, value} = p as {key?: unknown; value?: unknown};
     if (typeof key !== "string" || typeof value !== "string" || !key.trim() || !value.trim() ||
       key.trim().startsWith("_") || /secret|private|password|credential|token|path|url|image|figure|banner/i.test(key)) return [];
-    return [key, value];
-  }) : [];
+    // A slash can be a measurement, choice separator or ordinary prose, not a file reference.
+    if (/^(?:https?:\/\/|data:|blob:)/i.test(value.trim()) || /\.(?:webp|png|jpe?g|gif|svg|mp3|wav|mp4)(?:[?#].*)?$/i.test(value.trim())) return [];
+    return [{key,value}];
+  });
+}
+function contextWords(entry: ContextEntry): Set<string> {
+  const facts = authoredContextFacts(entry.properties).flatMap(p=>[p.key,p.value]);
   return new Set([entry.name, entry.summary ?? "", ...facts].join(" ").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
 }
 // Pure resolver. Callers must authorize the project and load permitted records server-side.
