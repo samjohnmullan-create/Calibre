@@ -56,10 +56,10 @@ describe("reviewed individual candidates",()=>{
   const proposals=proposeIndividual(original,species,false,()=>0.99);
   const approved=proposals.filter(p=>p.key==="Eyes"||p.key==="Sex");
   const next=applyReviewedIndividual(original,species,approved,["Eyes","Height"]);
-  expect(next).toContainEqual({key:"Eyes",value:"Blue"});
+  expect(next).toContainEqual({key:"Eyes",value:"Hazel"});
   expect(next).toContainEqual({key:"Sex",value:"Female"});
   expect(next.some(p=>p.key==="Height")).toBe(false);
-  expect(readVisualDNALocks(next)).toEqual([{key:"Eyes",value:"Blue"}]);
+  expect(readVisualDNALocks(next)).toEqual([{key:"Eyes",value:"Hazel"}]);
   expect(original).toEqual([]);
  });
  it("rejects outdated previews instead of partially applying them",()=>{

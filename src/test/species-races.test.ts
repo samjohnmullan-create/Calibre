@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {saveRace,readRaces,setRace,selectedRace,raceResolvedProperties,allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,setHiddenTraits,setRaceLabel,raceLabel,setSpeciesTraitScope,speciesGroupAccess,anatomyTraitIrrelevant} from "@/lib/ek/species-races";
+import {saveRace,readRaces,setRace,selectedRace,raceResolvedProperties,allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,setHiddenTraits,setRaceLabel,raceLabel,setSpeciesTraitScope,speciesGroupAccess,anatomyTraitIrrelevant,groupTraitIssue} from "@/lib/ek/species-races";
 import {setSpeciesRule,readSpeciesRules} from "@/lib/ek/species-questionnaire";
 import {inheritedSpeciesFacts,visualLoreContext,setSpeciesLink} from "@/lib/ek/visual-lore";
 let parent=setSpeciesRule([{key:"Skin tone",value:"Fair"},{key:"Ears",value:"Pointed"},{key:"Lifespan",value:"450 years"},{key:"Hair growth",value:"Scalp"}],"Eyes",{mode:"choice",options:["Blue","Gold","Violet","Red","Green"],defaultValue:"Gold"});
@@ -58,7 +58,8 @@ describe("Species group trait access", () => {
   expect(coast).toContainEqual({ key: "Skin tone", value: "Fair" });
   expect(forest).toContainEqual({ key: "Skin tone", value: "Green" });
   const visual = visualLoreContext({name:"Kest",type:"character",properties:person},{name:"Aven",type:"species",properties});
-  expect(visual).not.toContain("Membranous");
+  expect(visual).toContain("Allowed choices: None, Membranous, Feathered; default: None");
+  expect(inheritedSpeciesFacts(person,{name:"Aven",properties})).toContainEqual({key:"Wings",value:"None"});
   expect(visual).not.toContain("Forest wing notes");
   expect(visual).toContain("Green");
   const characterOverride = setRace([{key:"Skin tone",value:"Silver"}],race);
@@ -91,5 +92,7 @@ it("offers new group differences only for traits defined on the parent species",
  for(const trait of ["Hair","Tail","Spine","Wing placement"]){
   expect(access.canAddDifference(trait,"race")).toBe(false);
  }
- expect(raceResolvedProperties(species,setRace([],existing))).toContainEqual({key:"Wing placement",value:"Forelimbs"});
+ expect(raceResolvedProperties(species,setRace([],existing)).some(p=>p.key==="Wing placement")).toBe(false);
+ expect(readRaces(species)[0]!.properties).toContainEqual({key:"Wing placement",value:"Forelimbs"});
+ expect(groupTraitIssue(species,existing,"Wing placement")).toBe("No permitted choices are defined on the species");
 });
