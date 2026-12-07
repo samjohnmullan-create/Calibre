@@ -35,6 +35,6 @@ export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean):Plannin
 export function completePhysicalPlan(plan:WorldPlan,aspect:number,world:boolean):WorldPlan {
   if(!plan.landmasses?.length||plan.rivers.length||!plan.spanKm)return plan;
   const grid=physicalGrid(plan,aspect,world);
-  const streams=drainageModel(grid).streams;
+  const streams=drainageModel(grid,{routeFlats:true}).streams;
   return streams.length?{...plan,rivers:streams.map((s,i)=>({name:"River "+(i+1),pts:s.pts}))}:plan;
 }

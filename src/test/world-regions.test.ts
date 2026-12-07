@@ -28,3 +28,13 @@ describe("proposed world regions",()=>{
     expect(proposeWorldRegions(plan).every(r=>r.geometry.every(p=>p[0]>=.2&&p[0]<=.8&&p[1]>=.2&&p[1]<=.8))).toBe(true);
   });
 });
+
+it("uses a shared curved natural boundary rather than only its straight alignment",()=>{
+ const river=[{x:.5,y:.1},{x:.42,y:.35},{x:.58,y:.6},{x:.5,y:.9}];
+ const plan=makeWorldPlan({...draft,landmasses:[ring],rivers:[{name:"Bending river",pts:river}]},{},40000);
+ const regions=proposeWorldRegions(plan,"sparse");
+ expect(regions).toHaveLength(2);
+ expect(regions.reduce((n,r)=>n+polygonArea(r.geometry),0)).toBeCloseTo(.36,8);
+ expect(regions.every(r=>r.geometry.some(([x,y])=>Math.abs(x-.42)<1e-8&&Math.abs(y-.35)<1e-8))).toBe(true);
+ expect(regions.every(r=>r.note.includes("curve"))).toBe(true);
+});

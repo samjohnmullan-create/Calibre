@@ -18,7 +18,7 @@ function kmBetween(g:PlanningGrid,a:number,b:number){return g.world?greatCircleA
 function border(g:PlanningGrid,i:number){return !g.world&&(i%g.width===0||i%g.width===g.width-1||i<g.width||i>=g.width*(g.height-1));}
 /** Strict downhill D8 catchments. Flat cells and depressions are explicitly unresolved inland sinks;
  * no artificial uphill channels are introduced and no existing river data is modified. */
-export function drainageModel(g:PlanningGrid):Drainage{
+export function drainageModel(g:PlanningGrid,options:{routeFlats?:boolean}={}):Drainage{
  if(!validGrid(g))throw Error("Invalid planning raster.");
  const n=g.land.length,downstream=new Int32Array(n).fill(-1),basin=new Int32Array(n).fill(-1),outlet=new Int32Array(n).fill(-1),runoff=new Float64Array(n),coastal=new Uint8Array(n),land:number[]=[];
  for(let i=0;i<n;i++){
@@ -28,9 +28,36 @@ export function drainageModel(g:PlanningGrid):Drainage{
   let grade=0;for(const o of ns){if(!g.land[o.id])continue;const fall=g.heightM[i]-g.heightM[o.id],s=fall/Math.max(.001,kmBetween(g,i,o.id));if(fall>.05&&s>grade){grade=s;downstream[i]=o.id;}}
   if(downstream[i]<0)outlet[i]=i;
  }
- land.sort((a,b)=>g.heightM[b]-g.heightM[a]||a-b);
- for(const i of land){const d=downstream[i];if(d>=0)runoff[d]+=runoff[i];}
- for(let j=land.length-1;j>=0;j--){const i=land[j],d=downstream[i];basin[i]=d<0?i:basin[d];}
+ // Optional flat routing is for new world generation. Reach only known water/edge outlets,
+ // walk upstream over strict downstream links or equal-height (slightly downhill) unresolved cells.
+ // Never lower terrain, fill an inland depression or replace an established downhill direction.
+ if(options.routeFlats){
+  const reached=new Uint8Array(n),queue:number[]=[];
+  for(const i of land)if(downstream[i]<0&&(coastal[i]||border(g,i))){reached[i]=1;queue.push(i);}
+  for(let k=0;k<queue.length;k++){
+   const i=queue[k];
+   for(const {id:j} of neighbours(g,i)){
+    if(!g.land[j]||reached[j])continue;
+    const fall=g.heightM[j]-g.heightM[i];
+    if(downstream[j]!==i){
+     if(downstream[j]>=0||coastal[j]||border(g,j)||fall<0||fall>.05)continue;
+     downstream[j]=i;outlet[j]=-1;
+    }
+    reached[j]=1;queue.push(j);
+   }
+  }
+ }
+ // Equal-height links require a true topological order, rather than elevation sorting.
+ let order:number[];
+ if(options.routeFlats){
+  const degree=new Int32Array(n);
+  for(const i of land){const d=downstream[i];if(d>=0)degree[d]++;}
+  order=land.filter(i=>degree[i]===0);
+  for(let k=0;k<order.length;k++){const d=downstream[order[k]];if(d>=0&&--degree[d]===0)order.push(d);}
+  if(order.length!==land.length)throw Error("Drainage network contains a cycle.");
+ }else order=land.sort((a,b)=>g.heightM[b]-g.heightM[a]||a-b);
+ for(const i of order){const d=downstream[i];if(d>=0)runoff[d]+=runoff[i];}
+ for(let j=order.length-1;j>=0;j--){const i=order[j],d=downstream[i];basin[i]=d<0?i:basin[d];}
  const roots=land.filter(i=>downstream[i]<0),closed=roots.filter(i=>!coastal[i]&&!border(g,i)).length;
  // Separate catchment roots ranked by runoff. Omit seam-crossing paths rather than create a spurious line across the map.
  const streams:{name:string;pts:Pt[]}[]=[],used=new Set<number>();
@@ -40,7 +67,14 @@ export function drainageModel(g:PlanningGrid):Drainage{
   if(path.length<4||path.some((v,j)=>j>0&&Math.abs(v%g.width-path[j-1]%g.width)>1))continue;
   // Compress only straight runs: keep all corners, and skip features too detailed for the canonical 40-point format.
   const reduced=compressCells(g,path);if(reduced.length>40)continue;
-  streams.push({name:"Proposed river "+(streams.length+1),pts:reduced.map(i=>cellPoint(g,i))});path.forEach(x=>used.add(x));
+  const points=reduced.map(i=>cellPoint(g,i));
+  // Extend an actual coastal outlet to its neighbouring water cell. Do not extend
+  // tributaries that join an existing stream, or jump across the image seam.
+  if(options.routeFlats&&i===root&&coastal[i]&&points.length<40){
+   const water=neighbours(g,i,false).filter(o=>!g.land[o.id]).sort((a,b)=>Math.abs(a.dx)+Math.abs(a.dy)-Math.abs(b.dx)-Math.abs(b.dy)||a.id-b.id)[0];
+   if(water)points.push(cellPoint(g,water.id));
+  }
+  streams.push({name:"Proposed river "+(streams.length+1),pts:points});path.forEach(x=>used.add(x));
  }
  const incoming=new Uint8Array(n);for(const i of land){const d=downstream[i];if(d>=0&&runoff[i]>=2)incoming[d]++;}
  const confluences=land.filter(i=>incoming[i]>=2&&runoff[i]>=5).sort((a,b)=>runoff[b]-runoff[a]).slice(0,24).map(i=>cellPoint(g,i));
