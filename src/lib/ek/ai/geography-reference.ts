@@ -10,7 +10,7 @@ const SEA="#2f5e89",LAND=[137,159,101];
 export function renderPhysicalMap(plan:WorldPlan,width:number,height:number,world:boolean):HTMLCanvasElement {
  if(!plan.landmasses?.length)throw Error("The plan has no coastlines.");
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width>4096||height>4096||width*height>9_000_000)throw Error("Unsupported physical map size.");
- const g=physicalGrid(plan,width/height,world);
+ const g=physicalGrid(plan,width/height,world,plan.elevation.detail?256:128);
  const raster=document.createElement("canvas");raster.width=g.width;raster.height=g.height;
  const ctx=raster.getContext("2d");if(!ctx)throw Error("Could not render physical geography.");
  const pixels=ctx.createImageData(g.width,g.height),palette=new Map<string,number[]>();
@@ -20,10 +20,22 @@ export function renderPhysicalMap(plan:WorldPlan,width:number,height:number,worl
    const color=classifyBiome(g.temperature[i],g.rain[i],g.heightM[i]).color;
    if(!palette.has(color))palette.set(color,[1,3,5].map(n=>parseInt(color.slice(n,n+2),16)));
    rgb=palette.get(color)??LAND;
-   const y=Math.floor(i/g.width),x=i%g.width;
-   const north=y>0?g.heightM[i-g.width]:g.heightM[i],west=x>0?g.heightM[i-1]:g.heightM[i];
-   const shade=Math.max(.72,Math.min(1.15,1+(g.heightM[i]-(north+west)/2)/4500));
-   rgb=rgb.map(c=>Math.round(c*shade));
+   const y=Math.floor(i/g.width),x=i%g.width,altitude=g.heightM[i];
+   const sample=(xx:number,yy:number)=>{
+    if(world)xx=(xx+g.width)%g.width;
+    if(xx<0||xx>=g.width||yy<0||yy>=g.height||!g.land[yy*g.width+xx])return altitude;
+    return g.heightM[yy*g.width+xx];
+   };
+   // Relief is lit from the north-west, using the same elevation function as
+   // drainage and terrain inspection. Avoid false cliffs at raster water edges.
+   const gradient=(sample(x+1,y)-sample(x-1,y)+sample(x,y+1)-sample(x,y-1))/2;
+   const shade=plan.elevation.detail?Math.max(.66,Math.min(1.25,1+gradient/950)):Math.max(.72,Math.min(1.15,1+(altitude-(sample(x,y-1)+sample(x-1,y))/2)/4500));
+   if(plan.elevation.detail&&altitude>1600){
+    const rock=Math.min(.65,(altitude-1600)/4600);
+    const stone=g.temperature[i]<-4?[218,224,226]:[155,144,127];
+    rgb=rgb.map((c,j)=>Math.round(c*(1-rock)+stone[j]*rock));
+   }
+   rgb=rgb.map(c=>Math.round(Math.max(0,Math.min(255,c*shade))));
   }
   pixels.data.set([...rgb,255],i*4);
  }

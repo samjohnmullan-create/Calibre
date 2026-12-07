@@ -76,6 +76,7 @@ export function removeTerrainFeature(model:ElevationModel,s:TerrainSelection):El
 }
 export function terrainDraftWarnings(model:ElevationModel,mask:Uint8Array|null|undefined,width:number,height:number){
   const warnings:string[]=[];
+  if(model.detail)warnings.push("Procedural relief preserves planned water corridors. Review drainage if terrain or watercourses have changed.");
   if([...model.peaks,...model.ridges,...model.plateaus].some(p=>p.m<model.lowlandM))warnings.push("Some feature heights are below the lowland elevation. The relief model cannot draw depressions; review those heights.");
   if(!mask||mask.length!==width*height)return [...warnings,"Land/water could not be checked. Inspect the artwork manually."];
   const land=mask.reduce((n,v)=>n+Number(!!v),0)/mask.length;
