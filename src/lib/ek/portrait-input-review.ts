@@ -23,7 +23,7 @@ export type PortraitInputReview = VisualProfileReview & {
   composition: string;
   direction: string;
   references: { label: string; role: string }[];
-  connectedLore: { name: string; type: string; relationships: string[]; retainedChars: number; sourceChars: number }[];
+  connectedLore: { name: string; type: string; relationships: string[]; retainedChars: number; sourceChars: number; eligibleFacts?:number; includedFacts?:number; omittedFacts?:number }[];
   prompt: string;
   promptBudget?:PromptBudgetInfo;
 };
