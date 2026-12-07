@@ -1,0 +1,5 @@
+# Globe regional boundaries and draft context
+
+Displays the same saved proposed geographic areas on the globe, with sampled equirectangular paths clipped at the visible horizon. Uses visible/date/permission-filtered map features, disables globe with active fog as before, and preserves the existing flat-map source of truth. Regions can be inspected from a dedicated globe panel or opened on the flat map; visibility can be toggled. The generated-region flag survives layer renaming; old features are supported by their original layer name.
+
+New proposals include approximate initial elevation, annual climate, dominant modelled biomes and named planned water points within the area. These notes are author-reviewable and can be transferred using the existing Convert to lore action. They are not live terrain samples after manual edits and do not establish canon, resources or political ownership. Exact watershed boundaries and a dedicated Spark action remain follow-up work. The globe samples straight segments in flat UV coordinates, not great-circle borders; seam-crossing shapes still require the existing flat geometry convention. No database migration.

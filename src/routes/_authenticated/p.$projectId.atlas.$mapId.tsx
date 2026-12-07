@@ -46,7 +46,7 @@ import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from
 import { newLandOutlines } from "@/lib/ek/lore-drafts";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
-import { GlobePreview, type GlobePlace } from "@/components/ek/atlas/GlobePreview";
+import { GlobePreview, type GlobePlace, type GlobeRegion } from "@/components/ek/atlas/GlobePreview";
 import type {PlannedRoute} from "@/lib/ek/geography-planning";
 import { AtlasViewBar, GlobeViewShortcuts } from "@/components/ek/atlas/AtlasViewBar";
 import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
@@ -855,6 +855,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     : layersError ? "Atlas could not load the map layers."
     : fogOn ? "Globe view is unavailable while this lens shows fog of war."
     : null;
+  const globeRegions: GlobeRegion[] = globeOpen&&!globeBlock?visible.filter(f=>{
+    const layer=layerById.get(f.layer_id??"");
+    return f.kind==="area"&&f.geometry.length>=3&&f.geometry.length<=400&&!!layer?.visible&&layer.category==="natural"&&(f.style.region_proposal===true||layer.name==="Proposed regions")&&(!f.is_secret||canReadSecrets);
+  }).slice(0,100).map(f=>({
+    id:f.id,name:nameOf(f)||"Geographical region",geometry:f.geometry,note:f.note,
+    color:f.style.color??layerById.get(f.layer_id??"")?.color,dashed:f.style.border==="dashed",
+    open:()=>{switchAtlasView("all");setNewId(null);setSelected(f.id);setInspectorCollapsed(false);setCommandsOpen(false);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}
+  })):[];
   const globePlaces: GlobePlace[] = [];
   if (globeOpen && !globeBlock) {
     for (const f of visible) {
@@ -908,7 +916,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
-                  : <GlobePreview key={map.image_path+":"+globePanel} initialPanel={globePanel} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces}
+                  : <GlobePreview key={map.image_path+":"+globePanel} initialPanel={globePanel} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions}
                       terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
                       spanKm={spanKm} staleTerrain={elev.staleTerrain} onFlatMap={()=>switchAtlasView("all")} onOpenTerrain={() => switchAtlasView("elevation")} />}
               </DialogContent>
