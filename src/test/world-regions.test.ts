@@ -13,7 +13,7 @@ describe("proposed world regions",()=>{
     expect(regions.reduce((n,r)=>n+polygonArea(r.geometry),0)).toBeCloseTo(.36,8);
     for(const x of [.25,.35,.45,.55,.65,.75])for(const y of [.23,.33,.43,.53,.63,.73])
       expect(regions.filter(r=>pointInPolygon([x,y],r.geometry)).length).toBe(1);
-    expect(regions.every(r=>r.note.includes("no political ownership"))).toBe(true);
+    expect(regions.every(r=>r.note.includes("no political ownership")&&r.note.includes("modelled biomes")&&r.note.includes("annual rainfall"))).toBe(true);
     expect(proposeWorldRegions(plan)).toEqual(regions);
   });
   it("respects the density setting and old plans",()=>{

@@ -93,7 +93,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       }
       const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
       if (!result.ok) throw new Error(result.error);
-      const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity):[];
+      const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity,WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect??1.5,globeTexture):[];
       setRegions(proposedRegions);
       setPlan(result.plan);
       generatedMeta.current = { regions:proposedRegions, styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };

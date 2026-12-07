@@ -1,6 +1,8 @@
 import { bbox, pointInPolygon, type Pt } from "./geometry";
 import { polygonArea, splitPolygon } from "./landmass";
 import type { WorldPlan } from "./world-plan";
+import { physicalGrid } from "./world-geography";
+import { classifyBiome } from "./climate";
 
 export type RegionDensity = "off" | "sparse" | "moderate" | "dense";
 export type ProposedRegion = { label:string; geometry:Pt[]; note:string };
@@ -53,7 +55,7 @@ function split(p:Pt[],preferred:Cut[]){
 }
 /** Draft land regions, not sovereign borders. Partition the existing coast polygon;
  * never generate an independent image or infer new coastlines. */
-export function proposeWorldRegions(plan:WorldPlan,density:RegionDensity="moderate"):ProposedRegion[]{
+export function proposeWorldRegions(plan:WorldPlan,density:RegionDensity="moderate",aspect=1.5,world=false):ProposedRegion[]{
   if(density==="off"||!plan.landmasses?.length)return [];
   const source=plan.landmasses.filter(p=>simple(p)&&polygonArea(p)>=.0004).sort((a,b)=>polygonArea(b)-polygonArea(a));
   const land:Pt[][]=[];
@@ -73,6 +75,22 @@ export function proposeWorldRegions(plan:WorldPlan,density:RegionDensity="modera
     const index=parts.indexOf(chosen);
     parts.splice(index,1,...result.parts.map(geometry=>({geometry,natural:chosen.natural||result.natural})));
   }
+  const grid=physicalGrid(plan,aspect,world);
+  const facts=(geometry:Pt[])=>{
+    let count=0,min=Infinity,max=-Infinity,temp=0,rain=0;
+    const biomes=new Map<string,number>();
+    for(let i=0;i<grid.land.length;i++){
+      if(!grid.land[i]||!pointInPolygon([(i%grid.width+.5)/grid.width,(Math.floor(i/grid.width)+.5)/grid.height],geometry))continue;
+      count++;min=Math.min(min,grid.heightM[i]);max=Math.max(max,grid.heightM[i]);temp+=grid.temperature[i];rain+=grid.rain[i];
+      const name=classifyBiome(grid.temperature[i],grid.rain[i],grid.heightM[i]).label;
+      biomes.set(name,(biomes.get(name)??0)+1);
+    }
+    if(!count)return "";
+    const dominant=[...biomes].sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name])=>name).join(", ");
+    const named=(shapes:{name:string;pts:Pt[]}[])=>shapes.filter(s=>s.pts.some(pt=>pointInPolygon(pt,geometry))).map(s=>s.name).filter(Boolean).slice(0,8).join(", ");
+    const rivers=named(plan.rivers),lakes=named(plan.lakes);
+    return "\nInitial map estimates (review after changing boundaries): "+Math.round(min)+"–"+Math.round(max)+" m elevation; mean "+Math.round(temp/count)+"°C; "+Math.round(rain/count)+" mm annual rainfall; modelled biomes "+dominant+"."+(rivers?" Planned river points within area: "+rivers+".":"")+(lakes?" Planned lake points within area: "+lakes+".":"");
+  };
   return parts.map((p,i)=>({label:"Region "+String(i+1).padStart(2,"0"),geometry:p.geometry,
-    note:"Proposed geographic region; no political ownership assigned. "+(p.natural?"Subdivision is biased toward a planned river or ridge; review the precise boundary.":"Review the approximate subdivision against terrain and lore.")}));
+    note:"Proposed geographic region; no political ownership assigned. "+(p.natural?"Subdivision is biased toward a planned river or ridge; review the precise boundary.":"Review the approximate subdivision against terrain and lore.")+facts(p.geometry)}));
 }

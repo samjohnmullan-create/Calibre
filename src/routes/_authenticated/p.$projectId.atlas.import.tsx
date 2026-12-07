@@ -162,7 +162,7 @@ function ImportWizard() {
             regionLayer=created.data;failed=!!created.error;
           }
           if(regionLayer&&!regionLayer.locked&&!failed){
-            const rows=gen.regions.map((r,i)=>({project_id:projectId,map_id:id!,layer_id:regionLayer!.id,kind:"area",geometry:r.geometry as never,label:r.label,note:r.note,style:{border:"dashed",fill:.04} as never,sort:i}));
+            const rows=gen.regions.map((r,i)=>({project_id:projectId,map_id:id!,layer_id:regionLayer!.id,kind:"area",geometry:r.geometry as never,label:r.label,note:r.note,style:{border:"dashed",fill:.04,region_proposal:true} as never,sort:i}));
             const saved=await supabase.from("map_features").insert(rows);
             if(saved.error)failed=true;
             else{qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});}
