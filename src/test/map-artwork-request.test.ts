@@ -154,3 +154,11 @@ it("compares supported providers with the same fixed geography and prompt",async
  expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);
  expect(reserve).toHaveBeenCalledTimes(3);
 });
+
+it("rejects unsupported background requests without charging or calling the image provider",async()=>{
+ const provider=vi.fn();vi.stubGlobal("fetch",provider);
+ const body=await request("world","2048x1024").formData();
+ body.set("background_job","00000000-0000-4000-8000-000000000002");
+ expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);
+ expect(reserve).not.toHaveBeenCalled();expect(provider).not.toHaveBeenCalled();
+});

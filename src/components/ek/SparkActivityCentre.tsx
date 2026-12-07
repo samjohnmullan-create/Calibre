@@ -16,19 +16,22 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { backgroundAudioAvailable, listBackgroundAudio, getBackgroundAudioLink } from "@/lib/ek/ai/narration.functions";
 import { listSparkImageActivity } from "@/lib/ek/ai/spark-activity.functions";
+import {listAtlasMapJobs} from "@/lib/ek/ai/atlas-map-queue.functions";
+import {atlasMapJobsKey} from "@/lib/ek/atlas-map-queue";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import {
-  audioActivityItem, activityKey, activityPollingInterval, filterActivity, imageActivityItem, isActiveImageJob,
+  atlasMapActivityItem, audioActivityItem, activityKey, activityPollingInterval, filterActivity, imageActivityItem, isActiveImageJob,
   observeActivity, reviewActivityItem, sparkActivityImagesKey,
   type ActivityItem, type ActivityObservation, type ImageActivity,
 } from "@/lib/ek/spark-activity";
 
 const filters = ["All", "Active", "Ready", "Failed"] as const;
 type Filter = typeof filters[number];
-type Source = "reviews" | "characters" | "runpod" | "tencent" | "audio";
+type Source = "reviews" | "characters" | "runpod" | "tencent" | "audio" | "atlas";
 
 function kindLabel(job: ActivityItem) {
+  if(job.kind==="map")return "Atlas map artwork";
   if (job.kind === "audio") return (job.audioKind==="music"||job.audioKind==="music-pro")?"Music Forge":job.audioKind==="effects"||job.audioKind==="ambience"?"Sound Forge":"Background narration";
   if (job.kind === "review") return "Lore review";
   if (job.kind === "character-draft") return "Character draft";
@@ -86,6 +89,9 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
   const discardDraft = useServerFn(discardCharacterDraftJob);
   const listImages = useServerFn(listSparkImageActivity);
   const owner = reviews.owner;
+  const listAtlas=useServerFn(listAtlasMapJobs);
+  const atlas=useQuery({queryKey:atlasMapJobsKey(owner,projectId),enabled:!!owner,queryFn:()=>listAtlas({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running"),open),retry:false});
+  const atlasItems=useMemo(()=>(atlas.data?.jobs??[]).map(atlasMapActivityItem),[atlas.data]);
   const checkAudio=useServerFn(backgroundAudioAvailable),listAudio=useServerFn(listBackgroundAudio);
   const audioEnabled=useQuery({queryKey:["durable-audio-enabled",owner],enabled:!!owner,queryFn:()=>checkAudio(),staleTime:60000,retry:false}).data?.enabled===true;
   const audio=useQuery({queryKey:["spark-audio-jobs",owner,projectId],enabled:!!owner&&audioEnabled,queryFn:()=>listAudio({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.some(j=>j.status==="queued"||j.status==="running"),open),refetchIntervalInBackground:false,gcTime:0,staleTime:0,retry:false});
@@ -122,16 +128,16 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
   const draftItems = useMemo(() => (drafts.data ?? []).map(job => reviewActivityItem("character-draft", job)), [drafts.data]);
   const runpodItems = useMemo(() => (runpod.data ?? []).map(imageActivityItem), [runpod.data]);
   const tencentItems = useMemo(() => (tencent.data ?? []).map(imageActivityItem), [tencent.data]);
-  const activity = useMemo(() => owner ? [...reviewItems, ...draftItems, ...runpodItems, ...tencentItems, ...audioItems] : [],
-    [owner, reviewItems, draftItems, runpodItems, tencentItems, audioItems]);
+  const activity = useMemo(() => owner ? [...reviewItems, ...draftItems, ...runpodItems, ...tencentItems, ...audioItems,...atlasItems] : [],
+    [owner, reviewItems, draftItems, runpodItems, tencentItems, audioItems,atlasItems]);
   const counts = { All: activity.length, Active: 0, Ready: 0, Failed: 0 };
   for (const job of activity) counts[job.group]++;
   const visible = filterActivity(activity, filter, search);
-  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending || (audioEnabled&&audio.isPending));
-  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching || (audioEnabled&&audio.isFetching);
+  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending || (audioEnabled&&audio.isPending)||atlas.isPending);
+  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching || (audioEnabled&&audio.isFetching)||atlas.isFetching;
   const unavailable = [
     reviews.error && "Lore reviews", drafts.isError && "Character drafts",
-    runpod.isError && "Runpod", tencent.isError && "Tencent", audioEnabled&&audio.isError&&"Audio",
+    runpod.isError && "Runpod", tencent.isError && "Tencent", audioEnabled&&audio.isError&&"Audio",atlas.isError&&"Atlas maps",
   ].filter(Boolean).join(", ");
   const scope = owner ? owner + ":" + projectId : "";
   const observations = useRef<{ scope: string; sources: Partial<Record<Source, ActivityObservation>> }>({ scope: "", sources: {} });
@@ -147,6 +153,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
       { source: "runpod", healthy: runpod.isSuccess && !runpod.isFetching, items: runpodItems },
       { source: "tencent", healthy: tencent.isSuccess && !tencent.isFetching, items: tencentItems },
       { source: "audio", healthy: audioEnabled&&audio.isSuccess&&!audio.isFetching, items: audioItems },
+      {source:"atlas",healthy:atlas.isSuccess&&!atlas.isFetching,items:atlasItems},
     ];
     let ready = 0, failed = 0;
     for (const source of sources) {
@@ -170,7 +177,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
     });
   }, [scope, reviewItems, draftItems, runpodItems, tencentItems,
     reviews.loading, reviews.fetching, reviews.error, drafts.isSuccess, drafts.isFetching,
-    runpod.isSuccess, runpod.isFetching, tencent.isSuccess, tencent.isFetching, audioEnabled,audio.isSuccess,audio.isFetching,audioItems]);
+    runpod.isSuccess, runpod.isFetching, tencent.isSuccess, tencent.isFetching, audioEnabled,audio.isSuccess,audio.isFetching,audioItems,atlas.isSuccess,atlas.isFetching,atlasItems]);
 
   const previousScope = useRef(scope);
   useEffect(() => {
@@ -182,7 +189,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
 
   function refresh() {
     if (!owner) return;
-    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
+    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(),atlas.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
   }
 
   async function removeJob(job: ActivityItem) {
@@ -268,7 +275,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
             {job.uncertain && <p className="text-xs text-muted-foreground">Submission has not been confirmed. Refresh rather than starting a duplicate paid job.</p>}
             {job.group === "Failed" && <p className="text-xs text-muted-foreground">Inspect the original tool before trying again. A new generation may cost coins.</p>}
             <div className="flex flex-wrap gap-2">
-              {job.kind==="audio" ? <AudioActivityResult key={scope+":"+job.id} projectId={projectId} job={job}/> : job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
+              {job.kind==="map"?<Button asChild variant="outline" size="sm" className="min-h-10"><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{create:true}} onClick={()=>setOpen(false)}>{job.group==="Ready"?"Review map":"Open Atlas queue"}</Link></Button>:job.kind==="audio" ? <AudioActivityResult key={scope+":"+job.id} projectId={projectId} job={job}/> : job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
                 <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: job.entryId }}
                   search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" || job.kind === "character-draft" || job.kind === "artwork" ? job.id : undefined }}
                   onClick={() => setOpen(false)}>{actionLabel(job)}</Link>
