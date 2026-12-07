@@ -1,3 +1,5 @@
+import {FIGURE_BACKDROPS} from "@/lib/ek/figure-backdrop";
+import {TENCENT_IMAGE_MODEL} from "@/lib/ek/ai/cloud-artwork-models";
 import { imageQuality } from "@/lib/ek/spark-modes";
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { z } from "zod";
@@ -5,7 +7,7 @@ import { figurePrompt, FIGURE_MODES, FIGURE_MODELS, FIGURE_RESOLUTIONS } from "@
 import { withSpeciesDefaults } from "@/lib/ek/visual-lore";
 import { isHumanoid } from "@/lib/ek/archetypes";
 
-const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), creation_mode: z.enum(FIGURE_MODES).optional(), model: z.enum(FIGURE_MODELS).default(FIGURE_MODELS[0]), resolution:z.enum(FIGURE_RESOLUTIONS).default("standard"), reference_paths: z.array(z.string().max(1000)).max(4).optional(), custom: z.object({species:z.string().max(160).optional(), sex:z.string().max(160).optional(), age:z.string().max(160).optional(), height:z.string().max(160).optional(), build:z.string().max(160).optional(), skin:z.string().max(160).optional(), hair:z.string().max(160).optional(), features:z.string().max(160).optional(), style:z.string().max(160).optional()}).optional() });
+const inputSchema = z.object({ project_id: z.string().uuid(), entry_id: z.string().uuid(), brief: z.string().max(2000).default(""), stream: z.boolean().default(true), creation_mode: z.enum(FIGURE_MODES).optional(), model: z.enum(FIGURE_MODELS).default(FIGURE_MODELS[0]), resolution:z.enum(FIGURE_RESOLUTIONS).default("standard"), backdrop:z.enum(FIGURE_BACKDROPS).default("magenta"), reference_paths: z.array(z.string().max(1000)).max(4).optional(), custom: z.object({species:z.string().max(160).optional(), sex:z.string().max(160).optional(), age:z.string().max(160).optional(), height:z.string().max(160).optional(), build:z.string().max(160).optional(), skin:z.string().max(160).optional(), hair:z.string().max(160).optional(), features:z.string().max(160).optional(), style:z.string().max(160).optional()}).optional() });
 export async function handleFigureRequest(request: Request): Promise<Response> {
   let stage = "configuration";
   try {
@@ -19,8 +21,8 @@ export async function handleFigureRequest(request: Request): Promise<Response> {
     stage = "input";
     const parsed = inputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return new Response("Keep the direction under 2,000 characters.", { status: 400 });
-    const { project_id, entry_id, brief, creation_mode, model, resolution, reference_paths, custom } = parsed.data;
-    if(model!==FIGURE_MODELS[1] && resolution!=="standard") return new Response("High and Ultra resolution require Riverflow.",{status:400});
+    const { project_id, entry_id, brief, creation_mode, model, resolution, backdrop, reference_paths, custom } = parsed.data;
+    if(model!==FIGURE_MODELS[1] && resolution!=="standard") return new Response("High and Ultra resolution require Riverflow; Tencent uses the standard wardrobe canvas.",{status:400});
     stage = "project access";
     const { data: canEdit, error: permissionError } = await caller.supabase.rpc("can_edit_project", { _project: project_id });
     if (permissionError || !canEdit) return new Response("Only world owners and editors can create artwork.", { status: 403 });
@@ -55,13 +57,13 @@ export async function handleFigureRequest(request: Request): Promise<Response> {
     stage = "coin accounting";
     const { reserveCoins, refundCoins, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
     let prompt:string;
-    try {prompt=figurePrompt(entry, brief, {mode:creation_mode, custom, species});} catch(e){return new Response((e as Error).message,{status:400});}
+    try {prompt=figurePrompt(entry, brief, {mode:creation_mode, custom, species,backdrop:model===TENCENT_IMAGE_MODEL?backdrop:undefined});} catch(e){return new Response((e as Error).message,{status:400});}
     const mode = await sparkModeOf(caller.userId);
     const coinId = await reserveCoins(caller.userId, "image", mode);
     if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
     if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
     try {
-      return await generateBaseFigure(key, prompt, references, request.signal, imageQuality(mode), model, resolution);
+      return await generateBaseFigure(key, prompt, references, request.signal, imageQuality(mode), model, resolution,backdrop);
     } catch(e) {
       await refundCoins(coinId).catch(() => console.error("[Spark figure] coin refund failed"));
       console.error("[Spark figure] provider request failed", e instanceof ArtworkProviderError ? e.status : "unexpected");
