@@ -9,3 +9,27 @@ describe("Atlas geographical planning",()=>{
  it("recognises a bounded depression without assuming a lake exists",()=>{const g=grid(5,5);g.heightM.fill(100);g.heightM[12]=10;g.heightM[13]=20;const d=drainageModel(g);expect(d.lakeCandidates[0]?.maxDepth).toBe(90);expect(d.lakeCandidates[0]?.cells).toBe(2);expect(g.heightM[12]).toBe(10);});
  it("ranks only land sites, with ports near detected water",()=>{const g=grid();for(let i=42;i<49;i++)g.land[i]=0;const d=drainageModel(g),sites=settlementSites(g,d,"port");expect(sites.length).toBeGreaterThan(0);expect(sites.every(s=>g.land[s.index]&&d.coastal[s.index])).toBe(true);});
 });
+
+it("routes flat terrain to water only when requested without loops or uphill flow",()=>{
+ const g=grid(12,12);g.world=true;g.heightM.fill(100);g.rain.fill(1500);
+ for(let i=132;i<144;i++)g.land[i]=0;
+ const strict=drainageModel(g),routed=drainageModel(g,{routeFlats:true});
+ expect(strict.closed).toBeGreaterThan(0);expect(routed.closed).toBe(0);
+ for(let i=0;i<g.land.length;i++){
+  if(!g.land[i])continue;
+  let j=i,steps=0;
+  while(routed.downstream[j]>=0){
+   const next=routed.downstream[j];expect(g.heightM[next]).toBeLessThanOrEqual(g.heightM[j]);j=next;expect(++steps).toBeLessThan(g.land.length);
+  }
+  expect(routed.coastal[j]).toBe(1);
+ }
+ expect(routed.streams.length).toBeGreaterThan(0);
+ expect(routed.streams.some(s=>{const p=s.pts.at(-1)!;return !g.land[Math.floor(p[1]*g.height)*g.width+Math.floor(p[0]*g.width)];})).toBe(true);
+});
+it("keeps a genuinely enclosed depression unresolved instead of routing uphill",()=>{
+ const g=grid(7,7);g.heightM.fill(100);g.heightM[24]=0;
+ for(let i=42;i<49;i++)g.land[i]=0;
+ const before=Array.from(g.heightM),r=drainageModel(g,{routeFlats:true});
+ expect(r.downstream[24]).toBe(-1);expect(r.closed).toBeGreaterThan(0);
+ expect(Array.from(g.heightM)).toEqual(before);
+});

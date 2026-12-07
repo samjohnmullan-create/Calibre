@@ -3,6 +3,8 @@ import { polygonArea, splitPolygon } from "./landmass";
 import type { WorldPlan } from "./world-plan";
 import { physicalGrid } from "./world-geography";
 import { classifyBiome } from "./climate";
+import {drainageModel} from "./geography-planning";
+import {extendNaturalBoundary,splitAlongPolyline,watershedSamples,watershedFragmentation,type BasinSample} from "./region-partition";
 
 export type RegionDensity = "off" | "sparse" | "moderate" | "dense";
 export type ProposedRegion = { label:string; geometry:Pt[]; note:string };
@@ -24,32 +26,34 @@ function overlaps(a:Pt[],b:Pt[]){
   if(a.some(p=>pointInPolygon(p,b))||b.some(p=>pointInPolygon(p,a)))return true;
   return a.some((p,i)=>b.some((q,j)=>crosses(p,a[(i+1)%a.length],q,b[(j+1)%b.length])));
 }
-type Cut={a:Pt;b:Pt;natural:boolean};
+type Cut={a:Pt;b:Pt;natural:boolean;path?:Pt[]};
 function naturalCuts(plan:WorldPlan):Cut[]{
   const out:Cut[]=[];
-  for(const line of [...plan.rivers.map(r=>r.pts),...plan.elevation.ridges.map(r=>r.pts)]){
+  const lines=[...plan.rivers.map(r=>r.pts),...plan.elevation.ridges.map(r=>r.pts)];
+  for(const line of lines.slice(0,32))if(line.length>=3){const path=extendNaturalBoundary(line);if(path.length>=5)out.push({a:path[0],b:path[path.length-1],natural:true,path});}
+  for(const line of lines){
     for(let i=1;i<line.length;i++){
       const a=line[i-1],b=line[i];if(Math.hypot(a[0]-b[0],a[1]-b[1])>.025)out.push({a,b,natural:true});
     }
   }
   return out.slice(0,200);
 }
-function split(p:Pt[],preferred:Cut[]){
+function split(p:Pt[],preferred:Cut[],samples:readonly BasinSample[]){
   const bounds=bbox(p),area=polygonArea(p);
   const cuts:Cut[]=[...preferred];
-  // Straight candidate cuts through the coast polygon. River/ridge segments
-  // get a preference, but are extended across the region and are not exact watershed borders.
+  // Prefer viable shared river/ridge paths; keep straight cuts as a fallback.
   for(const t of [.38,.5,.62]){
     const x=bounds.x0+t*(bounds.x1-bounds.x0),y=bounds.y0+t*(bounds.y1-bounds.y0);
     cuts.push({a:[x,0],b:[x,1],natural:false},{a:[0,y],b:[1,y],natural:false});
   }
-  let best:{parts:[Pt[],Pt[]];score:number;natural:boolean}|null=null;
+  const local=samples.filter(s=>pointInPolygon(s.point,p));
+  let best:{parts:[Pt[],Pt[]];score:number;natural:boolean;curved:boolean}|null=null;
   for(const c of cuts){
-    const parts=splitPolygon(p,c.a,c.b);if(!parts||!parts.every(simple))continue;
+    const parts=c.path?splitAlongPolyline(p,c.path):splitPolygon(p,c.a,c.b);if(!parts||!parts.every(simple))continue;
     const areas=parts.map(polygonArea),small=Math.min(...areas);
     if(small<area*.24||Math.abs(areas[0]+areas[1]-area)>1e-7)continue;
-    const score=small/area+(c.natural ? .09 : 0);
-    if(!best||score>best.score)best={parts,score,natural:c.natural};
+    const score=small/area+(c.path?.length? .18:c.natural? .09:0)-.32*watershedFragmentation(local,parts[0]);
+    if(!best||score>best.score)best={parts,score,natural:c.natural,curved:!!c.path};
   }
   return best;
 }
@@ -63,19 +67,20 @@ export function proposeWorldRegions(plan:WorldPlan,density:RegionDensity="modera
   if(!land.length)return [];
   const multiplier={sparse:2,moderate:4,dense:7}[density];
   const largest=polygonArea(land[0]),cuts=naturalCuts(plan);
-  const parts:{geometry:Pt[];natural:boolean}[]=land.map(geometry=>({geometry,natural:false}));
+  const grid=physicalGrid(plan,aspect,world);
+  const samples=watershedSamples(grid,drainageModel(grid,{routeFlats:true}));
+  const parts:{geometry:Pt[];natural:boolean;curved:boolean}[]=land.map(geometry=>({geometry,natural:false,curved:false}));
   // Split largest areas first, with bounded targets proportional to continent size.
   const target=Math.min(MAX_REGIONS,land.reduce((n,p)=>n+Math.max(1,Math.round(multiplier*Math.sqrt(polygonArea(p)/largest))),0));
   const blocked=new Set<Pt[]>();
   while(parts.length<target){
     const candidates=parts.filter(p=>!blocked.has(p.geometry)).sort((a,b)=>polygonArea(b.geometry)-polygonArea(a.geometry));
     const chosen=candidates[0];if(!chosen||polygonArea(chosen.geometry)<.0016)break;
-    const result=split(chosen.geometry,cuts);
+    const result=split(chosen.geometry,cuts,samples);
     if(!result){blocked.add(chosen.geometry);continue;}
     const index=parts.indexOf(chosen);
-    parts.splice(index,1,...result.parts.map(geometry=>({geometry,natural:chosen.natural||result.natural})));
+    parts.splice(index,1,...result.parts.map(geometry=>({geometry,natural:chosen.natural||result.natural,curved:chosen.curved||result.curved})));
   }
-  const grid=physicalGrid(plan,aspect,world);
   const facts=(geometry:Pt[])=>{
     let count=0,min=Infinity,max=-Infinity,temp=0,rain=0;
     const biomes=new Map<string,number>();
@@ -92,5 +97,5 @@ export function proposeWorldRegions(plan:WorldPlan,density:RegionDensity="modera
     return "\nInitial map estimates (review after changing boundaries): "+Math.round(min)+"–"+Math.round(max)+" m elevation; mean "+Math.round(temp/count)+"°C; "+Math.round(rain/count)+" mm annual rainfall; modelled biomes "+dominant+"."+(rivers?" Planned river points within area: "+rivers+".":"")+(lakes?" Planned lake points within area: "+lakes+".":"");
   };
   return parts.map((p,i)=>({label:"Region "+String(i+1).padStart(2,"0"),geometry:p.geometry,
-    note:"Proposed geographic region; no political ownership assigned. "+(p.natural?"Subdivision is biased toward a planned river or ridge; review the precise boundary.":"Review the approximate subdivision against terrain and lore.")+facts(p.geometry)}));
+    note:"Proposed geographic region; no political ownership assigned. "+(p.curved?"A subdivision follows part of a planned river or ridge curve, extended to its boundary.":p.natural?"Subdivision is biased toward a planned river or ridge alignment.":"Review the approximate subdivision against terrain and lore.")+" Basin-aware scoring is approximate, not an exact watershed boundary."+facts(p.geometry)}));
 }
