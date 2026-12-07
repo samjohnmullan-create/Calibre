@@ -1,6 +1,23 @@
 import {isCanonical} from "./canon-status";
+/** Shared conservative projection of authored text facts, excluding internal and private fields. */
+export function authoredContextFacts(properties: unknown): {key:string;value:string}[] {
+  if (!Array.isArray(properties)) return [];
+  return properties.flatMap((p: unknown) => {
+    if (!p || typeof p !== "object") return [];
+    const {key, value} = p as {key?: unknown; value?: unknown};
+    if (typeof key !== "string" || typeof value !== "string" || !key.trim() || !value.trim() ||
+      key.trim().startsWith("_") || /secret|private|password|credential|token|path|url|image|figure|banner/i.test(key)) return [];
+    // A slash can be a measurement, choice separator or ordinary prose, not a file reference.
+    if (/^(?:https?:\/\/|data:|blob:)/i.test(value.trim()) || /\.(?:webp|png|jpe?g|gif|svg|mp3|wav|mp4)(?:[?#].*)?$/i.test(value.trim())) return [];
+    return [{key,value}];
+  });
+}
+function contextWords(entry: ContextEntry): Set<string> {
+  const facts = authoredContextFacts(entry.properties).flatMap(p=>[p.key,p.value]);
+  return new Set([entry.name, entry.summary ?? "", ...facts].join(" ").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+}
 // Pure resolver. Callers must authorize the project and load permitted records server-side.
-export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null };
+export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null; properties?: unknown; body_text?: string | null };
 export type ContextEdge = { project_id: string; source_id: string; target_id: string; valid_from?: number | null; valid_to?: number | null };
 export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[], edges: readonly ContextEdge[], options: {
   projectId: string; seedIds: readonly string[]; year?: number; allowSecret?: boolean; maxDepth?: number; limit?: number; query?: string;
@@ -32,7 +49,7 @@ export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[
   const terms = new Set((options.query ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
   const relevance = (id: string) => {
     const entry = allowed.get(id)!;
-    const words = new Set((entry.name + " " + (entry.summary ?? "")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+    const words = contextWords(entry);
     return [...terms].filter(term => words.has(term)).length;
   };
   const seen = new Set<string>();
@@ -77,7 +94,48 @@ export function contextEdgeActive(edge:ContextEdge,projectId:string,year?:number
 }
 export function rankContextNeighbors<T extends ContextEntry>(entries:readonly T[],query:string):T[]{
  const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
- const scores=new Map(entries.map(e=>[e.id,new Set((e.name+" "+(e.summary??"")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])]));
+ const scores=new Map(entries.map(e=>[e.id,contextWords(e)]));
  const score=(e:T)=>[...terms].filter(t=>scores.get(e.id)?.has(t)).length;
  return [...entries].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id));
+}
+
+/** Retain identity for as many authorized lore records as fit, then distribute
+ * whole facts in priority order. Omission counts describe the supplied projection,
+ * not fields excluded earlier by permission or historical rules. */
+export function budgetLoreRecords<T extends {id:string;name:string;type:string;properties:readonly {key:string;value:string}[];deepDive:readonly {key:string;value:string}[];body_text?:string|null;summary?:string|null}>(records:readonly T[],maxBytes:number,query=""){
+  if (!Number.isFinite(maxBytes)||maxBytes<2) throw new Error("Invalid context budget");
+  const encoder=new TextEncoder();
+  const fits=(value:unknown)=>encoder.encode(JSON.stringify(value)).length<=maxBytes;
+  const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
+  const score=(p:{key:string;value:string})=>[...new Set((p.key+" "+p.value).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])].filter(t=>terms.has(t)).length;
+  const output:{id:string;name:string;type:string;properties:{key:string;value:string}[];deepDive:{key:string;value:string}[];summary?:string|null;body_text?:string|null;omittedFacts:number;partial:boolean}[]=[];
+  const selected:T[]=[];
+  for(const record of records){
+    const {properties,deepDive,summary,body_text,...identity}=record;
+    const stub={...identity,properties:[],deepDive:[],omittedFacts:properties.length+deepDive.length,partial:true};
+    if(fits([...output,stub])){output.push(stub);selected.push(record);}
+  }
+  // Try complete records first, but reserve the identity of other records.
+  for(let i=0;i<selected.length;i++){
+    const record=selected[i]!, previous=output[i]!;
+    const full={...record,properties:[...record.properties],deepDive:[...record.deepDive],omittedFacts:0,partial:false};
+    output[i]=full;
+    if(!fits(output))output[i]=previous;
+  }
+  const queues=selected.map((record,i)=>output[i]!.partial?[...record.properties.map(f=>({f,area:"properties" as const})),...record.deepDive.map(f=>({f,area:"deepDive" as const}))].sort((a,b)=>score(b.f)-score(a.f)):[]);
+  for(let round=0;round<Math.max(0,...queues.map(q=>q.length));round++){
+    for(let i=0;i<queues.length;i++){
+      const item=queues[i]![round],row=output[i]!;
+      if(!item)continue;
+      row[item.area].push(item.f);row.omittedFacts--;
+      if(!fits(output)){row[item.area].pop();row.omittedFacts++;}
+    }
+  }
+  for(let i=0;i<selected.length;i++){
+    const row=output[i]!,record=selected[i]!;
+    if(!row.partial)continue;
+    if(record.summary){row.summary=record.summary;if(!fits(output))delete row.summary;}
+    if(record.body_text){row.body_text=record.body_text;if(!fits(output))delete row.body_text;}
+  }
+  return {records:output,omittedRecords:records.length-output.length};
 }

@@ -1,7 +1,7 @@
 import {z} from "zod";
 import type {Property} from "./api";
 import {BLUEPRINTS} from "./blueprints";
-import {SPECIES_QUESTION_KEYS,readSpeciesRules} from "./species-questionnaire";
+import {SPECIES_QUESTION_KEYS,SPECIES_QUESTIONNAIRE,readSpeciesRules} from "./species-questionnaire";
 import {CULTURE_SECTIONS} from "./culture";
 import {CHARACTER_FIELDS,loreFact,setLoreFact,inheritedSpeciesFacts} from "./visual-lore";
 import {PERSONALITY_FIELDS} from "./character-personality";
@@ -13,8 +13,28 @@ import {BLOODLINE_TRAITS,BLOODLINE_TEMPLATE_KEY,cleanBloodlineRule,speciesBloodl
 import {addTag,normaliseTag,hasTag,presetTags,derivedTags} from "./tags";
 import {reservedSpecialistText,describeReviewTargets,type ReviewChange,type SpecialistContext,type SpecialistSubject} from "./specialist-review";
 
-export const REVIEW_AREAS=["all","details","tags","custom","inheritance"] as const;
+export const SPECIES_SECTION_REVIEW_AREAS=["species-body-plan","species-classification","species-reproduction","species-reproductive-anatomy","species-anatomy","species-covering","species-face","species-lifecycle","species-physiology","species-abilities","species-ecology","species-psychology","species-culture"] as const;
+export const REVIEW_AREAS=["all","details","tags","custom","inheritance","species-biology","species-deep-dive","species-lineages",...SPECIES_SECTION_REVIEW_AREAS] as const;
 export type ReviewArea=typeof REVIEW_AREAS[number];
+export function speciesSectionReviewArea(id:string):ReviewArea {
+ const area=SPECIES_SECTION_REVIEW_AREAS.find(a=>a==="species-"+id);
+ if(!area)throw Error("Unknown species review section");
+ return area;
+}
+/** Server-side allowlist: a focused review cannot propose unrelated fields. */
+export function reviewAreaAllowsTarget(area:ReviewArea,type:string,target:{id:string;area:string}):boolean{
+ if(area==="all")return true;
+ if(area==="details")return target.area==="Details / Blueprint";
+ if(area==="custom")return target.area==="Your own fields";
+ if(type!=="species")return false;
+ if(area==="species-deep-dive")return target.area.startsWith("Deep Dive · ");
+ if(area==="species-lineages")return target.id.startsWith("race:")||target.id.startsWith("race-rule:");
+ if(area==="species-body-plan")return target.id==="field:Body plan"||target.id==="body-form";
+ const section=SPECIES_QUESTIONNAIRE.find(s=>"species-"+s.id===area);
+ if(section)return section.questions.some(q=>target.id==="field:"+q.key);
+ if(area==="species-biology")return target.id==="body-form"||SPECIES_QUESTION_KEYS.some(key=>target.id==="field:"+key);
+ return false;
+}
 export const tagProposalSchema=z.object({tag:z.string().max(80),evidence:z.string().max(500)}).strict();
 export const customProposalSchema=z.object({key:z.string().max(100),value:z.string().max(2000),evidence:z.string().max(500)}).strict();
 export const templateProposalSchema=z.object({key:z.enum(BLOODLINE_TRAITS),variant:z.string().max(160),baseline:z.string().max(160),mode:z.enum(["dominant","recessive","codominant"]),mutationRate:z.number().min(0).max(100),evidence:z.string().max(500)}).strict();
