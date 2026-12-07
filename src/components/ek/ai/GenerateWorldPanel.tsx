@@ -15,6 +15,7 @@ import { StylePicker } from "./StylePicker";
 import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
 import { WorldArtworkReview } from "./WorldArtworkReview";
 import { geographyReferenceFile } from "@/lib/ek/ai/geography-reference";
+import { proposeWorldRegions, type ProposedRegion, type RegionDensity } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -25,13 +26,15 @@ import { WORLD_SIZES, fmtDist } from "@/lib/ek/distance";
 const WORLD_MAP_SIZES = [...GLOBE_MAP_SIZES, ...SIZE_OPTIONS];
 
 /** Generate a top-level world map from the world's lore; returns the image as a file for the normal import steps. */
-export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; onUse: (file: File, meta: { styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan; loreEntryId?: string }) => void }) {
+export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; onUse: (file: File, meta: { styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; regions?: ProposedRegion[]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan; loreEntryId?: string }) => void }) {
   const { data: lore = [] } = useLoreIndex(projectId);
   const [styleRef, setStyleRef] = useState(DEFAULT_STYLE_REF);
   const [size, setSize] = useState<string>(WORLD_MAP_SIZES[0].size);
   const globeTexture = isGlobeMapSize(size);
   const [land, setLand] = useState("balanced");
   const [composition,setComposition]=useState("organic");
+  const [regionDensity,setRegionDensity]=useState<RegionDensity>("moderate");
+  const [regions,setRegions]=useState<ProposedRegion[]>([]);
   const [continentMode, setContinentModeRaw] = useState<string>("auto");
   const [brief, setBrief] = useState("");
   const [focusId, setFocusId] = useState("all");
@@ -51,7 +54,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [generatedSize,setGeneratedSize]=useState("");
   const [generation,setGeneration]=useState(0);
   const [stage, setStage] = useState("Spark is planning…");
-  const generatedMeta = useRef<{ styleRef: string; brief: string; spanKm?: number; latitudes: { north: number; south: number }; worldPlan: WorldPlan; loreEntryId?: string } | null>(null);
+  const generatedMeta = useRef<{ styleRef: string; brief: string; spanKm?: number; latitudes: { north: number; south: number }; worldPlan: WorldPlan; regions?: ProposedRegion[]; loreEntryId?: string } | null>(null);
   const worlds = lore.filter((e) => e.type === "world");
   // Continent count can follow the continents already written in lore; Spark then shapes one landmass per entry.
   const loreContinents = lore.filter((e) => e.type === "continent");
@@ -63,7 +66,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
 
   async function go() {
-    setBusy(true); setErr(null); setImg(null); setFinal(false); setPlan(null); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
+    setBusy(true); setErr(null); setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
     try {
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
@@ -90,8 +93,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       }
       const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
       if (!result.ok) throw new Error(result.error);
+      const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity):[];
+      setRegions(proposedRegions);
       setPlan(result.plan);
-      generatedMeta.current = { styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
+      generatedMeta.current = { regions:proposedRegions, styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
       form.set("world_plan", JSON.stringify(result.plan));
       if (mode === "lore" && result.plan.landmasses?.length) {
         setStage("Preparing physical geography…");
@@ -108,7 +113,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     setBusy(true);
     try{
       const file=await dataUrlToFile(img,"world-map.png");
-      const {worldPlan,...artworkMeta}=meta;
+      const {worldPlan,regions,...artworkMeta}=meta;
       onUse(file,includePlan?meta:artworkMeta);
     }catch(e){setErr((e as Error).message);}finally{setBusy(false);}
   }
@@ -130,6 +135,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             <SelectItem value="lore" disabled={!loreContinents.length}>From lore ({loreContinents.length})</SelectItem>{["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent></Select></div></>}
         </div>
         {mode==="lore"&&<div className="space-y-1.5"><Label htmlFor="world-composition">Continent arrangement</Label><Select value={composition} onValueChange={setComposition}><SelectTrigger id="world-composition"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="organic">Organic · varied</SelectItem><SelectItem value="central">Dominant central mainland</SelectItem><SelectItem value="asymmetric">Asymmetric oceans & continents</SelectItem><SelectItem value="hemispheres">Uneven hemispheric groups</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">A creative layout preference. Explicit lore and sketches take priority.</p></div>}
+        {mode==="lore"&&<div className="space-y-1.5"><Label htmlFor="region-density">Proposed geographic regions</Label><Select value={regionDensity} onValueChange={v=>setRegionDensity(v as RegionDensity)}><SelectTrigger id="region-density"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">None</SelectItem><SelectItem value="sparse">Sparse</SelectItem><SelectItem value="moderate">Moderate</SelectItem><SelectItem value="dense">Dense</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Draft dashed areas derived from the world geography, not countries. You can edit or link them after accepting the world data.</p></div>}
         {globeTexture && <p className="text-xs text-muted-foreground">A pole-to-pole map for both the flat Atlas and Globe view.</p>}
         <div className="space-y-1.5"><Label>Map of</Label><Select value={focusId} onValueChange={setFocusId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
           <SelectItem value="all">The whole world</SelectItem>{places.map((e) => <SelectItem key={e.id} value={e.id}>{e.name} · {e.type}</SelectItem>)}</SelectContent></Select></div>
@@ -138,7 +144,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           <p className="text-xs text-muted-foreground">Unlocks distances, a scale bar and travel times. Change it any time in map settings.</p></div>
         <div className="space-y-1.5"><Label>Brief</Label><Textarea rows={3} maxLength={1000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. a shattered northern continent, a great inland sea, volcanic southern isles" /></div>
         {geo.length > 0 && <p className="text-xs text-muted-foreground">Uses your lore: {geo.map((e) => e.name).join(", ")}</p>}
-        <p className="text-xs text-muted-foreground">Climate, biomes and land outlines can be added from the map once it is made.</p>
+        <p className="text-xs text-muted-foreground">Physical geography is prepared before the artwork. Proposed regions are a separate editable layer.</p>
         </fieldset>
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         <div className="flex flex-wrap gap-2">
@@ -151,7 +157,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<WorldArtworkReview key={generation} src={img} plan={plan} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      {img&&final&&plan?<WorldArtworkReview key={generation} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
         {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />

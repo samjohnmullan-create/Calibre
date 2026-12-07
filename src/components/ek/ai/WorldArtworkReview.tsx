@@ -3,16 +3,17 @@ import { loadImage } from "@/lib/ek/ai/map-gen-client";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import { reviewWorldArtwork, type ArtworkPlanReview } from "@/lib/ek/world-artwork-review";
 import type { WorldPlan } from "@/lib/ek/world-plan";
+import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type Layer = "terrain" | "water" | "biomes" | "coastlines";
-export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan }: {
-  src: string; plan: WorldPlan; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void;
+type Layer = "terrain" | "water" | "biomes" | "coastlines" | "regions";
+export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan }: {
+  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void;
 }) {
   const [result,setResult]=useState<ArtworkPlanReview|null>(null);
   const [error,setError]=useState("");
-  const [layers,setLayers]=useState<Layer[]>(["terrain","water","coastlines"]);
+  const [layers,setLayers]=useState<Layer[]>(regions.length?["regions"]:["terrain","water","coastlines"]);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -38,11 +39,12 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, bus
   return <section className="min-w-0 space-y-3 p-3">
     <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image.</p></div>
     <div className="flex flex-wrap gap-2">
-      {(["terrain","water","biomes","coastlines"] as const).filter(layer=>layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":"Biomes"}</Button>)}
+      {(["regions","terrain","water","biomes","coastlines"] as const).filter(layer=>layer==="regions"?regions.length>0:layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":layer==="regions"?("Regions ("+regions.length+")"):"Biomes"}</Button>)}
     </div>
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {layers.includes("regions")&&regions.map(r=><polygon key={r.label} points={points(r.geometry)} fill="#fff5d50d" stroke="#fff5d5" strokeDasharray="7 5" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("coastlines")&&plan.landmasses?.map((ring,i)=><polygon key={i} points={points(ring)} fill="none" stroke="#f8fafc" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("biomes")&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill={issue("biome",i)?"#ef444444":"#22c55e33"} stroke={issue("biome",i)?"#ef4444":"#4ade80"} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("terrain")&&plan.elevation.plateaus.map((p,i)=><polygon key={i} points={points(p.pts)} fill="#eab30844" stroke={issue("plateau",i)?"#ef4444":"#facc15"} strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
@@ -52,6 +54,7 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, bus
         {layers.includes("terrain")&&plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r={5} fill={issue("peak",i)?"#ef4444":"#facc15"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
       </svg>
     </div>
+    {regions.length>0&&<p className="text-xs text-muted-foreground">{regions.length} proposed geographic regions will be saved as editable dashed areas when you accept the map and world data. They are not political borders.</p>}
     {!result&&!error&&<p role="status" className="text-xs text-muted-foreground">Checking land and water alignment…</p>}
     {error&&<div role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>}
     {result&&<div className="space-y-2">
