@@ -32,10 +32,11 @@ import { RouteDistance } from "./Scale";
 import { isBannerProperty } from "@/lib/ek/banner";
 import { EntryArtwork } from "../EntryArtwork";
 import { markerLink } from "@/lib/ek/marker-library";
+import {RegionalSparkPanel} from "./RegionalSparkPanel";
 
-export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef, calendar, calendarReady=true }: {
+export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef, calendar, calendarReady=true, year=null }: {
   /** Reference-grid square(s) this object sits in, shown while the grid is on. */
-  gridRef?: string | null; calendar?: YearFormat|null; calendarReady?: boolean;
+  gridRef?: string | null; calendar?: YearFormat|null; calendarReady?: boolean; year?:number|null;
   projectId: string; map: MapRow; feature: Feature; layers: Layer[]; onClose: () => void; presetType?: string; towns?: Feature[]; onConnectRoad?: (to: Feature) => void;
   onCollapse?: () => void; onAddRegion?: () => void; onSplitRegions?: () => void; splitting?: boolean;
   run: (op: Op) => Promise<void>; onEditShape: () => void; isNew: boolean; onDetail?: () => void; readOnly?: boolean; onTrace?: () => Promise<void>; spanKm?: number | null; aspect?: number;
@@ -77,6 +78,7 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
       </div>}
       {!browse.length&&<div role="group" aria-label="Inspector sections" className="flex gap-1 border-b px-2 py-1"><Button size="sm" className="flex-1 min-h-10" variant={tab==="lore"?"secondary":"ghost"} aria-pressed={tab==="lore"} onClick={()=>setTab("lore")}>Lore & details</Button>{!readOnly&&<Button size="sm" className="flex-1 min-h-10" variant={tab==="geometry"?"secondary":"ghost"} aria-pressed={tab==="geometry"} onClick={()=>setTab("geometry")}>Map properties</Button>}</div>}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        {!readOnly&&!layer?.locked&&!browse.length&&tab==="lore"&&calendarReady&&!feature.is_secret&&feature.kind==="area"&&!entry?.is_secret&&(entry?.type==="region"||(!feature.lore_entry_id&&layer?.category==="natural"&&(feature.style.region_proposal===true||layer.name==="Proposed regions")))&&<RegionalSparkPanel key={String(year)} map={map} feature={feature} year={year}/>}
         {(tab==="lore"||readOnly||browse.length>0)&&<>{shown ? (
           <EntryCard projectId={projectId} entryId={shown} onOpen={(id) => setBrowse([...browse, id])} mapId={map.id} />
         ) : readOnly ? (
