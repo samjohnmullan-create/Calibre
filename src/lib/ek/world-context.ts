@@ -1,4 +1,11 @@
 import {isCanonical} from "./canon-status";
+import {DEEP_PACKS} from "./deep-dive-catalog";
+const privateDeepKeys=new Set(DEEP_PACKS.flatMap(pack=>pack.fields.filter(f=>f.adult||f.sex).map(f=>("Deep dive · "+pack.id+" · "+f.id).toLowerCase())));
+/** These fields are kept in the author record but not automatically exported to generic model context. */
+export function privateContextKey(key:string):boolean {
+ const k=key.trim().toLowerCase();
+ return /secret|private|password|credential|hidden truth|^deep dive · mature-anatomy · /i.test(k)||privateDeepKeys.has(k);
+}
 /** Shared conservative projection of authored text facts, excluding internal and private fields. */
 export function authoredContextFacts(properties: unknown): {key:string;value:string}[] {
   if (!Array.isArray(properties)) return [];
@@ -6,7 +13,7 @@ export function authoredContextFacts(properties: unknown): {key:string;value:str
     if (!p || typeof p !== "object") return [];
     const {key, value} = p as {key?: unknown; value?: unknown};
     if (typeof key !== "string" || typeof value !== "string" || !key.trim() || !value.trim() ||
-      key.trim().startsWith("_") || /secret|private|password|credential|token|path|url|image|figure|banner/i.test(key)) return [];
+      key.trim().startsWith("_") || privateContextKey(key) || /^(?:token|figure|banner|cover|reference|clothing|portrait|artwork)(?: image| path| url| style| design)?$|(?:image|storage|asset|file) path$|(?:image|audio|video) url$/i.test(key.trim())) return [];
     // A slash can be a measurement, choice separator or ordinary prose, not a file reference.
     if (/^(?:https?:\/\/|data:|blob:)/i.test(value.trim()) || /\.(?:webp|png|jpe?g|gif|svg|mp3|wav|mp4)(?:[?#].*)?$/i.test(value.trim())) return [];
     return [{key,value}];
