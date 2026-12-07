@@ -131,7 +131,7 @@ it("requires and forwards physical geography for new planned world maps before b
 });
 
 it("compares supported providers with the same fixed geography and prompt",async()=>{
- const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));
+ const provider=vi.fn().mockImplementation(async()=>Response.json({data:[{b64_json:png}]}));
  vi.stubGlobal("fetch",provider);
  const {makeWorldPlan}=await import("@/lib/ek/world-plan");
  const plan=makeWorldPlan({lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:"",landmasses:[[{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:.8},{x:.2,y:.8}]]},{north:90,south:-90},40000);

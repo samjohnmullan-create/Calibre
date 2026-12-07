@@ -10,7 +10,7 @@ export type AtlasMapTestModel=typeof ATLAS_MAP_TEST_MODELS[number]["id"];
 export const atlasMapTestModel=(id:string)=>ATLAS_MAP_TEST_MODELS.find(m=>m.id===id);
 const ASPECTS:Record<string,TencentAspectRatio>={"2048x1024":"2:1","1536x1024":"3:2","1024x1024":"1:1","1024x1536":"2:3"};
 export function atlasBenchmarkSettings(id:string,size:string):{aspectRatio:TencentAspectRatio;resolution?:TencentResolution}|null{
- const model=atlasMapTestModel(id),aspectRatio=ASPECTS[size];
+ const model=atlasMapTestModel(id),aspectRatio=Object.hasOwn(ASPECTS,size)?ASPECTS[size]:undefined;
  return model&&aspectRatio?{aspectRatio,resolution:model.resolution}:null;
 }
 export function supportsAtlasBenchmark(size:string){return Object.hasOwn(ASPECTS,size);}

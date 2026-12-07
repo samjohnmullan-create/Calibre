@@ -39,7 +39,7 @@ export function AtlasArtworkComparison({form,plan,size,original,active,busy,setB
  return <section className="space-y-3 rounded-lg border p-3">
   <Button type="button" variant="outline" className="min-h-10 w-full" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>Compare artwork &amp; preserve geography</Button>
   {open&&<>
-   <p className="text-xs text-muted-foreground">The original world plan is fixed. Compare image models with the same physical guide, style and common prompt. Each test costs one map generation; no additional world planning.</p>
+   <p className="text-xs text-muted-foreground">The original world plan is fixed. The three test candidates use the same physical guide, style and common prompt. The original artwork used the ordinary generation prompt. Each test costs one map generation; no additional world planning.</p>
    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={active===original?"secondary":"outline"} disabled={busy} onClick={()=>onChoose(original,false)}>Original artwork</Button><Button type="button" size="sm" variant={physical&&active===physical?"secondary":"outline"} disabled={busy} onClick={locked}>Use physical terrain map</Button></div>
    <p className="text-xs text-muted-foreground">The physical terrain render uses exact planned outlines and water positions with modelled biome shading, not AI painting. Selecting it uses the topographic map style for the saved map.</p>
    {!supported&&<p className="text-xs">Model comparisons are available at standard map sizes. High-resolution original artwork and the physical render remain available.</p>}
