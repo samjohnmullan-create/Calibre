@@ -1,6 +1,17 @@
 import {isCanonical} from "./canon-status";
+/** Search authored fields without indexing private notes or internal control metadata. */
+function contextWords(entry: ContextEntry): Set<string> {
+  const facts = Array.isArray(entry.properties) ? entry.properties.flatMap((p: unknown) => {
+    if (!p || typeof p !== "object") return [];
+    const {key, value} = p as {key?: unknown; value?: unknown};
+    if (typeof key !== "string" || typeof value !== "string" || !key.trim() || !value.trim() ||
+      key.trim().startsWith("_") || /secret|private|password|credential|token|path|url|image|figure|banner/i.test(key)) return [];
+    return [key, value];
+  }) : [];
+  return new Set([entry.name, entry.summary ?? "", ...facts].join(" ").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+}
 // Pure resolver. Callers must authorize the project and load permitted records server-side.
-export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null };
+export type ContextEntry = { id: string; project_id: string; is_secret: boolean; name: string; mentions?: readonly string[]; summary?: string | null; start_year?: number | null; properties?: unknown; body_text?: string | null };
 export type ContextEdge = { project_id: string; source_id: string; target_id: string; valid_from?: number | null; valid_to?: number | null };
 export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[], edges: readonly ContextEdge[], options: {
   projectId: string; seedIds: readonly string[]; year?: number; allowSecret?: boolean; maxDepth?: number; limit?: number; query?: string;
@@ -32,7 +43,7 @@ export function resolveWorldContext<T extends ContextEntry>(entries: readonly T[
   const terms = new Set((options.query ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
   const relevance = (id: string) => {
     const entry = allowed.get(id)!;
-    const words = new Set((entry.name + " " + (entry.summary ?? "")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+    const words = contextWords(entry);
     return [...terms].filter(term => words.has(term)).length;
   };
   const seen = new Set<string>();
@@ -77,7 +88,7 @@ export function contextEdgeActive(edge:ContextEdge,projectId:string,year?:number
 }
 export function rankContextNeighbors<T extends ContextEntry>(entries:readonly T[],query:string):T[]{
  const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
- const scores=new Map(entries.map(e=>[e.id,new Set((e.name+" "+(e.summary??"")).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])]));
+ const scores=new Map(entries.map(e=>[e.id,contextWords(e)]));
  const score=(e:T)=>[...terms].filter(t=>scores.get(e.id)?.has(t)).length;
  return [...entries].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id));
 }
