@@ -1,3 +1,4 @@
+import {compileModelPrompt} from "@/lib/ek/ai/model-prompt";
 // @vitest-environment node
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {budgetArtworkPrompt,imagePromptBudget,imagePromptBytes,ImagePromptBudgetError} from "@/lib/ek/ai/image-prompt-budget";
@@ -27,7 +28,7 @@ describe("provider-sized artwork prompts",()=>{
  it("keeps Tencent's full context path and retains short prompts unchanged",()=>{
   const raw=artworkPrompt(species,"",undefined,null,"photo");
   const result=prepareOpenRouterArtworkPrompt(raw,TENCENT_IMAGE_MODEL,[]);
-  expect(result.info.mode).toBe("full");expect(result.prompt).toContain(raw);expect(result.info.omittedRecords).toBe(0);
+  expect(result.info.mode).toBe("full");expect(result.prompt).toBe(compileModelPrompt(raw,TENCENT_IMAGE_MODEL));expect(result.info.omittedRecords).toBe(0);
   expect(prepareOpenRouterArtworkPrompt("Draw one castle.","meta/muse-image",[]).prompt).toBe("Draw one castle.");
  });
  it("keeps locked values, marks and exclusions and discards the duplicate conflicting individual fact",()=>{
@@ -44,7 +45,7 @@ describe("provider-sized artwork prompts",()=>{
   const b=visualLoreContext({...species,name:"Bela",type:"character",properties:[{key:"Eyes",value:"Blue"},{key:"Age",value:"42"}]});
   const raw="SCENE STUDIO · SINGLE COMPOSED IMAGE\n\nCAST 1: Ari · left foreground\n"+a+"\n\nCAST 2: Bela · right foreground\n"+b+"\n\nKeep two clothed distinct subjects.";
   const prepared=prepareOpenRouterArtworkPrompt(raw,"x-ai/grok-imagine-image-2.0",[{...refs[0]!,label:"Ari",kind:"scene-cast"},{...refs[0]!,label:"Bela",kind:"scene-cast"}],{scene:true});
-  expect(prepared.info.mode).toBe("compact");expect(prepared.info.sentBytes).toBeLessThanOrEqual(6000);
+  expect(prepared.info.mode).toBe("compact");expect(prepared.info.sentBytes).toBeLessThanOrEqual(3200);
   expect(prepared.prompt).toContain("CAST 1: Ari · left foreground");expect(prepared.prompt).toContain("CAST 2: Bela · right foreground");
   expect(prepared.prompt).toContain("Age: 30");expect(prepared.prompt).toContain("Age: 42");expect(prepared.prompt).toContain("Reference 1: \"Ari\"");expect(prepared.prompt).toContain("Reference 2: \"Bela\"");
  });
@@ -79,4 +80,19 @@ describe("provider-sized artwork prompts",()=>{
   expect(body.prompt).toBe(preview.prompt);expect(body.input_references).toHaveLength(1);
   expect(res.headers.get("X-Spark-Prompt-Mode")).toBe("compact");expect(res.headers.get("X-Spark-Prompt-Bytes")).toBe(String(preview.info.sentBytes));
  });
+});
+
+it("keeps Grok below the stricter app budget, including photographic and reference-role instructions",()=>{
+ const rules="Real camera photograph of ONE specified subject, not a painting, illustration, drawing, digital art, concept art or 3D render. Full-length photographic shot, entire subject visible from top of head to feet or species-appropriate extremities, wide enough camera distance, complete silhouette, generous space above and below the subject, all visible limbs and footwear inside the frame, no cropped head or feet. Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion. Framing: full body. Expression: determined.";
+ const raw=artworkPrompt({...species,type:"character",name:"Ari"},"Blue cloak, left ear visible.",rules,null,"photo");
+ const result=prepareOpenRouterArtworkPrompt(raw,"x-ai/grok-imagine-image-2.0",[{...refs[0]!,kind:"style"},{...refs[0]!,label:"Standing pose",kind:"pose"}]);
+ expect(result.info.sentBytes).toBeLessThanOrEqual(3200);
+ expect(result.prompt).toContain("Blue cloak, left ear visible.");expect(result.prompt).toContain("Full-length photographic shot");expect(result.prompt).toContain("Standing pose");expect(result.prompt).toContain("determined");
+});
+it("reports actual prompt bytes and a safe numeric limit if Grok rejects length",async()=>{
+ const model="x-ai/grok-imagine-image-2.0",raw=artworkPrompt(species,"",undefined,null,"photo");
+ const expected=prepareOpenRouterArtworkPrompt(raw,model,[]).info.sentBytes;
+ const fetcher=vi.fn().mockResolvedValue(Response.json({error:{message:"Prompt too long",metadata:{raw:"Maximum allowed length: 2048 characters. private provider detail"}}},{status:400}));vi.stubGlobal("fetch",fetcher);
+ await expect(generateOpenRouterArtwork("key",raw,"1024x1536",false,[],undefined,model)).rejects.toMatchObject({status:400,message:expect.stringContaining("Sent "+expected+" UTF-8 bytes; provider reported maximum 2048 characters")});
+ expect(fetcher).toHaveBeenCalledTimes(1);
 });

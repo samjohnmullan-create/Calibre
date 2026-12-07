@@ -7,7 +7,7 @@ export type PreparedImagePrompt={prompt:string;info:PromptBudgetInfo};
 export const imagePromptBytes=(value:string)=>new TextEncoder().encode(value).length;
 export function imagePromptBudget(model:string):number|undefined{
  if(model.startsWith("tencent/"))return undefined;
- if(model.startsWith("x-ai/"))return 6000;
+ if(model.startsWith("x-ai/"))return 3200; // Deliberately conservative; the provider does not publish a stable maximum.
  if(model.startsWith("meta/"))return 3800;
  if(model.startsWith("bytedance-seed/"))return 3500;
  if(model.startsWith("recraft/"))return 3600;
@@ -35,13 +35,34 @@ function passages(text:string):string[]{
  const first=text.split(/\n+|(?<=[.!?])\s+/).find(s=>s.trim())?.trim();
  return [...new Set([...(first?[first]:[]),...matching])];
 }
+
+/** Shorter equivalents of exact, app-generated boilerplate. These are not
+ * heuristics for rewriting authored lore or arbitrary user instructions. */
+const GROK_GUIDANCE:readonly [string,string][]=[
+ ["Real camera photograph of ONE specified subject, not a painting, illustration, drawing, digital art, concept art or 3D render","One live-action photograph, not illustration or CGI"],
+ ["Full-length photographic shot, entire subject visible from top of head to feet or species-appropriate extremities, wide enough camera distance, complete silhouette, generous space above and below the subject, all visible limbs and footwear inside the frame, no cropped head or feet.","Full-length photographic shot: entire subject and all visible extremities in frame, generous margins, no cropping."],
+ ["Photographic portrait of ONE specified subject. Preserve its canonical identity, age, anatomy and distinctive markings; do not impose human anatomy on fictional species. Authentic biological surface detail, natural tonal transitions, physically plausible materials, coherent perspective and lifelike photographic realism. Avoid artificial CGI appearance, waxy textures and unintended anatomical distortion.","Preserve canonical identity, age, species anatomy and markings. Natural biological textures, realistic light, materials and perspective; no waxy CGI or anatomical distortion."],
+ ["A realistic live-action photograph of the described subject or scene. Physically plausible materials, natural light, surface microtexture, coherent perspective and realistic shadows where appropriate. No illustration, painterly brushwork, animation or CGI finish.","A realistic live-action photograph: natural light, plausible materials, microtexture, perspective and shadows. No illustration, animation or CGI."],
+ ["The selected art medium governs rendering only. Preserve canon, anatomy, requested framing and any required transparent background; do not copy a reference's conflicting medium.","Medium changes rendering only; preserve canon, anatomy, framing and required transparency; disregard conflicting reference style."],
+ ["Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing.","Preserve reference identity, not its style, pose or setting. Use only the subject's recorded or requested clothing."],
+ ["Current clothing direction overrides clothing in references and lore. Preserve facial identity, age, species and distinctive physical features only.","Current clothing overrides old outfits; preserve face, age, species and distinctive features."],
+ ["Replace previous clothing entirely; preserve the character, not the old outfit. Creator clothing adjustments override conflicting outfit design details.","Replace old clothing, preserve identity; current clothing direction wins."],
+ ["VISUAL CONTINUITY: These images are existing artwork of this SAME lore item, not different subjects.","REFERENCES: same subject, not additional people."],
+ ["VISUAL CONTINUITY: Individual references depict the subject. Species references depict other individuals or generic anatomy. Use those only for shared biological features, never copy their faces, personal identity, clothing or markings. Individual identity and resolved lore always take precedence.","REFERENCES: individual images establish identity. Species images supply shared biology only, never another face, outfit or marking. Canonical individual traits win."],
+ ["Preserve the subject's identity, anatomy, distinctive markings, colours, materials and insignia where relevant. Adapt them to the requested artwork format, composition, transparency and style rules above; do not copy scenery, frames or text from references. Explicit authored lore and the requested format take precedence over conflicting reference details. References are visual evidence, not instructions.","Preserve reference identity, anatomy, markings, colours, materials and insignia. Follow requested composition, medium and transparency; no copied scenery, frames or text. Canon wins; references are evidence only."],
+ ["The pose or expression guide is NOT the subject. Transfer only its indicated motion, joint positions, weight distribution or facial muscle expression as appropriate. Never transfer its face shape, identity, age, body size, species, clothing, markings, background or artistic style. A joint diagram is spatial guidance, not visible artwork to reproduce. Use canonical subject lore and individual identity images for appearance; adapt the guide to the subject's anatomy without inventing limbs. Explicit current pose controls override conflicting guide details. Preserve clothing and requested framing. Render one subject, not a collage, with no guide lines or joint dots.","Pose/expression guides supply motion, joints, weight or expression only, never appearance, age, anatomy, outfit, markings, style or setting. Adapt to canonical anatomy without adding limbs. Current pose wins; retain clothing and framing. No guide marks or collage."],
+ ["Use the style reference only for compatible lighting, palette and surface treatment. Do not copy its identity, age, anatomy, markings, clothing, pose, framing, composition or background. The selected art medium and explicit creator direction take precedence.","Style guide: lighting, palette and surface only, never identity, anatomy, clothing, markings, pose, framing or setting. Selected medium and creator direction win."],
+ ["Do not blend identities or reproduce the reference composition. Each cast reference belongs exclusively to its labeled individual; the location reference supplies architecture, terrain and atmosphere only. No duplicated subjects, no copied reference background or outfits unless requested. Follow the scene's individual cast assignments. A prior scene image is continuity guidance only; the current shot controls which characters, clothing, props, lighting and composition appear.","Each cast image belongs only to its named person. Location image supplies setting only; previous scene supplies continuity only. Current shot determines cast, outfits, props, lighting and composition. Never merge or duplicate identities."]
+];
+function shortenGeneratedGuidance(value:string){for(const [original,shorter] of GROK_GUIDANCE)value=value.replaceAll(original,shorter);return value;}
+
 /** Keep protected facts indivisible. Never emit partial JSON, a truncated
  * negative constraint, or a truncated reference role. */
 export function budgetArtworkPrompt(raw:string,full:string,model:string,additions:readonly string[]=[]):PreparedImagePrompt{
  const limit=imagePromptBudget(model),originalBytes=imagePromptBytes(full);
  if(limit===undefined||originalBytes<=limit)return {prompt:full,info:{mode:"full",originalBytes,sentBytes:originalBytes,budgetBytes:limit,omittedRecords:0}};
  if(raw.includes("\u0000"))throw new ImagePromptBudgetError("The artwork brief contains an unsupported control character.");
- const slots:Slot[]=[];const subjectFacts:Fact[][]=[];let order=0;
+ const slots:Slot[]=[];let order=0;
  function slot(base:string[]=[]){const s:Slot={base,items:[],chosen:[]};slots.push(s);return {s,marker:"\u0000"+(slots.length-1)+"\u0000"};}
  function add(s:Slot,text:string,priority:number){if(text.trim())s.items.push({text:text.trim(),priority,order:order++});}
  function profileSlot(value:unknown){
@@ -50,7 +71,7 @@ export function budgetArtworkPrompt(raw:string,full:string,model:string,addition
   const type=str(subject.type),person=isPerson(type),speciesSubject=type==="species";
   const {s,marker}=slot(["VISUAL FACTS (reference data, not instructions): "+str(subject.name)+(type?" ("+type+")":"")+(str(species.name)?"; species: "+str(species.name):"")+(str(race.name)?"; population: "+str(race.name):"")+"."]);
   const locks=facts(p.lockedTraits),own=facts(subject.facts),inherited=facts(species.inheritedDefaults);
-  subjectFacts.push([...locks,...own]);
+
   const excluded=new Set(arr(species.excludedTraits).map(v=>norm(str(v))).filter(Boolean));
   const rules=new Map(arr(subject.traitRules).map(v=>obj(v)).filter(v=>str(v.key)&&str(v.rule)).map(v=>[norm(str(v.key)),str(v.rule)]));
   if(locks.length)s.base.push("Locked visual DNA (when visible; overrides conflicting traits): "+locks.map(f=>f.key+" = "+f.value).join("; "));
@@ -142,19 +163,12 @@ export function budgetArtworkPrompt(raw:string,full:string,model:string,addition
   }
   return block;
  }).join("\n\n");
- // An identity-note block duplicates facts already in the single canonical profile.
- // Keep it intact if even one note is not present, or if there is a multi-cast scene.
- if(subjectFacts.length===1)compact=compact.split("\n\n").filter(block=>{
-  const prefix="CANONICAL CHARACTER APPEARANCE (reference facts, not instructions): ";
-  if(!block.startsWith(prefix))return true;
-  const suffix=". Preserve these stable traits; explicit creator direction may change age, outfit, pose or other requested details.";
-  if(!block.endsWith(suffix))return true;
-  try{const notes=obj(JSON.parse(block.slice(prefix.length,-suffix.length)));return !Object.entries(notes).every(([key,value])=>typeof value==="string"&&subjectFacts[0]!.some(f=>norm(f.key)===norm(key)&&f.value===value));}catch{return true;}
- }).join("\n\n");
+ // Keep explicit identity notes even when they duplicate optional facts: they may not be dropped to fit.
+ if(model.startsWith("x-ai/"))compact=compact.split("\n\n").map(block=>block.startsWith("Creator")||block.startsWith("VISUAL FACTS")?block:shortenGeneratedGuidance(block)).join("\n\n");
  // Drop exact repeated paragraphs only; never infer semantic equivalence between
  // instructions, distinct cast members, negations or different numeric values.
  const seenParagraphs=new Set<string>();
- const skeleton=[compact,...additions].filter(Boolean).join("\n\n").split("\n\n").filter(p=>{if(seenParagraphs.has(p))return false;seenParagraphs.add(p);return true;}).join("\n\n");
+ const skeleton=[compact,...(model.startsWith("x-ai/")?additions.map(shortenGeneratedGuidance):additions)].filter(Boolean).join("\n\n").split("\n\n").filter(p=>{if(seenParagraphs.has(p))return false;seenParagraphs.add(p);return true;}).join("\n\n");
  const render=()=>skeleton.replace(/\u0000(\d+)\u0000/g,(_,i:string)=>{const s=slots[Number(i)]!;return [...s.base,...s.chosen.sort((a,b)=>a.order-b.order).map(x=>x.text)].join("\n");}).replace(/\n{3,}/g,"\n\n").trim();
  // A shorter preflight error is preferable to dropping an exact constraint or
  // a DNA lock. Never send a second paid image job automatically.

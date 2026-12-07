@@ -51,7 +51,7 @@ export function openRouterArtworkModel() {
   return process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL;
 }
 
-async function imageDeclineReason(response: Response, model: string) {
+async function imageDeclineReason(response: Response, model: string, promptInfo:PreparedImagePrompt["info"]) {
   const reader = response.body?.getReader();
   const decoder = new TextDecoder();
   let text = "";
@@ -71,11 +71,13 @@ async function imageDeclineReason(response: Response, model: string) {
   let detail = "";
   try {
     const error = JSON.parse(text)?.error;
-    detail = [error?.message, error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
+    detail = [error?.message, typeof error?.metadata?.raw==="object"?JSON.stringify(error.metadata.raw):error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
   } catch {}
+  const maximum=detail.match(/(?:max(?:imum)?(?:imum)?(?: allowed)?(?: prompt)?(?: length)?(?: is| of)?|limit(?: of)?|at most|not exceed)\s*[:=]?\s*(\d{2,7})\s*(characters?|bytes?|tokens?)/i);
+  const lengthInfo="Sent "+promptInfo.sentBytes+" UTF-8 bytes"+(maximum?"; provider reported maximum "+maximum[1]+" "+maximum[2]!.toLowerCase():"")+". No automatic retry was sent.";
   const reason =
     /moderation|safety policy|content.policy|content.filter/i.test(detail) ? "The provider flagged the request under its content policy." :
-    /prompt.{0,40}(too long|length|maximum)|context length/i.test(detail) ? "The provider rejected the prompt length. Spark uses a conservative model-specific budget; try shorter creator direction or a different engine. No automatic retry was sent." :
+    /prompt.{0,80}(too long|length|maximum|too many|limit|exceed)|context length/i.test(detail) ? "The provider rejected the prompt length. "+lengthInfo+" Shorten extra direction or use Tencent." :
     /aspect.ratio|resolution|quality parameter/i.test(detail) ? "The provider rejected the requested image settings." :
     /input.reference|reference image|image.format|mime.type|invalid.image/i.test(detail) ? "The provider rejected a reference image or its format." :
     /privacy|data policy|data collection/i.test(detail) ? "OpenRouter reports a provider data-policy restriction." :
@@ -123,7 +125,7 @@ export async function generateOpenRouterArtwork(
   });
   if (!response.ok) {
     const status = response.status;
-    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model), status);
+    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model, prepared.info), status);
     await response.body?.cancel().catch(() => {});
     throw new ArtworkProviderError(status === 401 ? "OpenRouter authentication failed. Check the server API key." :
       status === 402 ? "OpenRouter credits or API key spending allowance are exhausted." :
