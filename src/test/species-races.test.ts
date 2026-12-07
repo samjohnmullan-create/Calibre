@@ -2,7 +2,9 @@ import {describe,it,expect} from "vitest";
 import {saveRace,readRaces,setRace,selectedRace,raceResolvedProperties,allowedSpeciesOptions,speciesChoiceIsSingle,speciesTraitHidden,setHiddenTraits,setRaceLabel,raceLabel,setSpeciesTraitScope,speciesGroupAccess,anatomyTraitIrrelevant} from "@/lib/ek/species-races";
 import {setSpeciesRule,readSpeciesRules} from "@/lib/ek/species-questionnaire";
 import {inheritedSpeciesFacts,visualLoreContext,setSpeciesLink} from "@/lib/ek/visual-lore";
-const parent=setSpeciesRule([{key:"Skin tone",value:"Fair"},{key:"Ears",value:"Pointed"},{key:"Lifespan",value:"450 years"},{key:"Hair growth",value:"Scalp"}],"Eyes",{mode:"choice",options:["Blue","Gold"],defaultValue:"Gold"});
+let parent=setSpeciesRule([{key:"Skin tone",value:"Fair"},{key:"Ears",value:"Pointed"},{key:"Lifespan",value:"450 years"},{key:"Hair growth",value:"Scalp"}],"Eyes",{mode:"choice",options:["Blue","Gold","Violet","Red","Green"],defaultValue:"Gold"});
+parent=setSpeciesRule(parent,"Skin tone",{mode:"choice",options:["Fair","Charcoal"],defaultValue:"Fair"});
+parent=setSpeciesRule(parent,"Hair growth",{mode:"choice",options:["Scalp","None"],defaultValue:"Scalp"});
 const dark={id:"dark",name:"Dark Elf",description:"Underground lineage",properties:setSpeciesRule([{key:"Skin tone",value:"Charcoal"},{key:"Hair growth",value:"None"},{key:"Hair",value:"Silver"}],"Eyes",{mode:"choice",options:["Violet","Red"],defaultValue:"Violet"})};
 const fixed={id:"wood",name:"Wood Elf",description:"Forest lineage",properties:[{key:"Eyes",value:"Green"}]};
 const species={name:"Elf",type:"species",properties:saveRace(saveRace(parent,dark),fixed)};
@@ -28,7 +30,7 @@ describe("Species group trait access", () => {
   id: "coastal", name: "Coastal", description: "", kind: "subspecies" as const,
   properties: [{ key: "Wings", value: "Feathered" }, { key: "Skin tone", value: "Blue" }],
  };
- const baseline = [{ key: "Arm count", value: "2" }, { key: "Wings", value: "None" }, { key: "Skin tone", value: "Fair" }];
+ const baseline = setSpeciesRule(setSpeciesRule([{ key: "Arm count", value: "2" }, { key: "Wings", value: "None" }, { key: "Skin tone", value: "Fair" }],"Wings",{mode:"choice",options:["None","Membranous","Feathered"],defaultValue:"None"}),"Skin tone",{mode:"choice",options:["Fair","Green","Blue"],defaultValue:"Fair"});
  const withGroups = saveRace(saveRace(baseline, race), subspecies);
 
  it("suggests species-only anatomy without disabling saved legacy differences", () => {

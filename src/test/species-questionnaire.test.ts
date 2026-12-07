@@ -26,6 +26,7 @@ describe("Species anatomy and artwork", () => {
   const properties = saveRace(setSpeciesRule([
    { key: "Sexual dimorphism", value: "Plumage" },
    { key: "Reproductive anatomy", value: "Internal" },
+   { key: "Reproductive organs", value: "Ovipositor" },
   ], "Reproductive organ placement", { mode: "choice", options: ["Pelvic"], defaultValue: "Pelvic" }), lineage);
   const species = { name: "Aven", type: "species", properties };
   const individual = setRace([{ key: "Brood structure", value: "Brood pouch" }], lineage);

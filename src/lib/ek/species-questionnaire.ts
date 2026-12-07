@@ -94,3 +94,8 @@ export function speciesRuleAppliesToIndividual(key:string,individual:unknown):bo
  const stage=Array.isArray(individual)?norm(String(individual.find(p=>p&&typeof p.key==="string"&&norm(p.key)==="life stage")?.value??"")):"";
  return !stage||["adult","middle-aged","elderly","elder","ancient","ageless"].includes(stage);
 }
+
+/** Traits describing population variation rather than one universal individual. */
+export const POPULATION_KEYS=["Build","Typical adult height","Typical adult weight","Body length","Wingspan","Tail length","Limb proportions","Shoulders","Waist","Hips","Muscle definition","Skin tone","Skin texture","Skin undertone","Surface finish","Body covering pattern","Covering thickness","Natural markings","Face shape","Jaw","Cheekbones","Nose","Mouth","Ears","Facial markings","Eyes","Sclera colour","Pupil shape","Eye shape","Eye features","Hair","Hair texture","Hair length","Facial hair"] as const;
+const population=new Set<string>(POPULATION_KEYS.map(s=>s.normalize("NFKC").trim().toLowerCase()));
+export const isPopulationTrait=(key:string)=>population.has(key.normalize("NFKC").trim().toLowerCase());

@@ -1,6 +1,6 @@
 import type {Property} from "./api";
-import {SPECIES_QUESTIONNAIRE,readSpeciesRules,setSpeciesRule,speciesRuleSummary,type TraitRule,type SpeciesQuestion} from "./species-questionnaire";
-import {speciesGroupAccess,readRaces,saveRace,anatomyTraitIrrelevant,type RaceProfile,type SpeciesGroupKind} from "./species-races";
+import {SPECIES_QUESTIONNAIRE,isPopulationTrait,readSpeciesRules,setSpeciesRule,speciesRuleSummary,type TraitRule,type SpeciesQuestion} from "./species-questionnaire";
+import {speciesGroupAccess,readRaces,saveRace,anatomyTraitIrrelevant,speciesChoiceEnvelope,speciesTraitBoundary,groupTraitValueAllowed,groupTraitRuleAllowed,type RaceProfile,type SpeciesGroupKind} from "./species-races";
 import {loreFact,setLoreFact} from "./visual-lore";
 import {isVisualDNALocked} from "./visual-dna";
 import {z} from "zod";
@@ -8,9 +8,7 @@ import {z} from "zod";
 const norm=(s:string)=>s.normalize("NFKC").trim().toLowerCase();
 // These describe within-population appearance and measurements, not the shared
 // body plan, number of organs, reproductive biology or a person's culture/morality.
-export const POPULATION_KEYS=["Build","Typical adult height","Typical adult weight","Body length","Wingspan","Tail length","Limb proportions","Shoulders","Waist","Hips","Muscle definition","Skin tone","Skin texture","Skin undertone","Surface finish","Body covering pattern","Covering thickness","Natural markings","Face shape","Jaw","Cheekbones","Nose","Mouth","Ears","Facial markings","Eyes","Sclera colour","Pupil shape","Eye shape","Eye features","Hair","Hair texture","Hair length","Facial hair"] as const;
-const population=new Set<string>(POPULATION_KEYS.map(norm));
-export const isPopulationTrait=(key:string)=>population.has(norm(key));
+export {POPULATION_KEYS,isPopulationTrait} from "./species-questionnaire";
 const questions=SPECIES_QUESTIONNAIRE.flatMap(s=>s.questions);
 const byKey=new Map(questions.map(q=>[norm(q.key),q]));
 const distinct=(options:readonly string[],max=20)=>[...new Map(options.map(v=>v.trim()).filter(v=>v&&v.length<=160).map(v=>[norm(v),v])).values()].slice(0,max);
@@ -20,7 +18,8 @@ export function populationCandidates(properties:Property[]){
  return questions.filter(q=>isPopulationTrait(q.key)&&q.rule!==false&&!isVisualDNALocked(properties,q.key)&&!anatomyTraitIrrelevant(q.key,k=>loreFact(properties,k))).flatMap(q=>{
   const value=loreFact(properties,q.key),r=rules[q.key];
   if(!value&&!r||r?.mode==="conditional"||r?.mode==="choice"&&!r.defaultValue||r?.mode==="range"&&r.typical===undefined)return [];
-  const next:TraitRule=r?.mode==="choice"?{mode:"choice",options:r.options}:r?.mode==="range"?{mode:"range",min:r.min,max:r.max,unit:r.unit}:{mode:"choice",options:[]};
+  const choices=speciesChoiceEnvelope(properties,q.key);
+  const next:TraitRule=r?.mode==="range"?{mode:"range",min:r.min,max:r.max,unit:r.unit}:{mode:"choice",options:choices??[]};
   return [{key:q.key,value,before:populationRuleText(r),rule:next}];
  });
 }
@@ -50,7 +49,7 @@ function requestedRule(t:DraftTrait,q:SpeciesQuestion):TraitRule|null{
  }
  if(v.mode==="choices"){
   if(q.count||q.units)return null;
-  const options=distinct(v.options);return {mode:"choice",options:options.length>=2?options:[]};
+  const options=distinct(v.options);return {mode:"choice",options};
  }
  if(v.mode==="open"||isPopulationTrait(q.key))return {mode:"choice",options:[]};
  return null;
@@ -84,7 +83,10 @@ export function cleanGroupPlan(parent:Property[],speciesName:string,result:Group
  const changes=new Map<string,ParentVariation>();
  const addParent=(t:DraftTrait,q:SpeciesQuestion)=>{
   if(!isPopulationTrait(q.key)||q.rule===false||isVisualDNALocked(parent,q.key)||changes.has(q.key)||anatomyTraitIrrelevant(q.key,k=>loreFact(parent,k)))return;
-  const rule=parentRuleFor(t,q,parentRules[q.key]);if(!rule)return;
+  const existing=speciesTraitBoundary(parent,q.key),allowed=speciesChoiceEnvelope(parent,q.key);
+  let rule=parentRuleFor(t,q,parentRules[q.key]);if(!rule&&allowed?.length===0)rule=requestedRule(t,q);if(!rule)return;
+  if(allowed?.length){if(rule.mode!=="choice")return;rule={mode:"choice",options:allowed};if(existing?.mode==="choice"&&!existing.defaultValue&&parentRules[q.key]?.mode==="choice")return;}
+  if(allowed?.length===0){const proposed=requestedRule(t,q);if(proposed?.mode!=="choice"||!proposed.options.length)return;rule=proposed;}
   const before=loreFact(parent,q.key);
   // Do not force a narrower set from a previously descriptive population.
   if(rule.mode==="choice"&&rule.options.length&&before&&!parentRules[q.key]){
@@ -106,7 +108,7 @@ export function cleanGroupPlan(parent:Property[],speciesName:string,result:Group
    seen.add(q.key);
    const population=isPopulationTrait(q.key);
    if(!access.canAddDifference(q.key,g.kind)){
-    if(population)addParent({...t,variation:{...t.variation,mode:"open",options:[],min:null,max:null,unit:""}},q);
+    if(population)addParent(q.options?.length||t.variation.mode==="choices"||t.variation.mode==="range"?t:{...t,variation:{...t.variation,mode:"open",options:[],min:null,max:null,unit:""}},q);
     if(!changes.has(q.key)){warn(name+": "+q.key+" needs an eligible species definition first.");continue;}
    }
    const controller=(key:string)=>{const other=g.traits.find(x=>norm(x.key)===norm(key));const field=byKey.get(norm(key));return other&&field&&!isPopulationTrait(field.key)&&access.canAddDifference(field.key,g.kind)?other.value:loreFact(parent,key);};
@@ -116,14 +118,15 @@ export function cleanGroupPlan(parent:Property[],speciesName:string,result:Group
    let rule:TraitRule|undefined;
    if(population){
     const candidate=requestedRule(t,q);if(!candidate){warn(name+": invalid variation for "+q.key+".");continue;}
-    const bound=boundedRule(candidate,parentRules[q.key]??changes.get(q.key)?.rule);
+    const bound=boundedRule(candidate,changes.get(q.key)?.rule??speciesTraitBoundary(parent,q.key));
     if(!bound){warn(name+": "+q.key+" conflicts with the species' existing choices or range.");continue;}
+    if(speciesChoiceEnvelope(parent,q.key)?.length===0&&!changes.has(q.key)){warn(name+": define permitted species choices first for "+q.key);continue;}
     rule=bound;
    }else if(parentRules[q.key]){
     // Preserve explicitly authored conditional/choice/range behaviour for shared anatomy.
     warn(name+": "+q.key+" has a protected species rule; left unchanged.");continue;
-   }else if(norm(value)===norm(loreFact(parent,q.key)))continue;
-   traits.push({key:q.key,value,rule,reason:t.reason.trim(),...(!access.canAddDifference(q.key,g.kind)?{requiresParent:q.key}:{})});
+   }else if(!groupTraitValueAllowed(parent,q.key,value)){warn(name+": "+q.key+" is outside the species options.");continue;}else if(norm(value)===norm(loreFact(parent,q.key)))continue;
+   traits.push({key:q.key,value:rule?.mode==="choice"&&rule.options.length&&(speciesChoiceEnvelope(parent,q.key)!==undefined||changes.get(q.key)?.rule.mode==="choice")?rule.options.join(", "):value,rule,reason:t.reason.trim(),...(!access.canAddDifference(q.key,g.kind)?{requiresParent:q.key}:{})});
   }
   groups.push({id:"group:"+groups.length,name,kind:g.kind,description,traits});
  }
@@ -137,6 +140,8 @@ export function applyGroupPlan(properties:Property[],plan:GroupPlan,selectedPare
  let next=properties;
  for(const v of plan.parentVariations.filter(v=>parentIds.has(v.key))){
   if(!isPopulationTrait(v.key)||isVisualDNALocked(next,v.key))throw Error("Protected population trait: "+v.key);
+  const boundary=speciesChoiceEnvelope(next,v.key);
+  if(boundary?.length&&(!groupTraitRuleAllowed(next,v.key,v.rule)||v.rule.mode==="choice"&&v.rule.options.length!==boundary.length))throw Error("Parent variation cannot broaden or discard recorded choices: "+v.key);
   next=setSpeciesRule(next,v.key,v.rule);
  }
  const access=speciesGroupAccess(next),existing=new Set(readRaces(next).map(r=>norm(r.name)));
@@ -145,12 +150,12 @@ export function applyGroupPlan(properties:Property[],plan:GroupPlan,selectedPare
   let facts:Property[]=[];
   for(const t of g.traits){
    if(!access.canAddDifference(t.key,g.kind)||isVisualDNALocked(next,t.key))throw Error(g.name+" requires approval of parent variation: "+t.key);
-   const parentRule=readSpeciesRules(next)[t.key];
+   const parentRule=speciesTraitBoundary(next,t.key);
    if(t.rule){
-    const checked=boundedRule(t.rule,parentRule);if(!checked)throw Error(g.name+" conflicts with the species rule for "+t.key);
-    if(t.value)facts=setLoreFact(facts,t.key,t.value);
+    const checked=boundedRule(t.rule,parentRule);if(!checked||!groupTraitRuleAllowed(next,t.key,checked))throw Error(g.name+" conflicts with the species rule for "+t.key);
+    if(checked.mode==="choice"&&checked.options.length&&speciesChoiceEnvelope(next,t.key)!==undefined)facts=setLoreFact(facts,t.key,checked.options.join(", "));else if(t.value)facts=setLoreFact(facts,t.key,t.value);
     facts=setSpeciesRule(facts,t.key,checked);
-   }else if(t.value)facts=setLoreFact(facts,t.key,t.value);
+   }else if(t.value){if(!groupTraitValueAllowed(next,t.key,t.value))throw Error(g.name+" exceeds the species choices for "+t.key);facts=setLoreFact(facts,t.key,t.value);}
   }
   const row:RaceProfile={id:id(),name:g.name,kind:g.kind,description:g.description,properties:facts};
   next=saveRace(next,row);existing.add(norm(g.name));
@@ -159,7 +164,7 @@ export function applyGroupPlan(properties:Property[],plan:GroupPlan,selectedPare
 }
 export function groupDraftQuestions(properties:Property[]){
  const access=speciesGroupAccess(properties),rules=readSpeciesRules(properties);
- return questions.filter(eligible).map(q=>({key:q.key,hint:q.hint,options:q.options,units:q.units,count:q.count,population:isPopulationTrait(q.key),recorded:loreFact(properties,q.key),rule:rules[q.key]??null,scope:access.scope(q.key),eligibleKinds:(["race","subspecies","lineage"] as const).filter(k=>access.canAddDifference(q.key,k)),canProposePopulationRule:isPopulationTrait(q.key)&&q.rule!==false&&!isVisualDNALocked(properties,q.key)}));
+ return questions.filter(eligible).map(q=>({key:q.key,hint:q.hint,options:speciesChoiceEnvelope(properties,q.key)??q.options,catalogOptions:q.options,units:q.units,count:q.count,population:isPopulationTrait(q.key),recorded:loreFact(properties,q.key),rule:rules[q.key]??null,scope:access.scope(q.key),eligibleKinds:(["race","subspecies","lineage"] as const).filter(k=>access.canAddDifference(q.key,k)),canProposePopulationRule:isPopulationTrait(q.key)&&q.rule!==false&&!isVisualDNALocked(properties,q.key)}));
 }
 export async function groupDraftBasis(properties:Property[]){
  const source=JSON.stringify(properties.map(p=>[p.key,p.value]));

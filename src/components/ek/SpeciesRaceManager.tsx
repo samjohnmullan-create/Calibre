@@ -1,6 +1,6 @@
 import {useMemo,useState,type ReactNode} from "react";
 import type {Property} from "@/lib/ek/api";
-import {readRaces,saveRace,speciesGroupLabel,setRaceLabel,hiddenTraits,setHiddenTraits,groupTraitKeys,speciesGroupAccess,anatomyTraitIrrelevant,raceResolvedProperties,setRace,SPECIES_GROUP_KINDS,type RaceProfile,type SpeciesGroupKind} from "@/lib/ek/species-races";
+import {readRaces,saveRace,speciesGroupLabel,setRaceLabel,hiddenTraits,setHiddenTraits,groupTraitKeys,speciesGroupAccess,groupTraitIssue,anatomyTraitIrrelevant,raceResolvedProperties,setRace,SPECIES_GROUP_KINDS,type RaceProfile,type SpeciesGroupKind} from "@/lib/ek/species-races";
 import {SpeciesQuestionnaire} from "./SpeciesQuestionnaire";
 import {SPECIES_QUESTION_KEYS,SPECIES_QUESTIONNAIRE,readSpeciesRules} from "@/lib/ek/species-questionnaire";
 import {Button} from "@/components/ui/button";
@@ -27,7 +27,6 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false,spark,art
  const [active,setActive]=useState("");
  const [adding,setAdding]=useState(false);
  const [showAll,setShowAll]=useState(false);
- const [opened,setOpened]=useState<string[]>([]);
  const races=useMemo(()=>readRaces(properties),[properties]);
  const access=useMemo(()=>speciesGroupAccess(properties),[properties]);
  const label=speciesGroupLabel(properties);
@@ -37,19 +36,13 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false,spark,art
  const differences=new Set(current?[
   ...current.properties.filter(p=>!p.key.startsWith("_")).map(p=>lineageTraitKey(p.key)),
   ...Object.keys(readSpeciesRules(current.properties)).map(lineageTraitKey),
-  ...opened,
+  ...SPECIES_QUESTIONNAIRE.flatMap(section=>section.questions.filter(q=>access.canAddDifference(q.key,current.kind)&&(showAll||!anatomyTraitIrrelevant(q.key,k=>loreFact(effective,k)))).map(q=>q.key)),
  ]:[]);
- const savedCount=current?groupTraitKeys(current).filter(canChange).length:0;
+ const savedCount=current?groupTraitKeys(current).filter(k=>!groupTraitIssue(properties,current,k)).length:0;
  const inactiveCount=current?groupTraitKeys(current).length-savedCount:0;
- const choices=SPECIES_QUESTIONNAIRE.map(section=>({
-  ...section,
-  questions:section.questions.filter(question=>
-   access.canAddDifference(question.key,current?.kind)&&!differences.has(question.key)&&
-   (showAll||!anatomyTraitIrrelevant(question.key,key=>loreFact(effective,key)))),
- })).filter(section=>section.questions.length>0);
 
  function select(id:string){
-  setActive(id);setOpened([]);setShowAll(false);
+  setActive(id);setShowAll(false);
  }
  function update(profile:RaceProfile){onChange(saveRace(properties,profile));}
  function create(){
@@ -80,7 +73,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false,spark,art
    <label className="block text-sm">Group name<Input value={current.name} readOnly={readOnly} onChange={e=>{if(e.target.value.trim())update({...current,name:e.target.value});}}/></label>
    <label className="block text-sm">Group type
     <select className="mt-1 min-h-11 w-full rounded border bg-background px-3" value={current.kind??"lineage"} disabled={readOnly}
-      onChange={e=>{setOpened([]);update({...current,kind:e.target.value as SpeciesGroupKind});}}>
+      onChange={e=>{update({...current,kind:e.target.value as SpeciesGroupKind});}}>
      {SPECIES_GROUP_KINDS.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
    </label>
@@ -88,21 +81,7 @@ export function SpeciesRaceManager({properties,onChange,readOnly=false,spark,art
    {artwork&&<SpeciesGroupArtwork key={current.id} context={artwork} group={current} properties={properties} readOnly={readOnly}/>}
    <p className="text-sm text-muted-foreground">{savedCount} active {savedCount===1?"difference":"differences"}{inactiveCount>0&&` · ${inactiveCount} saved but inactive`}</p>
    {!readOnly&&<div className="space-y-2">
-    <label className="block text-sm font-medium">Eligible traits
-     <select className="mt-1 min-h-11 w-full min-w-0 rounded border bg-background px-3" value="" disabled={!choices.length}
-      onChange={event=>{
-       const key=event.target.value;
-       if(key)setOpened(previous=>previous.includes(key)?previous:[...previous,key]);
-      }}>
-      <option value="">{choices.length?"Choose a trait to add":"No traits available to add"}</option>
-      {choices.map(section=>(
-       <optgroup key={section.id} label={section.title}>
-        {section.questions.map(question=><option key={question.key}>{question.key}</option>)}
-       </optgroup>
-      ))}
-     </select>
-    </label>
-    <p className="text-xs text-muted-foreground">Define a shared trait or open variation under Species traits, then permit this group to differ. You do not need to set a single species appearance.</p>
+    <p className="text-xs text-muted-foreground">The sections below mirror Species Creator, but only eligible, defined species traits are shown. Select a subset of the permitted buttons; leave it blank to inherit. Add any new possibility to Species traits first.</p>
     <label className="flex min-h-9 w-fit items-center gap-2 text-xs">
      <input type="checkbox" checked={showAll} onChange={event=>setShowAll(event.target.checked)}/>
      Include traits hidden by anatomy

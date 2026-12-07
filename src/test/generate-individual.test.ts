@@ -6,7 +6,7 @@ import {setSpeciesTraitOverride,inheritedSpeciesFacts} from "@/lib/ek/visual-lor
 import {setVisualDNALock,readVisualDNALocks} from "@/lib/ek/visual-dna";
 import type {Property} from "@/lib/ek/api";
 let parent:Property[]=[{key:"Available sexes",value:"Male, Female"},{key:"Ears",value:"Pointed"},{key:"Hair growth",value:"None"}];
-parent=setSpeciesRule(parent,"Eyes",{mode:"choice",options:["Green","Blue"]});
+parent=setSpeciesRule(parent,"Eyes",{mode:"choice",options:["Green","Blue","Amber","Hazel"]});
 parent=setSpeciesRule(parent,"Hair",{mode:"choice",options:["Silver","Black"]});
 parent=setSpeciesRule(parent,"Typical adult height",{mode:"range",min:170,max:190,unit:"cm"});
 parent=setSpeciesRule(parent,"Horns",{mode:"conditional",conditions:[{field:"Sex",equals:"Female",value:"Short"}]});
