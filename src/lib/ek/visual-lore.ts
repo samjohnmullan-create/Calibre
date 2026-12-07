@@ -1,4 +1,5 @@
 import { extractVisualLore, extractionStats } from "./long-lore-extraction";
+import {privateContextKey} from "./world-context";
 import { markingsForPrompt } from "./anatomical-markings";
 import { visualDNALocksForPrompt } from "./visual-dna";
 import { raceResolvedProperties, selectedRace, setRace, speciesTraitHidden, selectedRaceId } from "./species-races";
@@ -55,7 +56,7 @@ export function speciesDefaultFacts(species:VisualLoreEntry|null|undefined,indiv
   const raceProperties=raceResolvedProperties(species.properties,individual);
   const rules=readSpeciesRules(raceProperties);
   const configured=new Set(Object.keys(rules).map(normalized));
-  const plain=visualLoreFacts(raceProperties).filter(p=>!INDIVIDUAL_ONLY.has(normalized(p.key))&&!configured.has(normalized(p.key))&&!loreProperties(species.properties).some(raw=>raw.key.startsWith("_")&&identityFields.some(f=>f.key===raw.key&&f.label===p.key)));
+  const plain=visualLoreFacts(raceProperties).filter(p=>!privateContextKey(p.key)&&!INDIVIDUAL_ONLY.has(normalized(p.key))&&!configured.has(normalized(p.key))&&!loreProperties(species.properties).some(raw=>raw.key.startsWith("_")&&identityFields.some(f=>f.key===raw.key&&f.label===p.key)));
   const resolved=Object.entries(rules).flatMap(([key,rule])=>{
     if(INDIVIDUAL_ONLY.has(normalized(key))||!speciesRuleAppliesToIndividual(key,individual))return [];
     const value=resolveSpeciesRule(rule,loreProperties(individual));
@@ -99,11 +100,26 @@ export function visualLoreFacts(properties:unknown):Property[] {
     return [{key,value}];
   });
 }
-// Deep-dive packs are canonical writing context, not automatic visual context.
-const isImageFact=(fact:Property)=>!isClinicalSpeciesFact(fact.key)&&!/^Deep dive · /i.test(fact.key.trim());
+// Only reviewed non-private visual Deep Dive fields may enter an image prompt.
+// Keep other Deep Dive fields in writing/review context, and preserve canonical measurement owners.
+const visualDeepFields = new Set([
+ "vitals · movement","vitals · impression","physiology · adaptations","physiology · dimorphism",
+ "customs · greetings","customs · signals","specs · height","specs · weight","specs · span","specs · coat","specs · variants",
+ "botany · size","botany · foliage","botany · bloom","botany · roots","botany · season","botany · identify",
+ "lifeweb · plants","lifeweb · creatures","lifeweb · cycles","lifeweb · ground",
+ "geography · extent","geography · ranges","geography · waters","geography · wastes","geography · forests","geography · islands",
+ "townlife · housing","townlife · shrines","townlife · festivals",
+ "layout · scale","layout · approach","layout · levels","layout · build","layout · use",
+ "form · size","form · weight","form · craft","form · marks","form · wear","form · parts",
+ "script · direction","script · materials","script · marks","script · hands",
+ "atmosphere · first","atmosphere · sights","atmosphere · touch","atmosphere · night",
+ "planet · size","planet · tides","planet · oceans","planet · sky"
+].map(key=>"deep dive · "+key));
+export const isImageFact=(fact:Property)=>!privateContextKey(fact.key)&&!isClinicalSpeciesFact(fact.key)&&(!/^Deep dive · /i.test(fact.key.trim())||visualDeepFields.has(fact.key.trim().toLowerCase()));
+export function visualContextFacts(properties:unknown):Property[]{return visualLoreFacts(properties).filter(isImageFact);}
 function imageTraitRules(properties:unknown) {
   return Object.entries(readSpeciesRules(properties))
-    .filter(([key])=>!isClinicalSpeciesFact(key))
+    .filter(([key])=>!privateContextKey(key)&&!isClinicalSpeciesFact(key))
     .map(([key,rule])=>({key,rule:speciesRuleSummary(rule)}));
 }
 

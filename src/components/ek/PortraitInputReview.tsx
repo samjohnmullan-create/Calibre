@@ -68,7 +68,7 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
       </div>
       <details className="text-xs">
         <summary className="cursor-pointer py-2 font-medium">Connected world lore ({review.connectedLore.length})</summary>
-        {review.connectedLore.length ? <ul className="space-y-2">{review.connectedLore.map((item,i)=><li key={i} className="break-words"><strong>{item.name}</strong> · {item.type}<p>{item.relationships.join(", ")}</p><p className="text-muted-foreground">{item.retainedChars.toLocaleString()} / {item.sourceChars.toLocaleString()} body characters included</p></li>)}</ul> : <p className="text-muted-foreground">No additional connected entries in this request.</p>}
+        {review.connectedLore.length ? <ul className="space-y-2">{review.connectedLore.map((item,i)=><li key={i} className="break-words"><strong>{item.name}</strong> · {item.type}<p>{item.relationships.join(", ")}</p><p className="text-muted-foreground">{item.retainedChars.toLocaleString()} / {item.sourceChars.toLocaleString()} body characters included</p>{item.eligibleFacts!==undefined&&<p className="text-muted-foreground">{item.includedFacts??0} / {item.eligibleFacts} eligible saved fields in source context{item.omittedFacts?` · ${item.omittedFacts} omitted by budget`:""}</p>}</li>)}</ul> : <p className="text-muted-foreground">No additional connected entries in this request.</p>}
       </details>
       <details className="text-xs">
         <summary className="cursor-pointer py-2 font-medium">Compiled prompt</summary>
