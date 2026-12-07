@@ -2,6 +2,7 @@ import type { WorldPlan } from "../world-plan";
 import type { Pt } from "../geometry";
 import { classifyBiome,NATURAL_BIOMES,FANTASY_BIOMES,isHexColor } from "../climate";
 import { physicalGrid } from "../world-geography";
+import {modelOceanDepths,oceanDepthColor} from "../world-geology";
 
 const SEA="#2f5e89",LAND=[137,159,101];
 /** Exact vector coastline, lake and river positions, with a modelled terrain fill.
@@ -33,6 +34,14 @@ export function renderPhysicalMap(plan:WorldPlan,width:number,height:number,worl
  const path=(pts:Pt[],closed=false)=>{out.beginPath();append(pts,closed);};
  const signedArea=(ring:Pt[])=>ring.reduce((n,p,i)=>{const q=ring[(i+1)%ring.length];return n+p[0]*q[1]-q[0]*p[1];},0);
  out.fillStyle=SEA;out.fillRect(0,0,width,height);
+ const ocean=modelOceanDepths(plan,width/height,world);
+ if(ocean){
+  const water=document.createElement("canvas");water.width=ocean.width;water.height=ocean.height;
+  const waterCtx=water.getContext("2d");if(!waterCtx)throw Error("Could not render ocean depths.");
+  const image=waterCtx.createImageData(ocean.width,ocean.height);
+  for(let i=0;i<ocean.depthM.length;i++)image.data.set([...oceanDepthColor(ocean.depthM[i]),255],4*i);
+  waterCtx.putImageData(image,0,0);out.imageSmoothingEnabled=true;out.drawImage(water,0,0,width,height);
+ }
  out.save();out.beginPath();
  for(const ring of plan.landmasses)append(signedArea(ring)<0?[...ring].reverse():ring,true);
  out.clip();
