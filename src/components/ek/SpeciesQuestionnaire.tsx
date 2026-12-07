@@ -4,6 +4,8 @@ import type {Property} from "@/lib/ek/api";
 import {loreFact,setLoreFact} from "@/lib/ek/visual-lore";
 import {SPECIES_BODY_PLAN,SPECIES_QUESTIONNAIRE,readSpeciesRules,setSpeciesRule,speciesRuleSummary,type TraitRule,type SpeciesQuestion} from "@/lib/ek/species-questionnaire";
 import {Button} from "@/components/ui/button";
+import {SparkIcon} from "./SparkIcon";
+import {speciesSectionReviewArea,type ReviewArea} from "@/lib/ek/review-extras";
 import {Input} from "@/components/ui/input";
 import {Textarea} from "@/components/ui/textarea";
 import {cn} from "@/lib/utils";
@@ -126,13 +128,14 @@ function QuestionValue({question,value,onChange,readOnly}:{question:SpeciesQuest
  </div>;
 }
 
-export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage"}:{
+export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,traitKeys,groupKind="lineage",onReviewSection}:{
  properties:Property[];
  onChange:(properties:Property[])=>void;
  readOnly?:boolean;
  parent?:Property[];
  traitKeys?:ReadonlySet<string>;
  groupKind?:SpeciesGroupKind;
+ onReviewSection?:(area:ReviewArea)=>void;
 }){
  const [expanded,setExpanded]=useState<string[]>([]);
  const [editing,setEditing]=useState("");
@@ -202,7 +205,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
    <h2 className="font-display text-2xl">Species creator</h2>
    {!readOnly&&<p className="text-sm text-muted-foreground">Tap the label beside a trait to choose which groups can change it. Species-only traits are shared by every race and subspecies. New population appearance fields start with open variation. Choose Fixed only when the characteristic is genuinely universal; choices and ranges can narrow the individual possibilities.</p>}
    <label className="flex min-h-10 w-fit items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>Show all fields</label>
-   <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}</div></details>
+   <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Body plan</summary><div className="mt-3">{renderQuestion(SPECIES_BODY_PLAN)}{!readOnly&&onReviewSection&&<Button type="button" variant="outline" size="sm" className="mt-3 min-h-10" onClick={()=>onReviewSection("species-body-plan")}><SparkIcon className="mr-1 size-4"/>Review body plan</Button>}</div></details>
   </>}
   {SPECIES_QUESTIONNAIRE.map(section=>{
    const questions=section.questions.filter(q=>(parent||q!==SPECIES_BODY_PLAN)&&visible(q));
@@ -214,7 +217,7 @@ export function SpeciesQuestionnaire({properties,onChange,readOnly=false,parent,
       onClick={()=>setExpanded(old=>open?old.filter(id=>id!==section.id):[...old,section.id])}>
       <span>{section.title}</span><span className="text-xs text-muted-foreground">{filled}/{questions.length} · {open?"−":"+"}</span>
      </button>
-    {open&&<div className="space-y-5 divide-y border-t p-3 [&>div+div]:pt-4">{questions.map(renderQuestion)}</div>}
+    {open&&<div className="space-y-5 divide-y border-t p-3 [&>div+div]:pt-4">{!parent&&!readOnly&&onReviewSection&&<Button type="button" size="sm" variant="outline" className="min-h-10 whitespace-normal" onClick={()=>onReviewSection(speciesSectionReviewArea(section.id))}><SparkIcon className="mr-1 size-4"/>Review {section.title} with Spark</Button>}{questions.map(renderQuestion)}</div>}
    </div>;
   })}
   {!!otherTraits.length&&<details className="rounded-lg border p-3">
