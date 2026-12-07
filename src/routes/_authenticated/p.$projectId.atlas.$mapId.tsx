@@ -1130,7 +1130,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           onDelete={() => void saveMarker({ t: "delete", f: selectedF })} />}
         {selectedF && selectedF.kind !== "marker" && tool === "select" && !picker && inspectorCollapsed && <Button variant="secondary" className="absolute right-3 top-32 z-30 max-w-48 truncate" onClick={() => setInspectorCollapsed(false)}>Inspect {nameOf(selectedF) || "object"}</Button>}
         {inspectorVisible && selectedF && (
-          <FeaturePanel key={selectedF.id} projectId={projectId} map={map} calendar={mapCal} calendarReady={chronologyReady} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
+          <FeaturePanel key={selectedF.id} projectId={projectId} map={map} calendar={mapCal} calendarReady={chronologyReady} year={year} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
             presetType={newId === selectedF.id ? newLoreType ?? presetOf(presetId)?.loreType : undefined}
             gridRef={mapView.grid ? gridRefOf(selectedF.kind === "marker" || selectedF.kind === "label" ? [selectedF.geometry[0]] : selectedF.geometry) : null}
             onAddRegion={selectedF.kind === "area" && selLayerCat === "landmass" ? () => startNestedRegion(selectedF) : undefined}
