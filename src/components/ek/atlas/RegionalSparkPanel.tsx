@@ -36,7 +36,7 @@ export function RegionalSparkPanel({map,feature,year}:{map:MapRow;feature:Featur
   setItems(old=>old.map(i=>i.id===item.id?{...i,attempted:true,error:undefined}:i));
   try{
    const r=await save({data:{...scope,stamp,draft:item.draft,draftId:item.id}});
-   if(!r.ok){setItems(old=>old.map(i=>i.id===item.id?{...i,error:r.error}:i));return;}
+   if(!r.ok){setItems(old=>old.map(i=>i.id===item.id?{...i,error:r.error,attempted:r.retrySame}:i));return;}
    setStamp(r.stamp);setItems(old=>old.map(i=>i.id===item.id?{...i,saved:true}:i));
   }catch(e){setItems(old=>old.map(i=>i.id===item.id?{...i,error:e instanceof Error?e.message:"Save failed; retry this item."}:i));}
   finally{

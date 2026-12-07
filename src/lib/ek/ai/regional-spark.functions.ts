@@ -83,7 +83,7 @@ export const suggestRegionalLore=createServerFn({method:"POST"}).middleware([req
    for(const e of graph.entries)if(allowedIds.has(e.id))priority.add(e.id);
    const query=[data.brief,feature.label,linked?.name,physical.facts?.modelledBiomes.join(" "),data.focus].filter(Boolean).join(" ");
    const ranked=[...allowed.filter(e=>priority.has(e.id)),...rankContextNeighbors(allowed.filter(e=>!priority.has(e.id)),query)].slice(0,40);
-   const contextBudget=budgetLoreRecords(ranked.map(e=>({id:e.id,name:e.name,type:e.type,summary:e.summary,body_text:e.body_text?.slice(0,2400),properties:authoredContextFacts(e.properties).filter(p=>!isDeepProperty(p.key)),deepDive:boundDeepFacts(resolvedDeepProperties(e,allowed))})),20000,query);
+   const contextBudget=budgetLoreRecords(ranked.map(e=>({id:e.id,name:e.name,type:e.type,summary:e.summary,body_text:e.body_text?.slice(0,2400),properties:authoredContextFacts(e.properties).filter(p=>!isDeepProperty(p.key)),deepDive:authoredContextFacts(boundDeepFacts(resolvedDeepProperties(e,allowed)))})),20000,query);
    const knownNames=(loreResult.data??[]).map(e=>e.name);
    const {charged}=await import("./coins.server");
    return await charged(context.userId,"write",async mode=>{
@@ -101,7 +101,7 @@ export const suggestRegionalLore=createServerFn({method:"POST"}).middleware([req
 export const saveRegionalLoreDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
  .inputValidator((v:unknown)=>regionScopeSchema.extend({stamp:regionStampSchema,draft:regionalDraftSchema,draftId:z.string().uuid()}).parse(v))
  .handler(async({data,context})=>{
-  let created=false;
+  let created=false,writeStarted=false;
   try{
    const db=context.supabase,r=await readRegion(db,data),{map,feature}=r;
    if(!regionStampMatches(r.stamp,data.stamp))throw Error("The map or region changed. Generate a fresh regional review before saving.");
@@ -119,10 +119,11 @@ export const saveRegionalLoreDraft=createServerFn({method:"POST"}).middleware([r
     const duplicate=await db.from("lore_entries").select("id").eq("project_id",map.project_id).ilike("name",escaped).limit(1);
     if(duplicate.error)throw Error("Could not check for duplicate lore.");
     if(duplicate.data?.length)throw Error("Lore with that name already exists. Link it instead or edit the proposed name.");
+    writeStarted=true;
     const inserted=await db.from("lore_entries").insert({id:data.draftId,project_id:map.project_id,realm_id:map.realm_id,name:draft.name,type:draft.type,summary:draft.summary,properties:properties as never}).select("id").single();
     if(inserted.error||!inserted.data)throw Error("The draft could not be saved.");
    }
-   created=true;
+   created=true;writeStarted=true;
    if(draft.type==="region"){
     const saved=await db.from("map_features").update({lore_entry_id:data.draftId,label:null}).eq("id",feature.id).eq("project_id",map.project_id).eq("updated_at",feature.updated_at).is("lore_entry_id",null).select("updated_at").maybeSingle();
     if(saved.error||!saved.data)throw Error("The region draft exists, but its map link failed. Link the saved draft from the inspector or retry.");
@@ -131,5 +132,5 @@ export const saveRegionalLoreDraft=createServerFn({method:"POST"}).middleware([r
    const link=await db.from("entity_relationships").upsert({project_id:map.project_id,source_id:data.draftId,target_id:r.linked!.id,rel_type:regionalRelation(draft.type)},{onConflict:"source_id,target_id,rel_type",ignoreDuplicates:true});
    if(link.error)throw Error("The draft was saved but its regional relationship failed. Retry this item to repair its link.");
    return {ok:true as const,stamp:r.stamp,entryId:data.draftId};
-  }catch(e){return {ok:false as const,error:(e instanceof Error?e.message:"The regional draft could not be saved.")+(created?" A draft entry may already exist; retry without changing the item.":"")};}
+  }catch(e){return {ok:false as const,error:(e instanceof Error?e.message:"The regional draft could not be saved.")+(created?" A draft entry may already exist; retry without changing the item.":""),retrySame:writeStarted};}
  });
