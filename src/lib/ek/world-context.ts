@@ -98,3 +98,43 @@ export function rankContextNeighbors<T extends ContextEntry>(entries:readonly T[
  const score=(e:T)=>[...terms].filter(t=>scores.get(e.id)?.has(t)).length;
  return [...entries].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id));
 }
+
+/** Retain identity for as many authorized lore records as fit, then distribute
+ * whole facts in priority order. Omission counts describe the supplied projection,
+ * not fields excluded earlier by permission or historical rules. */
+export function budgetLoreRecords<T extends {id:string;name:string;type:string;properties:readonly {key:string;value:string}[];deepDive:readonly {key:string;value:string}[];body_text?:string|null;summary?:string|null}>(records:readonly T[],maxBytes:number,query=""){
+  if (!Number.isFinite(maxBytes)||maxBytes<2) throw new Error("Invalid context budget");
+  const encoder=new TextEncoder();
+  const fits=(value:unknown)=>encoder.encode(JSON.stringify(value)).length<=maxBytes;
+  const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[]);
+  const score=(p:{key:string;value:string})=>[...new Set((p.key+" "+p.value).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])].filter(t=>terms.has(t)).length;
+  const output:{id:string;name:string;type:string;properties:{key:string;value:string}[];deepDive:{key:string;value:string}[];summary?:string|null;body_text?:string|null;omittedFacts:number;partial:boolean}[]=[];
+  const selected:T[]=[];
+  for(const record of records){
+    const stub={id:record.id,name:record.name,type:record.type,properties:[],deepDive:[],omittedFacts:record.properties.length+record.deepDive.length,partial:true};
+    if(fits([...output,stub])){output.push(stub);selected.push(record);}
+  }
+  // Try complete records first, but reserve the identity of other records.
+  for(let i=0;i<selected.length;i++){
+    const record=selected[i]!, previous=output[i]!;
+    const full={...record,properties:[...record.properties],deepDive:[...record.deepDive],omittedFacts:0,partial:false};
+    output[i]=full;
+    if(!fits(output))output[i]=previous;
+  }
+  const queues=selected.map((record,i)=>output[i]!.partial?[...record.properties.map(f=>({f,area:"properties" as const})),...record.deepDive.map(f=>({f,area:"deepDive" as const}))].sort((a,b)=>score(b.f)-score(a.f)):[]);
+  for(let round=0;round<Math.max(0,...queues.map(q=>q.length));round++){
+    for(let i=0;i<queues.length;i++){
+      const item=queues[i]![round],row=output[i]!;
+      if(!item)continue;
+      row[item.area].push(item.f);row.omittedFacts--;
+      if(!fits(output)){row[item.area].pop();row.omittedFacts++;}
+    }
+  }
+  for(let i=0;i<selected.length;i++){
+    const row=output[i]!,record=selected[i]!;
+    if(!row.partial)continue;
+    if(record.summary){row.summary=record.summary;if(!fits(output))delete row.summary;}
+    if(record.body_text){row.body_text=record.body_text;if(!fits(output))delete row.body_text;}
+  }
+  return {records:output,omittedRecords:records.length-output.length};
+}
