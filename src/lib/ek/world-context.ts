@@ -4,7 +4,7 @@ const privateDeepKeys=new Set(DEEP_PACKS.flatMap(pack=>pack.fields.filter(f=>f.a
 /** These fields are kept in the author record but not automatically exported to generic model context. */
 export function privateContextKey(key:string):boolean {
  const k=key.trim().toLowerCase();
- return /secret|private|password|credential|hidden truth|^deep dive · mature-anatomy · /i.test(k)||privateDeepKeys.has(k);
+ return /\b(?:secrets?|private|passwords?|credentials?|api key|access token)\b|hidden truth|^deep dive · mature-anatomy · /i.test(k)||privateDeepKeys.has(k);
 }
 /** Shared conservative projection of authored text facts, excluding internal and private fields. */
 export function authoredContextFacts(properties: unknown): {key:string;value:string}[] {
@@ -13,7 +13,7 @@ export function authoredContextFacts(properties: unknown): {key:string;value:str
     if (!p || typeof p !== "object") return [];
     const {key, value} = p as {key?: unknown; value?: unknown};
     if (typeof key !== "string" || typeof value !== "string" || !key.trim() || !value.trim() ||
-      key.trim().startsWith("_") || privateContextKey(key) || /^(?:token|figure|banner|cover|reference|clothing|portrait|artwork)(?: image| path| url| style| design)?$|(?:image|storage|asset|file) path$|(?:image|audio|video) url$/i.test(key.trim())) return [];
+      key.trim().startsWith("_") || privateContextKey(key) || /^(?:token|figure image|clothing image|clothing base figure|banner image|banner design|token image|token style|(?:figure|banner|cover|reference|portrait|artwork|token|clothing) (?:image|path|url))$|(?:image|storage|asset|file) path$|(?:image|audio|video) url$/i.test(key.trim())) return [];
     // A slash can be a measurement, choice separator or ordinary prose, not a file reference.
     if (/^(?:https?:\/\/|data:|blob:)/i.test(value.trim()) || /\.(?:webp|png|jpe?g|gif|svg|mp3|wav|mp4)(?:[?#].*)?$/i.test(value.trim())) return [];
     return [{key,value}];
