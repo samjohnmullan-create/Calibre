@@ -224,6 +224,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
         parental ? "The parental references show separate relatives; preserve the offspring’s own approved identity and use only compatible hereditary facial cues." : portrait.mode === "reference" ? "Preserve identity from existing visual references but adopt the requested photographic style, framing and setting; ignore any painted or illustrated rendering style in the references, and do not copy outfits or clothing from references unless they match this entry's own described clothing." : "Generate a new image faithful to the subject lore, without using existing visual references.",
       ].filter(Boolean).join(". ");
       prompt = artworkPrompt(generationEntry, brief, rules,species,selectedStyle);
+    }
+    if(!editing&&!anatomyDiagram&&!referenceSheet){
       // Automatic neighbours share the same canon and temporal boundaries as scenes.
       let connected:Awaited<ReturnType<typeof loadConnectedContext>>;
       try{connected=await loadConnectedContext(caller.supabase,project_id,[entry_id],{year:evolution?.year,query:brief+" "+(entry.summary??"")});}
