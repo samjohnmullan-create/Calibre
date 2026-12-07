@@ -1,0 +1,7 @@
+# Atlas: physical geography foundation
+
+New original worlds plan coastlines in normalized coordinates along with the existing relief, lakes, rivers and biome data. Atlas renders a low-resolution land/relief/climate guide with rivers and lakes already drawn before paid artwork generation. The server requires the reference when a new plan contains coastlines; the current image model is asked to style that exact geography. Existing artwork, imported sketches and legacy plans are not rewritten. The review exposes planned coastline positions and a coarse land-mask mismatch warning.
+
+The existing drainage model supplies a first river network only if the plan has no rivers and an explicit scale. It is approximate, uses the selected aspect, and does not replace authored water. Raster climate is Earth-like and may differ from special authored biome plans; exact physical simulation, guaranteed pixel alignment, seam-crossing polygon topology, independently tested image model selection, editable regions, and persistent canonical terrain are follow-up work. The image guide is not a second independent map or an accepted terrain overlay. The final image model can still move geography; human review remains required to keep the plan. No database migration or automatic change to existing worlds.
+
+Tests: land/lake raster, legacy preservation, schema round-trip, invalid coastline, and the API reference/billing contract.

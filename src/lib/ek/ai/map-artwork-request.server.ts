@@ -88,11 +88,13 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const planet = mapLatitudes
     ? planetPrompt(mapLatitudes, Number.isFinite(span) && span > 0 ? span : null, styleRef === "builtin:satellite" || /satellite|orbital/i.test(rules.terrain + rules.view), globeMap) : "";
   if (planet && (kind === "world" || kind === "sketch")) parts.push(planet);
+  let geographyReferenceRequired = false;
   if ((kind === "world" || kind === "sketch") && form.get("world_plan")) {
     const raw = form.get("world_plan");
     if (typeof raw !== "string" || raw.length > 100_000) return new Response("Invalid world plan.", { status: 400 });
     try {
       const plan = worldPlanInputSchema.parse(JSON.parse(raw));
+      geographyReferenceRequired = kind === "world" && !!plan.landmasses?.length;
       parts.push(biomeRequestPrompt(plan.requestedBiomes ?? []));
       if (kind === "world" && plan.geographyVariation) parts.push(geographyVariationPrompt(plan.geographyVariation));
       parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify(plan));
@@ -100,6 +102,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   }
   let image: Blob | null = null;
   if (kind === "world") {
+    if (geographyReferenceRequired) {
+      image = await mapReference(form.get("geography_reference"));
+      if (!image) return new Response("The geographical reference is missing or invalid.", { status: 400 });
+      parts.push("The input is the authoritative physical geography guide. Render its coastlines, relief, lakes, river network and biome distribution directly into the base artwork; do not relocate or remove them or invent major physical features. The reference is not a decorative overlay. Preserve exact positions, scale and projection; only change visual treatment.");
+    }
     parts.push(`Create a top-level world map. ${brief}`, context && `Known world lore: ${context}`,
       "Fill the whole canvas edge to edge with geography, not a decorative frame. Do not shrink continents into equal framed slots. On a whole-world map, retain both polar regions at the top and bottom; polar coastlines and ice may meet the frame naturally. Ocean gaps must be uneven, not identical gutters.");
   } else if (kind === "sketch") {
@@ -144,7 +151,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   try {
     const [width, height] = size.split("x").map(Number);
     const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
-    const references = image ? [{ path: "map-reference", label: kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
+    const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, TENCENT_IMAGE_MODEL, {
       map: true, binary: !stream, cloudResolution: isHdSize(size) ? "4K" : globeMap ? "2K" : "1.5K", tencent: { aspectRatio },
     });

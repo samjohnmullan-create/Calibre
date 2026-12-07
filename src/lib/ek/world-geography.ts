@@ -1,0 +1,40 @@
+import type { WorldPlan } from "./world-plan";
+import { pointInPolygon, bbox, type Pt } from "./geometry";
+import { heightfield } from "./elevation";
+import { simulate } from "./climate";
+import { drainageModel, type PlanningGrid } from "./geography-planning";
+
+/** Planned land, independent of image colours. Lakes are holes in this physical land mask. */
+export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, width:number,height:number): Uint8Array {
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width*height>262144)throw Error("Invalid geography raster.");
+  const mask=new Uint8Array(width*height);
+  const paint=(rings:Pt[][],value:number)=>{
+    for(const ring of rings){
+      if(ring.length<3)continue;
+      const b=bbox(ring);
+      const x0=Math.max(0,Math.floor(b.x0*width)),x1=Math.min(width-1,Math.ceil(b.x1*width));
+      const y0=Math.max(0,Math.floor(b.y0*height)),y1=Math.min(height-1,Math.ceil(b.y1*height));
+      for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(pointInPolygon([(x+.5)/width,(y+.5)/height],ring))mask[y*width+x]=value;
+    }
+  };
+  paint(plan.landmasses??[],1);
+  paint(plan.lakes.map(l=>l.pts),0);
+  return mask;
+}
+export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean):PlanningGrid {
+  if(!Number.isFinite(aspect)||aspect<.25||aspect>4)throw Error("Invalid map proportions.");
+  const width=Math.max(2,Math.round(128*Math.min(1,aspect))),height=Math.max(2,Math.round(128*Math.min(1,1/aspect)));
+  const land=plannedLandMask(plan,width,height);
+  const heightM=heightfield(plan.elevation,land,width,height,aspect);
+  // This default is for visualization only; generated rivers require an explicit scale.
+  const spanKm=plan.spanKm??40000;
+  const {temp:temperature,rain}=simulate(heightM,land,width,height,plan.latitudes,spanKm/width,null,world);
+  return {width,height,land,heightM,temperature,rain,latitudes:plan.latitudes,spanKm,world};
+}
+/** Preserve authored/planned water. Derive a first drainage network only when none was supplied. */
+export function completePhysicalPlan(plan:WorldPlan,aspect:number,world:boolean):WorldPlan {
+  if(!plan.landmasses?.length||plan.rivers.length||!plan.spanKm)return plan;
+  const grid=physicalGrid(plan,aspect,world);
+  const streams=drainageModel(grid).streams;
+  return streams.length?{...plan,rivers:streams.map((s,i)=>({name:"River "+(i+1),pts:s.pts}))}:plan;
+}
