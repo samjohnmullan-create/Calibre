@@ -18,6 +18,7 @@ import { BUILTIN_TYPES, REL_TYPES } from "@/lib/ek/lore-types";
 import { loreReviewSchema,reviewProperties } from "@/lib/ek/lore-review";
 import { blankReviewFields,cleanReviewFieldFacts } from "@/lib/ek/review-fields";
 import {selectedSpeciesId} from "@/lib/ek/visual-lore";
+import {SPECIES_LINK_KEY} from "@/lib/ek/species-link-keys";
 import { footprint, spanOf } from "@/lib/ek/distance";
 
 import type { reviewInput } from "./lore-review-input";
@@ -36,7 +37,7 @@ export async function loadSpecialistReviewContext(db:SupabaseClient<Database>,pr
  if(baselineRows.error||template.error||entry.error)throw Error("Specialist context could not be read.");
  const baselines=baselineRows.data??[],species=baselines.find(e=>e.id===selectedSpeciesId(subject.properties)&&e.type==="species")??null;
  if(selectedSpeciesId(subject.properties)&&!species)throw Error("The linked species is unavailable for review; check the species link first.");
- const members=subject.type==="species"?await readAllPages(async(offset,size)=>{const r=await db.from("lore_entries").select("id,name,type,summary").eq("project_id",projectId).eq("is_secret",false).in("type",["character","ruler"]).contains("properties",[{key:"_species_entry_id",value:entryId}]).order("id").range(offset,offset+size-1);if(r.error)throw Error("Species members could not be read.");return r.data;}):[];
+ const members=subject.type==="species"?await readAllPages(async(offset,size)=>{const r=await db.from("lore_entries").select("id,name,type,summary").eq("project_id",projectId).eq("is_secret",false).in("type",["character","ruler"]).contains("properties",JSON.stringify([{key:SPECIES_LINK_KEY,value:entryId}])).order("id").range(offset,offset+size-1);if(r.error)throw Error("Species members could not be read.");return r.data;}):[];
  const ctx:SpecialistContext={species,baselines,template:template.data?.fields??[],visibleIds:ids};
  const tags=entry.data.tags??[];const worldTags=worldTagCounts(catalog).map(t=>t.tag);
  const edges=relationships.filter(e=>(e.source_id===entryId||allowed.has(e.source_id))&&(e.target_id===entryId||allowed.has(e.target_id)));
