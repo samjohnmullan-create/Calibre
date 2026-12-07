@@ -6,6 +6,7 @@ import { clothingReferenceDirection } from "@/lib/ek/garment-references";
 import { compileModelPrompt } from "./model-prompt";
 import { parentalReferenceDirection } from "@/lib/ek/parental-references";
 import { getCloudArtworkModel, GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
+import {atlasMapTestModel,atlasBenchmarkSettings} from "./atlas-map-benchmark";
 import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -23,7 +24,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
-type ArtworkOptions = { map?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
 export function prepareOpenRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): PreparedImagePrompt {
   if (options?.map) return budgetArtworkPrompt(prompt,prompt,model);
@@ -91,7 +92,9 @@ export async function generateOpenRouterArtwork(
 ): Promise<Response> {
   checkArtworkReferences(refs);
   const model = selectedModel ?? options?.legacyModel ?? openRouterArtworkModel();
-  const cloud = getCloudArtworkModel(model);
+  const benchmark = options?.map && options.mapBenchmark ? atlasBenchmarkSettings(model,size) : null;
+  if(options?.mapBenchmark&&!benchmark)throw new ArtworkProviderError("Unsupported Atlas benchmark model or dimensions.",400);
+  const cloud = getCloudArtworkModel(model) ?? (benchmark ? atlasMapTestModel(model) : undefined);
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
   const highRes=model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
@@ -102,9 +105,9 @@ export async function generateOpenRouterArtwork(
   if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
   if (!MODELS.has(model) && !cloud && !riverflow) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const recraft = model.startsWith("recraft/");
-  const aspectRatio = artworkOutputRatio(size,model);
+  const aspectRatio = benchmark?.aspectRatio ?? artworkOutputRatio(size,model);
   const cloudSettings = model === GROK_IMAGE_MODEL ? { resolution: "1K", quality: "low" } :
-    recraft || model === MUSE_IMAGE_MODEL ? {} : { resolution: options?.cloudResolution ?? "1K" };
+    recraft || model === MUSE_IMAGE_MODEL ? {} : { resolution: benchmark?.resolution ?? options?.cloudResolution ?? "1K" };
   const references = await Promise.all(refs.map(async ref =>
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));

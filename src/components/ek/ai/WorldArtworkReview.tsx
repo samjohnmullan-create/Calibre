@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { loadImage } from "@/lib/ek/ai/map-gen-client";
-import { landMask, smoothMask } from "@/lib/ek/landmass";
-import { reviewWorldArtwork, type ArtworkPlanReview } from "@/lib/ek/world-artwork-review";
+import { inspectMapImage } from "@/lib/ek/ai/map-image-review";
+import type { ArtworkPlanReview } from "@/lib/ek/world-artwork-review";
 import type { WorldPlan } from "@/lib/ek/world-plan";
 import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
@@ -20,15 +19,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     setResult(null);setError("");
     void (async()=>{
       try{
-        const image=await loadImage(src);
-        const scale=Math.min(1,384/Math.max(image.naturalWidth,image.naturalHeight));
-        const w=Math.max(2,Math.round(image.naturalWidth*scale)),h=Math.max(2,Math.round(image.naturalHeight*scale));
-        const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
-        const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Map preview unavailable.");
-        ctx.drawImage(image,0,0,w,h);
-        const px=ctx.getImageData(0,0,w,h).data;
-        const mask=smoothMask(landMask(px,w,h),w,h);
-        const report=reviewWorldArtwork(plan,mask,w,h,globe);
+        const {report}=await inspectMapImage(src,plan,globe);
         if(live)setResult(report);
       }catch{if(live)setError("The automatic artwork check could not run. You can still inspect the overlay manually.");}
     })();
@@ -62,6 +53,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
         <div className="rounded border p-2"><p className="text-muted-foreground">Detected land</p><strong>{Math.round(result.landFraction*100)}%</strong></div>
         <div className="rounded border p-2"><p className="text-muted-foreground">Central land coverage</p><strong>{Math.round(result.centralLandFraction*100)}%</strong></div>
       </div>
+      {result.landOverlap!==null&&<p className="text-xs">Estimated planned-land overlap: <strong>{Math.round(result.landOverlap*100)}%</strong>{result.lakeWaterShare!==null?" · Lake water retention: "+Math.round(result.lakeWaterShare*100)+"%":""}</p>}
       <p className="text-xs text-muted-foreground">Colour-based estimates of the rectangular image, not measured planetary area. Unusual art styles can confuse the detector.</p>
       <details className="rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Review notes ({result.issues.length+result.warnings.length})</summary>
         {result.issues.length+result.warnings.length?<ul className="mt-2 space-y-1 text-xs">{[...result.warnings,...result.issues.map(i=>i.message)].map((message,i)=><li key={i}>{message}</li>)}</ul>:<p className="mt-2 text-xs text-muted-foreground">No obvious land-mask or plan consistency warnings. This does not verify the actual mountain heights.</p>}

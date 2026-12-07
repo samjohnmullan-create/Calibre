@@ -129,3 +129,28 @@ it("requires and forwards physical geography for new planned world maps before b
   expect(payload.input_references).toEqual([{type:"image_url",image_url:{url:"data:image/png;base64,"+png}}]);
   expect(payload.prompt).toContain("authoritative physical geography guide");
 });
+
+it("compares supported providers with the same fixed geography and prompt",async()=>{
+ const provider=vi.fn().mockImplementation(async()=>Response.json({data:[{b64_json:png}]}));
+ vi.stubGlobal("fetch",provider);
+ const {makeWorldPlan}=await import("@/lib/ek/world-plan");
+ const plan=makeWorldPlan({lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:"",landmasses:[[{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:.8},{x:.2,y:.8}]]},{north:90,south:-90},40000);
+ const body=await request("world","2048x1024").formData();
+ body.set("world_plan",JSON.stringify(plan));body.set("geography_reference",reference());
+ for(const model of ["tencent/hy-image-v3.5-preview","bytedance-seed/seedream-5-5","recraft/recraft-v4.1-utility"]){
+  body.set("benchmark_model",model);
+  const response=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+  expect(response.status).toBe(200);await response.text();
+ }
+ const payloads=provider.mock.calls.map(([,init])=>JSON.parse(init.body));
+ expect(payloads.map(p=>p.aspect_ratio)).toEqual(["2:1","2:1","2:1"]);
+ expect(payloads.map(p=>p.resolution)).toEqual(["2K","2K",undefined]);
+ expect(new Set(payloads.map(p=>p.prompt)).size).toBe(1);
+ expect(payloads.every(p=>p.input_references[0].image_url.url==="data:image/png;base64,"+png)).toBe(true);
+ expect(reserve).toHaveBeenCalledTimes(3);
+ body.set("benchmark_model","unknown/model");
+ expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);
+ body.set("benchmark_model","bytedance-seed/seedream-5-5");body.set("size","4096x2048");
+ expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);
+ expect(reserve).toHaveBeenCalledTimes(3);
+});
