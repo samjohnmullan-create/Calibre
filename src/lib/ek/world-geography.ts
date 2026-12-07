@@ -21,9 +21,10 @@ export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, widt
   paint(plan.lakes.map(l=>l.pts),0);
   return mask;
 }
-export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean):PlanningGrid {
+export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean,longest=128):PlanningGrid {
   if(!Number.isFinite(aspect)||aspect<.25||aspect>4)throw Error("Invalid map proportions.");
-  const width=Math.max(2,Math.round(128*Math.min(1,aspect))),height=Math.max(2,Math.round(128*Math.min(1,1/aspect)));
+  const resolution=Math.min(256,Math.max(16,Math.round(Number.isFinite(longest)?longest:128)));
+  const width=Math.max(2,Math.round(resolution*Math.min(1,aspect))),height=Math.max(2,Math.round(resolution*Math.min(1,1/aspect)));
   const land=plannedLandMask(plan,width,height);
   const heightM=heightfield(plan.elevation,land,width,height,aspect);
   // This default is for visualization only; generated rivers require an explicit scale.

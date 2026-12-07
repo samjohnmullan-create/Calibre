@@ -1,11 +1,12 @@
 // Elevation model: Spark reads the map art into a few editable anchors (peaks, ridges, plateaus);
 // the browser interpolates them into a smooth heightfield. Pure functions; coords are normalised 0..1.
 import { applyAffine, invertAffine, pointInPolygon, type Affine, type Pt } from "@/lib/ek/geometry";
+import {detailedElevation,terrainDetailSchema,type TerrainDetail} from "./terrain-detail";
 
 export type Peak = { x: number; y: number; m: number; r: number; name: string };
 export type Ridge = { pts: Pt[]; m: number; w: number };
 export type Plateau = { pts: Pt[]; m: number };
-export type ElevationModel = { version: 1; lowlandM: number; peaks: Peak[]; ridges: Ridge[]; plateaus: Plateau[]; notes: string; sourceImagePath?: string };
+export type ElevationModel = { version: 1; lowlandM: number; peaks: Peak[]; ridges: Ridge[]; plateaus: Plateau[]; notes: string; sourceImagePath?: string; detail?: TerrainDetail };
 
 /** Legacy data belongs to the first artwork only; replacements need an explicit source. */
 export function matchesMapArtwork(data: { sourceImagePath?: string } | null | undefined, imagePath: string | null | undefined) {
@@ -35,6 +36,7 @@ export function cleanModel(raw: Partial<ElevationModel> | null | undefined): Ele
   return {
     version: 1,
     ...(typeof r.sourceImagePath === "string" ? { sourceImagePath: r.sourceImagePath } : {}),
+    ...(r.detail!==undefined?{detail:terrainDetailSchema.parse(r.detail)}:{}),
     lowlandM: clamp(r.lowlandM ?? 80, 0, 2000),
     peaks: (r.peaks ?? []).slice(0, 80).map((p) => ({ x: clamp(p.x, 0, 1), y: clamp(p.y, 0, 1), m: clamp(p.m, 0, 9000), r: clamp(p.r, 0.005, 0.5), name: String(p.name ?? "").slice(0, 60) })),
     ridges: (r.ridges ?? []).slice(0, 40).filter((g) => g.pts?.length >= 2).map((g) => ({ pts: g.pts.slice(0, 40).map(cp), m: clamp(g.m, 0, 9000), w: clamp(g.w, 0.005, 0.3) })),
@@ -52,15 +54,20 @@ function segDist(px: number, py: number, a: Pt, b: Pt, ax: number) {
 
 /** Altitude in metres at a land point. `aspect` = width/height so distances are uniform on screen. */
 export function heightAt(m: ElevationModel, x: number, y: number, aspect = 1): number {
-  let h = m.lowlandM;
-  for (const p of m.plateaus) if (pointInPolygon([x, y], p.pts)) h = Math.max(h, p.m);
+  let h = m.lowlandM,weight=1;
+  for (const p of m.plateaus) if (pointInPolygon([x, y], p.pts)) {h = Math.max(h, p.m);weight=0;}
   const px = x * aspect;
-  for (const p of m.peaks) { const d = Math.hypot(px - p.x * aspect, y - p.y) / p.r; if (d < 3) h = Math.max(h, m.lowlandM + (p.m - m.lowlandM) * Math.exp(-d * d)); }
+  for (const p of m.peaks) {
+    const d = Math.hypot(px - p.x * aspect, y - p.y) / p.r;
+    if (d < 3) h = Math.max(h, m.lowlandM + (p.m - m.lowlandM) * Math.exp(-d * d));
+    if(m.detail)weight=Math.min(weight,d/.4);
+  }
   for (const g of m.ridges) {
     let d = Infinity; for (let i = 1; i < g.pts.length; i++) d = Math.min(d, segDist(px, y, g.pts[i - 1], g.pts[i], aspect));
     const t = d / g.w; if (t < 3) h = Math.max(h, m.lowlandM + (g.m - m.lowlandM) * Math.exp(-t * t));
+    if(m.detail)weight=Math.min(weight,t/.35);
   }
-  return h;
+  return m.detail?detailedElevation(h,m.lowlandM,x,y,weight,m.detail):h;
 }
 
 /** Reject draft terrain that falls outside the land visible in this artwork. */
