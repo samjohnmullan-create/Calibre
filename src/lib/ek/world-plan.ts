@@ -2,6 +2,7 @@ import { z } from "zod";
 import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LORE_BIOME_ID, isHexColor, type BiomeDef, type Latitudes, type LoreBiome } from "./climate";
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
 import { pointInPolygon, type Pt } from "./geometry";
+import { polygonArea } from "./landmass";
 
 const point = z.object({ x: z.number(), y: z.number() });
 const geographyVariationSchema = z.object({ landShares: z.array(z.number().positive()).min(1).max(99), layoutSeed: z.number().int().nonnegative() });
@@ -53,8 +54,21 @@ export const worldPlanSchema = z.object({
   notes: z.string(),
 });
 export type WorldPlanDraft = z.infer<typeof worldPlanSchema>;
+// New original maps have explicit coastlines; old plans and sketch plans remain compatible.
+export const worldGeographyDraftSchema = worldPlanSchema.extend({
+  landmasses: z.array(z.array(point).min(3).max(24)).min(1).max(100),
+});
+type GeographyDraft = WorldPlanDraft & { landmasses?: {x:number;y:number}[][] };
+const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(24);
+function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefined {
+  if (!raw) return undefined;
+  const rings = raw.map(r => landRing.parse(r.map(p => [Math.round(p.x*100000)/100000,Math.round(p.y*100000)/100000])));
+  if (!rings.length || rings.length > 100 || rings.some(r => Math.abs(polygonArea(r)) < 0.000001 || new Set(r.map(p=>p.join(","))).size < 3)) throw Error("Invalid planned coastline.");
+  return rings;
+}
 export type WorldPlan = {
   sourceImagePath?: string;
+  landmasses?: Pt[][];
   version: 1; latitudes: Latitudes; spanKm: number | null; elevation: ElevationModel;
   rivers: { name: string; pts: Pt[] }[]; lakes: { name: string; pts: Pt[] }[];
   biomes: { kind: string; fantasy: boolean; pts: Pt[]; reason: string }[];
@@ -66,6 +80,7 @@ export type WorldPlan = {
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
   sourceImagePath: z.string().optional(),
+  landmasses: z.array(landRing).min(1).max(100).optional(),
   requestedBiomes: requestedBiomesSchema.optional(),
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),
   geographyVariation: geographyVariationSchema.optional(),
@@ -78,10 +93,12 @@ export const worldPlanInputSchema = z.object({
 export const worldPlanPath = (projectId: string, mapId: string) => `${projectId}/world-plan/${mapId}.json`;
 const pts = (ps: { x: number; y: number }[]): Pt[] => ps.slice(0, 40).map((p) => [Math.max(0, Math.min(1, p.x)), Math.max(0, Math.min(1, p.y))]);
 
-export function makeWorldPlan(draft: WorldPlanDraft, latitudes: Partial<Latitudes>, spanKm: number | null, requestedBiomes: string[] = [], custom: LoreBiome[] = []): WorldPlan {
+export function makeWorldPlan(draft: GeographyDraft, latitudes: Partial<Latitudes>, spanKm: number | null, requestedBiomes: string[] = [], custom: LoreBiome[] = []): WorldPlan {
   const lore = new Map(custom.slice(0, 20).map((b) => [b.id.toLowerCase(), b]));
   const zoned = [...lore.values()].filter((b) => draft.biomes.some((z) => z.kind.toLowerCase() === b.id.toLowerCase() && z.pts.length >= 3));
+  const landmasses = plannedLandmasses(draft.landmasses);
   return {
+    ...(landmasses ? { landmasses } : {}),
     ...(zoned.length ? { customBiomes: zoned } : {}),
     requestedBiomes: [...new Set(requestedBiomesSchema.parse(requestedBiomes))],
     version: 1, latitudes: cleanLatitudes(latitudes), spanKm: spanKm && Number.isFinite(spanKm) && spanKm > 0 ? spanKm : null,

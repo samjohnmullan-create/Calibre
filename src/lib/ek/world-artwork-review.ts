@@ -1,5 +1,6 @@
 import { pointInPolygon, type Pt } from "./geometry";
 import { heightAt } from "./elevation";
+import { plannedLandMask } from "./world-geography";
 import { worldPlanWarnings, type WorldPlan } from "./world-plan";
 
 /** These checks compare a colour-derived land mask with a proposed plan.
@@ -37,6 +38,12 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
   const reliableMask=landFraction>.01&&landFraction<.98;
   const issues:PlanIssue[]=[];
   const warnings=worldPlanWarnings(plan,width/height);
+  if (reliableMask && plan.landmasses?.length) {
+    const expected=plannedLandMask(plan,width,height);
+    let intersection=0,union=0;
+    for(let i=0;i<mask.length;i++){if(expected[i]&&mask[i])intersection++;if(expected[i]||mask[i])union++;}
+    if(union&&intersection/union<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");
+  }
   for(const river of plan.rivers){
     const message=(river.name||"A river")+" crosses rising terrain; review its course.";
     if(riverClimb(river.pts,plan,width/height)>50&&!warnings.includes(message))warnings.push(message);

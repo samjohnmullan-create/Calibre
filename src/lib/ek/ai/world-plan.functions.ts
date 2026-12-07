@@ -1,9 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { effortFor, modelFor } from "@/lib/ek/spark-modes";
 import { z } from "zod";
+import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
-import { biomeRequestPrompt, loreBiomePrompt, requestedBiomesSchema, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema } from "@/lib/ek/world-plan";
+import { biomeRequestPrompt, loreBiomePrompt, requestedBiomesSchema, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema } from "@/lib/ek/world-plan";
 
 export const planWorld = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -26,10 +27,11 @@ export const planWorld = createServerFn({ method: "POST" })
     const variation = data.imageDataUrl ? undefined : makeGeographyVariation(data.continentCount);
     const { runStructured, GatewayError } = await import("./seed.server");
     try {
-      const draft = await runStructured(worldPlanSchema,
+      const draft = await runStructured(data.imageDataUrl ? worldPlanSchema : worldGeographyDraftSchema,
         "Plan coherent fantasy geography BEFORE its map is drawn. All coordinates are normalised 0..1, origin top-left; north is up. " +
         "Earth-like climate, gravity, rotation and seasons unless authored lore says otherwise; these are mean annual estimates, not weather forecasts. " +
         (data.globeTexture ? "Plan a 2:1 equirectangular world from pole to pole. The left and right edges are one meridian; reserve an open-ocean seam where possible for new maps. For original geography put a substantial mainland through interior longitudes and midlatitudes. Distribute terrain anchors across continental interiors. Avoid clusters at the four corners. Leave supplied sketch geography intact. " : "") +
+        (data.imageDataUrl ? "" : "Supply landmasses as closed coastline polygons (implicit closing edge), each with 3–24 ordered boundary points, including major islands. Use irregular silhouettes, no self-intersections or overlaps. Keep all land terrain, lakes and river courses inside them except coastal mouths. For a globe keep a matching ocean seam unless lore demands otherwise. ") +
         "Keep it compact: up to 12 peaks, 6 ridges, 4 plateaus, 6 rivers, 4 lakes, 12 biome polygons. Heights in metres (0..9000), peak r and ridge w as image-height fractions. " +
         "Rivers have source-to-mouth points, flow downhill through valleys, drain lakes toward the sea, and never cross mountain crests. Lakes are polygons. " +
         "Biome polygons must be on land, avoid overlaps, follow latitude, height and rain shadows. Farmland remains fertile; cultivated use is not a desert biome. " +
@@ -38,7 +40,10 @@ export const planWorld = createServerFn({ method: "POST" })
         "If a sketch is attached, keep its coastline, ridges, rivers and stamps in their exact positions; infer heights rather than rearranging it. notes: short climate/watershed rationale and uncertainties. " + biomeRequestPrompt(data.requestedBiomes) + loreBiomePrompt(loreBiomes) + (variation ? geographyVariationPrompt(variation) : ""),
         `${project.name}: ${project.description ?? ""}\n${planetPrompt(lat, data.spanKm, false)}\nBrief: ${data.brief}\nSelected map subject (primary authored constraints; other worlds are not this world): ${JSON.stringify(selectedLore)}\nExisting lore: ${JSON.stringify(lore ?? [])}\nNatural kinds: ${NATURAL_BIOMES.map((b) => b.id).join(", ")}\nFantasy kinds: ${FANTASY_BIOMES.map((b) => b.id).join(", ")}`,
         data.imageDataUrl, modelFor("write", mode), effortFor(mode));
-      return { ok: true as const, plan: { ...makeWorldPlan(draft, lat, data.spanKm, data.requestedBiomes, loreBiomes), ...(variation ? { geographyVariation: variation } : {}) } };
+      const plan = makeWorldPlan(draft, lat, data.spanKm, data.requestedBiomes, loreBiomes);
+      if (!data.imageDataUrl && !plan.landmasses?.length) throw Error("No valid coastlines planned.");
+      const physical = data.imageDataUrl ? plan : completePhysicalPlan(plan, data.globeTexture ? 2 : 1.5, !!data.globeTexture);
+      return { ok: true as const, plan: { ...physical, ...(variation ? { geographyVariation: variation } : {}) } };
     } catch (e) {
       return { ok: false as const, error: e instanceof GatewayError ? e.message : "Spark couldn't plan the world." };
     }

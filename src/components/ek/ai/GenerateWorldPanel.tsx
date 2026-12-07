@@ -14,6 +14,7 @@ import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap } from "@/lib/ek/ai
 import { StylePicker } from "./StylePicker";
 import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
 import { WorldArtworkReview } from "./WorldArtworkReview";
+import { geographyReferenceFile } from "@/lib/ek/ai/geography-reference";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -91,7 +92,13 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if (!result.ok) throw new Error(result.error);
       setPlan(result.plan);
       generatedMeta.current = { styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
-      form.set("world_plan", JSON.stringify(result.plan)); setStage("Tencent is drawing the map…");
+      form.set("world_plan", JSON.stringify(result.plan));
+      if (mode === "lore" && result.plan.landmasses?.length) {
+        setStage("Preparing physical geography…");
+        const [w,h] = size.split("x").map(Number);
+        form.set("geography_reference", await geographyReferenceFile(result.plan,w/h,globeTexture));
+      }
+      setStage("Rendering the map artwork…");
       await generateMap(form, (src, f) => { setImg(src); setFinal(f); if(f)setReviewed(false); });
     } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
   }
