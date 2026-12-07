@@ -1,3 +1,4 @@
+import type {PromptBudgetInfo} from "./ai/image-prompt-budget";
 type Fact = { key: string; value: string };
 export type VisualLoreCoverage = { label: string; sourceChars: number; includedChars: number; extracted: boolean };
 export type VisualProfileReview = {
@@ -24,6 +25,7 @@ export type PortraitInputReview = VisualProfileReview & {
   references: { label: string; role: string }[];
   connectedLore: { name: string; type: string; relationships: string[]; retainedChars: number; sourceChars: number }[];
   prompt: string;
+  promptBudget?:PromptBudgetInfo;
 };
 
 type Extraction = { sourceChars: number; retainedChars: number };

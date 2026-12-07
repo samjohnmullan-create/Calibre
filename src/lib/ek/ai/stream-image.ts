@@ -1,5 +1,6 @@
 import { createParser } from "eventsource-parser";
 import { flushSync } from "react-dom";
+import {toast} from "sonner";
 import { withWakeLock } from "@/lib/ek/wake-lock";
 
 export async function imageResponseError(response: Response): Promise<string> {
@@ -128,4 +129,5 @@ async function runStream(
     return;
   }
   if (!sawCompleted) throw new Error("Image stream ended without a completed event");
+  if(res.headers.get("X-Spark-Prompt-Mode")==="compact")toast.info("Spark used a compact image brief", {description:"The selected engine needs shorter prompts. Optional lore was condensed; your saved lore is unchanged."});
 }

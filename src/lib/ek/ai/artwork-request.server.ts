@@ -179,7 +179,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     if (referenceSheet && !["character","ruler","species"].includes(entry.type)) return new Response("Reference sheets are available for characters, rulers, and species.",{status:400});
     const speciesSheet = Boolean(referenceSheet && entry.type === "species");
     if (cloud && spec.transparent && !referenceSheet && !anatomyDiagram) return new Response("This cloud model is not enabled for transparent assets. Choose the original engine.", {status:400});
-    const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError, openRouterArtworkPrompt, openRouterArtworkModel } = await import("@/lib/ek/ai/openrouter-artwork.server");
+    const { generateOpenRouterArtwork, checkArtworkReferences, ArtworkProviderError, prepareOpenRouterArtworkPrompt, openRouterArtworkModel } = await import("@/lib/ek/ai/openrouter-artwork.server");
     const { loadArtworkReferences, appendSpeciesReferences, applyArtworkFaceCrop } = await import("@/lib/ek/ai/artwork-reference.server");
     let references;
     try {
@@ -274,6 +274,8 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
     const qwenPrompt = editing
       ? (await import("./qwen-edit.server")).qwenEditInstruction(requestedWardrobe, brief) + "\n" + canonicalProfile + "\nPreserve canonical identity; change only the requested elements."
       : "";
+    let preparedPrompt:ReturnType<typeof prepareOpenRouterArtworkPrompt>|undefined;
+    if(!useRunpod){try{preparedPrompt=prepareOpenRouterArtworkPrompt(openRouterPrompt,model,references,{cloudResolution,tencent:tencentOptions});}catch(e){return new Response(e instanceof ArtworkProviderError?e.message:"Artwork prompt preparation failed.",{status:e instanceof ArtworkProviderError?e.status:400});}}
     if (reviewInputs) {
       const profile = summarizeVisualProfile(canonicalProfile);
       const composition = advancedPose ? [advancedPose.framing === "automatic" ? portrait?.framing : undefined,
@@ -283,7 +285,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
       const modelPrompt = useRunpod && portrait
         ? portrait.model === "qwen-edit-2509" ? qwenPrompt : previewRunpodPortraitPrompt(prompt,
           portrait.model === "auto" ? "realvisxl" : portrait.model, portrait.loras)
-        : openRouterArtworkPrompt(openRouterPrompt, model, references, { cloudResolution, tencent: tencentOptions });
+        : preparedPrompt!.prompt;
       const preview: PortraitInputReview = {
         model, style: artStyleLabel(selectedStyle,spec.kind), output: useRunpod ? (portrait?.quality==="draft"?"Draft portrait":"Standard portrait") : [cloud?.id===TENCENT_IMAGE_MODEL?cloudResolution??"1K":cloud?.id==="x-ai/grok-imagine-image-2.0"||cloud?.id==="bytedance-seed/seedream-5-0-pro"?"1K":null,artworkOutputRatio(outputSize,model,tencent?.aspectRatio)].filter(Boolean).join(" · "),
         ...profile,
@@ -297,6 +299,7 @@ export async function handleArtworkRequest(request: Request): Promise<Response> 
             : useRunpod ? "visual likeness and composition guidance" : tencent?.referenceMode === "shared" ? "shared species biology only" : spec.kind === "portrait" ? artworkReferenceRole(ref) : "subject appearance and visual continuity",
         })),
         prompt: modelPrompt,
+        ...(preparedPrompt?{promptBudget:preparedPrompt.info}:{}),
       };
       return Response.json(preview, { headers: { "Cache-Control": "private, no-store" } });
     }
