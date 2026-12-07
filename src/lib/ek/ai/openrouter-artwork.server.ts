@@ -1,3 +1,4 @@
+import {budgetArtworkPrompt,ImagePromptBudgetError,type PreparedImagePrompt} from "./image-prompt-budget";
 import {artworkOutputRatio} from "@/lib/ek/artwork-controls";
 import { sceneReferenceDirection } from "@/lib/ek/scene-studio";
 import { visualGuideDirection } from "@/lib/ek/visual-guide";
@@ -24,8 +25,8 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
 
 type ArtworkOptions = { map?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
-export function openRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): string {
-  if (options?.map) return prompt;
+export function prepareOpenRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): PreparedImagePrompt {
+  if (options?.map) return budgetArtworkPrompt(prompt,prompt,model);
   const tencent = options?.tencent;
   const parental = refs.some(r=>r.kind==="parent");
   const garments=refs.some(r=>r.kind==="garment");
@@ -40,15 +41,17 @@ export function openRouterArtworkPrompt(prompt: string, model: string, refs: Loa
     "Keep documented facial geometry, proportions and nonhuman features. Render them as living anatomy with natural variation, without amplifying features into doll or animation proportions. Preserve canonical age.",
     "If reference artwork is supplied, apply its requested identity or composition cues. Use the photographic medium for all surface shading, materials and lighting. Do not reproduce the reference's illustration, animation, airbrushing or CGI finish, even in a close variation.",
   ].join(" ") : "";
-  return [options?.scene ? prompt : compileModelPrompt(prompt, model, parental, garments, visualGuide), direction, pose, photograph]
-    .filter(Boolean).join("\n\n");
+  const additions=[direction,pose,photograph].filter(Boolean);
+  const full=[options?.scene ? prompt : compileModelPrompt(prompt, model, parental, garments, visualGuide),...additions].filter(Boolean).join("\n\n");
+  try{return budgetArtworkPrompt(prompt,full,model,additions);}catch(e){if(e instanceof ImagePromptBudgetError)throw new ArtworkProviderError(e.message,400);throw e;}
 }
+export function openRouterArtworkPrompt(prompt:string,model:string,refs:LoadedReference[],options?:ArtworkOptions):string{return prepareOpenRouterArtworkPrompt(prompt,model,refs,options).prompt;}
 
 export function openRouterArtworkModel() {
   return process.env.OPENROUTER_IMAGE_MODEL?.trim() || DEFAULT_MODEL;
 }
 
-async function imageDeclineReason(response: Response, model: string) {
+async function imageDeclineReason(response: Response, model: string, promptInfo:PreparedImagePrompt["info"]) {
   const reader = response.body?.getReader();
   const decoder = new TextDecoder();
   let text = "";
@@ -68,11 +71,13 @@ async function imageDeclineReason(response: Response, model: string) {
   let detail = "";
   try {
     const error = JSON.parse(text)?.error;
-    detail = [error?.message, error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
+    detail = [error?.message, typeof error?.metadata?.raw==="object"?JSON.stringify(error.metadata.raw):error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
   } catch {}
+  const maximum=detail.match(/(?:max(?:imum)?(?:imum)?(?: allowed)?(?: prompt)?(?: length)?(?: is| of)?|limit(?: of)?|at most|not exceed)\s*[:=]?\s*(\d{2,7})\s*(characters?|bytes?|tokens?)/i);
+  const lengthInfo="Sent "+promptInfo.sentBytes+" UTF-8 bytes"+(maximum?"; provider reported maximum "+maximum[1]+" "+maximum[2]!.toLowerCase():"")+". No automatic retry was sent.";
   const reason =
     /moderation|safety policy|content.policy|content.filter/i.test(detail) ? "The provider flagged the request under its content policy." :
-    /prompt.{0,40}(too long|length|maximum)|context length/i.test(detail) ? "The assembled prompt exceeds the provider’s length limit." :
+    /prompt.{0,80}(too long|length|maximum|too many|limit|exceed)|context length/i.test(detail) ? "The provider rejected the prompt length. "+lengthInfo+" Shorten extra direction or use Tencent." :
     /aspect.ratio|resolution|quality parameter/i.test(detail) ? "The provider rejected the requested image settings." :
     /input.reference|reference image|image.format|mime.type|invalid.image/i.test(detail) ? "The provider rejected a reference image or its format." :
     /privacy|data policy|data collection/i.test(detail) ? "OpenRouter reports a provider data-policy restriction." :
@@ -104,11 +109,13 @@ export async function generateOpenRouterArtwork(
     ({ type: "image_url", image_url: { url: "data:" + ref.image.type + ";base64," + Buffer.from(await ref.image.arrayBuffer()).toString("base64") } })
   ));
   const tencent = options?.tencent;
+  const prepared=prepareOpenRouterArtworkPrompt(prompt,model,refs,options);
+  const promptHeaders={"X-Spark-Prompt-Mode":prepared.info.mode,"X-Spark-Prompt-Bytes":String(prepared.info.sentBytes),"X-Spark-Prompt-Omitted":String(prepared.info.omittedRecords)};
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
-      model, prompt: openRouterArtworkPrompt(prompt, model, refs, options),
+      model, prompt: prepared.prompt,
       ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
@@ -118,7 +125,7 @@ export async function generateOpenRouterArtwork(
   });
   if (!response.ok) {
     const status = response.status;
-    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model), status);
+    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model, prepared.info), status);
     await response.body?.cancel().catch(() => {});
     throw new ArtworkProviderError(status === 401 ? "OpenRouter authentication failed. Check the server API key." :
       status === 402 ? "OpenRouter credits or API key spending allowance are exhausted." :
@@ -154,11 +161,11 @@ export async function generateOpenRouterArtwork(
   if (options?.requirePngAlpha && (!png || !pngHasAlpha(bytes))) throw new ArtworkProviderError("The map token came back without transparency. Try another generation.");
   if (options?.binary) {
     return new Response(new Uint8Array(bytes), {
-      headers: { "Content-Type": jpeg ? "image/jpeg" : webp ? "image/webp" : "image/png", "Cache-Control": "private, no-store" },
+      headers: { "Content-Type": jpeg ? "image/jpeg" : webp ? "image/webp" : "image/png", "Cache-Control": "private, no-store",...promptHeaders },
     });
   }
   return new Response("event: image_generation.completed\ndata: " + JSON.stringify({ type: "image_generation.completed", b64_json: b64 }) + "\n\n", {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : webp ? "webp" : "png", "X-Image-Replay": "disabled" },
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Image-Format": jpeg ? "jpeg" : webp ? "webp" : "png", "X-Image-Replay": "disabled",...promptHeaders },
   });
 }
 

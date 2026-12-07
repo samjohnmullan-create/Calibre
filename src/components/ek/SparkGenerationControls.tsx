@@ -1,3 +1,4 @@
+import {imagePromptBudget} from "@/lib/ek/ai/image-prompt-budget";
 import {ART_STYLES,artStyleLabel,type ArtStyle,type ArtFormat} from "@/lib/ek/artwork-controls";
 import type {ArtworkKind} from "@/lib/ek/archetypes";
 import { useId, type ReactNode } from "react";
@@ -9,7 +10,7 @@ export function SparkSelect({label,value,onChange,children,disabled=false,id,hin
 }
 export function SparkCloudModelPicker({value,onChange,disabled=false,delivery,legacyLabel}:{value:string;onChange:(value:string)=>void;disabled?:boolean;delivery?:string;legacyLabel?:string}){
  const model=getCloudArtworkModel(value);
- return <SparkSelect id="art-cloud-model" label="Generation engine" value={value} onChange={onChange} disabled={disabled} hint={model?model.description+" "+model.price+". "+(delivery??"Foreground generation; keep this window open."):"Existing engine; available options depend on artwork type."}>
+ return <SparkSelect id="art-cloud-model" label="Generation engine" value={value} onChange={onChange} disabled={disabled} hint={model?model.description+" "+model.price+". "+(delivery??"Foreground generation; keep this window open.")+(imagePromptBudget(model.id)?" · Automatically compacts long lore prompts.":" · Full-context prompt."):"Existing engine; available options depend on artwork type."}>
  <option value="">{legacyLabel??"Existing engine · Runpod / automatic"}</option><optgroup label="OpenRouter">{cloudArtworkModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</optgroup></SparkSelect>;
 }
 export function SparkAspectRatioPicker({value,onChange,disabled=false}:{value:TencentAspectRatio|"";onChange:(value:TencentAspectRatio|"")=>void;disabled?:boolean}){

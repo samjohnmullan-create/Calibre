@@ -58,6 +58,7 @@ export function PortraitInputReview({ review, stale, loading, error, disabled, o
         <div><dt className="font-medium">Pose and framing</dt><dd>{review.composition}</dd></div>
         {review.direction && <div><dt className="font-medium">Temporary creative direction</dt><dd className="whitespace-pre-wrap">{review.direction}</dd></div>}
       </dl>
+      {review.promptBudget&&<div className="rounded border p-2 text-xs space-y-1"><p className="font-medium">{review.promptBudget.mode==="compact"?"Compact provider brief":"Full provider brief"}</p><p>{review.promptBudget.originalBytes.toLocaleString()} → {review.promptBudget.sentBytes.toLocaleString()} bytes{review.promptBudget.budgetBytes?` · app target ${review.promptBudget.budgetBytes.toLocaleString()}`:""}</p>{review.promptBudget.mode==="compact"&&<p className="text-muted-foreground">{review.promptBudget.omittedRecords} optional fact/passage records did not fit. Duplicate profile text and lower-priority context may also be removed. The profile counts below describe source context; the compiled prompt shows exactly what the provider receives.</p>}</div>}
       <VisualProfileDetails profile={review} />
       <div className="space-y-2 text-xs">
         <p className="font-medium">Resolved reference images ({review.references.length})</p>
