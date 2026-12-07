@@ -260,7 +260,7 @@ it("passes the same selected style into the actual queued Tencent generation",as
 it("reviews a saved population with explicit inherited biology and rejects unknown group identities",async()=>{
  loreType="species";
  const group={id:"coastal",name:"Coastal",kind:"race" as const,description:"A river population",properties:[{key:"Skin tone",value:"Blue"},{key:"Arm count",value:"4"}]};
- loreProperties=saveRace(setSpeciesTraitScope([{key:"Skin tone",value:"Green"},{key:"Arm count",value:"2"},{key:"Body plan",value:"Humanoid"}],"Arm count","species"),group);
+ loreProperties=saveRace(setSpeciesTraitScope([{key:"Skin tone",value:"Green, Blue"},{key:"Arm count",value:"2"},{key:"Body plan",value:"Humanoid"}],"Arm count","species"),group);
  const send=vi.fn();vi.stubGlobal("fetch",send);
  const opts={portrait:undefined,styleReferencePath:undefined,tencent:{referenceMode:"shared",aspectRatio:"3:2"},cloudReferencePaths:[],artStyle:"photo",lineageArtwork:{lineageId:"coastal",layout:"diversity"}};
  const response=await handleArtworkRequest(request(opts));expect(response.status).toBe(200);

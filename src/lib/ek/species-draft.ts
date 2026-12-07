@@ -3,7 +3,7 @@ import type { Property } from "./api";
 import { BODY_FORMS, BODY_FORM_KEY } from "./archetypes";
 import { SPECIES_QUESTIONNAIRE, setSpeciesRule } from "./species-questionnaire";
 import {isPopulationTrait} from "./species-group-draft";
-import { anatomyTraitIrrelevant, saveRace, speciesGroupAccess } from "./species-races";
+import { anatomyTraitIrrelevant, saveRace, speciesGroupAccess,speciesChoiceEnvelope,speciesChoiceValues,groupTraitValueAllowed,setGroupButtonChoices } from "./species-races";
 
 export const SPECIES_DRAFT_MODELS = [
   { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" },
@@ -67,7 +67,6 @@ export function cleanSpeciesDraft(draft: SpeciesDraft, requestedGroups: number):
   if (!name || !summary || !lore.length || !traits.length) throw new Error("The model returned an incomplete species draft. Try another model.");
 
   const bodyForm = forms.get(normalized(draft.bodyForm)) ?? "";
-  const access = speciesGroupAccess(traits);
   const variations = new Map<string, SpeciesDraft["variations"][number]>();
   for (const variation of draft.variations.slice(0, 45)) {
     const field = keys.get(normalized(variation.key));
@@ -83,10 +82,11 @@ export function cleanSpeciesDraft(draft: SpeciesDraft, requestedGroups: number):
   for(const t of traits){
     const q=keys.get(normalized(t.key));
     if(!q||q.rule===false||!isPopulationTrait(t.key)||variations.has(q.key))continue;
-    const choices=[...new Set(t.value.split(",").map(v=>v.trim()).filter(Boolean))];
-    const listed=choices.length>=2&&q.options&&choices.every(v=>q.options!.some(o=>normalized(o)===normalized(v)))?choices:[];
+    const choices=speciesChoiceValues(t.value);
+    const listed=q.options?.length?choices:[];
     variations.set(q.key,{key:q.key,choices:listed,defaultValue:""});
   }
+  let parent=[...traits];for(const v of variations.values())parent=setSpeciesRule(parent,v.key,{mode:"choice",options:v.choices,...(v.defaultValue?{defaultValue:v.defaultValue}:{})});
   const seenGroups = new Set<string>();
   const groups = draft.groups.slice(0, requestedGroups).flatMap(group => {
     const groupName = group.name.trim().slice(0, 120);
@@ -96,7 +96,7 @@ export function cleanSpeciesDraft(draft: SpeciesDraft, requestedGroups: number):
     seenGroups.add(key);
     const candidate = cleanFacts(group.traits, warnings, groupName).filter(trait => {
       const base = speciesTrait(traits, trait.key);
-      return access.canAddDifference(trait.key, group.kind) && normalized(base) !== normalized(trait.value);
+      return speciesGroupAccess(parent).canAddDifference(trait.key, group.kind) && groupTraitValueAllowed(parent,trait.key,trait.value) && normalized(base) !== normalized(trait.value);
     });
     const differences = candidate.filter(trait => !anatomyTraitIrrelevant(trait.key, key =>
       speciesTrait(candidate, key) || speciesTrait(traits, key)));
@@ -126,11 +126,9 @@ export function draftSpeciesProperties(draft: ValidatedSpeciesDraft, groupId: ()
     for(const t of group.traits){
       const q=keys.get(normalized(t.key));
       if(!q||!isPopulationTrait(t.key))continue;
-      const parent=draft.variations.find(v=>v.key===q.key);
-      const values=[...new Set(t.value.split(",").map(v=>v.trim()).filter(Boolean))];
-      const options=values.length>=2&&q.options&&values.every(v=>q.options!.some(o=>normalized(o)===normalized(v)))?values:[];
-      const bounded=parent?.choices.length?options.filter(v=>parent.choices.some(o=>normalized(o)===normalized(v))):options;
-      groupProperties=setSpeciesRule(groupProperties,t.key,{mode:"choice",options:bounded.length>=2?bounded:parent?.choices??[]});
+      const allowed=speciesChoiceEnvelope(properties,q.key);
+      if(allowed!==undefined){if(!groupTraitValueAllowed(properties,q.key,t.value)){groupProperties=groupProperties.filter(f=>f.key!==t.key);continue;}groupProperties=setGroupButtonChoices(properties,groupProperties,q,t.value);}
+      else groupProperties=setSpeciesRule(groupProperties,t.key,{mode:"choice",options:[]});
     }
     properties = saveRace(properties, { id: groupId(), name: group.name, kind: group.kind, description: group.description, properties: groupProperties });
   }

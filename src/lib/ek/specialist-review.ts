@@ -9,8 +9,8 @@ import {PERSONALITY_FIELDS,writePersonality,personalityHistory,writePersonalityH
 import {characterMeasurementForDeepField,legacyCharacterMeasurement} from "./character-measurements";
 import {identityFields,markingEditorOwnsDeepField,LEGACY_SCAR_NOTES_KEY} from "./character-identity";
 import {linkedFieldDefinitions} from "./linked-lore-fields";
-import {SPECIES_QUESTIONNAIRE,readSpeciesRules,setSpeciesRule,type TraitRule} from "./species-questionnaire";
-import {readRaces,saveRace,speciesGroupAccess,anatomyTraitIrrelevant} from "./species-races";
+import {SPECIES_QUESTIONNAIRE,isPopulationTrait,readSpeciesRules,setSpeciesRule,type TraitRule} from "./species-questionnaire";
+import {readRaces,saveRace,speciesGroupAccess,anatomyTraitIrrelevant,speciesQuestion,speciesChoiceEnvelope,speciesTraitBoundary,groupTraitValueAllowed,groupTraitRuleAllowed,setGroupButtonChoices,setSpeciesButtonChoices} from "./species-races";
 import {readMemories,writeMemories} from "./character-memories";
 import {readKnowledge,writeKnowledge} from "./character-knowledge";
 import {readAttitudes,writeAttitudes} from "./character-attitudes";
@@ -66,7 +66,11 @@ export function specialistTargets(subject:SpecialistSubject,ctx:SpecialistContex
  const linked=new Set(linkedFieldDefinitions(kind).map(f=>norm(f.key)));
  for(const f of reviewFields(subject,ctx.species,true,extras)){
   if(reservedSpecialistText(f.key)||linked.has(norm(f.key))||people&&legacyCharacterMeasurement(p,f.key).trim())continue;
-  flat(f,kind==="species"&&questionnaire.has(f.key)?"Species · "+questionnaire.get(f.key):kind==="instrument"&&INSTRUMENT_FIELDS.some(x=>x.key===f.key)?"Instrument Forge":economicFields.some(k=>k===f.key)?"Commerce":kind==="language"?"Language Forge":f.section??((BLUEPRINTS[kind]?.fields.some(b=>norm(b.key)===norm(f.key))||(ctx.template??[]).some(k=>norm(k)===norm(f.key)))?"Details / Blueprint":"Your own fields"));
+  const question=kind==="species"?speciesQuestion(f.key):undefined;
+  const parentRule=question?readSpeciesRules(p)[question.key]:undefined;
+  if(question&&(parentRule?.mode==="range"||parentRule?.mode==="conditional"))continue;
+  const palette=question&&(question.options?.length||parentRule?.mode==="choice"&&parentRule.options.length)?question:undefined;
+  flat(palette?{...f,multi:!!(f.multi||isPopulationTrait(f.key)||parentRule?.mode==="choice"),hint:f.hint+"; this is the parent species allowed palette, and removing a choice can invalidate group subsets."}:f,kind==="species"&&questionnaire.has(f.key)?"Species · "+questionnaire.get(f.key):kind==="instrument"&&INSTRUMENT_FIELDS.some(x=>x.key===f.key)?"Instrument Forge":economicFields.some(k=>k===f.key)?"Commerce":kind==="language"?"Language Forge":f.section??((BLUEPRINTS[kind]?.fields.some(b=>norm(b.key)===norm(f.key))||(ctx.template??[]).some(k=>norm(k)===norm(f.key)))?"Details / Blueprint":"Your own fields"),f.key,palette?(props,v)=>setSpeciesButtonChoices(props,palette,v):undefined);
  }
  if(hasBodyForm(kind)&&(!people||!ctx.species)&&!isVisualDNALocked(p,"Body form"))text("body-form","Species & anatomy","Body form",own(p,"Body form"),"Choose the recorded overall body form.",(props,v)=>setLoreFact(props,"Body form",v),100,BODY_FORMS.map(f=>f.id),true);
  if(people){
@@ -93,25 +97,25 @@ export function specialistTargets(subject:SpecialistSubject,ctx:SpecialistContex
    const area="Species · "+g.name;
    text("race:"+g.id+":description",area,"Lineage description",g.description,"Describe this existing group, not a new group.",(props,v)=>saveRace(props,{...readRaces(props).find(r=>r.id===g.id)!,description:v}),1800);
    for(const q of questions){
-    if(sensitive(q.key)||isVisualDNALocked(p,q.key)||!access.canAddDifference(q.key,g.kind)||anatomyTraitIrrelevant(q.key,k=>own(g.properties,k)||own(p,k))||Object.hasOwn(readSpeciesRules(g.properties),q.key))continue;
+    const boundary=speciesTraitBoundary(p,q.key),allowed=speciesChoiceEnvelope(p,q.key),raceRule=readSpeciesRules(g.properties)[q.key];
+    if(sensitive(q.key)||isVisualDNALocked(p,q.key)||!access.canAddDifference(q.key,g.kind)||anatomyTraitIrrelevant(q.key,k=>own(g.properties,k)||own(p,k))||boundary?.mode==="conditional"||boundary?.mode==="range"||raceRule&&allowed===undefined)continue;
     const before=own(g.properties,q.key);
-    if(!before&&own(p,q.key)==="")continue;
     if(isVisualDNALocked(g.properties,q.key))continue;
-    const field:ReviewField={key:q.key,hint:q.hint,options:q.options,multi:q.multi,count:q.count,units:q.units};
-    add({id:"race:"+g.id+":trait:"+q.key,area,label:q.key,before,hint:q.hint+"; base species: "+own(p,q.key)+"; only suggest a supported group difference.",options:q.options,multi:q.multi,kind:"text",field,fillOnlyWithEvidence:true,normalize:v=>{const x=normaliseReviewValue(field,v);return x&&norm(x)!==norm(own(p,q.key))?x:null;},write:(props,v)=>{const race=readRaces(props).find(r=>r.id===g.id);if(!race||!speciesGroupAccess(props).canAddDifference(q.key,race.kind))throw Error("Lineage permissions changed.");return saveRace(props,{...race,properties:setLoreFact(race.properties,q.key,v)});}});
+    const field:ReviewField={key:q.key,hint:q.hint,options:allowed??q.options,multi:!!(q.multi||isPopulationTrait(q.key)||boundary?.mode==="choice"),count:q.count,units:q.units,restricted:allowed!==undefined};
+    add({id:"race:"+g.id+":trait:"+q.key,area,label:q.key,before,hint:q.hint+"; base species: "+own(p,q.key)+"; only select a subset of the recorded species options, never introduce an unapproved option.",options:field.options,multi:field.multi,restricted:field.restricted,kind:"text",field,fillOnlyWithEvidence:true,normalize:v=>{const x=normaliseReviewValue(field,v);return x&&groupTraitValueAllowed(p,q.key,x)?x:null;},write:(props,v)=>{const race=readRaces(props).find(r=>r.id===g.id);if(!race||!speciesGroupAccess(props).canAddDifference(q.key,race.kind)||!groupTraitValueAllowed(props,q.key,v))throw Error("Lineage permissions or allowed choices changed.");return saveRace(props,{...race,properties:speciesChoiceEnvelope(props,q.key)!==undefined?setGroupButtonChoices(props,race.properties,q,v):setLoreFact(race.properties,q.key,v)});}});
    }
   }
   const addRules=(props:Property[],prefix:string,area:string,write:(p:Property[],key:string,r:TraitRule)=>Property[])=>{
    const rules=readSpeciesRules(props),raw=safeJSON(props,"_species_trait_rules");
    if(!raw||!sameRecord(raw,rules))return;
    for(const [key,r] of Object.entries(rules)){
-    if(sensitive(key)||isVisualDNALocked(p,key)||isVisualDNALocked(props,key))continue;
+    if(sensitive(key)||isVisualDNALocked(p,key)||isVisualDNALocked(props,key)||prefix!=="rule:"&&!groupTraitRuleAllowed(p,key,r))continue;
     if(r.mode==="choice"&&r.options.length)text(prefix+key+":default",area,key+" · default",r.defaultValue??"","Choose only an existing permitted option.",(current,v)=>{const rr=prefix==="rule:"?readSpeciesRules(current)[key]:readSpeciesRules(readRaces(current).find(x=>prefix==="race-rule:"+x.id+":")?.properties)[key];if(rr?.mode!=="choice"||!rr.options.includes(v))throw Error("Allowed choices changed.");return write(current,key,{...rr,defaultValue:v});},160,r.options,true);
     if(r.mode==="range")number(prefix+key+":typical",area,key+" · typical "+r.unit,r.typical??null,"Typical value within the saved range.",r.min,r.max,(current,v)=>{const rr=prefix==="rule:"?readSpeciesRules(current)[key]:readSpeciesRules(readRaces(current).find(x=>prefix==="race-rule:"+x.id+":")?.properties)[key];if(rr?.mode!=="range"||Number(v)<rr.min||Number(v)>rr.max)throw Error("Allowed range changed.");return write(current,key,{...rr,typical:Number(v)});},false,true);
    }
   };
   addRules(p,"rule:","Species · trait inheritance",(props,k,r)=>setSpeciesRule(props,k,r));
-  if(completeArray(p,"_species_races",groups))for(const g of groups)addRules(g.properties,"race-rule:"+g.id+":","Species · "+g.name+" rules",(props,k,r)=>{const current=readRaces(props).find(x=>x.id===g.id)!;return saveRace(props,{...current,properties:setSpeciesRule(current.properties,k,r)});});
+  if(completeArray(p,"_species_races",groups))for(const g of groups)addRules(g.properties,"race-rule:"+g.id+":","Species · "+g.name+" rules",(props,k,r)=>{const current=readRaces(props).find(x=>x.id===g.id)!;if(!groupTraitRuleAllowed(props,k,r))throw Error("Group rule exceeds the species definition.");return saveRace(props,{...current,properties:setSpeciesRule(current.properties,k,r)});});
  }
  // Existing structured records are edited through their owning native validators.
  function records<T extends {id:string}>(key:string,area:string,read:(p:Property[])=>T[],write:(p:Property[],records:T[])=>Property[],describe:(r:T)=>string,fields:readonly (keyof T & string)[],eligible:(r:T)=>boolean=()=>true,max=1200){
