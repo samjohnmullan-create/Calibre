@@ -9,6 +9,8 @@ import {stageProperties,recordedStageAtYear} from "../character-evolution";
 import {writingCharacterContext} from "../character-intelligence";
 import { isCanonical } from "../canon-status";
 import { resolveWorldContext, budgetContext, automaticContextAllowed, authoredContextFacts, budgetLoreRecords } from "../world-context";
+import { withSpeciesDefaults,selectedSpeciesId } from "../visual-lore";
+import { readSpeciesRules,speciesRuleSummary } from "../species-questionnaire";
 import { writingLinks, namedInPassage } from "../writing-links";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -83,7 +85,18 @@ export async function storyContext(db: SupabaseClient<Database>, input: StoryInp
   const visibleIds = new Set(visibleLore.map(l => l.id));
   const historicalPerson=(l:typeof lore[number])=>chapter.year!=null&&["character","ruler"].includes(l.type);
   const historicalProps=(l:typeof lore[number])=>{if(!historicalPerson(l))return propertiesOf(l.properties);const local=recordYearForHistory(clock,l.realm_id);const stage=local==null?undefined:recordedStageAtYear(l.properties,local);return propertiesOf(stage?stageProperties(l.properties,stage):l.properties).filter(p=>!PERSONALITY_FIELDS.some(f=>f.key.toLowerCase()===p.key.trim().toLowerCase())&&(!stage?!["age","apparent age","life stage"].includes(p.key.trim().toLowerCase()):true));};
-  const loreBudget = budgetLoreRecords(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,realm:realmName(l.realm_id),calendar:calendarForRealm(chronology.calendars,l.realm_id)?.name??null,start_year:l.start_year,end_year:l.end_year,yearInChapterCalendar:chapter.year!==null&&projectedById.has(l.id)?{start:projectedById.get(l.id)?.start_year,end:projectedById.get(l.id)?.end_year}:null,recordYearAtChapter:recordYear(clock,l.realm_id)??null,properties: authoredContextFacts(historicalProps(l).filter(p => !isDeepProperty(p.key))), deepDive: historicalPerson(l)?[]:boundDeepFacts(resolvedDeepProperties(l, visibleLore)), body_text: l.body_text?.slice(0,2000),...(input.context.lore?{naturalForge:budgetContext((()=>{const projected=projectedById.get(l.id);const v=projected?forgeContext(projected,projectedLore,chapter.project_id,chapter.year):null;return v?[v]:[];})(),1800)}:{}) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500, terms);
+  // Resolve current inherited facts from a permitted canonical species. Historical
+  // individual records retain the existing stage projection rather than guessing
+  // that their present-day inherited values applied at another date.
+  const writingFacts=(l:typeof lore[number])=>{
+    const own=historicalProps(l);
+    const species=!historicalPerson(l)&&["character","ruler"].includes(l.type)?visibleLore.find(s=>s.id===selectedSpeciesId(own)&&s.type==="species"&&!s.is_secret&&automatic(s)):undefined;
+    const props=species?propertiesOf(withSpeciesDefaults({...l,properties:own},species).properties):own;
+    const facts=authoredContextFacts(props.filter(p=>!isDeepProperty(p.key)));
+    if(l.type==="species")facts.push(...authoredContextFacts(Object.entries(readSpeciesRules(props)).map(([key,rule])=>({key:"Population variation · "+key,value:speciesRuleSummary(rule)}))));
+    return facts;
+  };
+  const loreBudget = budgetLoreRecords(matching.slice(0,30).map(l => ({ id:l.id,name:l.name,type:l.type,summary:l.summary,realm:realmName(l.realm_id),calendar:calendarForRealm(chronology.calendars,l.realm_id)?.name??null,start_year:l.start_year,end_year:l.end_year,yearInChapterCalendar:chapter.year!==null&&projectedById.has(l.id)?{start:projectedById.get(l.id)?.start_year,end:projectedById.get(l.id)?.end_year}:null,recordYearAtChapter:recordYear(clock,l.realm_id)??null,properties: writingFacts(l), deepDive: historicalPerson(l)?[]:boundDeepFacts(authoredContextFacts(resolvedDeepProperties(l, visibleLore.filter(e=>!e.is_secret||e.id===l.id)))), body_text: l.body_text?.slice(0,2000),...(input.context.lore?{naturalForge:budgetContext((()=>{const projected=projectedById.get(l.id);const v=projected?forgeContext(projected,projectedLore,chapter.project_id,chapter.year):null;return v?[v]:[];})(),1800)}:{}) })), input.action === "draft" || input.action === "continue" ? 10000 : 3500, terms);
   const records = loreBudget.records;
   const personalContext=input.context.cast?writingCharacterContext(lore,lore.filter(l=>l.type==="event"),{projectId:chapter.project_id,year:chapter.year??undefined,clock,povId:chapter.pov_character_id,castIds:(cast??[]).map(c=>c.lore_entry_id),excludedIds:[...excluded],maxBytes:input.action==="draft"||input.action==="continue"?3000:1500}):[];
   const personalSources=personalContext.map(c=>({id:c.id,name:c.name,role:c.role,personality:c.personality.length,memories:c.personalMemories.length,knowledge:c.personalKnowledge.length,attitudes:c.personalAttitudes.length}));
