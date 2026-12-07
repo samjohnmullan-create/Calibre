@@ -861,7 +861,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }).slice(0,100).map(f=>({
     id:f.id,name:nameOf(f)||"Geographical region",geometry:f.geometry,note:f.note,
     color:f.style.color??layerById.get(f.layer_id??"")?.color,dashed:f.style.border==="dashed",
-    open:()=>{switchAtlasView("all");setNewId(null);setSelected(f.id);setInspectorCollapsed(false);setCommandsOpen(false);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}
+    open:()=>{if(taskBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}switchAtlasView("all");setNewId(null);setSelected(f.id);setInspectorCollapsed(false);setCommandsOpen(false);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}
   })):[];
   const globePlaces: GlobePlace[] = [];
   if (globeOpen && !globeBlock) {
