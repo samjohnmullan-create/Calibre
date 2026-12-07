@@ -26,7 +26,7 @@ export const loreReviewSchema = z.object({
 export const specialistChangeSchema=z.object({id:z.string().max(600),area:z.string().max(240),label:z.string().max(300),before:z.string().max(6000),value:z.string().max(2000),evidence:z.string().max(500)});
 export const specialistReviewOutput=loreReviewSchema.extend({changes:z.array(z.object({id:z.string().max(600),value:z.string().max(2000),evidence:z.string().max(500)})).max(240)});
 export type LoreReview = z.infer<typeof loreReviewSchema> & {changes?:z.infer<typeof specialistChangeSchema>[];coverage?:{areas:{name:string;targets:number}[];considered:number;unresolved:number;notes:string[]};contextSnapshot?:string};
-export type ReviewSubject = { name: string; type: string; summary: string | null; properties: Property[]; body: JSONContent | null };
+export type ReviewSubject = { name: string; type: string; summary: string | null; properties: Property[]; body: JSONContent | null; tags?:string[] };
 
 export function reviewChoiceIds(review:LoreReview):string[]{return [...new Set([...(review.sections.length?["organise"]:[]),...(review.summary.trim()?["summary"]:[]),...review.facts.map((_,i)=>"fact:"+i),...(review.changes??[]).map((_,i)=>"change:"+i),...review.mentions.map(m=>"mention:"+m.entryId),...review.entries.map(e=>e.key),...review.relationships.map((_,i)=>"rel:"+i)])];}
 

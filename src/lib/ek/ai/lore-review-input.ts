@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {REVIEW_AREAS} from "@/lib/ek/review-extras";
 import { loreReviewModelSchema, loreReviewScopeSchema } from "@/lib/ek/lore-review";
 export const projectInput = z.object({ projectId: z.string().uuid() });
 export const reviewInput = projectInput.extend({
@@ -12,6 +13,7 @@ export const reviewInput = projectInput.extend({
   scope: loreReviewScopeSchema.default("facts"),
   suggestMissing: z.boolean().default(true),
   reviewAll: z.boolean().default(false),
+  reviewArea:z.enum(REVIEW_AREAS).default("all"),
   snapshot: z.string().regex(/^[0-9a-f]{64}$/),
 }).refine((data) => JSON.stringify(data).length <= 181000, "This entry exceeds the review context limit. Review it in sections.");
 
