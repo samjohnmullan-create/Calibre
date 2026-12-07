@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveWorldContext, budgetContext } from "../lib/ek/world-context";
+import { resolveWorldContext, budgetContext, rankContextNeighbors } from "../lib/ek/world-context";
 const entry = (id:string, extra = {}) => ({id,name:id,project_id:"world",is_secret:false,...extra});
 const edge = (source_id:string,target_id:string,extra = {}) => ({source_id,target_id,project_id:"world",...extra});
 const ids = (result: ReturnType<typeof resolveWorldContext>) => result.map(r=>r.entry.id);
@@ -32,5 +32,15 @@ describe("expanded context",()=>{
     const result=budgetContext(["🐉".repeat(20),"a","é"],12);
     expect(result).toEqual(["a","é"]);
     expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe("authored field relevance",()=>{
+  const entries=[entry("a"),entry("b",{properties:[{key:"Habitat",value:"volcanic cliffs"}]}),entry("c",{properties:[{key:"_internal",value:"volcanic cliffs"},{key:"Secrets",value:"volcanic cliffs"}]})];
+  it("ranks specialist facts when summaries are empty",()=>{
+    expect(rankContextNeighbors(entries,"volcanic cliffs").map(e=>e.id)).toEqual(["b","a","c"]);
+  });
+  it("uses specialist facts in graph traversal without indexing private fields",()=>{
+    expect(ids(resolveWorldContext(entries,[edge("a","c"),edge("a","b")],{projectId:"world",seedIds:["a"],query:"volcanic cliffs"}))).toEqual(["a","b","c"]);
   });
 });
