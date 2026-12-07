@@ -1,3 +1,4 @@
+import {groupArtworkScope,speciesArtworkSources} from "@/lib/ek/species-group-artwork";
 import type { ReferenceSheetLaunch } from "@/lib/ek/spark-activity";
 import {useState} from "react";
 import {useSignedUrl,type Property} from "@/lib/ek/api";
@@ -19,11 +20,11 @@ export function SpeciesVisualLibrary({sheetLaunch,projectId,entryId,name,coverPa
  const sources=artworkSources({cover_path:coverPath,properties},gallery.data??[]);
  const approved=readSpeciesVisuals(properties),races=readRaces(properties);
  const approvedPaths=approved.filter(v=>!v.raceId&&!v.sex&&!v.lifeStage).map(v=>v.path);
- const sheetSources=sources.filter(s=>!isReferenceSheetLabel(s.label)&&!s.path.split("/").at(-1)?.startsWith("reference-sheet-"));
+ const sheetSources=speciesArtworkSources(sources,properties).filter(s=>!isReferenceSheetLabel(s.label)&&!s.path.split("/").at(-1)?.startsWith("reference-sheet-"));
  const [draft,setDraft]=useState<SpeciesVisual|null>(null);
  const [visible,setVisible]=useState(12);
- function choose(path:string){setDraft(approved.find(v=>v.path===path)??{path,category:"General appearance",raceId:"",sex:"",lifeStage:"",notes:""});}
- function save(){if(!draft||!sources.some(s=>s.path===draft.path)||readOnly)return;onChange(setSpeciesVisuals(properties,[...approved.filter(v=>v.path!==draft.path),draft]));setDraft(null);}
+ function choose(path:string){setDraft(approved.find(v=>v.path===path)??{path,category:"General appearance",raceId:groupArtworkScope(path)??"",sex:"",lifeStage:"",notes:""});}
+ function save(){if(!draft||!sources.some(s=>s.path===draft.path)||readOnly||groupArtworkScope(draft.path)!==undefined&&groupArtworkScope(draft.path)!==draft.raceId)return;onChange(setSpeciesVisuals(properties,[...approved.filter(v=>v.path!==draft.path),draft]));setDraft(null);}
  return <section className="rounded-xl border bg-card p-4 space-y-3" aria-label="Species visual library">
  <h2 className="font-display text-2xl">Species visual library</h2>
  <p className="text-xs text-muted-foreground">Approve existing species artwork as biological reference material. Only matching references may be attached automatically; individual identity references take priority. Upload or generate artwork in the existing gallery first.</p>
@@ -33,7 +34,7 @@ export function SpeciesVisualLibrary({sheetLaunch,projectId,entryId,name,coverPa
  {!approved.length&&<p className="text-xs text-muted-foreground">No approved references yet.</p>}
  {!readOnly&&<details><summary className="cursor-pointer text-sm font-medium">Approve artwork from gallery</summary><div className="mt-2 flex gap-2 overflow-x-auto">{sources.filter(s=>!approved.some(v=>v.path===s.path)).slice(0,visible).map(s=><Thumb key={s.path} path={s.path} label={s.label} onClick={()=>choose(s.path)} active={draft?.path===s.path}/>)}</div>{sources.filter(s=>!approved.some(v=>v.path===s.path)).length>visible&&<Button type="button" variant="ghost" size="sm" onClick={()=>setVisible(n=>n+12)}>Show more</Button>}</details>}
  {draft&&!readOnly&&<div className="space-y-2 rounded border p-3"><label className="block text-xs font-medium">Reference category<select className="mt-1 w-full rounded border bg-background p-2" value={draft.category} onChange={e=>setDraft({...draft,category:e.target.value as SpeciesVisual["category"]})}>{VISUAL_CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>
- <label className="block text-xs font-medium">{raceLabel(properties)}<select className="mt-1 w-full rounded border bg-background p-2" value={draft.raceId} onChange={e=>setDraft({...draft,raceId:e.target.value})}><option value="">Any</option>{races.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+ <label className="block text-xs font-medium">{raceLabel(properties)}<select className="mt-1 w-full rounded border bg-background p-2" value={draft.raceId} disabled={groupArtworkScope(draft.path)!==undefined} onChange={e=>setDraft({...draft,raceId:e.target.value})}><option value="">Any</option>{races.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
  <label className="block text-xs">Biological sex (optional, exact lore value)<Input value={draft.sex} onChange={e=>setDraft({...draft,sex:e.target.value})} placeholder="Any"/></label>
  <label className="block text-xs">Life stage (optional, exact lore value)<Input value={draft.lifeStage} onChange={e=>setDraft({...draft,lifeStage:e.target.value})} placeholder="Any"/></label>
  <label className="block text-xs">Relevant anatomy / colour notes<Textarea rows={2} maxLength={300} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>

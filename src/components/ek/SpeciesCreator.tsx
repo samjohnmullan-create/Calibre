@@ -4,10 +4,12 @@ import { PopulationVariationPanel,SpeciesGroupSpark } from "./SpeciesGroupSpark"
 import { SpeciesQuestionnaire } from "@/components/ek/SpeciesQuestionnaire";
 import { SpeciesRaceManager, TraitVisibility } from "@/components/ek/SpeciesRaceManager";
 import type { Property } from "@/lib/ek/api";
+import type {PopulationArtworkContext} from "./SpeciesGroupArtwork";
 import type { ReviewArea } from "@/lib/ek/review-extras";
 import { SparkIcon } from "./SparkIcon";
 
-export function SpeciesCreator({properties,onChange,readOnly=false,references,scientificView,toolRequest,groupSpark,onReview}:{
+export function SpeciesCreator({properties,onChange,readOnly=false,references,scientificView,toolRequest,groupSpark,onReview,populationArtwork}:{
+  populationArtwork?:PopulationArtworkContext;
   onReview?:(area:ReviewArea,scope:"facts"|"revise")=>void;
   toolRequest?:{section:"references"|"science";sequence:number};
   groupSpark?:{projectId:string;entryId:string;beforeReview:()=>Promise<void>;onApply:(p:Property[],checked:{basis:string;updatedAt:string})=>Promise<void>};
@@ -46,7 +48,7 @@ export function SpeciesCreator({properties,onChange,readOnly=false,references,sc
         <PopulationVariationPanel properties={properties} onChange={onChange} readOnly={readOnly}/>
         <SpeciesQuestionnaire properties={properties} onChange={onChange} readOnly={readOnly} onReviewSection={onReview?area=>onReview(area,"revise"):undefined}/>
         <TraitVisibility properties={properties} onChange={onChange} readOnly={readOnly}/>
-      </> : section==="lineages" ? <SpeciesRaceManager properties={properties} onChange={onChange} readOnly={readOnly} spark={!readOnly&&groupSpark&&!onReview?<SpeciesGroupSpark {...groupSpark} properties={properties}/>:undefined}/> : section==="references" ? references : scientificView}
+      </> : section==="lineages" ? <SpeciesRaceManager artwork={populationArtwork} properties={properties} onChange={onChange} readOnly={readOnly} spark={!readOnly&&groupSpark&&!onReview?<SpeciesGroupSpark {...groupSpark} properties={properties}/>:undefined}/> : section==="references" ? references : scientificView}
     </section>
   );
 }

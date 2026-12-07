@@ -1,3 +1,4 @@
+import {artworkMatchesPopulation} from "@/lib/ek/species-artwork-scope";
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ export function SpeciesScientificView({ projectId, entryId, name, coverPath, pro
     .filter(source => {
       const diagramScope = anatomyDiagramScope(source.path);
       return (diagramScope === undefined || diagramScope === (lineage?.id ?? "")) &&
-        !approvals.some(item => item.path === source.path && item.raceId && item.raceId !== lineage?.id);
+        artworkMatchesPopulation(source.path,approvals.find(item=>item.path===source.path)?.raceId,lineage?.id??"");
     });
   const referencePaths = sources.filter(source => anatomyDiagramScope(source.path) === undefined);
   const apparentCover = !lineage && sources.some(source => source.path === coverPath) ? coverPath : undefined;
