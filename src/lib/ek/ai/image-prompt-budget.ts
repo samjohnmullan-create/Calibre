@@ -26,7 +26,7 @@ const arr=(v:unknown):unknown[]=>Array.isArray(v)?v:[];
 const norm=(v:string)=>v.trim().toLowerCase().replace(/\s+/g," ");
 function facts(v:unknown):Fact[]{return arr(v).flatMap(f=>{const o=obj(f),key=str(o.key),value=str(o.value);return key&&value?[{key,value}]:[];});}
 const exact=/^(species|race|body form|body plan|sex|age|apparent age|life stage|anatomy|additional appendages|limbs|wings|horns|tail|hair growth|covering|physical existence)$|\b(?:count|attachment point|limb arrangement)\b/i;
-const appearance=/face|jaw|cheek|eye|iris|pupil|ear|nose|hair|skin|fur|scale|feather|marking|scar|tattoo|colour|color|height|weight|stature|build|proportion|limb|wing|horn|tail|silhouette|texture|anatom|material|size|pattern|shape|clothing|outfit|architecture|terrain|weather|location|setting|participants|symbol|action|time of day|medium/i;
+const appearance=/movement|posture|gait|adaptations|foliage|bloom|housing|construction|craftsmanship|\b(?:coat|span|roots|build|sights|sky|forests|mountain|waters)\b|face|jaw|cheek|eye|iris|pupil|ear|nose|hair|skin|fur|scale|feather|marking|scar|tattoo|colour|color|height|weight|stature|build|proportion|limb|wing|horn|tail|silhouette|texture|anatom|material|size|pattern|shape|clothing|outfit|architecture|terrain|weather|location|setting|participants|symbol|action|time of day|medium/i;
 const isPerson=(type:string)=>["character","ruler"].includes(type);
 function passages(text:string):string[]{
  if(!text||text.length>MAX_LORE_SCAN_CHARS)return [];
@@ -113,9 +113,9 @@ export function budgetArtworkPrompt(raw:string,full:string,model:string,addition
   const {s,marker}=slot();
   for(const row of rows.map(obj)){
    const name=str(row.name),type=str(row.type);if(!name)continue;
-   const context=[str(row.summary),str(row.text)].filter(Boolean).join("\n");
+   const context=[str(row.summary),str(row.text),str(row.body_text)].filter(Boolean).join("\n");
    for(const t of passages(context))add(s,"Connected context — "+name+(type?" ("+type+")":"")+" (not another subject's identity): "+t,5);
-   for(const f of facts(row.facts).filter(f=>appearance.test(f.key)))add(s,"Connected context — "+name+"; "+f.key+": "+f.value,5);
+   for(const f of facts(row.facts??row.properties).filter(f=>appearance.test(f.key)||appearance.test(f.value)||f.key.startsWith("Deep dive · ")))add(s,"Connected context — "+name+"; "+f.key+": "+f.value,5);
   }
   return marker;
  }
