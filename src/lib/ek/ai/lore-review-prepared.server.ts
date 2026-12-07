@@ -3,7 +3,7 @@ import {describeReviewTargets,cleanSpecialistChanges,specialistReviewContext,saf
 import {loreProperties} from "@/lib/ek/visual-lore";
 import {speciesBaselineId,CULTURE_KEY} from "@/lib/ek/deep-dive";
 import {loreFact} from "@/lib/ek/visual-lore";
-import {extraReviewContext,cleanReviewExtras,tagProposalSchema,customProposalSchema,templateProposalSchema,type ReviewArea} from "@/lib/ek/review-extras";
+import {extraReviewContext,cleanReviewExtras,reviewAreaAllowsTarget,tagProposalSchema,customProposalSchema,templateProposalSchema,type ReviewArea} from "@/lib/ek/review-extras";
 import {worldTagCounts} from "@/lib/ek/tags";
 import type {SpecialistSubject} from "@/lib/ek/specialist-review";
 import {specialistReviewOutput,type LoreReview} from "@/lib/ek/lore-review";
@@ -62,7 +62,7 @@ export async function prepareLoreReview(
         const contextData=await loadSpecialistReviewContext(context.supabase,data.projectId,data.entryId,subject);
         const allTargets=describeReviewTargets(subject,contextData.ctx,data.scope==="revise");
         const area=data.reviewArea??"all";
-        const targets=allTargets.filter(t=>area==="all"||area==="details"&&t.area==="Details / Blueprint"||area==="custom"&&t.area==="Your own fields");
+        const targets=allTargets.filter(t=>reviewAreaAllowsTarget(area,subject.type,t));
         const extras=extraReviewContext(subject,contextData.ctx,contextData.tags,contextData.worldTags);
         const sourceData={name:data.name,type:data.type,summary:data.summary,text:data.text,properties:safeReviewFacts(properties),entryId:data.entryId};
         const specialists={context:specialistReviewContext(properties,contextData.ctx.visibleIds),related:contextData.related,relationships:contextData.edges,dates:contextData.dates,members:contextData.members,targets,notes:contextData.notes,snapshot:contextData.snapshot,supplemental:{area,context:extras,basis:{subject,ctx:contextData.ctx,tags:contextData.tags}}};
