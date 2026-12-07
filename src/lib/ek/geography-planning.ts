@@ -64,21 +64,23 @@ export function slopePercent(g:PlanningGrid,i:number){
 }
 export type SiteKind="settlement"|"port"|"farm"|"fort";
 export type SiteCandidate={index:number;point:Pt;score:number;reasons:string[];altitude:number;rainfall:number};
-export function settlementSites(g:PlanningGrid,d:Drainage,kind:SiteKind,existing:Pt[]=[],resources:Pt[]=[]):SiteCandidate[]{
- if(!validGrid(g))return [];
+/** Optional candidate eligibility and known-water masks do not change the physical grid or drainage. */
+export type SiteFilters={eligible?:Uint8Array;seaCoast?:Uint8Array;freshWater?:Uint8Array};
+export function settlementSites(g:PlanningGrid,d:Drainage,kind:SiteKind,existing:Pt[]=[],resources:Pt[]=[],filters:SiteFilters={}):SiteCandidate[]{
+ if(!validGrid(g)||Object.values(filters).some(mask=>mask&&mask.length!==g.land.length))return [];
  const candidates:SiteCandidate[]=[];
  const influence=(ps:Pt[],radius:number)=>{const result=new Uint8Array(g.land.length);for(const k of new Set(ps.map(p=>pointCell(g,p)).filter(i=>i>=0))){const x=k%g.width,y=Math.floor(k/g.width);for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){if(dx*dx+dy*dy>radius*radius)continue;const yy=y+dy,xx=g.world?(x+dx+g.width)%g.width:x+dx;if(yy>=0&&yy<g.height&&xx>=0&&xx<g.width)result[yy*g.width+xx]=1;}}return result;};
  const occupied=influence(existing,2),resourceField=influence(resources,3);
  const near=(i:number,ps:Pt[],cells:number)=>ps.some(p=>{const k=pointCell(g,p);if(k<0)return false;let x=Math.abs(i%g.width-k%g.width);if(g.world)x=Math.min(x,g.width-x);return Math.hypot(x,Math.floor(i/g.width)-Math.floor(k/g.width))<=cells;});
- for(let i=0;i<g.land.length;i++){if(!g.land[i]||occupied[i])continue;
+ for(let i=0;i<g.land.length;i++){if(!g.land[i]||occupied[i]||(filters.eligible&&!filters.eligible[i]))continue;
   const h=g.heightM[i],slope=slopePercent(g,i),rain=g.rain[i],temp=g.temperature[i],ns=neighbours(g,i);
-  const coast=!!d.coastal[i],river=ns.some(o=>g.land[o.id]&&d.runoff[o.id]>6)||d.runoff[i]>6,resource=!!resourceField[i];
+  const coast=filters.seaCoast?!!filters.seaCoast[i]:!!d.coastal[i],river=filters.freshWater?!!filters.freshWater[i]:(ns.some(o=>g.land[o.id]&&d.runoff[o.id]>6)||d.runoff[i]>6),resource=!!resourceField[i];
   if(kind==="port"&&!coast)continue;
   const level=clamp(1-slope/14,0,1),comfort=clamp(1-Math.abs(temp-17)/32,0,1),moist=clamp(1-Math.abs(rain-850)/1400,0,1),fresh=river?1:moist*.45;
   const heightFit=clamp(1-h/3500,0,1);
   let score=kind==="fort"?(.30*clamp(h/1200,0,1)+.20*level+.15*comfort+.20*fresh+.15*Number(resource)):kind==="port"?(.32*level+.20*comfort+.17*fresh+.16*heightFit+.15*Number(resource)):kind==="farm"?(.35*level+.25*moist+.20*comfort+.10*heightFit+.10*fresh):(.28*level+.20*comfort+.19*fresh+.14*heightFit+.10*moist+.09*Number(resource));
   if(kind!=="fort"&&h>3000)score*=.4;
-  const reasons=[slope<5?"Gentle modelled slope":slope>14?"Steep terrain":"Moderate slope",river?"Modelled drainage nearby":"Fresh water unverified",coast?"Artwork water edge":"Inland",resource?"Near mapped resource":"No nearby mapped resource",Math.round(temp)+"°C annual · "+Math.round(rain)+" mm/yr"];
+  const reasons=[slope<5?"Gentle modelled slope":slope>14?"Steep terrain":"Moderate slope",river?(filters.freshWater?"Near planned river or lake":"Modelled drainage nearby"):"Fresh water unverified",coast?(filters.seaCoast?"Near planned sea coast":"Artwork water edge"):"Inland",resource?"Near mapped resource":"No nearby mapped resource",Math.round(temp)+"°C annual · "+Math.round(rain)+" mm/yr"];
   candidates.push({index:i,point:cellPoint(g,i),score:Math.round(score*100),reasons,altitude:h,rainfall:rain});
  }
  candidates.sort((a,b)=>b.score-a.score||a.index-b.index);const out:SiteCandidate[]=[];

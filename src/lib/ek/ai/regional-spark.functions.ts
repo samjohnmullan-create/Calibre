@@ -10,6 +10,9 @@ import {isDeepProperty,boundDeepFacts,resolvedDeepProperties} from "../deep-dive
 import {worldPlanInputSchema,worldPlanPath} from "../world-plan";
 import {elevationPath,cleanModel} from "../elevation";
 import {hydrologyPath,hydrologySchema} from "../hydrology";
+import {climatePath} from "../climate";
+import {regionalSettlementSites,settlementKindSchema,regionalSiteSchema,sameRegionalSite,validSitePoint} from "../regional-settlements";
+import type {WorldPlan} from "../world-plan";
 import {regionScopeSchema,regionStampSchema,regionalFocusSchema,regionalResultSchema,regionalDraftSchema,cleanRegionalDraft,cleanRegionalResult,regionGeometry,regionProximity,regionalPhysicalFacts,regionalRelation,regionStampMatches,type RegionStamp} from "../regional-spark";
 
 type Client=SupabaseClient<Database>;
@@ -36,11 +39,11 @@ async function readRegion(db:Client,s:Scope){
 async function storedJson(db:Client,path:string){
  try{const r=await db.storage.from("project-files").download(path);if(r.error||!r.data||r.data.size>300000)return null;return JSON.parse(await r.data.text()) as unknown;}catch{return null;}
 }
-async function survey(db:Client,region:Awaited<ReturnType<typeof readRegion>>){
- const {map,geometry}=region;
- const [raw,e,w]=await Promise.all([storedJson(db,worldPlanPath(map.project_id,map.id)),storedJson(db,elevationPath(map.project_id,map.id)),storedJson(db,hydrologyPath(map.project_id,map.id))]);
+async function readPhysicalPlan(db:Client,region:Awaited<ReturnType<typeof readRegion>>):Promise<{plan:WorldPlan|null;aspect:number;world:boolean;note:string}>{
+ const {map}=region;
+ const [raw,e,w,lat]=await Promise.all([storedJson(db,worldPlanPath(map.project_id,map.id)),storedJson(db,elevationPath(map.project_id,map.id)),storedJson(db,hydrologyPath(map.project_id,map.id)),storedJson(db,climatePath(map.project_id,map.id))]);
  const parsed=worldPlanInputSchema.safeParse(raw);
- if(!parsed.success||!map.image_path||parsed.data.sourceImagePath!==map.image_path)return {facts:null,note:"No matching saved physical world plan. Do not invent measured geographical facts."};
+ if(!parsed.success||!map.image_path||parsed.data.sourceImagePath!==map.image_path)return {plan:null,aspect:1,world:false,note:"No matching saved physical world plan. Do not invent measured geographical facts."};
  let plan=parsed.data;
  const notes=["Survey uses the accepted physical plan."];
  if(e&&typeof e==="object"){
@@ -51,11 +54,21 @@ async function survey(db:Client,region:Awaited<ReturnType<typeof readRegion>>){
  }
  const water=hydrologySchema.safeParse(w);
  if(water.success&&water.data.sourceImagePath===map.image_path){plan={...plan,rivers:water.data.rivers,lakes:water.data.lakes};notes.push("Current saved water included.");}
+ // Latitude metadata has no artwork stamp. Only use the accepted plan's latitudes here.
+ // A differing saved latitude requires review rather than silently using an unrelated estimate.
+ if(lat&&typeof lat==="object"){
+  const v=lat as {north?:unknown;south?:unknown};
+  if(typeof v.north==="number"&&typeof v.south==="number"&&(v.north!==plan.latitudes.north||v.south!==plan.latitudes.south))notes.push("Saved latitude differs from the accepted plan; review before relying on climate estimates.");
+ }
  const aspect=map.width&&map.height?map.width/map.height:1.5;
- if(!Number.isFinite(aspect)||aspect<.25||aspect>4)return {facts:null,note:"Map proportions unsuitable for regional survey."};
+ if(!Number.isFinite(aspect)||aspect<.25||aspect>4)return {plan:null,aspect:1,world:false,note:"Map proportions unsuitable for regional survey."};
  const world=map.scale==="world"&&Math.abs(aspect-2)<.06;
  plan={...plan,spanKm:map.span_km??plan.spanKm};
- return {facts:regionalPhysicalFacts(plan,geometry,aspect,world),note:notes.join(" ")};
+ return {plan,aspect,world,note:notes.join(" ")};
+}
+async function survey(db:Client,region:Awaited<ReturnType<typeof readRegion>>){
+ const s=await readPhysicalPlan(db,region);
+ return {facts:s.plan?regionalPhysicalFacts(s.plan,region.geometry,s.aspect,s.world):null,note:s.note};
 }
 export const suggestRegionalLore=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
  .inputValidator((v:unknown)=>regionScopeSchema.extend({focus:regionalFocusSchema,brief:z.string().trim().max(1200)}).parse(v))
@@ -133,4 +146,54 @@ export const saveRegionalLoreDraft=createServerFn({method:"POST"}).middleware([r
    if(link.error)throw Error("The draft was saved but its regional relationship failed. Retry this item to repair its link.");
    return {ok:true as const,stamp:r.stamp,entryId:data.draftId};
   }catch(e){return {ok:false as const,error:(e instanceof Error?e.message:"The regional draft could not be saved.")+(created?" A draft entry may already exist; retry without changing the item.":""),retrySame:writeStarted};}
+ });
+
+const placementScope=regionScopeSchema.extend({stamp:regionStampSchema,entryId:z.string().uuid(),kind:settlementKindSchema});
+type PlacementScope=z.infer<typeof placementScope>;
+async function settlementPlacementContext(db:Client,s:PlacementScope){
+ const region=await readRegion(db,s),{map,linked}=region;
+ if(!linked||!regionStampMatches(s.stamp,region.stamp))throw Error("The region or artwork changed. Refresh the regional review.");
+ const [entry,relation,markers,layers,physical]=await Promise.all([
+  db.from("lore_entries").select("id,type,name,properties,is_secret,realm_id,start_year,end_year").eq("project_id",map.project_id).eq("id",s.entryId).maybeSingle(),
+  db.from("entity_relationships").select("id").eq("project_id",map.project_id).eq("source_id",s.entryId).eq("target_id",linked.id).eq("rel_type","located_within").limit(1),
+  db.from("map_features").select("id,lore_entry_id,geometry,sort",{count:"exact"}).eq("project_id",map.project_id).eq("map_id",map.id).eq("kind","marker").order("id").limit(1000),
+  db.from("overlay_layers").select("id,visible,locked,sort").eq("project_id",map.project_id).eq("category","settlements").order("sort").order("id"),
+  readPhysicalPlan(db,region),
+ ]);
+ if(entry.error||!entry.data||entry.data.type!=="settlement"||entry.data.is_secret||entry.data.realm_id!==map.realm_id||canonState(entry.data.properties)!=="draft")throw Error("Select a public settlement draft in this world.");
+ if(s.year!==null&&((entry.data.start_year!=null&&entry.data.start_year>s.year)||(entry.data.end_year!=null&&entry.data.end_year<s.year)))throw Error("This settlement is outside the selected era.");
+ if(relation.error||!relation.data?.length)throw Error("The settlement must first be linked to this region.");
+ if(markers.error||markers.count==null||markers.count!==(markers.data??[]).length)throw Error("Existing marker positions could not be fully checked.");
+ if(layers.error)throw Error("Settlement layers could not be read.");
+ const layer=(layers.data??[]).find(l=>l.visible&&!l.locked);
+ const existing=(markers.data??[]).find(m=>m.lore_entry_id===s.entryId);
+ const points=(markers.data??[]).flatMap(m=>Array.isArray(m.geometry)&&validSitePoint(m.geometry[0])?[m.geometry[0]]:[]);
+ const nextSort=(markers.data??[]).reduce((max,m)=>Math.max(max,m.sort??0),0)+1;
+ const sites=physical.plan&&layer&&!existing?regionalSettlementSites(physical.plan,region.geometry,physical.aspect,physical.world,s.kind,points):[];
+ return {region,layer,existing,sites,nextSort,note:physical.note};
+}
+export const suggestRegionalSettlementSites=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+ .inputValidator((v:unknown)=>placementScope.parse(v))
+ .handler(async({data,context})=>{
+  try{
+   const c=await settlementPlacementContext(context.supabase,data);
+   if(c.existing)return {ok:true as const,alreadyPlaced:true,sites:[],note:"This settlement already has a map marker."};
+   if(!c.layer)throw Error("Make a Settlements & places layer visible and unlocked first.");
+   return {ok:true as const,alreadyPlaced:false,sites:c.sites,note:c.note+(c.sites.length?" Sites are approximate and use current planned terrain, water and marker spacing.":" No reliable candidate sites. Check the saved physical plan, scale and region boundaries.")};
+  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Settlement sites could not be calculated."};}
+ });
+export const placeRegionalSettlement=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+ .inputValidator((v:unknown)=>placementScope.extend({site:regionalSiteSchema,markerId:z.string().uuid()}).parse(v))
+ .handler(async({data,context})=>{
+  try{
+   const c=await settlementPlacementContext(context.supabase,data),{map}=c.region;
+   if(c.existing){
+    if(c.existing.id===data.markerId&&Array.isArray(c.existing.geometry)&&validSitePoint(c.existing.geometry[0])&&c.existing.geometry[0][0]===data.site.point[0]&&c.existing.geometry[0][1]===data.site.point[1])return {ok:true as const,markerId:c.existing.id};
+    throw Error("The settlement already has a marker. Open it in Atlas instead of creating a duplicate.");
+   }
+   if(!c.layer||!c.sites.some(site=>sameRegionalSite(site,data.site)))throw Error("The candidate site is no longer available. Recalculate sites before placing.");
+   const r=await context.supabase.from("map_features").insert({id:data.markerId,project_id:map.project_id,map_id:map.id,layer_id:c.layer.id,kind:"marker",geometry:[data.site.point] as never,style:{} as never,lore_entry_id:data.entryId,label:null,note:"Modelled settlement site · review terrain at local scale.",is_secret:false,sort:c.nextSort}).select("id").single();
+   if(r.error||!r.data)throw Error("The marker could not be saved. Retry or refresh to check whether it exists.");
+   return {ok:true as const,markerId:r.data.id};
+  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Settlement could not be placed."};}
  });

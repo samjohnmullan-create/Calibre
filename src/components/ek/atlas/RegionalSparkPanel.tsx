@@ -9,6 +9,7 @@ import {qk,type Feature,type MapRow} from "@/lib/ek/api";
 import {suggestRegionalLore,saveRegionalLoreDraft} from "@/lib/ek/ai/regional-spark.functions";
 import {REGIONAL_FOCUS,type RegionalDraft,type RegionStamp} from "@/lib/ek/regional-spark";
 import {typeDef} from "@/lib/ek/lore-types";
+import {RegionalSettlementPlacement} from "./RegionalSettlementPlacement";
 
 type Focus=typeof REGIONAL_FOCUS[number];
 type Item={id:string;draft:RegionalDraft;saved?:boolean;attempted?:boolean;error?:string};
@@ -58,6 +59,7 @@ export function RegionalSparkPanel({map,feature,year}:{map:MapRow;feature:Featur
     <Textarea aria-label="Draft summary" rows={4} value={item.draft.summary} disabled={busy||item.saved||item.attempted} onChange={e=>change(item.id,{summary:e.target.value})} maxLength={1500}/>
     {item.draft.properties.length>0&&<details><summary className="text-xs">Proposed fields</summary>{item.draft.properties.map((p,i)=><label key={p.key} className="mt-2 block text-xs">{p.key}<Textarea rows={2} value={p.value} maxLength={600} disabled={busy||item.saved||item.attempted} onChange={e=>change(item.id,{properties:item.draft.properties.map((v,j)=>j===i?{...v,value:e.target.value}:v)})}/></label>)}</details>}
     <p className="text-xs text-muted-foreground">{item.draft.reason}</p>
+    {item.saved&&item.draft.type==="settlement"&&stamp&&<RegionalSettlementPlacement map={map} feature={feature} year={year} entryId={item.id} stamp={stamp}/>}
     {item.error&&<p role="alert" className="text-xs text-destructive">{item.error}</p>}
     {!item.saved&&<Button type="button" size="sm" variant="secondary" className="min-h-10 w-full" disabled={busy||!item.draft.name.trim()||!item.draft.summary.trim()||(item.draft.type!=="region"&&!linked)} onClick={()=>void accept(item)}>{item.attempted?"Retry save":item.draft.type==="region"?"Create & link region draft":"Save related draft"}</Button>}
    </div>)}
