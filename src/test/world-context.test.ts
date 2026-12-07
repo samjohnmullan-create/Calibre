@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveWorldContext, budgetContext, rankContextNeighbors } from "../lib/ek/world-context";
+import { resolveWorldContext, budgetContext, rankContextNeighbors, authoredContextFacts } from "../lib/ek/world-context";
 const entry = (id:string, extra = {}) => ({id,name:id,project_id:"world",is_secret:false,...extra});
 const edge = (source_id:string,target_id:string,extra = {}) => ({source_id,target_id,project_id:"world",...extra});
 const ids = (result: ReturnType<typeof resolveWorldContext>) => result.map(r=>r.entry.id);
@@ -42,5 +42,17 @@ describe("authored field relevance",()=>{
   });
   it("uses specialist facts in graph traversal without indexing private fields",()=>{
     expect(ids(resolveWorldContext(entries,[edge("a","c"),edge("a","b")],{projectId:"world",seedIds:["a"],query:"volcanic cliffs"}))).toEqual(["a","b","c"]);
+  });
+});
+
+describe("authored context facts",()=>{
+  it("preserves measurements, selections, prose and fields beyond forty",()=>{
+    const fields=[{key:"Speed",value:"40 km/h"},{key:"Diet",value:"Meat/Fish"},{key:"Habitat",value:"Land/water transition"},...Array.from({length:55},(_,i)=>({key:"Trait "+i,value:"Selected"}))];
+    expect(authoredContextFacts(fields)).toEqual(fields);
+  });
+  it("excludes private metadata and media references without mutating source",()=>{
+    const fields=[{key:"Secrets",value:"Hidden"},{key:"_settings",value:"Internal"},{key:"Reference",value:"folder/example.webp"},{key:"Habitat",value:"Coast"}];
+    expect(authoredContextFacts(fields)).toEqual([fields[3]]);
+    expect(fields).toHaveLength(4);
   });
 });
