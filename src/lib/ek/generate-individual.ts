@@ -1,7 +1,7 @@
 import { isVisualDNALocked, isVisualDNAKey, setVisualDNALock } from "./visual-dna";
 import type {Property} from "./api";
 import {readSpeciesRules,speciesRuleAppliesToIndividual} from "./species-questionnaire";
-import {allowedSpeciesOptions,raceResolvedProperties,selectedRace,selectedRaceId,speciesTraitHidden} from "./species-races";
+import {allowedSpeciesOptions,characterSpeciesRule,groupTraitValueAllowed,raceResolvedProperties,selectedRace,selectedRaceId,speciesTraitHidden} from "./species-races";
 import {loreFact,loreProperties,isSpeciesTraitExcluded,setSpeciesTraitOverride,speciesRuleTarget,type VisualLoreEntry} from "./visual-lore";
 
 export type IndividualProposal={key:string;value:string;previous:string};
@@ -62,6 +62,7 @@ export function applyReviewedIndividual(properties:Property[],species:VisualLore
   }
   seen.add(key);
  }
+ for(const p of proposals){const allowed=allowedSpeciesOptions(p.key,species.properties,properties),rule=characterSpeciesRule(p.key,species.properties,properties);if(allowed?.length&&!allowed.some(v=>norm(v)===norm(p.value))||rule?.applies&&rule.rule.mode==="range"&&!groupTraitValueAllowed(raceResolvedProperties(species.properties,properties),rule.key,p.value))throw Error("The species or population choices changed. Roll a fresh candidate: "+p.key);}
  let next=applyIndividual(properties,proposals);
  const hidden=proposals.filter(p=>speciesTraitHidden(p.key,species.properties,next));
  if(hidden.length)throw new Error("These selected traits conflict with the resulting anatomy: "+hidden.map(p=>p.key).join(", ")+". Adjust your selection.");

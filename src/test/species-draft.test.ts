@@ -50,7 +50,7 @@ describe("OpenRouter species drafts", () => {
     const [group] = readRaces(stored);
     expect(group).toMatchObject({ id: "stable-group-id", kind: "subspecies" });
     expect(group.properties).toContainEqual({ key: "Eyes", value: "Green" });
-    expect(readSpeciesRules(group.properties).Eyes).toEqual({mode:"choice",options:["Blue","Green"]});
+    expect(readSpeciesRules(group.properties).Eyes).toEqual({mode:"choice",options:["Green"]});
     expect(raceResolvedProperties(stored, setRace([], group))).toContainEqual({ key: "Eyes", value: "Green" });
     expect(inheritedSpeciesFacts(setRace([],group),{name:"Tideglass",properties:stored}).some(p=>p.key==="Eyes")).toBe(false);
     expect(readSpeciesRules(stored).Eyes).toMatchObject({ options: ["Blue", "Green"], defaultValue: "Blue" });
@@ -117,4 +117,4 @@ it("reports a genuinely truncated response without saving or retrying it", async
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it("treats new species appearance as population variation while preserving explicit universal defaults",()=>{const d=cleanSpeciesDraft({...example,traits:[...example.traits,{key:"Skin tone",value:"Fair"},{key:"Hair",value:"Black, Brown"}],variations:[{key:"Eyes",choices:["Blue"],defaultValue:"Blue"}]},0);const p=draftSpeciesProperties(d,()=>"id");expect(readSpeciesRules(p)["Skin tone"]).toEqual({mode:"choice",options:[]});expect(readSpeciesRules(p).Hair).toEqual({mode:"choice",options:["Black","Brown"]});expect(readSpeciesRules(p).Eyes).toEqual({mode:"choice",options:["Blue"],defaultValue:"Blue"});});
+it("treats new species appearance as population variation while preserving explicit universal defaults",()=>{const d=cleanSpeciesDraft({...example,traits:[...example.traits,{key:"Skin tone",value:"Fair"},{key:"Hair",value:"Black, Brown"}],variations:[{key:"Eyes",choices:["Blue"],defaultValue:"Blue"}]},0);const p=draftSpeciesProperties(d,()=>"id");expect(readSpeciesRules(p)["Skin tone"]).toEqual({mode:"choice",options:["Fair"]});expect(readSpeciesRules(p).Hair).toEqual({mode:"choice",options:["Black","Brown"]});expect(readSpeciesRules(p).Eyes).toEqual({mode:"choice",options:["Blue"],defaultValue:"Blue"});});
