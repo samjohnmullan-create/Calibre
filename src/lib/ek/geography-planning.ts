@@ -70,7 +70,7 @@ export function drainageModel(g:PlanningGrid,options:{routeFlats?:boolean}={}):D
   const points=reduced.map(i=>cellPoint(g,i));
   // Extend an actual coastal outlet to its neighbouring water cell. Do not extend
   // tributaries that join an existing stream, or jump across the image seam.
-  if(options.routeFlats&&i===root&&coastal[i]&&points.length<40){
+  if(options.routeFlats&&i===root&&coastal[i]&&!used.has(i)&&points.length<40){
    const water=neighbours(g,i,false).filter(o=>!g.land[o.id]).sort((a,b)=>Math.abs(a.dx)+Math.abs(a.dy)-Math.abs(b.dx)-Math.abs(b.dy)||a.id-b.id)[0];
    if(water)points.push(cellPoint(g,water.id));
   }
