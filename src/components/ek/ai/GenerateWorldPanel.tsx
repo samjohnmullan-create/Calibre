@@ -88,7 +88,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         const url = URL.createObjectURL(sketchFile.current);
         try { imageDataUrl = await downscale(url); } finally { URL.revokeObjectURL(url); }
       }
-      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
+      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null } });
       if (!result.ok) throw new Error(result.error);
       setPlan(result.plan);
       generatedMeta.current = { styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };

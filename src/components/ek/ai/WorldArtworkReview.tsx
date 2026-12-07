@@ -6,13 +6,13 @@ import type { WorldPlan } from "@/lib/ek/world-plan";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type Layer = "terrain" | "water" | "biomes";
+type Layer = "terrain" | "water" | "biomes" | "coastlines";
 export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan }: {
   src: string; plan: WorldPlan; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void;
 }) {
   const [result,setResult]=useState<ArtworkPlanReview|null>(null);
   const [error,setError]=useState("");
-  const [layers,setLayers]=useState<Layer[]>(["terrain","water"]);
+  const [layers,setLayers]=useState<Layer[]>(["terrain","water","coastlines"]);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -38,11 +38,12 @@ export function WorldArtworkReview({ src, plan, globe, reviewed, onReviewed, bus
   return <section className="min-w-0 space-y-3 p-3">
     <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image.</p></div>
     <div className="flex flex-wrap gap-2">
-      {(["terrain","water","biomes"] as const).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":"Biomes"}</Button>)}
+      {(["terrain","water","biomes","coastlines"] as const).filter(layer=>layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":"Biomes"}</Button>)}
     </div>
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {layers.includes("coastlines")&&plan.landmasses?.map((ring,i)=><polygon key={i} points={points(ring)} fill="none" stroke="#f8fafc" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("biomes")&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill={issue("biome",i)?"#ef444444":"#22c55e33"} stroke={issue("biome",i)?"#ef4444":"#4ade80"} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("terrain")&&plan.elevation.plateaus.map((p,i)=><polygon key={i} points={points(p.pts)} fill="#eab30844" stroke={issue("plateau",i)?"#ef4444":"#facc15"} strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("terrain")&&plan.elevation.ridges.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke={issue("ridge",i)?"#ef4444":"#fbbf24"} strokeWidth={2.5} vectorEffect="non-scaling-stroke"/>)}

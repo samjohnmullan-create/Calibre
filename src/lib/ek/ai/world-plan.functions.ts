@@ -8,7 +8,7 @@ import { biomeRequestPrompt, loreBiomePrompt, requestedBiomesSchema, makeGeograp
 
 export const planWorld = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ projectId: z.string().uuid(), brief: z.string().max(4000), north: z.number(), south: z.number(), spanKm: z.number().nullable(), imageDataUrl: z.string().max(2_500_000).nullable(), requestedBiomes: requestedBiomesSchema, globeTexture: z.boolean().optional(), continentCount: z.number().int().min(1).max(99).default(3), focusEntryId: z.string().uuid().nullable().default(null) }).parse(d))
+  .inputValidator((d: unknown) => z.object({ projectId: z.string().uuid(), brief: z.string().max(4000), north: z.number(), south: z.number(), spanKm: z.number().nullable(), imageDataUrl: z.string().max(2_500_000).nullable(), requestedBiomes: requestedBiomesSchema, globeTexture: z.boolean().optional(), aspect: z.number().min(.5).max(2).optional(), continentCount: z.number().int().min(1).max(99).default(3), focusEntryId: z.string().uuid().nullable().default(null) }).parse(d))
   .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "write", async (mode) => {
     const { data: project } = await context.supabase.from("projects").select("id, name, description").eq("id", data.projectId).maybeSingle();
     if (!project) return { ok: false as const, error: "Project not found." };
@@ -42,7 +42,7 @@ export const planWorld = createServerFn({ method: "POST" })
         data.imageDataUrl, modelFor("write", mode), effortFor(mode));
       const plan = makeWorldPlan(draft, lat, data.spanKm, data.requestedBiomes, loreBiomes);
       if (!data.imageDataUrl && !plan.landmasses?.length) throw Error("No valid coastlines planned.");
-      const physical = data.imageDataUrl ? plan : completePhysicalPlan(plan, data.globeTexture ? 2 : 1.5, !!data.globeTexture);
+      const physical = data.imageDataUrl ? plan : completePhysicalPlan(plan, data.globeTexture ? 2 : data.aspect ?? 1.5, !!data.globeTexture);
       return { ok: true as const, plan: { ...physical, ...(variation ? { geographyVariation: variation } : {}) } };
     } catch (e) {
       return { ok: false as const, error: e instanceof GatewayError ? e.message : "Spark couldn't plan the world." };
