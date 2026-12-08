@@ -3,6 +3,7 @@ import {polygonArea} from "./landmass";
 import {loreBoundary} from "./lore-drafts";
 import {plannedLandMask} from "./world-geography";
 import type {WorldPlan,WorldGeology} from "./world-plan";
+import {organicFittedCoast,coastProtection,preservesCoastFeatures,acceptableCoastArea} from "./organic-coastline";
 
 type Rect=ReturnType<typeof bbox>;
 const EPS=1e-10;
@@ -69,7 +70,20 @@ export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlin
   const order=originals.map((ring,index)=>({index,area:polygonArea(ring)})).sort((a,b)=>b.area-a.area||a.index-b.index).slice(0,16);
   for(const {index,area} of order){
    if(area<.0004||remaining<1)continue;
-   const ring=originals[index],candidate=refineRing(ring,((options.seed>>>0)+Math.imul(index+1,2654435761))>>>0,protectedAreas,Math.min(64,ring.length+remaining));
+   const ring=originals[index],seed=((options.seed>>>0)+Math.imul(index+1,2654435761))>>>0,limit=Math.min(64,ring.length+remaining);
+   // Layout fitting precedes coastline refinement. Re-naturalise fitted silhouettes
+   // rather than letting a conservative biome bounding box freeze each straight edge.
+   if(plan.layoutAdjustment){
+    const protection=coastProtection(plan,ring),b=bbox(ring),span=Math.min(b.x1-b.x0,b.y1-b.y0);
+    let changed=false;
+    for(const strength of [1,.65,.35]){
+     const candidate=organicFittedCoast(ring,seed,strength,limit,protection);
+     if(candidate.length<=ring.length||!loreBoundary("region",candidate,64)||!acceptableCoastArea(candidate,ring)||Math.sign(signedArea(candidate))!==Math.sign(signedArea(ring))||!preservesCoastFeatures(candidate,protection,span)||coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;
+     coast[index]=candidate;remaining-=candidate.length-ring.length;refined++;changed=true;break;
+    }
+    if(changed)continue;
+   }
+   const candidate=refineRing(ring,seed,protectedAreas,limit);
    if(candidate.length===ring.length||!loreBoundary("region",candidate,64))continue;
    if(Math.sign(signedArea(candidate))!==Math.sign(signedArea(ring))||Math.abs(polygonArea(candidate)-area)>area*.07)continue;
    if(coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;

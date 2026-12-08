@@ -3,6 +3,7 @@ import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LO
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
 import { pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
+import {clipBiomeProposalToLand} from "./map-biome-clipping";
 import {terrainDetailSchema} from "./terrain-detail";
 
 const point = z.object({ x: z.number(), y: z.number() });
@@ -194,7 +195,9 @@ export function planBiomeZones(plan: WorldPlan | null | undefined): { entryId: s
   return (plan?.biomes ?? []).flatMap((zone) => {
     const own = plan?.customBiomes?.find((b) => b.id === zone.kind);
     if (!own || seen.has(own.entryId) || zone.pts.length < 3) return [];
+    const geometry=plan?.landmasses?.length?clipBiomeProposalToLand(zone.pts,plan.landmasses):zone.pts;
+    if(!geometry)return [];
     seen.add(own.entryId);
-    return [{ entryId: own.entryId, name: own.name, geometry: zone.pts }];
+    return [{ entryId: own.entryId, name: own.name, geometry }];
   });
 }
