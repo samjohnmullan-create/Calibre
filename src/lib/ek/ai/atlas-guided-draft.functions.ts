@@ -3,7 +3,7 @@ import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {changeGuidedDraft,guidedChangeSchema,guidedPlanningInput,startGuidedPlanning,finishGuidedPlanning,type GuidedRevision} from "../atlas-guided-draft";
+import {changeGuidedDraft,guidedChangeSchema,guidedPlanningInput,startGuidedPlanning,finishGuidedPlanning,startGuidedLayerPlanning,finishGuidedLayerPlanning,type GuidedRevision} from "../atlas-guided-draft";
 const project=z.object({projectId:z.string().uuid()});
 const edit=project.extend({expected:z.number().int().min(0).max(2147483646)});
 async function checkRole(context:{supabase:SupabaseClient<Database>},projectId:string){
@@ -39,7 +39,7 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
 /** A foreground paid planning checkpoint. Reserve the revision BEFORE the
  * existing coin reservation/provider call. Persist success inside charged()
  * so a confirmed save failure follows the existing refund path. */
-export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(edit)
+export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(edit.extend({stage:z.enum(["elevation","biomes"]).optional()}))
  .handler(async({data,context})=>{
   let reserved:GuidedRevision|null=null;
   const scope={projectId:data.projectId,userId:context.userId};
@@ -48,7 +48,7 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
    await checkRole(context,data.projectId);
    const row=await store.readGuidedRevision(scope);
    if(!row||row.revision!==data.expected)throw Error("Saved draft changed. Refresh before planning.");
-   const id=crypto.randomUUID(),next=startGuidedPlanning(row.draft,id);
+   const id=crypto.randomUUID(),next=data.stage?startGuidedLayerPlanning(row.draft,id,data.stage):startGuidedPlanning(row.draft,id);
    const {prepareWorldPlanning,executeWorldPlanning}=await import("./world-plan-prepared.server");
    const prepared=await prepareWorldPlanning(context.supabase,guidedPlanningInput(next.request));
    if(!prepared.ok)throw Error(prepared.error);
@@ -56,10 +56,10 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
    const running=reserved;
    const {charged}=await import("./coins.server");
    const result=await charged(context.userId,"write",async mode=>{
-    const planned=await executeWorldPlanning(prepared.payload,mode);
+    const planned=data.stage?await (await import("./atlas-staged-spark.server")).executeStagedSpark(prepared.payload,running.draft,data.stage,mode):await executeWorldPlanning(prepared.payload,mode);
     if(!planned.ok)return planned;
     await checkRole(context,data.projectId);
-    const done=finishGuidedPlanning(running.draft,id,planned.plan,null);
+    const done=data.stage?finishGuidedLayerPlanning(running.draft,id,planned.plan,null):finishGuidedPlanning(running.draft,id,planned.plan,null);
     return {ok:true as const,current:await store.appendGuidedRevision(scope,running.revision,done)};
    });
    if(!result.ok)throw Error(result.error);
@@ -67,7 +67,7 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
   }catch(e){
    const error=message(e);
    if(reserved?.draft.planning){
-    try{await store.appendGuidedRevision(scope,reserved.revision,finishGuidedPlanning(reserved.draft,reserved.draft.planning.id,null,error));}
+    try{await store.appendGuidedRevision(scope,reserved.revision,reserved.draft.planning.stage?finishGuidedLayerPlanning(reserved.draft,reserved.draft.planning.id,null,error):finishGuidedPlanning(reserved.draft,reserved.draft.planning.id,null,error));}
     catch{/* The immutable reserved revision remains recoverable; don't retry a paid request. */}
    }
    return {ok:false as const,error};

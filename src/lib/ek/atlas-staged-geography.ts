@@ -70,7 +70,7 @@ export function localStagedElevation(request:GuidedRequest,seed:number):WorldPla
    for(const k of [Math.floor(pts.length*.3),Math.floor(pts.length*.7)]){const [x,y]=pts[k];peaks.push({x,y,m:Math.min(8200,Math.round(m+350+random()*1400)),r:width*(.65+random()*.35),name:"Proposed summit "+(peaks.length+1)});}
   }
  }
- const elevation=validateElevationLand({version:1,lowlandM:Math.round(70+random()*180),peaks,ridges,plateaus,notes:"Seeded interior mountain belts and relief. Review against authored geography."},mask,w,h,2);
+ const elevation=validateElevationLand({version:1,lowlandM:Math.round(70+random()*180),peaks,ridges,plateaus,notes:"Seeded interior mountain belts and relief. Review against authored geography."},mask,w,h);
  return worldPlanInputSchema.parse(prepareWorldTerrain({...base,elevation},request.reliefDetail,seed,2,true));
 }
 /** Convert only a separately planned elevation result into the approved
