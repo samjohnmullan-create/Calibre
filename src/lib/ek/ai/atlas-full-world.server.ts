@@ -8,6 +8,7 @@ import {isHexColor,LORE_BIOME_ID} from "../climate";
 import {plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 import {executeWorldPlanning,type PreparedWorldPlanning} from "./world-plan-prepared.server";
+import {WorldPlanningFailure} from "./world-planning-failure.server";
 const styleString=z.string().max(20000);
 const styleSchema=z.object({palette:z.object({land:styleString,water:styleString,ink:styleString,accent:styleString,paper:styleString}),linework:styleString,terrain:styleString,typography:z.enum(["none","minimal"]),texture:styleString,view:styleString,forbidden:z.array(styleString).max(100),notes:styleString.default("")});
 const planningSchema=z.object({
@@ -25,10 +26,13 @@ export function parseFullAtlasInput(raw:unknown,projectId:string){
  return input;
 }
 export async function planFullAtlas(raw:unknown,mode:SparkMode,projectId:string):Promise<AtlasMapQueueMeta>{
- const input=parseFullAtlasInput(raw,projectId);
+ let input:PreparedFullAtlas;
+ try{input=parseFullAtlasInput(raw,projectId);}catch{throw new WorldPlanningFailure("request","The saved world settings could not be validated. No artwork was requested.");}
  const result=await executeWorldPlanning(input.planning as PreparedWorldPlanning,mode);
- if(!result.ok)throw Error(result.error);
- return atlasMapQueueMetaSchema.parse({...input.meta,plan:result.plan});
+ if(!result.ok)throw new WorldPlanningFailure(result.code,result.error);
+ const metadata=atlasMapQueueMetaSchema.safeParse({...input.meta,plan:result.plan});
+ if(!metadata.success)throw new WorldPlanningFailure("invalid-plan","The resulting geography could not be saved with the original map settings. No artwork was requested.");
+ return metadata.data;
 }
 export function prepareFullAtlasArtwork(raw:unknown,metadata:unknown,projectId:string){
  const input=parseFullAtlasInput(raw,projectId),meta=atlasMapQueueMetaSchema.parse(metadata);

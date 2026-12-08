@@ -8,7 +8,7 @@ export const seedSchema = z.object({
   rationale: z.string(),
 });
 export type SeedSuggestion = z.infer<typeof seedSchema>;
-export class GatewayError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class GatewayError extends Error { constructor(public status: number, message: string, readonly kind?: "output-limit") { super(message); } }
 
 export const STRUCTURED_TEXT_MODELS={low:"deepseek/deepseek-v4.1-flash",medium:"minimax/minimax-m3.1-flash"} as const;
 export const STRUCTURED_VISION_MODEL="google/gemini-3.8-flash";
@@ -80,7 +80,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw new GatewayError(422,"The selected provider declined the request.");
  if(choice?.finish_reason==="length"){
  console.warn("Spark output limit",{model:selected,task:options?.label??"structured",completionTokens:data?.usage?.completion_tokens,reasoningTokens:data?.usage?.completion_tokens_details?.reasoning_tokens});
- throw new GatewayError(422,options?.label==="lore review"?"The selected model reached its output limit. Choose Facts & connections or a different model and run another review. Your original lore is unchanged.":"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.");
+ throw new GatewayError(422,options?.label?.startsWith("atlas world plan")?"The geography model reached its output limit before completing the world plan.":options?.label==="lore review"?"The selected model reached its output limit. Choose Facts & connections or a different model and run another review. Your original lore is unchanged.":"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.","output-limit");
  }
  const value=choice?.message?.content;
  if(typeof value!=="string"||!value.trim())throw new GatewayError(502,"OpenRouter returned no usable answer.");

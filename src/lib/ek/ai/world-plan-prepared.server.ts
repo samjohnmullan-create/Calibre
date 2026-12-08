@@ -1,10 +1,12 @@
 import { effortFor, modelFor, type SparkMode } from "@/lib/ek/spark-modes";
+import {ZodError} from "zod";
+import {WorldPlanningFailure,correctableWorldPlanFailure,type WorldPlanningErrorCode} from "./world-planning-failure.server";
 import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-geology";
 import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
 import {landBalanceDirection,assertWorldLandBalance} from "@/lib/ek/world-land-balance";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
-import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema } from "@/lib/ek/world-plan";
+import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
 
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
@@ -35,8 +37,8 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
     const instructions="Plan coherent fantasy geography BEFORE its map is drawn. All coordinates are normalised 0..1, origin top-left; north is up. " +
         "Use Earth-like physical climate, gravity, rotation and seasons unless authored lore says otherwise; invent original continental geography, never the real Earth map or its continents. These are mean annual estimates, not weather forecasts. " +
         (data.globeTexture ? "Plan a 2:1 equirectangular world from pole to pole. The left and right edges are one meridian; reserve an open-ocean seam where possible for new maps. For original geography put a substantial mainland through interior longitudes and midlatitudes. Distribute terrain anchors across continental interiors. Avoid clusters at the four corners. Leave supplied sketch geography intact. " : "") +
-        (data.imageDataUrl ? "" : "Supply landmasses as closed coastline polygons (implicit closing edge), each with 3–24 ordered boundary points, including major islands. Use irregular silhouettes, no self-intersections or overlaps. Keep all land terrain, lakes and river courses inside them except coastal mouths. For a globe keep a matching ocean seam unless lore demands otherwise. ") +
-        (data.imageDataUrl ? "" : landBalanceDirection(data.landBalance)+" "+geologicalPlanningDirection(data.coastlineDetail,data.islandDensity)+" "+terrainPlanningDirection(data.reliefDetail)+" ") +
+        (data.imageDataUrl ? "" : "Supply landmasses as coastline polygons, each with 3–24 distinct ordered boundary points (numeric x and y in [0,1], not coordinate strings). The closing edge is implicit: do not repeat the first point. Include major islands. Use irregular silhouettes; no self-intersections, touching or overlapping rings. Keep all land terrain, lakes and river courses inside them except coastal mouths. For a globe keep a matching ocean seam unless lore demands otherwise. ") +
+        (data.imageDataUrl ? "" : landBalanceDirection(data.landBalance,variation?.landShares)+" "+geologicalPlanningDirection(data.coastlineDetail,data.islandDensity)+" "+terrainPlanningDirection(data.reliefDetail)+" ") +
         "Keep it compact: up to 12 peaks, 6 ridges, 4 plateaus, 6 rivers, 4 lakes, 12 biome polygons. Heights in metres (0..9000), peak r and ridge w as image-height fractions. " +
         "Rivers have source-to-mouth points, flow downhill through valleys, drain lakes toward the sea, and never cross mountain crests. Lakes are polygons. " +
         "Biome polygons must be on land, avoid overlaps, follow latitude, height and rain shadows. Farmland remains fertile; cultivated use is not a desert biome. " +
@@ -48,26 +50,57 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
     return {ok:true as const,payload};
 }
 
+
+/** A single bounded correction is part of the same map-planning reservation.
+ * A completed but invalid new-world proposal may be regenerated once using
+ * the already-integrated alternate structured model. Never replay timeouts,
+ * refusals, rate limits, or uncertain provider failures. A confirmed output-limit
+ * response may receive the same one bounded correction, never a partial-plan import.
+ * Sketches are not regenerated automatically. */
 export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:SparkMode){
-    const {data,loreBiomes}=payload;
-    const lat = cleanLatitudes({ north: data.north, south: data.south });
-    const variation = payload.variation;
-    const { runStructured, GatewayError } = await import("./seed.server");
-    try {
-      const draft = await runStructured(data.imageDataUrl ? worldPlanSchema : worldGeographyDraftSchema,
-        payload.instructions, payload.text,
-        data.imageDataUrl, modelFor("write", mode), effortFor(mode));
-
-      const plan = makeWorldPlan(draft, lat, data.spanKm, data.requestedBiomes, loreBiomes);
-      if (!data.imageDataUrl && !plan.landmasses?.length) throw Error("No valid coastlines planned.");
-      const geology = variation ? prepareWorldGeology(plan,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}) : plan;
-      if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
-      const aspect=data.globeTexture?2:data.aspect??1.5;
-      const terrain=variation?prepareWorldTerrain(geology,data.reliefDetail,variation.layoutSeed,aspect,!!data.globeTexture):geology;
-      const physical = data.imageDataUrl ? plan : completePhysicalPlan(terrain,aspect,!!data.globeTexture);
-      return { ok: true as const, plan: { ...physical, ...(variation ? { geographyVariation: variation } : {}) } };
-    } catch (e) {
-      return { ok: false as const, error: e instanceof GatewayError ? e.message : e instanceof Error&&e.message.startsWith("Spark proposed") ? e.message : "Spark couldn't plan the world." };
-    }
-
+ const {data,loreBiomes,variation}=payload;
+ const lat=cleanLatitudes({north:data.north,south:data.south});
+ const {runStructured,GatewayError}=await import("./seed.server");
+ let prior:WorldPlanningFailure|undefined;
+ const failure=(e:unknown):WorldPlanningFailure=>{
+  if(e instanceof WorldPlanningFailure)return e;
+  if(e instanceof GatewayError){
+   if(e.kind==="output-limit")return new WorldPlanningFailure("output-limit","The geography model exhausted its output limit before completing the plan.");
+   if(e.status===502&&["The AI returned an unreadable answer. Try again.","The AI returned an invalid answer. Try again.","OpenRouter returned no usable answer."].includes(e.message))return new WorldPlanningFailure("invalid-response","Spark received an invalid structured geography response.");
+   return new WorldPlanningFailure("provider",e.message);
+  }
+  if(e instanceof ZodError)return new WorldPlanningFailure("invalid-plan","Spark proposed invalid geography values or coastline coordinates.");
+  if(e instanceof Error){
+   if(e.message.startsWith("Spark proposed ")&&e.message.includes("outside the"))return new WorldPlanningFailure("land-coverage",e.message);
+   if(e.message==="Invalid planned coastline."||e.message==="No valid coastlines planned."||e.message==="Spark proposed an invalid coastline. Generate a fresh world plan."||e.message==="Spark proposed overlapping landmasses. Generate a fresh world plan.")
+    return new WorldPlanningFailure("invalid-geography",e.message==="Spark proposed overlapping landmasses. Generate a fresh world plan."?"Spark proposed overlapping landmasses.":"Spark proposed an invalid or self-intersecting coastline.");
+  }
+  return new WorldPlanningFailure("internal","Atlas encountered an unexpected error while validating the world plan.");
+ };
+ for(let attempt=0;attempt<2;attempt++){
+  const correction=attempt>0;
+  try{
+   const compactDirection=data.imageDataUrl?"":"\nOUTPUT BUDGET — produce only the requested JSON object. Use the fewest points necessary for coherent geography, decimal coordinates rounded to three or four places, short names and one brief reason per zone. Respect the schema array and string limits; do not repeat points or add prose outside the result. Major coastlines are anchors for deterministic refinement, not exhaustive coastline traces.";
+   const instructions=payload.instructions+compactDirection+(correction&&prior?"\nCORRECTION — the previous new-world proposal was rejected: "+prior.message+" Produce a fresh complete valid plan using the original world settings and authored lore. Verify the entire map's land area, distinct ordered nonintersecting outlines, numeric coordinates, and terrain placement before returning. Do not return an explanation in place of the structured result.":"");
+   const draft=await runStructured(data.imageDataUrl?worldPlanSchema:atlasWorldDraftSchema(data.continentCount,correction),
+    instructions,payload.text,data.imageDataUrl,correction?"z-ai/glm-5.3-flash":modelFor("write",mode),effortFor(mode),
+    {label:correction?"atlas world plan correction":"atlas world plan",maxTokens:data.imageDataUrl?16000:24000});
+   const plan=makeWorldPlan(draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
+   if(!data.imageDataUrl&&!plan.landmasses?.length)throw Error("No valid coastlines planned.");
+   const geology=variation?prepareWorldGeology(plan,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}):plan;
+   if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
+   const aspect=data.globeTexture?2:data.aspect??1.5;
+   const terrain=variation?prepareWorldTerrain(geology,data.reliefDetail,variation.layoutSeed,aspect,!!data.globeTexture):geology;
+   const physical=data.imageDataUrl?plan:completePhysicalPlan(terrain,aspect,!!data.globeTexture);
+   const result=worldPlanInputSchema.safeParse({...physical,...(variation?{geographyVariation:variation}:{})});
+   if(!result.success)throw new WorldPlanningFailure("invalid-plan","Spark proposed a world plan with invalid elevation, water or biome data.");
+   return {ok:true as const,plan:result.data};
+  }catch(e){
+   prior=failure(e);
+   const retry=!correction&&!data.imageDataUrl&&correctableWorldPlanFailure(prior.code);
+   console.warn("Atlas world planning validation",{code:prior.code,attempt:attempt+1,correction:retry});
+   if(!retry)return {ok:false as const,error:prior.message+(correction?" The alternate planner also could not produce a valid plan.":"")+" No artwork was requested.",code:prior.code};
+  }
+ }
+ return {ok:false as const,error:"Atlas could not produce a valid world plan. No artwork was requested.",code:"internal" as WorldPlanningErrorCode};
 }

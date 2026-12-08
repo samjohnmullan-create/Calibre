@@ -78,3 +78,13 @@ describe("durable full-world planning",()=>{
   expect(atlasMapActivityItem({id:"job",createdAt:ref.createdAt,status:"running",phase:"planning",name:"World map",error:null})).toMatchObject({group:"Active",status:"Planning geography"});
  });
 });
+
+it("preserves the specific safe planning failure instead of hiding it",async()=>{
+ const {WorldPlanningFailure}=await import("@/lib/ek/ai/world-planning-failure.server");
+ const loaded={status:"ready",inputPath:input,resultPath:output,fullWorld:true,phase:"planning",mode:"thinking"};
+ const {worker}=fixture({load:loaded,reserve_plan:{status:"reserved"}});
+ const message="Spark proposed overlapping landmasses. No artwork was requested.";
+ expect(await executeDurableAtlasPlanning(ref,worker,async()=>{throw new WorldPlanningFailure("invalid-geography",message);})).toBe(false);
+ expect(worker.rpc).toHaveBeenCalledWith("fail",{...ref,error:message});
+ expect(worker.generate).not.toHaveBeenCalled();
+});
