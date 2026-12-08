@@ -14,7 +14,8 @@ const data=worldPlanningInputSchema.parse({projectId:"11111111-1111-4111-8111-11
 const payload:PreparedWorldPlanning={version:1,data,instructions:"Plan the world.",text:"Author's original geography",loreBiomes:[],variation:{landShares:[1],layoutSeed:42},project:{name:"Test world",description:null}};
 const ring=(x:number,y:number,s:number)=>[{x,y},{x:x+s,y},{x:x+s,y:y+s},{x,y:y+s}];
 const draft=(landmasses:ReturnType<typeof ring>[])=>({lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:"",landmasses});
-beforeEach(()=>run.mockReset());
+// Do not return the mock: Vitest would call it as a teardown function.
+beforeEach(()=>{run.mockReset();});
 describe("Atlas planning failure recovery",()=>{
  it("corrects insufficient land coverage using one alternate planner and preserves the original lore prompt",async()=>{
   run.mockResolvedValueOnce(draft([ring(.1,.1,.3)])).mockResolvedValueOnce(draft([ring(.2,.2,.6)]));

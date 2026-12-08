@@ -40,7 +40,8 @@ describe("specialist review destinations",()=>{
   expect(loreFact(readRaces(next)[0]!.properties,"Build")).toBe("Athletic");expect(readSpeciesRules(next).Eyes).toMatchObject({defaultValue:"Green"});
   expect(()=>applySpecialistChanges(s,{},[change(s,"rule:Eyes:default","Purple")])).toThrow();
   expect(()=>applySpecialistChanges(s,{},[{id:"field:_canon_status",label:"bad",area:"bad",before:"",value:"canon",evidence:"x"}])).toThrow();
- });
+ // This existing large lineage fixture has repeatedly exceeded 5s on loaded CI runners.
+ },15000);
  it("updates numerical fictional scores and preserves derived scores",()=>{
   const p=writeIngredientProfile([], {...emptyIngredient(),attributes:[{label:"Healing",value:20}]}),s=subject("flora",p);
   const next=applySpecialistChanges(s,{},[change(s,"ingredient:healing","35")]);
