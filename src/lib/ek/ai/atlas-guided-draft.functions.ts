@@ -1,3 +1,4 @@
+import {materializeLoreBindings,validateLorePlacements} from "../atlas-lore-bindings";
 import {createServerFn} from "@tanstack/react-start";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
@@ -33,6 +34,21 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
     if(!old||old.draft.planning)throw Error("Choose a completed, saved revision.");
     next=old.draft;
    }else next=changeGuidedDraft(current?.draft??null,data.action);
+   if(next.loreBindings){
+    const realm=await context.supabase.from("realms").select("id").eq("project_id",data.projectId).eq("id",next.loreBindings.realmId).maybeSingle();
+    if(realm.error||!realm.data)throw Error("The selected world is unavailable.");
+    // Revalidate active bindings when adding, approving or restoring.
+    // Removal/reopen remains possible if a linked entry has since disappeared.
+    if(data.action.kind==="addLoreBinding"||data.action.kind==="approveLoreBindings"||data.action.kind==="restore"){
+     const set=materializeLoreBindings(next,true);
+     if(set?.items.length){
+      const ids=[...new Set(set.items.map(i=>i.entryId))];
+      const read=await context.supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",data.projectId).in("id",ids);
+      if(read.error)throw Error("Could not verify existing lore.");
+      validateLorePlacements(set,read.data??[],next.physical??undefined);
+     }
+    }
+   }
    return {ok:true as const,current:await store.appendGuidedRevision(scope,data.expected,next)};
   }catch(e){return {ok:false as const,error:message(e)};}
  });
