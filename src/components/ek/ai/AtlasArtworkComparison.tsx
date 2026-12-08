@@ -19,7 +19,7 @@ export function AtlasArtworkComparison({form,plan,size,original,active,busy,setB
   if(busy||!supported||results[id])return;
   setBusy(true);setRunning(id);setError("");
   try{
-   const request=new FormData();form.forEach((value,key)=>request.append(key,value));request.delete("background_job");request.delete("geography_reference");request.set("size",testSize);request.set("benchmark_model",id);
+   const request=new FormData();form.forEach((value,key)=>request.append(key,value));request.delete("background_job");request.delete("geography_reference");request.delete("artwork_model");request.set("size",testSize);request.set("benchmark_model",id);
    const start=performance.now();let src="";
    await generateMap(request,(value,final)=>{if(final)src=value;});
    if(!src)throw Error("The provider did not return a completed map.");

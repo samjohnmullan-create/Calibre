@@ -5,6 +5,7 @@ import { physicalGrid } from "../world-geography";
 import {modelOceanDepths,oceanDepthColor} from "../world-geology";
 
 import {physicalTerrainPixels} from "../physical-terrain-colors";
+import {polarIceAt,POLAR_ICE_RGB} from "../polar-settings";
 const SEA="#2f5e89";
 /** Exact vector coastline, lake and river positions, with a modelled terrain fill.
  * The fill is approximate and intentionally not a photo-realistic art model. */
@@ -30,6 +31,10 @@ export function renderPhysicalMap(plan:WorldPlan,width:number,height:number,worl
   const image=waterCtx.createImageData(ocean.width,ocean.height);
   for(let i=0;i<ocean.depthM.length;i++)image.data.set([...oceanDepthColor(ocean.depthM[i]),255],4*i);
   waterCtx.putImageData(image,0,0);out.imageSmoothingEnabled=true;out.drawImage(water,0,0,width,height);
+ }
+ if(world&&plan.polarSettings){
+  const ice=document.createElement("canvas");ice.width=512;ice.height=256;
+  const c=ice.getContext("2d");if(c){const pixels=c.createImageData(ice.width,ice.height);for(let y=0;y<ice.height;y++)for(let x=0;x<ice.width;x++)if(polarIceAt(plan.polarSettings,(x+.5)/ice.width,(y+.5)/ice.height))pixels.data.set([...POLAR_ICE_RGB,255],4*(y*ice.width+x));c.putImageData(pixels,0,0);out.drawImage(ice,0,0,width,height);}
  }
  out.save();out.beginPath();
  for(const ring of plan.landmasses)append(signedArea(ring)<0?[...ring].reverse():ring,true);

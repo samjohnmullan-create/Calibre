@@ -43,3 +43,12 @@ describe("full world artwork preparation",()=>{
   expect(worker.write).toHaveBeenCalledWith(output,expect.any(Blob));
  });
 });
+
+it("keeps the selected alternative artwork model across the queued planning and rendering snapshot",()=>{
+ const artworkModel="bytedance-seed/seedream-5-5" as const;
+ const snapshot={...raw,meta:{...meta,artworkModel}};
+ expect(parseFullAtlasInput(snapshot,projectId).meta.artworkModel).toBe(artworkModel);
+ expect(prepareFullAtlasArtwork(snapshot,{...meta,artworkModel,plan},projectId)).toMatchObject({artworkModel,aspectRatio:"2:1"});
+ expect(()=>prepareFullAtlasArtwork(snapshot,{...meta,plan},projectId)).toThrow();
+ expect(fullAtlasWorldInputSchema.safeParse({...base,artworkModel:"untrusted-model"}).success).toBe(false);
+});

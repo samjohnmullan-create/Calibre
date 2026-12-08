@@ -1,6 +1,7 @@
 import {rulesToPrompt,type StyleRules} from "./map-styles";
 import type {WorldPlan} from "./world-plan";
 import {plannedLandCoverage} from "./world-land-balance";
+import {polarDirection} from "./polar-settings";
 export const GLOBE_LAYOUT = [
   "Create a single seamless 2:1 equirectangular color texture for the outside surface of a sphere. Draw one flat, uninterrupted rectangular map: longitude increases evenly from left to right, latitude evenly from top to bottom. North Pole at the top edge, South Pole at the bottom edge, equator exactly halfway down.",
   "Every pixel is part of the world. Extend surface colour continuously to the image edges. Wherever there is no land or ice, use the same continuous ocean, including along the edges and between continents. Coastlines trace land against water, never the outline of the map itself.",
@@ -31,6 +32,7 @@ export function plannedWorldArtworkPrompt(input:{project:{name:string;descriptio
  const parts=[
   "IMAGE EDIT — edit the attached authoritative physical geography guide in place. It is a fictional planet, NOT Earth. Do not substitute a known real-world or previously generated map. Preserve the exact location, size and silhouette of every continent, island, lake and river, including their empty ocean gaps. Change only the surface rendering. No new land or water features, moving, scaling, rotation or recentering.",
   `The reference contains ${plan.landmasses?.length??0} planned landmass outlines${fraction===null?"":`, approximately ${Math.round(fraction*100)}% of the rectangular image is land`}, ${plan.rivers.length} planned river paths and ${plan.lakes.length} planned lakes. The reference's pixel positions override any creative direction. Keep the mountain belts and biome placement shown. Blue areas are water; lighter ocean shelf colours remain water. Do not turn polar oceans into new continents.`,
+  plan.polarSettings?polarDirection(plan.polarSettings)+" Preserve pale blue sea ice in the reference as ice floating over ocean, not a new landmass.":"",
   globeMap?GLOBE_LAYOUT:"Keep the same rectangular top-down projection and edges.",
   globeMap?globeSurfaceStyle(rules,styleRef):rulesToPrompt(rules),
   "Treat satellite or orbital realism as a surface texture and lighting treatment only, never a photograph of Earth. Render the supplied fictional geography at the same projection, with natural relief, snow, vegetation and water colours; do not add clouds or lighting artifacts.",

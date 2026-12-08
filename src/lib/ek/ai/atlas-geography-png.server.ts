@@ -4,6 +4,7 @@ import {physicalGrid,plannedLandMask} from "../world-geography";
 import {physicalTerrainPixels,TERRAIN_LAND_RGB,TERRAIN_WATER_RGB} from "../physical-terrain-colors";
 import {modelOceanDepths,oceanDepthColor} from "../world-geology";
 import {NATURAL_BIOMES,FANTASY_BIOMES,isHexColor} from "../climate";
+import {polarIceAt,POLAR_ICE_RGB} from "../polar-settings";
 const crcTable=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=(c&1)?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
 function chunk(type:string,data:Buffer){
  const tag=Buffer.from(type),length=Buffer.alloc(4),crc=Buffer.alloc(4);length.writeUInt32BE(data.length);
@@ -33,6 +34,7 @@ export function atlasGeographyRaster(plan:WorldPlan,aspect:number,world:boolean)
    const ox=Math.min(ocean.width-1,Math.floor((x+.5)/width*ocean.width)),oy=Math.min(ocean.height-1,Math.floor((y+.5)/height*ocean.height));
    color=oceanDepthColor(ocean.depthM[oy*ocean.width+ox]);
   }
+  if(world&&!mainland[i]&&polarIceAt(plan.polarSettings,(x+.5)/width,(y+.5)/height))color=POLAR_ICE_RGB;
   rgba.set([color[0],color[1],color[2],255],4*i);
  }
  for(const zone of plan.biomes){

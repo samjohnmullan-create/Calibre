@@ -4,6 +4,7 @@ import { cleanModel, heightAt, type ElevationModel } from "./elevation";
 import { pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
 import {clipBiomeProposalToLand} from "./map-biome-clipping";
+import {polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {terrainDetailSchema} from "./terrain-detail";
 
 const point = z.object({ x: z.number(), y: z.number() });
@@ -113,6 +114,8 @@ export type WorldPlan = {
   geographyVariation?: GeographyVariation;
   geology?: WorldGeology;
   layoutAdjustment?: WorldLayoutAdjustment;
+  coastlineSource?:"image-silhouette";
+  polarSettings?:PolarSettings;
 };
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
@@ -123,6 +126,7 @@ export const worldPlanInputSchema = z.object({
   geographyVariation: geographyVariationSchema.optional(),
   geology: geologySchema.optional(),
   layoutAdjustment:worldLayoutAdjustmentSchema.optional(),
+  coastlineSource:z.literal("image-silhouette").optional(),polarSettings:polarSettingsSchema.optional(),
   version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90) }), spanKm: z.number().positive().nullable(),
   elevation: z.object({ detail:terrainDetailSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),

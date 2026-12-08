@@ -88,3 +88,24 @@ describe("Atlas planning failure recovery",()=>{
   expect(landBalanceDirection("balanced",[.6,.4])).toContain("0.2100, 0.1400");
  });
 });
+
+it("locks an approved coastline before any terrain planning or layout correction",async()=>{
+ const approved={version:1 as const,rings:[[[.12,.2],[.82,.2],[.82,.6],[.12,.6]],[[0,.9],[1,.9],[1,1],[0,1]]] as [number,number][][],poles:{north:"ice" as const,south:"land" as const}};
+ run.mockResolvedValue(draft([ring(.3,.3,.1)]));
+ const result=await executeWorldPlanning({...payload,data:{...data,approvedCoastlines:approved,coastlineDetail:"natural"}},"thinking");
+ expect(result.ok).toBe(true);
+ if(result.ok){
+  expect(result.plan.landmasses).toEqual(approved.rings);
+  expect(result.plan.coastlineSource).toBe("image-silhouette");
+  expect(result.plan.polarSettings).toEqual(approved.poles);
+  expect(result.plan.layoutAdjustment).toBeUndefined();
+  expect(result.plan.geology?.coastlineDetail).toBe("exact");
+ }
+ expect(run).toHaveBeenCalledTimes(1);
+});
+it("rejects incompatible approved polar settings before spending a provider call",async()=>{
+ const approved={version:1 as const,rings:[[[.2,.2],[.8,.2],[.8,.8],[.2,.8]]] as [number,number][][],poles:{north:"land" as const,south:"ocean" as const}};
+ const result=await executeWorldPlanning({...payload,data:{...data,approvedCoastlines:approved}},"thinking");
+ expect(result).toMatchObject({ok:false,code:"request"});
+ expect(run).not.toHaveBeenCalled();
+});
