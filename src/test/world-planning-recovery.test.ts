@@ -109,3 +109,12 @@ it("rejects incompatible approved polar settings before spending a provider call
  expect(result).toMatchObject({ok:false,code:"request"});
  expect(run).not.toHaveBeenCalled();
 });
+
+it("preserves procedural source, seed and approved coastline through terrain planning",async()=>{
+ const approved={version:1 as const,rings:[[[.12,.2],[.82,.2],[.82,.6],[.12,.6]],[[0,.9],[1,.9],[1,1],[0,1]]] as [number,number][][],poles:{north:"ice" as const,south:"land" as const},proceduralSeed:42};
+ run.mockResolvedValue(draft([ring(.3,.3,.1)]));
+ const result=await executeWorldPlanning({...payload,data:{...data,approvedCoastlines:approved,coastlineDetail:"natural"}},"thinking");
+ expect(result.ok).toBe(true);
+ if(result.ok){expect(result.plan.landmasses).toEqual(approved.rings);expect(result.plan.coastlineSource).toBe("procedural");expect(result.plan.coastlineSeed).toBe(42);expect(result.plan.layoutAdjustment).toBeUndefined();}
+ expect(run).toHaveBeenCalledTimes(1);
+});

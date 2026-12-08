@@ -2,6 +2,6 @@ import {z} from "zod";
 import {polarSettingsSchema} from "./polar-settings";
 const coordinate=z.number().min(0).max(1);
 export const approvedCoastlinesSchema=z.object({
- version:z.literal(1),rings:z.array(z.array(z.tuple([coordinate,coordinate])).min(3).max(64)).min(1).max(60),poles:polarSettingsSchema,
+ version:z.literal(1),rings:z.array(z.array(z.tuple([coordinate,coordinate])).min(3).max(64)).min(1).max(60),poles:polarSettingsSchema,proceduralSeed:z.number().int().min(0).max(4294967295).optional(),
 }).refine(v=>v.rings.reduce((n,r)=>n+r.length,0)<=2400,"The approved coastline has too many vertices.");
 export type ApprovedCoastlines=z.infer<typeof approvedCoastlinesSchema>;
