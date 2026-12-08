@@ -1,3 +1,4 @@
+import {atlasLayerBasisSchema} from "./atlas-layer-model";
 import { z } from "zod";
 import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LORE_BIOME_ID, isHexColor, type BiomeDef, type Latitudes, type LoreBiome } from "./climate";
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
@@ -103,6 +104,8 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
 export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),method:z.enum(["local","packed"]).optional(),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
 export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
 export type WorldPlan = {
+  /** Initial accepted layer provenance; older plans without it remain readable. */
+  layerBasis?:import("./atlas-layer-model").AtlasLayerBasis;
   sourceImagePath?: string;
   landmasses?: Pt[][];
   version: 1; latitudes: Latitudes; spanKm: number | null; elevation: ElevationModel;
@@ -120,6 +123,7 @@ export type WorldPlan = {
 };
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
+  layerBasis:atlasLayerBasisSchema.optional(),
   sourceImagePath: z.string().optional(),
   landmasses: z.array(landRing).min(1).max(100).optional(),
   requestedBiomes: requestedBiomesSchema.optional(),
@@ -128,7 +132,7 @@ export const worldPlanInputSchema = z.object({
   geology: geologySchema.optional(),
   layoutAdjustment:worldLayoutAdjustmentSchema.optional(),
   coastlineSource:z.enum(["image-silhouette","procedural"]).optional(),coastlineSeed:z.number().int().min(0).max(4294967295).optional(),polarSettings:polarSettingsSchema.optional(),
-  version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90) }), spanKm: z.number().positive().nullable(),
+  version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90), wind:z.enum(["auto","west","east"]).optional() }), spanKm: z.number().positive().nullable(),
   elevation: z.object({ detail:terrainDetailSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),
   lakes: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(3).max(40) })).max(30),

@@ -39,3 +39,14 @@ export function completePhysicalPlan(plan:WorldPlan,aspect:number,world:boolean)
   const streams=drainageModel(grid,{routeFlats:true}).streams;
   return streams.length?{...plan,rivers:streams.map((s,i)=>({name:"River "+(i+1),pts:s.pts}))}:plan;
 }
+
+/** Use accepted geography rather than the painter's water colours.
+ * Explicitly saved, current lake edits supersede the initial plan.
+ * Artwork-only imports retain their colour-derived fallback. */
+export function currentPhysicalGeography(plan:WorldPlan|null|undefined,water:Pick<WorldPlan,"lakes">|null|undefined):Pick<WorldPlan,"landmasses"|"lakes">|null{
+ return plan?.landmasses?.length?{landmasses:plan.landmasses,lakes:water?.lakes??plan.lakes}:null;
+}
+export function geographyLandMask(geography:Pick<WorldPlan,"landmasses"|"lakes">|null|undefined,width:number,height:number,artworkMask?:Uint8Array|null){
+ if(geography?.landmasses?.length)return plannedLandMask(geography,width,height);
+ return artworkMask??null;
+}

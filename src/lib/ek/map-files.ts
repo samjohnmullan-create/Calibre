@@ -1,3 +1,4 @@
+import {hydrologySchema,type Hydrology} from "./hydrology";
 // Small JSON documents stored beside a map in private storage (latitudes, world plan), read with the
 // caller's own access. One loader per file so every view shares the same cache entry.
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +43,11 @@ export async function loadElevation(path: string): Promise<ElevationModel | null
   }
   try { return cleanModel(model); }
   catch { throw new Error("Saved elevation could not be interpreted."); }
+}
+export async function loadWater(path:string):Promise<Hydrology|null>{
+ const raw=await readMapJson(path);if(raw===null)return null;
+ const parsed=hydrologySchema.safeParse(raw);if(!parsed.success)throw new Error("Saved water data has an unsupported format.");
+ return parsed.data;
 }
 export async function loadLatitudes(path: string): Promise<Latitudes | null> {
   const raw = await readMapJson(path);

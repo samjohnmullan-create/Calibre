@@ -1,3 +1,6 @@
+import {acceptedPhysicalBasis,physicalLayerValues,reviewAtlasLayers} from "@/lib/ek/atlas-layer-model";
+import {currentPhysicalGeography,geographyLandMask} from "@/lib/ek/world-geography";
+import {hydrologyPath} from "@/lib/ek/hydrology";
 import { useGeographyPlanning } from "./GeographyPlanning";
 import { planningGridFromRaster,type PlannedRoute } from "@/lib/ek/geography-planning";
 import { useSurvey } from "./ClimateSurvey";
@@ -26,7 +29,7 @@ import { transformOf } from "@/lib/ek/maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { signedUrl, type MapRow } from "@/lib/ek/api";
 import { plannedBiomeAt, worldPlanPath } from "@/lib/ek/world-plan";
-import { loadElevation, loadLatitudes, loadWorldPlan,loadInheritedLatitude,inheritedLatitudeKey } from "@/lib/ek/map-files";
+import { loadElevation, loadLatitudes, loadWorldPlan,loadInheritedLatitude,inheritedLatitudeKey,loadWater } from "@/lib/ek/map-files";
 
 import type { TerrainView as View } from "@/lib/ek/atlas-view";
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
@@ -115,8 +118,19 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const lat = savedLat ?? worldPlan?.latitudes ?? inheritedLat ?? cleanLatitudes({ north: 90, south: -90 });
   const latitudeSource = savedLat ? "Saved latitude settings" : worldPlan ? "Accepted world plan" : inheritedLat ? "Inherited from "+(inherited?.source??"ancestor")+(inherited?.assumed?" (assumed world latitudes)":"") : map.scale === "world" ? "Assumed pole-to-pole world" : "Latitude not yet set";
   const latKnown = !!(savedLat || worldPlan || inheritedLat || map.scale === "world");
-  const terrainReadError = modelQuery.isError || latQuery.isError || planQuery.isError || (readParent && parentLatQuery.isError);
-  const terrainLoading = readData && (modelPending || latPending || planPending || (readParent && parentLatQuery.isPending));
+  const hasCoast=!!worldPlan?.landmasses?.length;
+  const waterPath=hydrologyPath(map.project_id,map.id);
+  const physicalWaterQuery=useQuery({queryKey:["hydrology",waterPath],queryFn:()=>loadWater(waterPath),enabled:readData&&hasCoast,staleTime:60_000});
+  const savedWater=physicalWaterQuery.data;
+  const acceptedWater=matchesMapArtwork(savedWater,map.image_path)?savedWater:worldPlan;
+  const terrainReadError = modelQuery.isError || latQuery.isError || planQuery.isError || (readParent && parentLatQuery.isError) || (hasCoast&&physicalWaterQuery.isError);
+  const terrainLoading = readData && (modelPending || latPending || planPending || (readParent && parentLatQuery.isPending) || (hasCoast&&physicalWaterQuery.isPending));
+  const geography=useMemo(()=>terrainReadError||terrainLoading?null:currentPhysicalGeography(worldPlan,acceptedWater),[worldPlan,acceptedWater,terrainReadError,terrainLoading]);
+  const layerReview=useMemo(()=>{
+   if(!worldPlan?.landmasses?.length||terrainReadError||terrainLoading)return null;
+   const aspect=W/H,baseline=worldPlan.layerBasis??acceptedPhysicalBasis(worldPlan,aspect,worldPlan.sourceImagePath??map.image_path);
+   return {legacy:!worldPlan.layerBasis,rows:reviewAtlasLayers(baseline,physicalLayerValues({plan:worldPlan,aspect,imagePath:map.image_path,spanKm,latitudes:lat,elevation:model??null,water:acceptedWater??null}))};
+  },[worldPlan,terrainReadError,terrainLoading,W,H,map.image_path,spanKm,lat,model,acceptedWater]);
   const staleTerrain = (!!savedModel && !model) || (!!savedPlan && !worldPlan);
   const [view, setView] = useState<View>("elevation");
   const [latSaving,setLatSaving]=useState(false);
@@ -132,8 +146,13 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     }catch(e){toast.error((e as Error).message);}
     finally{latWrite.current=false;setLatSaving(false);}
   }
-  const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && active, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
-  const mask = maskQuery.data;
+  const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && active && !hasCoast && !terrainLoading && !terrainReadError, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
+  const mask = useMemo(()=>{
+    if(terrainLoading||terrainReadError)return null;
+    // A pending/failed accepted-plan read is never interpreted as permission to infer new geography.
+    if(hasCoast)return geography?Object.assign(geographyLandMask(geography,gw,gh)!,{green:undefined}):null;
+    return maskQuery.data;
+  },[geography,hasCoast,terrainLoading,terrainReadError,gw,gh,maskQuery.data]);
   const water=useHydrology({map,active:active&&view==="water",readForPlanning:active&&view==="planning"&&planningAllowed,interactive,canEdit,terrainBusy:terrainReadError||terrainLoading,elevation:model,plan:worldPlan,mask,gw,gh});
 
   const editActive=!!preview&&manual&&active&&interactive&&view==="elevation"&&canEdit&&!terrainReadError&&!terrainLoading;
@@ -175,8 +194,8 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const planningGrid=useMemo(()=>active&&view==="planning"&&planningAllowed&&!terrainReadError&&!terrainLoading&&mask&&hf&&climate?planningGridFromRaster({width:gw,height:gh,land:mask,heights:hf,temp:climate.temp,rain:climate.rain,latitudes:lat,spanKm:spanKm??3000,world:wrapLongitude}):null,[active,view,planningAllowed,terrainReadError,terrainLoading,mask,hf,climate,gw,gh,lat.north,lat.south,lat.wind,spanKm,wrapLongitude]);
   const planning=useGeographyPlanning({active:active&&view==="planning"&&planningAllowed,interactive,grid:planningGrid,keyId:map.id+":"+map.image_path,canEdit,hasScale:!!spanKm,hasElevation:!!model,hasLatitudes:latKnown,anchors:planningAnchors,resources:planningResources,onRivers:r=>{water.proposeRivers(r);setView("water");},waterReady:water.readyForProposal,onRoute:onPlanRoute??(async()=>{throw Error("Route editing unavailable.");}),onSite:onPlanSite??(async()=>{throw Error("Site editing unavailable.");}),onFocus:onPlanFocus??(()=>{})});
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
-  const [raster, setRaster] = useState<{source: string | null; view: View; model: ElevationModel | null | undefined; image: string} | null>(null);
-  const img = raster && raster.source === map.image_path && raster.view === view && raster.model===displayModel ? raster.image : null;
+  const [raster, setRaster] = useState<{source: string | null; view: View; model: ElevationModel | null | undefined; mask:Uint8Array; climate:ReturnType<typeof simulate>|null; image: string} | null>(null);
+  const img = raster && raster.source === map.image_path && raster.view === view && raster.model===displayModel && raster.mask===mask && raster.climate===climate ? raster.image : null;
   const maximum = useMemo(() => hf?.reduce((a, b) => Math.max(a, b), 0) ?? 0, [hf]);
   const requestedStep = contourInterval === "auto" ? automaticContourInterval(maximum) : Number(contourInterval);
   const step = Math.max(requestedStep, Math.ceil(maximum / 100 / requestedStep) * requestedStep);
@@ -195,7 +214,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
       const cv = document.createElement("canvas"); cv.width = gw; cv.height = gh;
       const ctx = cv.getContext("2d"); if (!ctx) return;
       ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-      setRaster({source:map.image_path,view,model:displayModel,image:cv.toDataURL("image/png")}); return;
+      setRaster({source:map.image_path,view,model:displayModel,mask,climate,image:cv.toDataURL("image/png")}); return;
     }
     if (!displayModel) { setRaster(null); return; }
     const cellM = ((spanKm ?? 3000) * 1000) / gw;
@@ -217,7 +236,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, gw, gh), 0, 0);
-    setRaster({source:map.image_path,view,model:displayModel,image:cv.toDataURL("image/png")});
+    setRaster({source:map.image_path,view,model:displayModel,mask,climate,image:cv.toDataURL("image/png")});
   }, [hf, mask, active, terrainReadError, terrainLoading, spanKm, gw, gh, view, climate, displayModel, worldPlan, fertileField, map.image_path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveModel(next: ElevationModel) {
@@ -320,9 +339,11 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     <div className="w-full min-w-0 text-sm">
       <p className="eyebrow mb-2 inline-flex items-center gap-1.5"><Mountain className="h-3.5 w-3.5" />Climate & land</p>
       <p className="mb-2 text-xs text-muted-foreground">{view==="elevation"?"Elevation · relief and contours":view==="temperature"?"Climate · estimated temperatures":view==="biomes"?"Natural biome zones":view==="planning"?"Geography Planning":"Rivers & lakes · drainage review"}</p>
-      {terrainReadError && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-xs"><p>Saved terrain could not be read. No saved data has been replaced.</p><Button size="sm" variant="outline" onClick={()=>{void modelQuery.refetch();void latQuery.refetch();void planQuery.refetch();if(readParent)void parentLatQuery.refetch();}}>Retry terrain reads</Button></div>}
+      {terrainReadError && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-xs"><p>Saved terrain could not be read. No saved data has been replaced.</p><Button size="sm" variant="outline" onClick={()=>{void modelQuery.refetch();void latQuery.refetch();void planQuery.refetch();if(hasCoast)void physicalWaterQuery.refetch();if(readParent)void parentLatQuery.refetch();}}>Retry terrain reads</Button></div>}
       {staleTerrain && <p role="status" className="mb-2 rounded border p-2 text-xs">Older terrain belongs to different artwork and is not displayed. Re-read the current map to create matching elevation.</p>}
-      {maskQuery.isError && <div role="alert" className="mb-2 text-xs">Map image could not be prepared. <button className="underline" onClick={()=>void maskQuery.refetch()}>Retry image</button></div>}
+      {!hasCoast&&maskQuery.isError && <div role="alert" className="mb-2 text-xs">Map image could not be prepared. <button className="underline" onClick={()=>void maskQuery.refetch()}>Retry image</button></div>}
+      {hasCoast&&<p className="mb-2 rounded border p-2 text-xs text-muted-foreground">Land and water come from the accepted geographic outlines and saved lakes, not the artwork colours.</p>}
+      {layerReview&&layerReview.rows.some(r=>r.status==="review")&&<p role="status" className="mb-2 rounded border p-2 text-xs">Some physical layers have changed since the original approval. Review their dependencies in Map setup &amp; readiness. No existing features have been removed.</p>}
       {view==="planning"?(planningAllowed?planning.panel:<p className="text-xs">Geography Planning is available to world editors.</p>):view === "water" ? water.panel : view !== "elevation" ? <div className="space-y-2 text-xs">
         {worldPlan && <p className="text-muted-foreground">Natural zones from the accepted world plan · temperatures are estimates.</p>}
         <p className="font-medium">{latitudeSource}</p>
@@ -383,6 +404,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, view, setView, openRoutePlanning:()=>{setView("planning");planning.selectTab("routes");}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, openRoutePlanning:()=>{setView("planning");planning.selectTab("routes");}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

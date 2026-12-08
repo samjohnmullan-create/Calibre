@@ -1,3 +1,4 @@
+import {geographyLandMask} from "./world-geography";
 import { windAt } from "@/lib/ek/climate";
 import type { Pt } from "@/lib/ek/geometry";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
@@ -192,7 +193,7 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     if (fit[0] < 1) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.uniform3f(gl.getUniformLocation(program, "uncharted"), 0.09, 0.17, 0.23);
 
-    // Build the effects mask once from the same water classifier used by Atlas terrain.
+    // Imported artwork fallback. Accepted world geometry supersedes this when setClimate runs.
     const maskScale = Math.min(1, 1024 / Math.max(source.width, source.height));
     source.width = Math.max(1, Math.round(source.width * maskScale));
     source.height = Math.max(1, Math.round(source.height * maskScale));
@@ -230,13 +231,17 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     return {
       fit,
       setClimate(terrain: GlobeTerrain) {
-        const climateMask = new Uint8Array(climateWidth * climateHeight);
+        const artworkClimateMask = new Uint8Array(climateWidth * climateHeight);
         for (let y = 0; y < climateHeight; y++) {
           const row = Math.floor((y + 0.5) / climateHeight * height) * width;
           for (let x = 0; x < climateWidth; x++) {
-            climateMask[y * climateWidth + x] = mask[row + Math.floor((x + 0.5) / climateWidth * width)];
+            artworkClimateMask[y * climateWidth + x] = mask[row + Math.floor((x + 0.5) / climateWidth * width)] ? 1 : 0;
           }
         }
+        const climateMask=geographyLandMask(terrain.geography,climateWidth,climateHeight,artworkClimateMask)!;
+        const physicalMask=geographyLandMask(terrain.geography,width,height);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,width,height,0,gl.RED,gl.UNSIGNED_BYTE,physicalMask?physicalMask.map(v=>v*255):mask);
         const pixels = globeWeatherGrid(climateMask, climateWidth, climateHeight, terrain, fit[0] === 1 && fit[1] === 1);
         survey=makeGlobeSurvey(climateMask,climateWidth,climateHeight,terrain,fit[0]===1&&fit[1]===1);
         gl.activeTexture(gl.TEXTURE2);

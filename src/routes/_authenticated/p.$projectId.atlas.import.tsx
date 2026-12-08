@@ -1,3 +1,4 @@
+import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
 import { elevationPath } from "@/lib/ek/elevation";
 import { worldPlanPath, type WorldPlan } from "@/lib/ek/world-plan";
@@ -141,9 +142,11 @@ function ImportWizard() {
         if (gen && !editId) {
           const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
           const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
+          const acceptedPlan=gen.worldPlan&&elevation?{...gen.worldPlan,sourceImagePath:imagePath,elevation}:null;
+          const layerBasis=acceptedPlan&&dims&&dims.w>0&&dims.h>0?acceptedPhysicalBasis(acceptedPlan,dims.w/dims.h,imagePath):undefined;
           const writes = [
             { label: "latitude", path: climatePath(projectId, id), key: "climate-lat", value: lat },
-            { label: "world plan", path: worldPlanPath(projectId, id), key: "world-plan", value: gen.worldPlan && { ...gen.worldPlan, sourceImagePath: imagePath, elevation } },
+            { label: "world plan", path: worldPlanPath(projectId, id), key: "world-plan", value: acceptedPlan && { ...acceptedPlan, ...(layerBasis?{layerBasis}:{}) } },
             { label: "elevation", path: elevationPath(projectId, id), key: "elevation", value: elevation },
           ].filter(({ value }) => value != null);
           const results = await Promise.allSettled(writes.map(async ({ path, key, value }) => {
