@@ -60,10 +60,12 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
   ring=ring.filter((p,i)=>i===0||p[0]!==ring[i-1][0]||p[1]!==ring[i-1][1]);
   if(ring.length>1&&ring[0][0]===ring.at(-1)![0]&&ring[0][1]===ring.at(-1)![1])ring.pop();
   for(let eps=.001;ring.length>64&&eps<.025;eps*=1.5)ring=simplify(ring,eps);
+  ring=ring.map(([x,y]):Pt=>[Math.round(x*1000000)/1000000,Math.round(y*1000000)/1000000]);
   const valid=loreBoundary("region",ring,64);
   if(!valid)throw Error("A coastline could not be traced into a valid outline. Choose another silhouette.");
   rings.push(valid);
  }
+ if(rings.reduce((n,r)=>n+r.length,0)>2400)throw Error("The silhouette has too many coastline vertices for an editable world. Choose a simpler study.");
  const result=approvedCoastlinesSchema.parse({version:1,rings,poles});
  assertApprovedCoastlines(result,balance);
  const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h);

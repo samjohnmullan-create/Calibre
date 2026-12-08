@@ -87,12 +87,12 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
   try{
    const compactDirection=data.imageDataUrl?"":"\nOUTPUT BUDGET — produce only the requested JSON object. Use the fewest points necessary for coherent geography, decimal coordinates rounded to three or four places, short names and one brief reason per zone. Respect the schema array and string limits; do not repeat points or add prose outside the result. Major coastlines are anchors for deterministic refinement, not exhaustive coastline traces.";
    const instructions=payload.instructions+compactDirection+(correction&&prior?"\nCORRECTION — the previous new-world proposal was rejected: "+prior.message+" Produce a fresh complete valid plan using the original world settings and authored lore. Verify numeric coordinates and terrain placement before returning. Preserve any approved outlines; otherwise check land area and distinct ordered nonintersecting outlines. Do not return an explanation in place of the structured result.":"");
-   if(data.approvedCoastlines){try{assertApprovedCoastlines(data.approvedCoastlines,data.landBalance);}catch{throw new WorldPlanningFailure("request","The approved coastline is invalid or does not match the world settings.");}}
+   if(data.approvedCoastlines){try{if(!data.globeTexture||data.imageDataUrl)throw Error("A full globe is required.");assertApprovedCoastlines(data.approvedCoastlines,data.landBalance);}catch{throw new WorldPlanningFailure("request","The approved coastline is invalid or does not match the world settings.");}}
    const schema=data.approvedCoastlines?atlasWorldDraftSchema(data.continentCount,correction).omit({landmasses:true}):data.imageDataUrl?worldPlanSchema:atlasWorldDraftSchema(data.continentCount,correction);
    const draft=await runStructured(schema,
     instructions,payload.text,data.imageDataUrl,correction?"z-ai/glm-5.3-flash":modelFor("write",mode),effortFor(mode),
     {label:correction?"atlas world plan correction":"atlas world plan",maxTokens:data.imageDataUrl?16000:24000});
-   const planned=makeWorldPlan(draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
+   const planned=makeWorldPlan(data.approvedCoastlines?{...draft,landmasses:undefined}:draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
    const plan:import("@/lib/ek/world-plan").WorldPlan=data.approvedCoastlines?{...planned,landmasses:data.approvedCoastlines.rings,coastlineSource:"image-silhouette",polarSettings:data.approvedCoastlines.poles}:planned;
    if(!data.imageDataUrl&&!plan.landmasses?.length)throw Error("No valid coastlines planned.");
    const aspect=data.globeTexture?2:data.aspect??1.5;

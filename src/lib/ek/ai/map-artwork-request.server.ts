@@ -73,7 +73,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const result=await generateOpenRouterArtwork(apiKey,prompt,size,false,[],request.signal,"bytedance-seed/seedream-5-5",{map:true,binary:true,mapBenchmark:true});
       if(!result.ok)throw Error("Silhouette generation failed.");
       const bytes=Buffer.from(await result.arrayBuffer()),info=imageSize(bytes);
-      if(!info.width||!info.height||Math.abs(info.width/info.height-2)>.04)throw Error("The silhouette did not have the required 2:1 projection. No map image was charged.");
+      if(!info.width||!info.height||Math.abs(info.width/info.height-2)>.04)throw Error("The silhouette did not have the required 2:1 projection. The result was rejected.");
       const format=info.type==="jpg"?"jpeg":info.type==="webp"?"webp":info.type==="png"?"png":null;
       if(!format)throw Error("Unsupported coastline image.");
       return new Response("event: image_generation.completed\ndata: "+JSON.stringify({type:"image_generation.completed",b64_json:bytes.toString("base64")})+"\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache, no-transform","X-Image-Format":format,"X-Image-Replay":"disabled"}});

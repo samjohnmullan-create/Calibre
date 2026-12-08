@@ -48,6 +48,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const scope=JSON.stringify([owner,projectId]),scopeRef=useRef(scope);scopeRef.current=scope;
   const [tracked,setTracked]=useState<{scope:string;id:string}|null>(null);
   const activeId=tracked?.scope===scope?tracked.id:null;
+  const previousScope=useRef(scope);
   const opened=useRef<string|null>(null),reviewRef=useRef<HTMLDivElement|null>(null),scrollToReview=useRef(false);
   const queue=useQuery({queryKey:queueKey,enabled:!!owner,queryFn:()=>listQueue({data:{projectId}}),refetchInterval:q=>activeId?4000:activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running")),retry:false});
   const [background,setBackground]=useState(true),[queueNotice,setQueueNotice]=useState("");
@@ -103,8 +104,13 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   // Pull from any lore in the project: the chosen place first, then the wider geography, factions and history.
   const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
 
+  useEffect(()=>{
+    if(previousScope.current===scope)return;
+    previousScope.current=scope;opened.current=null;scrollToReview.current=false;setTracked(null);setStudy(null);setAcceptedStudy("");setBusy(false);setErr(null);setQueueNotice("");setImg(null);setPlan(null);setRegions([]);setFinal(false);setReviewed(false);setOriginalArtwork(null);setPhysical(false);comparisonForm.current=null;generatedMeta.current=null;
+  },[scope]);
   const useSilhouette=mode==="lore"&&globeTexture&&geographyMethod==="silhouette";
   const studyRequest={brief:(focus?focus.name+": "+(focus.summary??"")+" ":"")+brief,context:geo.map(e=>e.name+" ("+e.type+"): "+(e.summary??"")).join("; ").slice(0,1900),count:Number(continents),balance:land,composition:composition==="central"?"Dominant central mainland":composition==="hemispheres"?"Two unequal hemispheric groups":composition==="asymmetric"?"Asymmetric continental masses and oceans":"Organic varied connected continents",poles};
+  studyRequest.composition+=". "+(islandDensity==="sparse"?"Use few secondary islands.":islandDensity==="archipelago"?"Include some minor island chains.":"Follow lore for islands.");
   const studyKey=JSON.stringify([scope,focusId,studyRequest]);
   const currentStudy=study?.key===studyKey?study:null;
   const approvedCoastlines=useSilhouette&&acceptedStudy===studyKey?currentStudy?.result?.approved:undefined;
@@ -173,6 +179,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         try { imageDataUrl = await downscale(url); } finally { URL.revokeObjectURL(url); }
       }
       const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null, coastlineDetail, islandDensity, reliefDetail,landBalance:land,...(approvedCoastlines?{approvedCoastlines}:{}) } });
+      if(scopeRef.current!==scope)return;
       if (!result.ok) throw new Error(result.error);
       const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity,WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect??1.5,globeTexture):[];
       setRegions(proposedRegions);
@@ -192,8 +199,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         setPlan(null);setRegions([]);generatedMeta.current=null;comparisonForm.current=null;return;
       }
       setStage("Rendering the map artwork…");
-      await generateMap(form, (src, f) => { setImg(src); setFinal(f); if(f){setReviewed(false);setOriginalArtwork(src);} });
-    } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
+      await generateMap(form, (src, f) => { if(scopeRef.current!==scope)return;setImg(src); setFinal(f); if(f){setReviewed(false);setOriginalArtwork(src);scrollToReview.current=true;} });
+    } catch (e) { if(scopeRef.current===scope){setFinal(false); setErr((e as Error).message);} } finally { if(scopeRef.current===scope)setBusy(false); }
   }
   async function openQueued(job:AtlasMapJob){
     if(busy||pending||job.status!=="completed")return;
@@ -271,7 +278,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {mode==="lore"&&globeTexture&&<div className="space-y-1.5"><Label htmlFor="geography-method">Geography generator</Label><Select value={geographyMethod} onValueChange={v=>{setGeographyMethod(v as "coordinates"|"silhouette");if(v==="silhouette"&&supportsAtlasBenchmark(size))setArtworkModel("bytedance-seed/seedream-5-5");}}><SelectTrigger id="geography-method"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="coordinates">Spark coordinate planner</SelectItem><SelectItem value="silhouette">Coastline first · experimental</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Coastline first uses Seedream to draw the land and oceans before planning mountains, rivers or regions. You approve the outline separately.</p></div>}
         {useSilhouette&&<div className="grid grid-cols-2 gap-2">{(["north","south"] as const).map(pole=><div key={pole} className="space-y-1.5"><Label htmlFor={pole+"-pole"}>{pole==="north"?"North":"South"} pole</Label><Select value={poles[pole]} onValueChange={v=>setPoles(old=>({...old,[pole]:v as PolarSettings[typeof pole]}))}><SelectTrigger id={pole+"-pole"}><SelectValue/></SelectTrigger><SelectContent><SelectItem value="lore">Follow lore</SelectItem><SelectItem value="land">Polar land</SelectItem><SelectItem value="ice">Frozen ocean</SelectItem><SelectItem value="ocean">Ice-free ocean</SelectItem></SelectContent></Select></div>)}</div>}
         {mode==="lore"&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Geological detail</summary><div className="mt-3 space-y-3">
-          <div className="space-y-1.5"><Label htmlFor="coastline-detail">Coastlines</Label><Select disabled={useSilhouette} value={useSilhouette?"exact":coastlineDetail} onValueChange={v=>setCoastlineDetail(v as WorldGeology["coastlineDetail"])}><SelectTrigger id="coastline-detail"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="natural">Natural detail</SelectItem><SelectItem value="exact">Preserve planned outline</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Natural detail adds bays and headlands. For a new whole world with a land/sea target, Atlas can also separate overlapping or undersized proposed continents before rendering. Preserve the outline or follow lore for fixed authored geography.</p></div>
+          <div className="space-y-1.5"><Label htmlFor="coastline-detail">Coastlines</Label><Select disabled={useSilhouette} value={useSilhouette?"exact":coastlineDetail} onValueChange={v=>setCoastlineDetail(v as WorldGeology["coastlineDetail"])}><SelectTrigger id="coastline-detail"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="natural">Natural detail</SelectItem><SelectItem value="exact">Preserve planned outline</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">{useSilhouette?"The approved outline is locked for the terrain and artwork stages.":"Natural detail adds bays and headlands. For a new whole world with a land/sea target, Atlas can also separate overlapping or undersized proposed continents before rendering. Preserve the outline or follow lore for fixed authored geography."}</p></div>
           <div className="space-y-1.5"><Label htmlFor="island-density">Islands &amp; archipelagos</Label><Select value={islandDensity} onValueChange={v=>setIslandDensity(v as WorldGeology["islandDensity"])}><SelectTrigger id="island-density"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="lore">Follow world lore</SelectItem><SelectItem value="sparse">Sparse islands</SelectItem><SelectItem value="archipelago">More island chains</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Guides Spark's initial geography; existing lore takes priority. Ocean shelf depths are estimated from the resulting coastline.</p></div>
           <div className="space-y-1.5"><Label htmlFor="relief-detail">Mountain &amp; terrain relief</Label><Select value={reliefDetail} onValueChange={v=>setReliefDetail(v as ReliefDetailMode)}><SelectTrigger id="relief-detail"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="smooth">Smooth planned relief</SelectItem><SelectItem value="natural">Natural valleys &amp; foothills</SelectItem><SelectItem value="rugged">Rugged mountain flanks</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Refines established mountain slopes before drainage and climate are calculated. Planned peaks, ridge crests and existing watercourses are protected.</p></div>
         </div></details>}
@@ -287,6 +294,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {canQueue&&mode==="lore"&&<label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={background} onChange={e=>setBackground(e.target.checked)} className="mt-1"/><span>{canQueueFull?"Generate entire world in background":"Render artwork in background"}<span className="block text-xs text-muted-foreground">{canQueueFull?"After submission, geography and artwork run independently. Review the finished world in Spark Activity.":"Keep Atlas open through geography planning and submission. Then continue elsewhere; the artwork is saved to Activity."}</span></span></label>}
         <p className="text-xs text-muted-foreground">Physical geography is prepared before the artwork. Proposed regions are a separate editable layer.</p>
         </fieldset>
+        {busy&&<p role="status" className="text-sm text-muted-foreground">{stage}</p>}
         {activeId&&<div role="status" className="rounded-md border p-3 text-sm"><strong>{statusText}</strong><p className="mt-1 text-xs text-muted-foreground">You can leave Atlas and reopen the job in Spark Activity.</p><Button type="button" size="sm" variant="ghost" disabled={queue.isFetching} onClick={()=>void queue.refetch()}>Refresh status</Button></div>}
         {err && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {useSilhouette&&<section className="min-w-0 space-y-3 rounded-lg border p-3">
@@ -303,7 +311,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             {currentStudy.result.largestShare<.25&&land!=="mostly ocean with islands"&&<p className="text-xs text-destructive">Land is relatively fragmented. Review whether this is the continental layout you want.</p>}
             <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={acceptedStudy===studyKey} disabled={busy||pending} onChange={e=>setAcceptedStudy(e.target.checked?studyKey:"")}/><span>Use these exact traced coastlines and polar settings for my world.</span></label></>}
           </div>}
-          <p className="text-xs text-muted-foreground">The coastline study needs this screen open. The approved world can generate in the background. A new study has a separate Spark cost.</p>
+          <p className="text-xs text-muted-foreground">The coastline study needs this screen open; its preview is not retained if you leave. The approved world can generate in the background. A new study has a separate Spark cost.</p>
         </section>}
         <div className="flex flex-wrap gap-2">
           {useSilhouette&&<p className="w-full text-sm font-medium">2 · Generate terrain &amp; final artwork</p>}

@@ -1,0 +1,56 @@
+// @vitest-environment node
+import {describe,it,expect} from "vitest";
+import {assertApprovedCoastlines,coastlineStats,coastlineStudyPrompt,traceCoastlineStudy} from "@/lib/ek/coastline-study";
+import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
+import {polarIceAt,POLAR_ICE_RGB} from "@/lib/ek/polar-settings";
+import {atlasGeographyRaster} from "@/lib/ek/ai/atlas-geography-png.server";
+import {worldPlanInputSchema,makeWorldPlan} from "@/lib/ek/world-plan";
+import {plannedLandMask} from "@/lib/ek/world-geography";
+import type {Pt} from "@/lib/ek/geometry";
+const rings:Pt[][]=[[[.12,.2],[.82,.2],[.82,.6],[.12,.6]],[[0,.9],[1,.9],[1,1],[0,1]]];
+const poles={north:"ice",south:"land"} as const;
+const approved=approvedCoastlinesSchema.parse({version:1,rings,poles});
+describe("Atlas coastline-first studies",()=>{
+ it("traces an opaque monochrome silhouette with a mainland and a continuous polar cap",()=>{
+  const w=256,h=128,mask=plannedLandMask({landmasses:rings,lakes:[]},w,h),rgba=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<mask.length;i++)rgba.set(mask[i]?[0,0,0,255]:[255,255,255,255],i*4);
+  const study=traceCoastlineStudy(rgba,w,h,poles,"balanced");
+  expect(study.landmasses).toBe(2);
+  expect(study.overlap).toBeGreaterThanOrEqual(.9);
+  expect(study.largestShare).toBeGreaterThan(.6);
+  expect(()=>assertApprovedCoastlines(study.approved,"balanced")).not.toThrow();
+  const traced=plannedLandMask({landmasses:study.approved.rings,lakes:[]},w,h);
+  expect(traced.slice(0,w).every(v=>v===0)).toBe(true);
+  expect(traced.slice(-w).every(v=>v===1)).toBe(true);
+ });
+ it("rejects incompatible land coverage, wrong pole choices and overlapping rings",()=>{
+  expect(coastlineStats(rings).coverage).toBeCloseTo(.38);
+  expect(()=>assertApprovedCoastlines(approved,"mostly ocean with islands")).toThrow();
+  expect(()=>assertApprovedCoastlines({...approved,poles:{north:"land",south:"land"}},"balanced")).toThrow();
+  expect(()=>assertApprovedCoastlines({...approved,rings:[...rings,rings[0]]},"balanced")).toThrow();
+ });
+ it("rejects coloured imagery and ambiguous globe proportions",()=>{
+  const w=64,h=32,rgba=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<w*h;i++)rgba.set([30,120,170,255],i*4);
+  expect(()=>traceCoastlineStudy(rgba,w,h,poles,"balanced")).toThrow(/shaded or coloured/);
+  expect(()=>traceCoastlineStudy(rgba,32,64,poles,"balanced")).toThrow(/2:1/);
+ });
+ it("includes both pole choices and does not request an existing Earth map",()=>{
+  const prompt=coastlineStudyPrompt({brief:"An invented world",context:"",count:3,balance:"balanced",composition:"Dominant mainland",poles});
+  expect(prompt).toContain("north pole: ocean");
+  expect(prompt).toContain("south pole: continuous permanent land");
+  expect(prompt).toContain("not Earth");
+ });
+ it("renders sea ice separately from the permanent land mask and persists the approved metadata",()=>{
+  const plan={...makeWorldPlan({lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:""},{north:90,south:-90},40000),landmasses:rings,coastlineSource:"image-silhouette" as const,polarSettings:poles};
+  expect(worldPlanInputSchema.parse(plan)).toEqual(plan);
+  const mask=plannedLandMask(plan,64,32);
+  expect(mask[32]).toBe(0);expect(mask[31*64+32]).toBe(1);
+  expect(polarIceAt(poles,.5,.005)).toBe(true);
+  expect(polarIceAt(poles,.5,.995)).toBe(false);
+  const raster=atlasGeographyRaster(plan,2,true);
+  const north=4*Math.floor(raster.width/2),south=4*((raster.height-1)*raster.width+Math.floor(raster.width/2));
+  expect(Array.from(raster.rgba.slice(north,north+3))).toEqual([...POLAR_ICE_RGB]);
+  expect(Array.from(raster.rgba.slice(south,south+3))).not.toEqual([...POLAR_ICE_RGB]);
+ });
+});
