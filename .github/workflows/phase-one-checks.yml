@@ -23,7 +23,17 @@ jobs:
       - name: Navigation regression tests
         run: bun run test src/test/workspace-navigation.test.ts
       - name: Full test suite
+        env:
+          ATLAS_PREVIEW_DIR: atlas-ci-previews
         run: bun run test
+      - name: Save generated Atlas preview rasters
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-layered-preview
+          path: atlas-ci-previews/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Compile application
         if: always()
         run: bun run build
