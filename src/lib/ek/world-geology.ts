@@ -13,7 +13,7 @@ function segmentsMeet(a:Pt,b:Pt,c:Pt,d:Pt){
  if(!intersects(bbox([a,b]),bbox([c,d])))return false;
  return cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0||onSegment(a,b,c)||onSegment(a,b,d)||onSegment(c,d,a)||onSegment(c,d,b);
 }
-function ringsMeet(a:Pt[],b:Pt[]){
+export function ringsMeet(a:Pt[],b:Pt[]){
  if(!intersects(bbox(a),bbox(b)))return false;
  if(pointInPolygon(a[0],b)||pointInPolygon(b[0],a))return true;
  return a.some((p,i)=>b.some((q,j)=>segmentsMeet(p,a[(i+1)%a.length],q,b[(j+1)%b.length])));

@@ -9,6 +9,7 @@ const targets={
  balanced:{label:"Balanced",min:.25,max:.55,aim:.35},
  "mostly land with inland seas":{label:"Mostly land",min:.55,max:.85,aim:.68},
 } as const;
+export function worldLandBalanceTarget(balance:LandBalance){return balance==="lore"?null:targets[balance];}
 export function plannedLandCoverage(plan:Pick<WorldPlan,"landmasses"|"lakes">){
  if(!plan.landmasses?.length)return null;
  const mask=plannedLandMask(plan,128,128);
