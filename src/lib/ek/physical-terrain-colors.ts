@@ -5,7 +5,7 @@ export const TERRAIN_LAND_RGB=[137,159,101] as const;
 export const TERRAIN_WATER_RGB=[47,94,137] as const;
 /** Shared relief, climate and biome tint calculation for browser and server guides. */
 export function physicalTerrainPixels(plan:WorldPlan,g:PlanningGrid,world:boolean){
- const LAND=[...TERRAIN_LAND_RGB],pixels=new Uint8ClampedArray(g.width*g.height*4),palette=new Map<string,number[]>();
+ const LAND:number[]=[...TERRAIN_LAND_RGB],pixels=new Uint8ClampedArray(g.width*g.height*4),palette=new Map<string,number[]>();
  for(let i=0;i<g.land.length;i++){
   let rgb=LAND;
   if(g.land[i]){

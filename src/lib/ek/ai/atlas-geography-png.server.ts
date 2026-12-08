@@ -27,7 +27,7 @@ export function atlasGeographyRaster(plan:WorldPlan,aspect:number,world:boolean)
  const rgba=new Uint8ClampedArray(width*height*4);
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
   const i=y*width+x,tx=Math.min(g.width-1,Math.floor((x+.5)/width*g.width)),ty=Math.min(g.height-1,Math.floor((y+.5)/height*g.height)),t=ty*g.width+tx;
-  let color:readonly number[]=TERRAIN_WATER_RGB;
+  let color:ArrayLike<number>=TERRAIN_WATER_RGB;
   if(land[i])color=g.land[t]?terrain.subarray(t*4,t*4+3):TERRAIN_LAND_RGB;
   else if(!mainland[i]&&ocean){
    const ox=Math.min(ocean.width-1,Math.floor((x+.5)/width*ocean.width)),oy=Math.min(ocean.height-1,Math.floor((y+.5)/height*ocean.height));

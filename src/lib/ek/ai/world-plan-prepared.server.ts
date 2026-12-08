@@ -1,10 +1,9 @@
 import { effortFor, modelFor, type SparkMode } from "@/lib/ek/spark-modes";
-import { z } from "zod";
 import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-geology";
-import {prepareWorldTerrain,terrainPlanningDirection,reliefDetailModeSchema} from "@/lib/ek/terrain-detail";
+import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
-import { biomeRequestPrompt, loreBiomePrompt, requestedBiomesSchema, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema, coastlineDetailSchema, islandDensitySchema } from "@/lib/ek/world-plan";
+import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema } from "@/lib/ek/world-plan";
 
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";

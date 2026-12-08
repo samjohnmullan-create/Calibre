@@ -9,7 +9,7 @@ import {plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 import {executeWorldPlanning,type PreparedWorldPlanning} from "./world-plan-prepared.server";
 const styleString=z.string().max(20000);
-const styleSchema=z.object({palette:z.object({land:styleString,water:styleString,ink:styleString,accent:styleString,paper:styleString}),linework:styleString,terrain:styleString,typography:z.enum(["none","minimal"]),texture:styleString,view:styleString,forbidden:z.array(styleString).max(100),notes:styleString});
+const styleSchema=z.object({palette:z.object({land:styleString,water:styleString,ink:styleString,accent:styleString,paper:styleString}),linework:styleString,terrain:styleString,typography:z.enum(["none","minimal"]),texture:styleString,view:styleString,forbidden:z.array(styleString).max(100),notes:styleString.default("")});
 const planningSchema=z.object({
  version:z.literal(1),data:worldPlanningInputSchema,instructions:z.string().min(1).max(200000),text:z.string().min(1).max(1000000),
  loreBiomes:z.array(z.object({id:z.string().regex(LORE_BIOME_ID),entryId:z.string().uuid(),name:z.string().max(80),kind:z.string().max(80),fantasy:z.boolean(),color:z.string().refine(isHexColor),analogue:z.string().max(40).optional(),look:z.string().max(300)})).max(20),
