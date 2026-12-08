@@ -2,15 +2,16 @@ import {isCanonical} from "./canon-status";
 import {boundaryWithin} from "./lore-drafts";
 import {pointInPolygon} from "./geometry";
 import type {WorldPlan} from "./world-plan";
-import type {GuidedDraft} from "./atlas-guided-draft";
-import {approvedDevelopment,type ProposedDevelopmentFeature} from "./atlas-overlay-proposals";
+import type {ProposedRegion} from "./world-regions";
+import {approvedDevelopment,type ProposedDevelopmentFeature,type GuidedDevelopment} from "./atlas-overlay-proposals";
 
 import {loreOverlayDefinitions,lorePlacementSetSchema,type LoreOverlayKind,type LoreBinding,type LorePlacementSet,type BindableLore,type LoreAnchor,type LoreBindings} from "./atlas-lore-binding-schema";
 export * from "./atlas-lore-binding-schema";
+type BindingDraft={physical:WorldPlan|null;regions?:ProposedRegion[];regionsApproved?:boolean;development?:GuidedDevelopment;loreBindings?:LoreBindings};
 export function bindableLore(entry:BindableLore,realmId:string,kind?:LoreOverlayKind){
  return entry.realm_id===realmId&&!entry.is_secret&&isCanonical(entry.properties)&&(!kind||loreOverlayDefinitions[kind].types.includes(entry.type));
 }
-export function bindingAnchors(draft:Pick<GuidedDraft,"physical"|"regions"|"regionsApproved"|"development">,kind:LoreOverlayKind):LoreAnchor[]{
+export function bindingAnchors(draft:Pick<BindingDraft,"physical"|"regions"|"regionsApproved"|"development">,kind:LoreOverlayKind):LoreAnchor[]{
  const shape=loreOverlayDefinitions[kind].shape;
  if(kind==="continent")return (draft.physical?.landmasses??[]).map((geometry,index)=>({index,label:"Landmass outline "+(index+1),geometry}));
  if(shape==="area")return draft.regionsApproved?(draft.regions??[]).map((r,index)=>({index,label:r.label,geometry:r.geometry})):[];
@@ -18,7 +19,7 @@ export function bindingAnchors(draft:Pick<GuidedDraft,"physical"|"regions"|"regi
  if(!draft.development?.approved.includes(layer))return [];
  return (draft.development[layer]??[]).map((r,index)=>({index,label:r.label,geometry:r.geometry}));
 }
-export function materializeLoreBindings(draft:Pick<GuidedDraft,"physical"|"regions"|"regionsApproved"|"development"|"loreBindings">,includeOpen=false):LorePlacementSet|undefined{
+export function materializeLoreBindings(draft:BindingDraft,includeOpen=false):LorePlacementSet|undefined{
  const b=draft.loreBindings;if(!b||(!b.approved&&!includeOpen))return undefined;
  const items=b.items.map(item=>{
   const anchor=bindingAnchors(draft,item.kind).find(a=>a.index===item.anchor);
@@ -62,7 +63,7 @@ export function validateLorePlacements(set:LorePlacementSet,entries:readonly Bin
 }
 /** Keep the natural substrate; avoid duplicate generic site/route markers
  * for proposals replaced by explicit lore placements. */
-export function unboundDevelopment(draft:GuidedDraft):ProposedDevelopmentFeature[]{
+export function unboundDevelopment(draft:BindingDraft):ProposedDevelopmentFeature[]{
  const binding=draft.loreBindings?.approved?draft.loreBindings.items:[];
  const list=approvedDevelopment(draft.development);
  const offsets={resources:0,settlements:0,infrastructure:0};
@@ -75,7 +76,7 @@ export type BindingRelationship={source_id:string;target_id:string;rel_type:stri
 /** Suggestions only from explicit authored relationships to already
  * linked parents. Do not invent new lore or claim that a point is canonical.
  * Restrict to active same-world parent records, with conservative direction. */
-export function relatedBindingAnchors(draft:GuidedDraft,entryId:string,kind:LoreOverlayKind,year:number|null,entries:readonly BindableLore[],edges:readonly BindingRelationship[]){
+export function relatedBindingAnchors(draft:BindingDraft,entryId:string,kind:LoreOverlayKind,year:number|null,entries:readonly BindableLore[],edges:readonly BindingRelationship[]){
  const realm=draft.loreBindings?.realmId;if(!realm)return [];
  const child=entries.find(e=>e.id===entryId&&bindableLore(e,realm,kind));if(!child||!bindingAtYear({from:null,to:null},child,year))return [];
  const links=materializeLoreBindings(draft,true)?.items??[];
