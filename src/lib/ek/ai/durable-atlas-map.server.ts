@@ -1,16 +1,17 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import {z} from "zod";
-import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,type AtlasMapJob,type AtlasMapQueueMeta,type AtlasMapBaseMeta} from "../atlas-map-queue";
+import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,atlasWorldArtworkModelSchema,type AtlasMapJob,type AtlasMapQueueMeta,type AtlasMapBaseMeta} from "../atlas-map-queue";
 import {isHdSize,NOT_ENOUGH_COINS,RATE_LIMITED} from "../coins";
 import type {SparkMode} from "../spark-modes";
 import {TENCENT_IMAGE_MODEL,TENCENT_ASPECT_RATIOS,TENCENT_RESOLUTIONS} from "./cloud-artwork-models";
 import {ArtworkProviderError,generateOpenRouterArtwork} from "./openrouter-artwork.server";
 import {refundCoins} from "./coins.server";
+import {atlasBenchmarkSettings} from "./atlas-map-benchmark";
 import {WorldPlanningFailure} from "./world-planning-failure.server";
 const BUCKET="calibre-spark-atlas",MAX_INPUT=18*1024*1024;
 const mime=z.enum(["image/png","image/jpeg","image/webp"]);
 const preparedSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.enum(atlasMapSizes),
- aspectRatio:z.enum(TENCENT_ASPECT_RATIOS),resolution:z.enum(TENCENT_RESOLUTIONS),
+ aspectRatio:z.enum(TENCENT_ASPECT_RATIOS),resolution:z.enum(TENCENT_RESOLUTIONS),artworkModel:atlasWorldArtworkModelSchema.optional(),
  guide:z.object({mime,data:z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).max(16*1024*1024)})});
 type Prepared=z.infer<typeof preparedSchema>;
 type Scope={userId:string;projectId:string;id:string};
@@ -36,7 +37,9 @@ async function generate(p:Prepared){
  const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw new ArtworkProviderError("OpenRouter is not configured.",503);
  const image=new Blob([new Uint8Array(Buffer.from(p.guide.data,"base64"))],{type:p.guide.mime});
  if(!image.size||image.size>12*1024*1024)throw Error("Invalid stored geography guide.");
- return generateOpenRouterArtwork(key,p.prompt,p.size,false,[{path:"map-reference",label:"Physical geography guide",image}],undefined,TENCENT_IMAGE_MODEL,{map:true,binary:true,cloudResolution:p.resolution,tencent:{aspectRatio:p.aspectRatio}});
+ const model=p.artworkModel??TENCENT_IMAGE_MODEL;
+ if(model!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(model,p.size))throw new ArtworkProviderError("Seedream requires a standard-resolution map.",400);
+ return generateOpenRouterArtwork(key,p.prompt,p.size,false,[{path:"map-reference",label:"Physical geography guide",image}],undefined,model,model===TENCENT_IMAGE_MODEL?{map:true,binary:true,cloudResolution:p.resolution,tencent:{aspectRatio:p.aspectRatio}}:{map:true,binary:true,mapBenchmark:true});
 }
 const defaults=():AtlasMapWorker=>({rpc,read,write,remove,generate,refund:refundCoins});
 const own=(path:string,ref:Scope)=>path.startsWith(ref.userId+"/"+ref.id+"/");
@@ -64,7 +67,7 @@ export async function startDurableAtlasMap(scope:Scope,meta:AtlasMapQueueMeta,mo
  try{
   const parsed=atlasMapQueueMetaSchema.parse(meta);
   if(!guide.size||guide.size>12*1024*1024)throw Error("Invalid guide");
-  const prepared=preparedSchema.parse({version:1,prompt,size:parsed.size,aspectRatio,resolution,guide:{mime:guide.type,data:Buffer.from(await guide.arrayBuffer()).toString("base64")}});
+  const prepared=preparedSchema.parse({version:1,prompt,size:parsed.size,aspectRatio,resolution,...(parsed.artworkModel?{artworkModel:parsed.artworkModel}:{}),guide:{mime:guide.type,data:Buffer.from(await guide.arrayBuffer()).toString("base64")}});
   body=new Blob([JSON.stringify(prepared)],{type:"application/json"});if(body.size>MAX_INPUT)throw Error("Input too large");
  }catch{return new Response("The background map request could not be prepared.",{status:400});}
  return enqueueAtlasMap(scope,meta,mode,body,false);

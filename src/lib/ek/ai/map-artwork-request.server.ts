@@ -9,7 +9,8 @@ import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema, typ
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
 import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
-import {atlasMapQueueMetaSchema} from "../atlas-map-queue";
+import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema} from "../atlas-map-queue";
+import {coastlineStudyPrompt,coastlineStudyRequestSchema} from "../coastline-study";
 import {z} from "zod";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
@@ -41,10 +42,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const str = (k: string) => { const v = form.get(k); return typeof v === "string" ? v.slice(0, 2000) : ""; };
   const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
   const stream = str("stream") !== "false";
-  const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job");
-  const worldMap = kind === "world" || kind === "sketch";
+  const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job"),artworkModel=str("artwork_model");
+  const worldMap = kind === "world" || kind === "sketch" || kind === "coastline-study";
   const globeMap = worldMap && isGlobeMapSize(size);
-  if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
+  if (!["world", "sketch", "region", "settlement","coastline-study"].includes(kind) || (!globeMap && !SIZES.has(size))) {
     return new Response("Invalid request.", { status: 400 });
   }
 
@@ -55,6 +56,29 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (!apiKey) return new Response("OpenRouter is not configured for map generation.", { status: 503 });
   const { data: project } = await supabase.from("projects").select("id, name, description").eq("id", projectId).maybeSingle();
   if (!project) return new Response("Project not found.", { status: 403 });
+
+  // A silhouette is an independent paid map image; never submit it as an accepted world.
+  if(kind==="coastline-study"){
+    if(size!=="2048x1024"||backgroundJob||benchmarkModel||artworkModel||!stream)return new Response("A coastline study requires the standard 2:1 preview.",{status:400});
+    let study:z.infer<typeof coastlineStudyRequestSchema>;
+    try{const value=form.get("study");if(typeof value!=="string"||value.length>8000)throw Error("Invalid study");study=coastlineStudyRequestSchema.parse(JSON.parse(value));}
+    catch{return new Response("Invalid coastline study settings.",{status:400});}
+    const {reserveCoins,refundCoins,sparkModeOf}=await import("./coins.server");
+    const mode=await sparkModeOf(caller.userId),coin=await reserveCoins(caller.userId,"map",mode);
+    if(coin==="limited")return new Response(RATE_LIMITED,{status:429});
+    if(!coin)return new Response(NOT_ENOUGH_COINS,{status:402});
+    try{
+      const {generateOpenRouterArtwork}=await import("./openrouter-artwork.server");
+      const prompt=coastlineStudyPrompt({...study,context:(project.name+": "+(project.description??"")+" "+study.context).slice(0,1000)});
+      const result=await generateOpenRouterArtwork(apiKey,prompt,size,false,[],request.signal,"bytedance-seed/seedream-5-5",{map:true,binary:true,mapBenchmark:true});
+      if(!result.ok)throw Error("Silhouette generation failed.");
+      const bytes=Buffer.from(await result.arrayBuffer()),info=imageSize(bytes);
+      if(!info.width||!info.height||Math.abs(info.width/info.height-2)>.04)throw Error("The silhouette did not have the required 2:1 projection. No map image was charged.");
+      const format=info.type==="jpg"?"jpeg":info.type==="webp"?"webp":info.type==="png"?"png":null;
+      if(!format)throw Error("Unsupported coastline image.");
+      return new Response("event: image_generation.completed\ndata: "+JSON.stringify({type:"image_generation.completed",b64_json:bytes.toString("base64")})+"\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache, no-transform","X-Image-Format":format,"X-Image-Replay":"disabled"}});
+    }catch(e){await refundCoins(coin);const {ArtworkProviderError}=await import("./openrouter-artwork.server");return new Response(e instanceof ArtworkProviderError?e.message:e instanceof Error&&e.message.startsWith("The silhouette did not")?e.message:"The coastline study could not be generated.",{status:e instanceof ArtworkProviderError?e.status:502});}
+  }
 
   let rules: StyleRules | null = builtinStyle(styleRef)?.rules ?? null;
   if (!rules && styleRef) {
@@ -88,6 +112,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify(plan));
     } catch { return new Response("Invalid world plan.", { status: 400 }); }
   }
+  const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
+  if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
   if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
   let image: Blob | null = null;
   if (kind === "world") {
@@ -129,7 +155,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
+  const prompt = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);
@@ -137,7 +163,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (isHdSize(size) && tier < 1) return new Response("High-res maps are part of the Smith plan. Upgrade on the Coins page.", { status: 403 });
   if(backgroundJob){
     if(kind!=="world"||benchmarkModel||!worldPlan||!geographyReferenceRequired||!image||!z.string().uuid().safeParse(backgroundJob).success)return new Response("Background artwork requires a new planned world and geography guide.",{status:400});
-    const meta=atlasMapQueueMetaSchema.safeParse({plan:worldPlan,size,styleRef,brief,regionDensity:str("region_density"),focusEntryId:str("focus_entry_id")||null,label:str("region_name").slice(0,120)||"World map"});
+    const meta=atlasMapQueueMetaSchema.safeParse({plan:worldPlan,size,styleRef,brief,regionDensity:str("region_density"),focusEntryId:str("focus_entry_id")||null,label:str("region_name").slice(0,120)||"World map",...(chosenModel?.success?{artworkModel:chosenModel.data}:{})});
     if(!meta.success)return new Response("Invalid background map metadata.",{status:400});
     if(meta.data.focusEntryId){
       const focus=await supabase.from("lore_entries").select("id").eq("project_id",projectId).eq("id",meta.data.focusEntryId).maybeSingle();
@@ -156,7 +182,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const [width, height] = size.split("x").map(Number);
     const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
     const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
-    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||TENCENT_IMAGE_MODEL, benchmarkModel
+    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL, (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});
     if (stream) return result;

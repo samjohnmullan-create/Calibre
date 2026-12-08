@@ -1,10 +1,13 @@
 import {z} from "zod";
 import {worldPlanInputSchema} from "./world-plan";
+export const atlasWorldArtworkModels=["tencent/hy-image-v3.5-preview","bytedance-seed/seedream-5-5"] as const;
+export const atlasWorldArtworkModelSchema=z.enum(atlasWorldArtworkModels);
+export type AtlasWorldArtworkModel=z.infer<typeof atlasWorldArtworkModelSchema>;
 export const atlasMapSizes=["2048x1024","4096x2048","1536x1024","1024x1024","1024x1536","3072x2048","2048x2048","2048x3072"] as const;
 export const atlasMapBaseMetaSchema=z.object({
  size:z.enum(atlasMapSizes),styleRef:z.string().min(1).max(128),brief:z.string().max(2000),
  regionDensity:z.enum(["off","sparse","moderate","dense"]),focusEntryId:z.string().uuid().nullable(),
- label:z.string().min(1).max(120),
+ label:z.string().min(1).max(120),artworkModel:atlasWorldArtworkModelSchema.optional(),
 });
 export const atlasMapQueueMetaSchema=atlasMapBaseMetaSchema.extend({plan:worldPlanInputSchema.refine(p=>!!p.landmasses?.length&&!p.sourceImagePath,"A new planned world is required.")});
 export type AtlasMapBaseMeta=z.infer<typeof atlasMapBaseMetaSchema>;

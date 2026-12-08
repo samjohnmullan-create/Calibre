@@ -2,6 +2,7 @@ import {TENCENT_IMAGE_MODEL,type TencentAspectRatio,type TencentResolution} from
 import type {StyleRules} from "../map-styles";
 import type {WorldPlan} from "../world-plan";
 import {plannedLandCoverage} from "../world-land-balance";
+import {polarDirection} from "../polar-settings";
 
 export const ATLAS_MAP_TEST_MODELS=[
  {id:TENCENT_IMAGE_MODEL,label:"Tencent HY Image 3.5",maxReferences:1,resolution:"2K"},
@@ -28,6 +29,7 @@ export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean
  return [
   "IMAGE EDIT — render the attached authoritative physical fantasy world map as finished cartography. It is the exact geometry, not a style suggestion. Preserve every coastline, island, lake, river course, mountain location and biome extent at the same normalized coordinates. Keep the same framing and projection. Change visual treatment only; do not add major geographic features. This is a fictional planet, not Earth. Never substitute real-world geography.",
   plan?`Retain ${plan.landmasses?.length??0} landmass outlines${coverage===null?"":`, about ${Math.round(coverage*100)}% of the rectangular image is land`}. Preserve the ocean gaps, including polar ocean; satellite realism describes surface treatment only.`:"",
+  plan?.polarSettings?polarDirection(plan.polarSettings)+" Preserve pale blue sea ice over ocean. Never interpret it as permanent land.":"",
   globe?"Use one continuous seamless 2:1 equirectangular world texture; north pole at top, south pole at bottom, equator halfway down. The left and right edges are the same meridian. No globe curvature or interrupted hemispheres.":"Use the same flat, edge-to-edge top-down map projection as the input.",
   "Render all physical features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
   "Palette: "+bounded(JSON.stringify(rules.palette),240)+". Terrain style: "+bounded(rules.terrain,420)+". Linework: "+bounded(rules.linework,240)+". Texture: "+bounded(rules.texture,180)+". Style notes: "+bounded(rules.notes??"",180)+".",

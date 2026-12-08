@@ -1,11 +1,13 @@
+import {z} from "zod";
 import {type Pt} from "./geometry";
 import {polygonArea,traceLandmasses,smoothMask,simplify} from "./landmass";
 import {loreBoundary} from "./lore-drafts";
 import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
-import {landBalanceDirection,worldLandBalanceTarget,type LandBalance} from "./world-land-balance";
-import {polarDirection,type PolarSettings} from "./polar-settings";
+import {landBalanceDirection,worldLandBalanceTarget,landBalanceSchema,type LandBalance} from "./world-land-balance";
+import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {approvedCoastlinesSchema,type ApprovedCoastlines} from "./approved-coastlines";
+export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
   "Create approximately "+input.count+" major continental landmasses, including any polar continent, with authored geography taking precedence. Make broad connected continents with deep bays, irregular peninsulas and unequal sizes. Small islands are secondary. Avoid equally sized islands, rows, ovals, regular gutters and clusters in corners. Never reproduce any real planet.",

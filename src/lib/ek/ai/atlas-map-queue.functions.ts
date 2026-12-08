@@ -7,6 +7,8 @@ import {worldPlanningInputSchema} from "../world-planning-input";
 import {isGlobeMapSize} from "../globe-map-format";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
 import {isHdSize} from "../coins";
+import {atlasBenchmarkSettings} from "./atlas-map-benchmark";
+import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
 const project=z.object({projectId:z.string().uuid()});
 export const listAtlasMapJobs=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project)
  .handler(async({data,context}):Promise<AtlasMapQueue>=>{
@@ -39,6 +41,7 @@ export const queueFullAtlasWorld=createServerFn({method:"POST"}).middleware([req
    if(role.error||!role.data)throw Error("Only world owners and editors can generate maps.");
    if(!process.env.OPENROUTER_API_KEY?.trim())throw Error("OpenRouter is not configured for map generation.");
    const {userTier,sparkModeOf}=await import("./coins.server");
+   if(data.artworkModel&&data.artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(data.artworkModel,data.size))throw Error("Seedream requires a standard-resolution map.");
    const tier=await userTier(context.userId);
    if(isHdSize(data.size)&&tier<1)throw Error("High-res maps are part of the Smith plan.");
    let rules:StyleRules|null=builtinStyle(data.styleRef)?.rules??null;
@@ -52,7 +55,7 @@ export const queueFullAtlasWorld=createServerFn({method:"POST"}).middleware([req
    const {prepareWorldPlanning}=await import("./world-plan-prepared.server");
    const prepared=await prepareWorldPlanning(context.supabase,planning);
    if(!prepared.ok)return prepared;
-   const meta={size:data.size,styleRef:data.styleRef,brief:data.brief,regionDensity:data.regionDensity,focusEntryId:data.focusEntryId,label:data.label};
+   const meta={size:data.size,styleRef:data.styleRef,brief:data.brief,regionDensity:data.regionDensity,focusEntryId:data.focusEntryId,label:data.label,...(data.artworkModel?{artworkModel:data.artworkModel}:{})};
    const response=await startDurableAtlasFullWorld({userId:context.userId,projectId:data.projectId,id:data.id},{version:2,planning:prepared.payload,meta,rules,context:data.context},await sparkModeOf(context.userId));
    if(response.status!==202)throw Error(await response.text());
    const job=await response.json() as {id:string;status:string};
