@@ -6,6 +6,7 @@ import type {SparkMode} from "../spark-modes";
 import {TENCENT_IMAGE_MODEL,TENCENT_ASPECT_RATIOS,TENCENT_RESOLUTIONS} from "./cloud-artwork-models";
 import {ArtworkProviderError,generateOpenRouterArtwork} from "./openrouter-artwork.server";
 import {refundCoins} from "./coins.server";
+import {WorldPlanningFailure} from "./world-planning-failure.server";
 const BUCKET="calibre-spark-atlas",MAX_INPUT=18*1024*1024;
 const mime=z.enum(["image/png","image/jpeg","image/webp"]);
 const preparedSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.enum(atlasMapSizes),
@@ -140,10 +141,15 @@ export async function executeDurableAtlasPlanning(ref:AtlasMapRef,worker=default
   if(reserve.status!=="reserved"){await worker.rpc("fail",{...ref,error:reserve.status==="limited"?RATE_LIMITED:reserve.status==="insufficient"?NOT_ENOUGH_COINS:"World planning access or subscription changed."});return false;}
   claimed=true;
   const meta=await plan(raw,loaded.mode,ref.projectId);
-  if(await worker.rpc("planned",{...ref,meta})!==true)throw Error("The world plan could not be recorded.");
+  try{if(await worker.rpc("planned",{...ref,meta})!==true)throw Error("Plan handoff not accepted.");}
+  catch{throw new WorldPlanningFailure("save","The geography was generated, but Atlas could not save it to the original job. No artwork was requested.");}
   return true;
  }catch(e){
-  if(claimed)await worker.rpc("fail",{...ref,error:e instanceof Error&&e.message.startsWith("Spark proposed")?e.message:"Atlas could not finish the world plan. Check Activity before starting another generation."}).catch(()=>{});
+  if(claimed){
+   const known=e instanceof WorldPlanningFailure?e:null;
+   console.warn("Atlas planning failed",{jobId:ref.id,code:known?.code??"internal"});
+   await worker.rpc("fail",{...ref,error:known?.message??"Atlas encountered an unexpected planning error. No artwork was requested. Check Activity before starting another generation."}).catch(()=>{});
+  }
   else console.warn("Atlas planning attempt could not be confirmed",ref.id);
   return false;
  }finally{await reconcile(ref.userId,worker).catch(()=>{});}
