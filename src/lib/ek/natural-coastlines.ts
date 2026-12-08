@@ -14,13 +14,14 @@ export function generateNaturalCoastlines(settings:ProceduralCoastlineSettings){
  let best:ReturnType<typeof candidate>|undefined,bestScore=Infinity;
  // A handful of bounded candidates. Exact count is a preference for
  // continuous geography; rejecting all but a forced count causes packing artifacts.
- for(let i=0;i<8;i++){
+ for(let i=0;i<5;i++){
   const seed=(settings.seed+Math.imul(i,2654435761))>>>0;
   try{
    const result=candidate({...settings,seed},settings.seed);
    const score=Math.abs(result.majorCount-settings.count)+Math.max(0,.18-result.largestShare)*8+(1-result.overlap)*4;
    if(score<bestScore){best=result;bestScore=score;}
    if(Math.abs(result.majorCount-settings.count)<=1&&result.overlap>=.94&&result.largestShare>=.18)return result;
+   if(i>=1&&best&&best.overlap>=.94&&best.largestShare>=.23&&Math.abs(best.majorCount-settings.count)<=2)return best;
   }catch{/* Invalid topology, insufficient area or poor trace are not approved. */}
  }
  if(best)return best;
@@ -30,7 +31,7 @@ function candidate(settings:ProceduralCoastlineSettings,requestedSeed:number){
  const sample=sphericalMask(settings,W,H);
  const raw=traceSphericalMask(sample.mask,W,H);
  if(!raw.length||raw.length>60)throw Error("Too many disconnected coastline fragments.");
- for(const base of [.0014,.0018,.0023,.003,.004,.0055,.0075]){
+ for(const base of [.0018,.0028,.0045,.007]){
   const rings:Pt[][]=[];
   for(const ring of raw){
    let accepted:Pt[]|undefined;

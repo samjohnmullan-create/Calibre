@@ -9,9 +9,9 @@ type Rect=ReturnType<typeof bbox>;
 const EPS=1e-10;
 const intersects=(a:Rect,b:Rect)=>a.x0<=b.x1+EPS&&a.x1>=b.x0-EPS&&a.y0<=b.y1+EPS&&a.y1>=b.y0-EPS;
 const cross=(a:Pt,b:Pt,c:Pt)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
-const onSegment=(a:Pt,b:Pt,p:Pt)=>Math.abs(cross(a,b,p))<EPS&&intersects(bbox([a,b]),bbox([p]));
+const onSegment=(a:Pt,b:Pt,p:Pt)=>Math.abs(cross(a,b,p))<EPS&&p[0]>=Math.min(a[0],b[0])-EPS&&p[0]<=Math.max(a[0],b[0])+EPS&&p[1]>=Math.min(a[1],b[1])-EPS&&p[1]<=Math.max(a[1],b[1])+EPS;
 function segmentsMeet(a:Pt,b:Pt,c:Pt,d:Pt){
- if(!intersects(bbox([a,b]),bbox([c,d])))return false;
+ if(Math.max(a[0],b[0])+EPS<Math.min(c[0],d[0])||Math.max(c[0],d[0])+EPS<Math.min(a[0],b[0])||Math.max(a[1],b[1])+EPS<Math.min(c[1],d[1])||Math.max(c[1],d[1])+EPS<Math.min(a[1],b[1]))return false;
  return cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0||onSegment(a,b,c)||onSegment(a,b,d)||onSegment(c,d,a)||onSegment(c,d,b);
 }
 export function ringsMeet(a:Pt[],b:Pt[]){

@@ -13,7 +13,8 @@ import {atlasMapJobsKey,type AtlasMapJob,type AtlasWorldArtworkModel} from "@/li
 import {supportsAtlasBenchmark} from "@/lib/ek/ai/atlas-map-benchmark";
 import {TENCENT_IMAGE_MODEL} from "@/lib/ek/ai/cloud-artwork-models";
 import {traceCoastlineStudy} from "@/lib/ek/coastline-study";
-import {generateNaturalCoastlines} from "@/lib/ek/natural-coastlines";
+import type {generateNaturalCoastlines} from "@/lib/ek/natural-coastlines";
+import {generateNaturalCoastlinesAsync} from "@/lib/ek/natural-coastline-client";
 import {type PolarSettings} from "@/lib/ek/polar-settings";
 import {generateProceduralCoastlines,MAX_PROCEDURAL_CONTINENTS,type ProceduralCoastlineSettings} from "@/lib/ek/procedural-coastlines";
 import {fullAtlasWorldInputSchema} from "@/lib/ek/atlas-full-world";
@@ -137,7 +138,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         // Let the busy state paint before bounded geometry generation on a phone.
         await new Promise<void>(resolve=>setTimeout(resolve,0));
         const seed=seedInput.trim()?Number(seedInput):crypto.getRandomValues(new Uint32Array(1))[0];
-        const result=(useNatural?generateNaturalCoastlines:generateProceduralCoastlines)({seed,count:Number(continents),balance:land,poles,composition,islands:islandDensity});
+        const settings={seed,count:Number(continents),balance:land,poles,composition,islands:islandDensity};
+        const result=useNatural?await generateNaturalCoastlinesAsync(settings):generateProceduralCoastlines(settings);
         if(scopeRef.current===scope)setStudy({key:studyKey,src:"",result});
         return;
       }
