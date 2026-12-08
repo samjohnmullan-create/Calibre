@@ -2,6 +2,7 @@ import { effortFor, modelFor, type SparkMode } from "@/lib/ek/spark-modes";
 import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-geology";
 import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
+import {landBalanceDirection,assertWorldLandBalance} from "@/lib/ek/world-land-balance";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema } from "@/lib/ek/world-plan";
 
@@ -32,10 +33,10 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
     const lat=cleanLatitudes({north:data.north,south:data.south});
     const variation=data.imageDataUrl?undefined:makeGeographyVariation(data.continentCount);
     const instructions="Plan coherent fantasy geography BEFORE its map is drawn. All coordinates are normalised 0..1, origin top-left; north is up. " +
-        "Earth-like climate, gravity, rotation and seasons unless authored lore says otherwise; these are mean annual estimates, not weather forecasts. " +
+        "Use Earth-like physical climate, gravity, rotation and seasons unless authored lore says otherwise; invent original continental geography, never the real Earth map or its continents. These are mean annual estimates, not weather forecasts. " +
         (data.globeTexture ? "Plan a 2:1 equirectangular world from pole to pole. The left and right edges are one meridian; reserve an open-ocean seam where possible for new maps. For original geography put a substantial mainland through interior longitudes and midlatitudes. Distribute terrain anchors across continental interiors. Avoid clusters at the four corners. Leave supplied sketch geography intact. " : "") +
         (data.imageDataUrl ? "" : "Supply landmasses as closed coastline polygons (implicit closing edge), each with 3–24 ordered boundary points, including major islands. Use irregular silhouettes, no self-intersections or overlaps. Keep all land terrain, lakes and river courses inside them except coastal mouths. For a globe keep a matching ocean seam unless lore demands otherwise. ") +
-        (data.imageDataUrl ? "" : geologicalPlanningDirection(data.coastlineDetail,data.islandDensity)+" "+terrainPlanningDirection(data.reliefDetail)+" ") +
+        (data.imageDataUrl ? "" : landBalanceDirection(data.landBalance)+" "+geologicalPlanningDirection(data.coastlineDetail,data.islandDensity)+" "+terrainPlanningDirection(data.reliefDetail)+" ") +
         "Keep it compact: up to 12 peaks, 6 ridges, 4 plateaus, 6 rivers, 4 lakes, 12 biome polygons. Heights in metres (0..9000), peak r and ridge w as image-height fractions. " +
         "Rivers have source-to-mouth points, flow downhill through valleys, drain lakes toward the sea, and never cross mountain crests. Lakes are polygons. " +
         "Biome polygons must be on land, avoid overlaps, follow latitude, height and rain shadows. Farmland remains fertile; cultivated use is not a desert biome. " +
@@ -60,6 +61,7 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
       const plan = makeWorldPlan(draft, lat, data.spanKm, data.requestedBiomes, loreBiomes);
       if (!data.imageDataUrl && !plan.landmasses?.length) throw Error("No valid coastlines planned.");
       const geology = variation ? prepareWorldGeology(plan,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}) : plan;
+      if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
       const aspect=data.globeTexture?2:data.aspect??1.5;
       const terrain=variation?prepareWorldTerrain(geology,data.reliefDetail,variation.layoutSeed,aspect,!!data.globeTexture):geology;
       const physical = data.imageDataUrl ? plan : completePhysicalPlan(terrain,aspect,!!data.globeTexture);

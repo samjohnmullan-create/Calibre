@@ -111,7 +111,7 @@ it("refunds map generation once when the image provider fails", async () => {
 });
 
 
-it("requires and forwards physical geography for new planned world maps before billing", async () => {
+it("rebuilds physical geography from the current plan rather than forwarding a stale browser reference", async () => {
   const provider = vi.fn().mockResolvedValue(Response.json({ data: [{ b64_json: png }] }));
   vi.stubGlobal("fetch", provider);
   const { makeWorldPlan } = await import("@/lib/ek/world-plan");
@@ -119,15 +119,19 @@ it("requires and forwards physical geography for new planned world maps before b
   const body=await request("world","2048x1024").formData();
   body.set("world_plan",JSON.stringify(plan));
   const makeRequest=()=>new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body});
-  expect((await handleMapArtworkRequest(makeRequest())).status).toBe(400);
-  expect(reserve).not.toHaveBeenCalled();
+  // A malicious, stale or unrelated browser guide cannot replace the current plan.
   body.set("geography_reference",reference());
   const response=await handleMapArtworkRequest(makeRequest());
   expect(response.status).toBe(200);
   await response.text();
   const payload=JSON.parse(provider.mock.calls[0][1].body);
-  expect(payload.input_references).toEqual([{type:"image_url",image_url:{url:"data:image/png;base64,"+png}}]);
+  const {atlasGeographyPng}=await import("@/lib/ek/ai/atlas-geography-png.server");
+  const expected=atlasGeographyPng(plan,2,true).toString("base64");
+  expect(payload.input_references).toEqual([{type:"image_url",image_url:{url:"data:image/png;base64,"+expected}}]);
+  expect(expected).not.toBe(png);
   expect(payload.prompt).toContain("authoritative physical geography guide");
+  expect(payload.prompt).toContain("NOT Earth");
+  expect(payload.prompt).not.toContain("ORGANIC WORLD COMPOSITION");
 });
 
 it("compares supported providers with the same fixed geography and prompt",async()=>{
@@ -146,7 +150,8 @@ it("compares supported providers with the same fixed geography and prompt",async
  expect(payloads.map(p=>p.aspect_ratio)).toEqual(["2:1","2:1","2:1"]);
  expect(payloads.map(p=>p.resolution)).toEqual(["2K","2K",undefined]);
  expect(new Set(payloads.map(p=>p.prompt)).size).toBe(1);
- expect(payloads.every(p=>p.input_references[0].image_url.url==="data:image/png;base64,"+png)).toBe(true);
+ const {atlasGeographyPng}=await import("@/lib/ek/ai/atlas-geography-png.server");
+ expect(payloads.every(p=>p.input_references[0].image_url.url==="data:image/png;base64,"+atlasGeographyPng(plan,2,true).toString("base64"))).toBe(true);
  expect(reserve).toHaveBeenCalledTimes(3);
  body.set("benchmark_model","unknown/model");
  expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);

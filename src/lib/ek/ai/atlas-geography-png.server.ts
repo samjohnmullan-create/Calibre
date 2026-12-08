@@ -11,7 +11,7 @@ function chunk(type:string,data:Buffer){
  crc.writeUInt32BE((c^0xffffffff)>>>0);return Buffer.concat([length,tag,data,crc]);
 }
 export function encodeAtlasPng(width:number,height:number,rgba:Uint8ClampedArray){
- if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width*height>262144||rgba.length!==width*height*4)throw Error("Invalid geography raster.");
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width*height>1048576||rgba.length!==width*height*4)throw Error("Invalid geography raster.");
  const header=Buffer.alloc(13);header.writeUInt32BE(width,0);header.writeUInt32BE(height,4);header[8]=8;header[9]=6;
  const rows=Buffer.alloc((width*4+1)*height);
  for(let y=0;y<height;y++)rows.set(rgba.subarray(y*width*4,(y+1)*width*4),y*(width*4+1)+1);
@@ -21,7 +21,7 @@ export function encodeAtlasPng(width:number,height:number,rgba:Uint8ClampedArray
  * coastline/lake rasterisation and watercourses sampled into the base guide. */
 export function atlasGeographyRaster(plan:WorldPlan,aspect:number,world:boolean){
  if(!plan.landmasses?.length||!Number.isFinite(aspect)||aspect<.5||aspect>2)throw Error("Invalid world geography.");
- const width=Math.round(512*Math.min(1,aspect)),height=Math.round(512*Math.min(1,1/aspect));
+ const width=Math.round(1024*Math.min(1,aspect)),height=Math.round(1024*Math.min(1,1/aspect));
  const g=physicalGrid(plan,aspect,world,plan.elevation.detail?256:128),terrain=physicalTerrainPixels(plan,g,world);
  const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},width,height),land=plannedLandMask(plan,width,height),ocean=modelOceanDepths(plan,aspect,world);
  const rgba=new Uint8ClampedArray(width*height*4);

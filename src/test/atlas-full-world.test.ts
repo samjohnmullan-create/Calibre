@@ -21,7 +21,7 @@ describe("full world artwork preparation",()=>{
   expect(result).toMatchObject({size:"2048x1024",aspectRatio:"2:1",resolution:"2K",guide:{mime:"image/png"}});
   expect(result.prompt).toContain("authoritative physical geography guide");
   expect(result.prompt).toContain("Two islands");
-  expect(imageSize(Buffer.from(result.guide.data,"base64"))).toMatchObject({width:512,height:256,type:"png"});
+  expect(imageSize(Buffer.from(result.guide.data,"base64"))).toMatchObject({width:1024,height:512,type:"png"});
  });
  it("rejects changed world, shape, or style settings",()=>{
   expect(()=>parseFullAtlasInput(raw,id)).toThrow();

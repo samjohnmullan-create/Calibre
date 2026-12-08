@@ -15,6 +15,7 @@ export type ArtworkPlanReview = {
   warnings: string[];
   reliableMask: boolean;
   landOverlap: number | null;
+  plannedLandFraction: number | null;
   lakeWaterShare: number | null;
 };
 
@@ -40,14 +41,15 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
   const reliableMask=landFraction>.01&&landFraction<.98;
   const issues:PlanIssue[]=[];
   const warnings=worldPlanWarnings(plan,width/height);
-  let landOverlap:number|null=null,lakeWaterShare:number|null=null;
-  if (reliableMask && plan.landmasses?.length) {
+  let landOverlap:number|null=null,lakeWaterShare:number|null=null,plannedLandFraction:number|null=null;
+  if (plan.landmasses?.length) {
     const expected=plannedLandMask(plan,width,height);
     let intersection=0,union=0;
     for(let i=0;i<mask.length;i++){if(expected[i]&&mask[i])intersection++;if(expected[i]||mask[i])union++;}
     const plannedCount=expected.reduce((n,v)=>n+v,0);
-    if(plannedCount>0&&plannedCount<expected.length&&union){landOverlap=intersection/union;if(landOverlap<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");}
-    if(plan.lakes.length){const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},width,height);let lake=0,water=0;for(let i=0;i<mask.length;i++)if(mainland[i]&&!expected[i]){lake++;if(!mask[i])water++;}if(lake)lakeWaterShare=water/lake;}
+    plannedLandFraction=plannedCount/expected.length;
+    if(reliableMask&&plannedCount>0&&plannedCount<expected.length&&union){landOverlap=intersection/union;if(landOverlap<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");}
+    if(reliableMask&&plan.lakes.length){const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},width,height);let lake=0,water=0;for(let i=0;i<mask.length;i++)if(mainland[i]&&!expected[i]){lake++;if(!mask[i])water++;}if(lake)lakeWaterShare=water/lake;}
   }
   for(const river of plan.rivers){
     const message=(river.name||"A river")+" crosses rising terrain; review its course.";
@@ -93,7 +95,7 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
     // Only flag substantial mismatch, never require a perfectly dry river trace.
     plan.rivers.forEach((p,index)=>{if(lineShare(p.pts)<.45)issues.push({kind:"river",index,message:(p.name||"River "+(index+1))+" mostly overlaps detected water; inspect its course."});});
   }
-  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask,landOverlap,lakeWaterShare};
+  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask,landOverlap,lakeWaterShare,plannedLandFraction};
 }
 
 /** Check a river's full course, not just endpoint elevations. A line between
@@ -111,4 +113,10 @@ export function riverClimb(points: Pt[],plan: WorldPlan,aspect=1):number{
     }
   }
   return maxRise;
+}
+
+/** Conservative safety gate. Low-confidence colour estimates still need human review.
+ * A severe spatial mismatch cannot be accepted with the original geographic data. */
+export function blocksPlannedArtwork(report:ArtworkPlanReview|null|undefined){
+ return report?.reliableMask===true&&report.landOverlap!==null&&report.landOverlap<.5;
 }
