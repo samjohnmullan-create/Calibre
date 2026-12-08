@@ -4,13 +4,16 @@ import {approvedCoastlinesSchema} from "./approved-coastlines";
 import {assertApprovedCoastlines} from "./coastline-study";
 import {worldPlanInputSchema,type WorldPlan} from "./world-plan";
 import {worldPlanningInputSchema} from "./world-planning-input";
+import {atlasWorldArtworkModelSchema} from "./atlas-map-queue";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
 export type GuidedPhysicalLayer=typeof guidedPhysicalLayers[number];
+export const guidedPresentationSchema=z.object({size:z.enum(["2048x1024","4096x2048"]),styleRef:z.string().min(1).max(128),artworkModel:atlasWorldArtworkModelSchema.nullable(),regionDensity:z.enum(["off","sparse","moderate","dense"])}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
+export type GuidedPresentation=z.infer<typeof guidedPresentationSchema>;
 export const guidedRequestSchema=fullAtlasWorldInputSchema.omit({id:true}).extend({
  size:z.enum(["2048x1024","4096x2048"]),approvedCoastlines:approvedCoastlinesSchema,
  north:z.literal(90),south:z.literal(-90),spanKm:z.number().positive(),
  coastlineDetail:z.literal("exact"),
-});
+}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
 export type GuidedRequest=z.infer<typeof guidedRequestSchema>;
 const layer=z.enum(guidedPhysicalLayers);
 export const guidedDraftSchema=z.object({
@@ -37,6 +40,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("approve"),layer}),
  z.object({kind:z.literal("reopen"),layer}),
  z.object({kind:z.literal("discardPhysical")}),
+ z.object({kind:z.literal("presentation"),settings:guidedPresentationSchema}),
  z.object({kind:z.literal("recover")}),
  z.object({kind:z.literal("restore"),revision:z.number().int().positive()}),
 ]);
@@ -76,6 +80,10 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   case "reopen":{
    const index=current.approved.indexOf(action.layer);if(index<0)throw Error("That layer has not been approved.");
    next={...current,approved:current.approved.slice(0,index)};break;
+  }
+  case "presentation":{
+   const settings=guidedPresentationSchema.parse(action.settings);
+   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined}};break;
   }
   case "discardPhysical":
    if(current.approved.length)throw Error("Reopen elevation before replacing the physical plan.");

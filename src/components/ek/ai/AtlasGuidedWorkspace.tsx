@@ -5,14 +5,14 @@ import {Button} from "@/components/ui/button";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {mapCoinActions} from "@/lib/ek/coins";
 import {atlasLayers} from "@/lib/ek/atlas-layer-model";
-import {canRenderGuided,guidedPhysicalLayers,GUIDED_PLANNING_LEASE_MS,type GuidedChange,type GuidedDraft,type GuidedRequest,type GuidedRevision,type GuidedPhysicalLayer} from "@/lib/ek/atlas-guided-draft";
+import {canRenderGuided,guidedPhysicalLayers,GUIDED_PLANNING_LEASE_MS,type GuidedChange,type GuidedDraft,type GuidedRequest,type GuidedRevision,type GuidedPhysicalLayer,type GuidedPresentation} from "@/lib/ek/atlas-guided-draft";
 import {changeGuidedAtlasDraft,getGuidedAtlasDraft,planGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {physicalGrid} from "@/lib/ek/world-geography";
 import {classifyBiome} from "@/lib/ek/climate";
 import {elevColor} from "@/lib/ek/elevation";
 import {SURFACE_RAMPS} from "@/lib/ek/globe-survey";
 import {polarIceDepth,POLAR_ICE_RGB} from "@/lib/ek/polar-settings";
-import {worldPlanWarnings} from "@/lib/ek/world-plan";
+import {worldPlanWarnings,plannedBiomeAt} from "@/lib/ek/world-plan";
 import {proposeWorldRegions} from "@/lib/ek/world-regions";
 import type {Pt} from "@/lib/ek/geometry";
 
@@ -20,7 +20,8 @@ type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"regions";
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
 function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
- const grid=useMemo(()=>plan?physicalGrid(plan,2,true,192):null,[plan]);
+ const elevationOnly=view==="elevation";
+ const grid=useMemo(()=>plan?physicalGrid(elevationOnly?{...plan,lakes:[]}:plan,2,true,192):null,[plan,elevationOnly]);
  const canvas=useRef<HTMLCanvasElement>(null);
  const raster=!!grid&&["elevation","climate","rainfall","biomes"].includes(view);
  const regions=useMemo(()=>plan&&view==="regions"?proposeWorldRegions(plan,draft.request.regionDensity,2,true):[],[plan,view,draft.request.regionDensity]);
@@ -30,13 +31,13 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
   const image=ctx.createImageData(grid.width,grid.height);
   for(let i=0;i<grid.land.length;i++){
    if(!grid.land[i])continue;
-   const rgb=view==="biomes"?[1,3,5].map(n=>parseInt(classifyBiome(grid.temperature[i],grid.rain[i],grid.heightM[i]).color.slice(n,n+2),16)):
+   const rgb=view==="biomes"?[1,3,5].map(n=>parseInt((plannedBiomeAt(plan,[(i%grid.width+.5)/grid.width,(Math.floor(i/grid.width)+.5)/grid.height],false)??classifyBiome(grid.temperature[i],grid.rain[i],grid.heightM[i])).color.slice(n,n+2),16)):
     view==="elevation"?elevColor(grid.heightM[i],SURFACE_RAMPS.elevation):
     view==="rainfall"?elevColor(grid.rain[i],SURFACE_RAMPS.rainfall):elevColor(grid.temperature[i],SURFACE_RAMPS.temperature);
    image.data.set([...rgb,255],i*4);
   }
   ctx.putImageData(image,0,0);
- },[grid,view,raster]);
+ },[grid,view,raster,plan]);
  return <div className="space-y-2">
   <div className="relative overflow-hidden rounded border bg-white" style={{aspectRatio:"2 / 1"}}>
    <svg viewBox="0 0 1000 500" role="img" aria-label="Saved world coastline and selected geographic layer" className="absolute inset-0 h-full w-full">
@@ -59,7 +60,7 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
   <p className="text-xs text-muted-foreground">{view==="coastlines"?"Black permanent land · white ocean. Polar sea ice is water, not land.":view==="elevation"?"Green lowland · brown highland · pale summits. Modelled relief, not a survey.":view==="hydrology"?"Blue rivers and lakes; review outlets and terrain warnings.":view==="climate"?"Cool blue to warm orange/red. Estimated annual temperature.":view==="rainfall"?"Dry ochre to wet blue. Estimated annual rainfall.":view==="biomes"?"Modelled natural biomes; dashed outlines are proposed zones (purple for fantasy).":regions.length+" proposed natural regions, calculated from this physical geography. Not political borders."}</p>
  </div>;
 }
-export function AtlasGuidedWorkspace({projectId,owner,candidate,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;disabled:boolean;onRender:(draft:GuidedDraft,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
+export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
  const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft);
  const key=["atlas-guided-workspace",owner,projectId] as const;
  const scope=JSON.stringify([owner,projectId]),scopeRef=useRef(scope);scopeRef.current=scope;
@@ -100,7 +101,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,disabled,onRende
  const viewLayer=view==="rainfall"?"climate":view;
  const warnings=useMemo(()=>draft?.physical?worldPlanWarnings(draft.physical,2):[],[draft?.physical]);
  if(!owner)return null;
- return <section className="space-y-3 rounded-lg border p-3" aria-label="Saved guided world generation">
+ return <section id="atlas-guided-world" className="scroll-mt-20 space-y-3 rounded-lg border p-3" aria-label="Saved guided world generation">
   <div><h3 className="font-display text-lg">Guided world · saved layers</h3><p className="text-xs text-muted-foreground">One personal cloud workspace per project. Save a coastline, lock it, then review physical layers before spending coins on artwork. Reopen this workspace on another device.</p></div>
   {query.isPending?<p role="status" className="text-xs">Reading saved workspace…</p>:query.isError?<p role="alert" className="text-sm text-destructive">Could not read the saved workspace. It has not been replaced.</p>:<>
    {row&&draft?<>
@@ -108,7 +109,10 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,disabled,onRende
      <p className="font-medium">{draft.request.label} · revision {row.revision}</p>
      <p>{draft.request.size} · {draft.request.spanKm.toLocaleString()} km across · {draft.request.continentCount} requested major continents</p>
      <p>North: {draft.request.approvedCoastlines.poles.north} · south: {draft.request.approvedCoastlines.poles.south}</p>
-     <p className="text-muted-foreground">Uses the saved settings, not the current form below. Updated {new Date(row.createdAt).toLocaleString()}.</p>
+     <p className="text-muted-foreground">Uses saved geography settings, not the current form below. Updated {new Date(row.createdAt).toLocaleString()}.</p>
+     <p>Artwork: {draft.request.artworkModel??"Tencent HY Image 3.5"} · style {draft.request.styleRef.startsWith("builtin:")?draft.request.styleRef.slice(8):"custom"} · natural regions {draft.request.regionDensity}</p>
+     <Button type="button" variant="outline" size="sm" disabled={blocked||!!draft.planning||!presentation||(presentation.size===draft.request.size&&presentation.styleRef===draft.request.styleRef&&(presentation.artworkModel??undefined)===draft.request.artworkModel&&presentation.regionDensity===draft.request.regionDensity)} onClick={()=>{if(presentation)edit({kind:"presentation",settings:presentation});}}>Use current artwork &amp; region settings</Button>
+     <p className="text-muted-foreground">Change style, model, globe resolution or proposed-region density in the form below, then save those presentation settings here. Existing physical approvals remain locked.</p>
     </div>
     <div className="flex flex-wrap gap-1.5">
      {(["coastlines",...(draft.physical?[...guidedPhysicalLayers,"rainfall","regions"]:[])] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
@@ -137,8 +141,8 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,disabled,onRende
      <Button type="button" variant="outline" size="sm" disabled={blocked||draft.approved.length>0} onClick={()=>{if(window.confirm("Discard this physical candidate from the active revision? Earlier revisions remain saved."))edit({kind:"discardPhysical"});}}>Discard physical draft</Button>
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
       <p className="text-xs font-medium">All physical layers approved. Artwork can use this exact plan without another terrain-planning charge.</p>
-      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(draft,true)}>Preview geography-locked terrain · free</Button>
-      <SparkButton type="button" actions={mapCoinActions(draft.request.size)} className="w-full" disabled={blocked} onClick={()=>void onRender(draft,false)}>Render final artwork only</SparkButton>
+      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(row,true)}>Preview geography-locked terrain · free</Button>
+      <SparkButton type="button" actions={mapCoinActions(draft.request.size)} className="w-full" disabled={blocked} onClick={()=>void onRender(row,false)}>Render final artwork only</SparkButton>
      </div>}
     </>}
     {draft.error&&<p role="alert" className="text-xs text-destructive">{draft.error}</p>}

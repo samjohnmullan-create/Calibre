@@ -1,6 +1,7 @@
 import { mapCoinActions } from "@/lib/ek/coins";
 import {AtlasGuidedWorkspace} from "./AtlasGuidedWorkspace";
-import {canRenderGuided,guidedRequestSchema,type GuidedDraft} from "@/lib/ek/atlas-guided-draft";
+import {canRenderGuided,guidedRequestSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
+import {getGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
@@ -93,6 +94,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [guidedBusy,setGuidedBusy]=useState(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const planFn = useServerFn(planWorld);
+  const getGuided=useServerFn(getGuidedAtlasDraft);
   const [plan, setPlan] = useState<WorldPlan | null>(null);
   const [reviewed,setReviewed]=useState(false);
   const [generatedSize,setGeneratedSize]=useState("");
@@ -120,6 +122,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const studyKey=JSON.stringify([scope,focusId,geographyMethod,studyRequest,useProcedural?seedInput.trim():""]);
   const currentStudy=study?.key===studyKey?study:null;
   const approvedCoastlines=requiresCoastline&&acceptedStudy===studyKey?currentStudy?.result?.approved:undefined;
+  const guidedPresentation=guidedPresentationSchema.safeParse({size,styleRef,artworkModel:artworkModel===TENCENT_IMAGE_MODEL?null:artworkModel,regionDensity});
   const guidedCandidate=requiresCoastline&&currentStudy?.result?guidedRequestSchema.safeParse({projectId,brief:(studyRequest.brief+" "+studyRequest.composition+"; "+continents+" major continents; land/sea: "+land+".").slice(0,2000),north:90,south:-90,spanKm,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail:"exact",islandDensity,reliefDetail,landBalance:land,approvedCoastlines:currentStudy.result.approved,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:studyRequest.context,...(artworkModel!==TENCENT_IMAGE_MODEL?{artworkModel}:{})}):null;
   const activeJob=queue.data?.jobs.find(j=>j.id===activeId),pending=!!activeId&&(!activeJob||activeJob.status==="running");
   const statusText=activeJob?.status==="failed"||activeJob?.status==="expired"?activeJob.error??"Map generation could not finish.":activeJob?.status==="completed"?"Map artwork is ready.":activeJob?.phase==="rendering"?"Generating map artwork in the background…":"Planning world geography in the background…";
@@ -243,11 +246,15 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     else if(activeJob.status==="failed"||activeJob.status==="expired"){setErr(activeJob.error??"Map generation could not finish.");setQueueNotice("");setTracked(null);}
   },[activeId,activeJob,busy]);
   useEffect(()=>{if(img&&final&&plan&&scrollToReview.current){scrollToReview.current=false;reviewRef.current?.scrollIntoView({block:"start",behavior:"smooth"});}},[generation,img,final,plan]);
-  async function renderGuided(draft:GuidedDraft,local:boolean){
-    if(busy||guidedBusy||pending||!canRenderGuided(draft)||draft.request.projectId!==projectId)return;
-    const {request,physical:approved}=draft;
-    setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(request.size);setGeneration(n=>n+1);generatedMeta.current=null;
+  async function renderGuided(revision:GuidedRevision,local:boolean){
+    if(busy||guidedBusy||pending||!canRenderGuided(revision.draft)||revision.draft.request.projectId!==projectId)return;
+    setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
     try{
+      setStage("Checking saved approvals…");
+      const latest=await getGuided({data:{projectId}});
+      if(scopeRef.current!==scope)return;
+      if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
+      const {request,physical:approved}=latest.current.draft;
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=proposeWorldRegions(approved,request.regionDensity,w/h,true);
@@ -298,7 +305,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     <div className="grid min-w-0 gap-4 rounded-2xl border p-3 xl:grid-cols-2 xl:gap-6 xl:p-5">
       <div className="space-y-4">
         <p className="font-display text-xl"><span className="text-flame">Spark</span> map maker</p>
-        <AtlasGuidedWorkspace key={scope} projectId={projectId} owner={owner} candidate={guidedCandidate?.success?guidedCandidate.data:null} disabled={busy||pending} onBusy={setGuidedBusy} onRender={renderGuided}/>
+        <AtlasGuidedWorkspace key={scope} projectId={projectId} owner={owner} candidate={guidedCandidate?.success?guidedCandidate.data:null} presentation={guidedPresentation.success?guidedPresentation.data:null} disabled={busy||pending} onBusy={setGuidedBusy} onRender={renderGuided}/>
         {canQueue&&<details open className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Background world generation ({queue.data?.jobs.length??0})</summary><div className="mt-2 space-y-2">
           <p className="text-xs text-muted-foreground">Completed artwork and its geography are retained for seven days. Nothing is added to Atlas until you review and import it.</p>
           {(queue.data?.jobs??[]).map(job=><div key={job.id} className="space-y-1 rounded border p-2"><p className="text-sm font-medium">{job.name}</p><p className="text-xs text-muted-foreground">{new Date(job.createdAt).toLocaleString()} · {job.status==="completed"?"Ready to review":job.status==="running"?(job.phase==="planning"?"Planning geography":"Generating artwork"):job.status}</p>{job.error&&<p className="text-xs text-destructive">{job.error}</p>}{job.status==="completed"&&<Button type="button" size="sm" variant="outline" disabled={busy||guidedBusy||pending} onClick={()=>void openQueued(job)}>Review map &amp; geography</Button>}</div>)}
@@ -364,7 +371,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             <p className="text-xs text-muted-foreground">Largest landmass: {Math.round(currentStudy.result.largestShare*100)}% of planned land. {"overlap" in currentStudy.result?"Trace alignment: "+Math.round(currentStudy.result.overlap*100)+"%. ":"Seed: "+currentStudy.result.approved.proceduralSeed+". "} Coverage is measured on the rectangular map, not spherical surface area.</p>
             {"method" in currentStudy.result&&currentStudy.result.method==="dense"&&<p className="text-xs text-muted-foreground">Dense layout uses irregular ocean corridors; secondary island creation is omitted when space is limited.</p>}
             {currentStudy.result.largestShare<.25&&land!=="mostly ocean with islands"&&<p className="text-xs text-destructive">Land is relatively fragmented. Review whether this is the continental layout you want.</p>}
-            <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={acceptedStudy===studyKey} disabled={busy||guidedBusy||pending} onChange={e=>setAcceptedStudy(e.target.checked?studyKey:"")}/><span>Use these exact coastlines and polar settings for my world.</span></label></>}
+            <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={acceptedStudy===studyKey} disabled={busy||guidedBusy||pending} onChange={e=>setAcceptedStudy(e.target.checked?studyKey:"")}/><span>Use these exact coastlines and polar settings for a quick world.</span></label>
+            <Button type="button" variant="secondary" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending||!guidedCandidate?.success} onClick={()=>document.getElementById("atlas-guided-world")?.scrollIntoView({behavior:"smooth",block:"start"})}>Open guided workspace to save this coastline</Button></>}
           </div>}
           <p className="text-xs text-muted-foreground">{useProcedural?"Free previews use no AI or Spark coins. Once approved, normal terrain and artwork generation costs apply. Save the current outline in Guided world to resume it later, or keep its seed.":"The AI silhouette needs this screen open; a new study has a separate Spark cost. The approved world can generate in the background."}</p>
         </section>}

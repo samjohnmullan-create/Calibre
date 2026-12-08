@@ -1,10 +1,12 @@
 import {createServerFn} from "@tanstack/react-start";
+import type {SupabaseClient} from "@supabase/supabase-js";
+import type {Database} from "@/integrations/supabase/types";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {changeGuidedDraft,guidedChangeSchema,guidedPlanningInput,startGuidedPlanning,finishGuidedPlanning,type GuidedRevision} from "../atlas-guided-draft";
 const project=z.object({projectId:z.string().uuid()});
 const edit=project.extend({expected:z.number().int().min(0).max(2147483646)});
-async function checkRole(context:{supabase:{rpc:(name:"can_edit_project",args:{_project:string})=>PromiseLike<{data:unknown;error:unknown}>}},projectId:string){
+async function checkRole(context:{supabase:SupabaseClient<Database>},projectId:string){
  const role=await context.supabase.rpc("can_edit_project",{_project:projectId});
  if(role.error||role.data!==true)throw Error("Only current project owners and editors may use saved Atlas drafts.");
 }
@@ -56,6 +58,7 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
    const result=await charged(context.userId,"write",async mode=>{
     const planned=await executeWorldPlanning(prepared.payload,mode);
     if(!planned.ok)return planned;
+    await checkRole(context,data.projectId);
     const done=finishGuidedPlanning(running.draft,id,planned.plan,null);
     return {ok:true as const,current:await store.appendGuidedRevision(scope,running.revision,done)};
    });
