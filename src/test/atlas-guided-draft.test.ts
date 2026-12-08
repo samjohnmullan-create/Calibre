@@ -1,0 +1,65 @@
+// @vitest-environment node
+import {describe,it,expect} from "vitest";
+import {canRenderGuided,changeGuidedDraft,finishGuidedPlanning,guidedDraftSchema,guidedPhysicalLayers,guidedPlanningInput,guidedPresentationSchema,guidedRequestSchema,GUIDED_PLANNING_LEASE_MS,matchesGuidedCoast,startGuidedPlanning} from "@/lib/ek/atlas-guided-draft";
+import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
+const projectId="00000000-0000-4000-8000-000000000001";
+const request=guidedRequestSchema.parse({
+ projectId,size:"2048x1024",styleRef:"builtin:topographic",label:"Original world",brief:"A fictional world",context:"",regionDensity:"moderate",
+ north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:null,requestedBiomes:[],coastlineDetail:"exact",landBalance:"balanced",islandDensity:"sparse",reliefDetail:"natural",
+ approvedCoastlines:{version:1,proceduralSeed:42,poles:{north:"ice",south:"land"},rings:[[[.12,.2],[.82,.2],[.82,.6],[.12,.6]],[[0,.9],[1,.9],[1,1],[0,1]]]},
+});
+const physical:WorldPlan={...makeWorldPlan({lowlandM:90,peaks:[{x:.5,y:.4,m:2500,r:.1,name:"Peak"}],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:""},{north:90,south:-90},40000),landmasses:request.approvedCoastlines.rings,polarSettings:request.approvedCoastlines.poles,coastlineSource:"procedural",coastlineSeed:42};
+const id="00000000-0000-4000-8000-000000000002";
+const captured=()=>changeGuidedDraft(null,{kind:"capture",request});
+const locked=()=>changeGuidedDraft(captured(),{kind:"lock"});
+const planned=()=>finishGuidedPlanning(startGuidedPlanning(locked(),id,100),id,physical,null);
+const approved=()=>guidedPhysicalLayers.reduce((d,layer)=>changeGuidedDraft(d,{kind:"approve",layer}),planned());
+describe("saved guided Atlas revisions",()=>{
+ it("requires a saved and locked coastline before paid planning",()=>{
+  expect(()=>startGuidedPlanning(captured(),id)).toThrow(/Approve the coastline/);
+  expect(()=>changeGuidedDraft(locked(),{kind:"capture",request})).toThrow(/Unlock/);
+  expect(guidedPlanningInput(request)).toMatchObject({projectId,aspect:2,globeTexture:true,imageDataUrl:null,approvedCoastlines:request.approvedCoastlines});
+  expect(startGuidedPlanning(locked(),id,100).planning).toEqual({id,startedAt:100});
+ });
+ it("requires valid geometry and preserves an exact approved coast through planning",()=>{
+  expect(matchesGuidedCoast(request,physical)).toBe(true);
+  const running=startGuidedPlanning(locked(),id,100);
+  expect(()=>finishGuidedPlanning(running,id,{...physical,landmasses:[[[.2,.2],[.8,.2],[.8,.8],[.2,.8]]]},null)).toThrow();
+  expect(()=>finishGuidedPlanning(running,id,{...physical,spanKm:60000},null)).toThrow();
+  expect(()=>finishGuidedPlanning(running,id,{...physical,coastlineSeed:43},null)).toThrow();
+  expect(()=>finishGuidedPlanning(running,projectId,physical,null)).toThrow(/no longer current/);
+  expect(planned().physical).toEqual(physical);
+  const invalid={...request,approvedCoastlines:{...request.approvedCoastlines,poles:{north:"land" as const,south:"land" as const}}};
+  expect(()=>changeGuidedDraft(null,{kind:"capture",request:invalid})).toThrow();
+ });
+ it("does not allow a second planning request or approval while planning is reserved",()=>{
+  const running=startGuidedPlanning(locked(),id,100);
+  expect(()=>startGuidedPlanning(running,id,100)).toThrow();
+  expect(()=>changeGuidedDraft(running,{kind:"unlock"},100)).toThrow();
+  expect(()=>changeGuidedDraft(running,{kind:"recover"},100+GUIDED_PLANNING_LEASE_MS-1)).toThrow();
+  const recovered=changeGuidedDraft(running,{kind:"recover"},100+GUIDED_PLANNING_LEASE_MS);
+  expect(recovered.planning).toBeNull();expect(recovered.error).toContain("coin history");expect(recovered.physical).toBeNull();
+ });
+ it("requires separate physical reviews in dependency order",()=>{
+  let d=planned();expect(canRenderGuided(d)).toBe(false);
+  expect(()=>changeGuidedDraft(d,{kind:"approve",layer:"hydrology"})).toThrow();
+  for(const layer of guidedPhysicalLayers){expect(canRenderGuided(d)).toBe(false);d=changeGuidedDraft(d,{kind:"approve",layer});}
+  expect(canRenderGuided(d)).toBe(true);
+  expect(guidedDraftSchema.parse(JSON.parse(JSON.stringify(d)))).toEqual(d);
+  expect(guidedDraftSchema.safeParse({...d,approved:["hydrology"]}).success).toBe(false);
+ });
+ it("reopens dependent approvals without changing the saved physical candidate",()=>{
+  const d=approved(),next=changeGuidedDraft(d,{kind:"reopen",layer:"hydrology"});
+  expect(next.approved).toEqual(["elevation"]);expect(next.physical).toEqual(d.physical);
+  expect(canRenderGuided(next)).toBe(false);
+  expect(()=>changeGuidedDraft(next,{kind:"discardPhysical"})).toThrow();
+  const cleared=changeGuidedDraft(changeGuidedDraft(next,{kind:"reopen",layer:"elevation"}),{kind:"discardPhysical"});
+  expect(cleared.coastlineLocked).toBe(true);expect(cleared.physical).toBeNull();expect(cleared.request.approvedCoastlines).toEqual(request.approvedCoastlines);
+  const unlocked=changeGuidedDraft(d,{kind:"unlock"});expect(unlocked.coastlineLocked).toBe(false);expect(unlocked.approved).toEqual([]);expect(unlocked.physical).toBeNull();expect(canRenderGuided(d)).toBe(true);
+ });
+ it("keeps all approved physical data when changing presentation independently",()=>{
+  const d=approved(),next=changeGuidedDraft(d,{kind:"presentation",settings:{size:"4096x2048",styleRef:"builtin:topographic",artworkModel:null,regionDensity:"dense"}});
+  expect(next.request.size).toBe("4096x2048");expect(next.request.regionDensity).toBe("dense");expect(next.physical).toEqual(d.physical);expect(next.approved).toEqual(d.approved);expect(canRenderGuided(next)).toBe(true);
+  expect(guidedPresentationSchema.safeParse({size:"4096x2048",styleRef:"builtin:topographic",artworkModel:"bytedance-seed/seedream-5-5",regionDensity:"dense"}).success).toBe(false);
+ });
+});
