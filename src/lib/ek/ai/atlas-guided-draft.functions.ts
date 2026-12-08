@@ -1,0 +1,75 @@
+import {createServerFn} from "@tanstack/react-start";
+import type {SupabaseClient} from "@supabase/supabase-js";
+import type {Database} from "@/integrations/supabase/types";
+import {z} from "zod";
+import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
+import {changeGuidedDraft,guidedChangeSchema,guidedPlanningInput,startGuidedPlanning,finishGuidedPlanning,type GuidedRevision} from "../atlas-guided-draft";
+const project=z.object({projectId:z.string().uuid()});
+const edit=project.extend({expected:z.number().int().min(0).max(2147483646)});
+async function checkRole(context:{supabase:SupabaseClient<Database>},projectId:string){
+ const role=await context.supabase.rpc("can_edit_project",{_project:projectId});
+ if(role.error||role.data!==true)throw Error("Only current project owners and editors may use saved Atlas drafts.");
+}
+const message=(e:unknown)=>e instanceof Error?e.message:"Atlas draft operation failed.";
+export const getGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project)
+ .handler(async({data,context})=>{
+  await checkRole(context,data.projectId);
+  const store=await import("./atlas-guided-draft.server");
+  const scope={projectId:data.projectId,userId:context.userId};
+  const current=await store.readGuidedRevision(scope);
+  return {current,history:await store.readGuidedHistory(scope)};
+ });
+export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(edit.extend({action:guidedChangeSchema}))
+ .handler(async({data,context})=>{
+  try{
+   await checkRole(context,data.projectId);
+   const store=await import("./atlas-guided-draft.server"),scope={projectId:data.projectId,userId:context.userId};
+   const current=await store.readGuidedRevision(scope);
+   if((current?.revision??0)!==data.expected)throw Error("Draft changed in another tab or device. Refresh before saving.");
+   let next;
+   if(data.action.kind==="restore"){
+    if(current?.draft.planning)throw Error("Finish or recover the current planning request first.");
+    const old=await store.readGuidedRevision(scope,data.action.revision);
+    if(!old||old.draft.planning)throw Error("Choose a completed, saved revision.");
+    next=old.draft;
+   }else next=changeGuidedDraft(current?.draft??null,data.action);
+   return {ok:true as const,current:await store.appendGuidedRevision(scope,data.expected,next)};
+  }catch(e){return {ok:false as const,error:message(e)};}
+ });
+/** A foreground paid planning checkpoint. Reserve the revision BEFORE the
+ * existing coin reservation/provider call. Persist success inside charged()
+ * so a confirmed save failure follows the existing refund path. */
+export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(edit)
+ .handler(async({data,context})=>{
+  let reserved:GuidedRevision|null=null;
+  const scope={projectId:data.projectId,userId:context.userId};
+  const store=await import("./atlas-guided-draft.server");
+  try{
+   await checkRole(context,data.projectId);
+   const row=await store.readGuidedRevision(scope);
+   if(!row||row.revision!==data.expected)throw Error("Saved draft changed. Refresh before planning.");
+   const id=crypto.randomUUID(),next=startGuidedPlanning(row.draft,id);
+   const {prepareWorldPlanning,executeWorldPlanning}=await import("./world-plan-prepared.server");
+   const prepared=await prepareWorldPlanning(context.supabase,guidedPlanningInput(next.request));
+   if(!prepared.ok)throw Error(prepared.error);
+   reserved=await store.appendGuidedRevision(scope,data.expected,next);
+   const running=reserved;
+   const {charged}=await import("./coins.server");
+   const result=await charged(context.userId,"write",async mode=>{
+    const planned=await executeWorldPlanning(prepared.payload,mode);
+    if(!planned.ok)return planned;
+    await checkRole(context,data.projectId);
+    const done=finishGuidedPlanning(running.draft,id,planned.plan,null);
+    return {ok:true as const,current:await store.appendGuidedRevision(scope,running.revision,done)};
+   });
+   if(!result.ok)throw Error(result.error);
+   return result;
+  }catch(e){
+   const error=message(e);
+   if(reserved?.draft.planning){
+    try{await store.appendGuidedRevision(scope,reserved.revision,finishGuidedPlanning(reserved.draft,reserved.draft.planning.id,null,error));}
+    catch{/* The immutable reserved revision remains recoverable; don't retry a paid request. */}
+   }
+   return {ok:false as const,error};
+  }
+ });
