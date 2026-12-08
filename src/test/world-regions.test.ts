@@ -38,3 +38,19 @@ it("uses a shared curved natural boundary rather than only its straight alignmen
  expect(regions.every(r=>r.geometry.some(([x,y])=>Math.abs(x-.42)<1e-8&&Math.abs(y-.35)<1e-8))).toBe(true);
  expect(regions.every(r=>r.note.includes("curve"))).toBe(true);
 });
+
+it("keeps smaller islands whole even at dense region settings",()=>{
+ const island=[{x:.04,y:.2},{x:.14,y:.2},{x:.14,y:.3},{x:.04,y:.3}];
+ const plan=makeWorldPlan({...draft,landmasses:[ring,island]}, {},40000);
+ const regions=proposeWorldRegions(plan,"dense");
+ expect(regions.filter(r=>r.geometry.some(p=>p[0]<.15))).toHaveLength(1);
+ expect(regions.reduce((n,r)=>n+polygonArea(r.geometry),0)).toBeCloseTo(.37,8);
+});
+it("curves otherwise arbitrary fallback boundaries within the final coast",()=>{
+ const plan=makeWorldPlan({...draft,landmasses:[ring]}, {},40000),regions=proposeWorldRegions(plan,"sparse");
+ expect(regions).toHaveLength(2);
+ const interior=regions[0].geometry.filter(([x,y])=>x>.200001&&x<.799999&&y>.200001&&y<.799999);
+ expect(interior.length).toBeGreaterThan(0);
+ expect(interior.every(p=>regions[1].geometry.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-8))).toBe(true);
+ expect(regions.reduce((n,r)=>n+polygonArea(r.geometry),0)).toBeCloseTo(.36,8);
+});

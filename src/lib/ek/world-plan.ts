@@ -3,6 +3,7 @@ import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LO
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
 import { pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
+import {clipBiomeProposalToLand} from "./map-biome-clipping";
 import {terrainDetailSchema} from "./terrain-detail";
 
 const point = z.object({ x: z.number(), y: z.number() });
@@ -98,7 +99,7 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
   if (!rings.length || rings.length > 100 || rings.some(r => Math.abs(polygonArea(r)) < 0.000001 || new Set(r.map(p=>p.join(","))).size < 3)) throw Error("Invalid planned coastline.");
   return rings;
 }
-export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
+export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),method:z.enum(["local","packed"]).optional(),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
 export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
 export type WorldPlan = {
   sourceImagePath?: string;
@@ -194,7 +195,9 @@ export function planBiomeZones(plan: WorldPlan | null | undefined): { entryId: s
   return (plan?.biomes ?? []).flatMap((zone) => {
     const own = plan?.customBiomes?.find((b) => b.id === zone.kind);
     if (!own || seen.has(own.entryId) || zone.pts.length < 3) return [];
+    const geometry=plan?.landmasses?.length?clipBiomeProposalToLand(zone.pts,plan.landmasses):zone.pts;
+    if(!geometry)return [];
     seen.add(own.entryId);
-    return [{ entryId: own.entryId, name: own.name, geometry: zone.pts }];
+    return [{ entryId: own.entryId, name: own.name, geometry }];
   });
 }

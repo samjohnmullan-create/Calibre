@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, ArrowUpLeft, Check, X, LogIn, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
 import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
 import { splitPolygon } from "@/lib/ek/landmass";
+import {placeAtlasAreaLabels} from "@/lib/ek/atlas-area-labels";
 import { GenericTokenSvg, TokenArtworkSvg } from "@/components/ek/LoreToken";
 import { canSlice, archetype, inLens, isRevealed, layerForTool, lensOf, symbolOf, toolAllowed, type DrawTool } from "@/lib/ek/lenses";
 import { resourcesOf } from "@/lib/ek/economy";
@@ -1185,6 +1186,7 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
   const showMarkerLabels = markers.length < 25 || k > fitK * 1.6;
   const sorted = [...features].sort((a, b) => (a.kind === "area" ? 0 : a.kind === "line" ? 1 : 2) - (b.kind === "area" ? 0 : b.kind === "line" ? 1 : 2));
   const sharedSources = new Set(features.map((f) => f.style.region_feature_id).filter(Boolean));
+  const areaLabels=placeAtlasAreaLabels(sorted.filter(f=>f.kind==="area"&&layers.get(f.layer_id??"")?.category!=="fog"&&!sharedSources.has(f.id)).map(f=>({id:f.id,name:nameOf(f),geometry:editGeom&&f.id===editId?editGeom:f.geometry,proposal:!!f.style.region_proposal&&!f.lore_entry_id,selected:f.id===selected})),W*k,H*k);
   return (
     <>
       <defs>
@@ -1217,12 +1219,12 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
           return <polygon key={f.id} points={geom.map(P).join(" ")} fill="transparent" className="stroke-muted-foreground" strokeWidth={sel ? 2.5 : 1.5} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />;
         }
         if (f.kind === "area") {
-          const ctr = centroid(geom);
+          const label=areaLabels.get(f.id),ctr=label?.point??centroid(geom);
           return <g key={f.id} opacity={op}>
             <polygon points={geom.map(P).join(" ")} fill={suppressAreaFills ? "none" : f.style.pattern === "stripes" ? `url(#st-${f.id})` : color} fillOpacity={f.style.pattern === "stripes" ? 1 : f.style.fill ?? 0.25}
               stroke={color} strokeWidth={sel ? 3 : 2} strokeDasharray={borderDash(f.style.border)} strokeLinecap={f.style.border === "dotted" ? "round" : undefined} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
             {bannerPathOf(f) && <MapBanner path={bannerPathOf(f)} name={name} x={ctr[0] * W - 18 * s} y={ctr[1] * H - 48 * s} size={36 * s} />}
-            {name && <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={15 * s} className="font-display" fill="white" stroke="rgba(0,0,0,.6)" strokeWidth={3.5 * s} style={{ paintOrder: "stroke" }} letterSpacing={1.5 * s}>{name}</text>}
+            {name && label && <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" dominantBaseline="central" fontSize={label.fontSize * s} className="font-display" fill="white" stroke="rgba(0,0,0,.7)" strokeWidth={2.5 * s} style={{ paintOrder: "stroke" }}>{name}</text>}
           </g>;
         }
         if (f.kind === "line") {

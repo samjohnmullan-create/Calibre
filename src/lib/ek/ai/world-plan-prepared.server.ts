@@ -4,7 +4,7 @@ import {WorldPlanningFailure,correctableWorldPlanFailure,type WorldPlanningError
 import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-geology";
 import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
-import {landBalanceDirection,assertWorldLandBalance} from "@/lib/ek/world-land-balance";
+import {landBalanceDirection,assertWorldLandBalance,worldLandBalanceTarget} from "@/lib/ek/world-land-balance";
 import {fitProposedWorldLayout} from "@/lib/ek/world-layout";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
@@ -94,7 +94,7 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
    const fitted=!data.imageDataUrl&&!data.focusEntryId&&data.coastlineDetail==="natural"&&data.landBalance!=="lore"?fitProposedWorldLayout(plan,data.landBalance,aspect):null;
    if(fitted?.layoutAdjustment)console.info("Atlas repaired proposed geography",{reason:fitted.layoutAdjustment.reason,landmasses:fitted.layoutAdjustment.landmasses,before:fitted.layoutAdjustment.beforeCoverage,after:fitted.layoutAdjustment.afterCoverage,uncertainFeatures:fitted.layoutAdjustment.uncertainFeatures});
    const geography=fitted??plan;
-   const geology=variation?prepareWorldGeology(geography,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}):geography;
+   const geology=variation?prepareWorldGeology(geography,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity},geography.layoutAdjustment?worldLandBalanceTarget(data.landBalance)??undefined:undefined):geography;
    if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
    const terrain=variation?prepareWorldTerrain(geology,data.reliefDetail,variation.layoutSeed,aspect,!!data.globeTexture):geology;
    const physical=data.imageDataUrl?plan:completePhysicalPlan(terrain,aspect,!!data.globeTexture);

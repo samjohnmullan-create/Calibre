@@ -59,3 +59,16 @@ describe("Atlas deterministic proposed-world fitting",()=>{
   expect(disjoint(fixed.landmasses!)).toBe(true);
  });
 });
+
+it("preserves original centers instead of packing separated continents for a small coverage shortfall",()=>{
+ const original=make([ring(.08,.23,.34),ring(.58,.35,.34)]);
+ const fixed=fitProposedWorldLayout(original,"balanced",2)!;
+ expect(fixed.layoutAdjustment?.method).toBe("local");
+ expect(disjoint(fixed.landmasses!)).toBe(true);
+ for(let i=0;i<2;i++){
+  const avg=(r:Pt[])=>r.reduce((a,p)=>[a[0]+p[0]/r.length,a[1]+p[1]/r.length],[0,0]);
+  const a=avg(original.landmasses![i]),b=avg(fixed.landmasses![i]);
+  expect(Math.hypot(a[0]-b[0],a[1]-b[1])).toBeLessThan(.02);
+ }
+ expect(()=>assertWorldLandBalance(fixed,"balanced")).not.toThrow();
+});

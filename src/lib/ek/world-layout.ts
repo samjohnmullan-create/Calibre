@@ -84,7 +84,9 @@ function makeFit(g:Group,slot:Rect,scale:number,uniform:boolean):Fit{
 }
 function mapPoint(p:Pt,f:Fit):Pt{return [clamp(p[0]*f.sx+f.tx,0,1),clamp(p[1]*f.sy+f.ty,0,1)];}
 function apply(plan:WorldPlan,groups:Group[],features:Feature[],rects:Rect[],scale:number,uniform:boolean){
- const fits=groups.map(g=>makeFit(g,rects[g.index],scale,uniform));
+ return applyFits(plan,groups,features,groups.map(g=>makeFit(g,rects[g.index],scale,uniform)));
+}
+function applyFits(plan:WorldPlan,groups:Group[],features:Feature[],fits:Fit[]){
  const next:WorldPlan={...plan,landmasses:groups.map(g=>g.ring.map(p=>mapPoint(p,fits[g.index]))),
   elevation:{...plan.elevation,peaks:[...plan.elevation.peaks],ridges:[...plan.elevation.ridges],plateaus:[...plan.elevation.plateaus]},
   rivers:[...plan.rivers],lakes:[...plan.lakes],biomes:[...plan.biomes]};
@@ -100,6 +102,60 @@ function apply(plan:WorldPlan,groups:Group[],features:Feature[],rects:Rect[],sca
   }
  }
  return next;
+}
+/** Uniformly expand around the original continent centers first. This is
+ * especially important when the only failure is slightly low land coverage:
+ * do not re-pack a coherent archipelago into rectangular slots. */
+function localFit(g:Group,scale:number,offset:Pt):Fit|null{
+ const b=g.box,w=width(b)*scale,h=height(b)*scale,margin=.002;
+ if(w>1-2*margin||h>1-2*margin)return null;
+ const tx=clamp(g.center[0]*(1-scale)+offset[0],margin-b.x0*scale,1-margin-b.x1*scale);
+ const ty=clamp(g.center[1]*(1-scale)+offset[1],margin-b.y0*scale,1-margin-b.y1*scale);
+ return {sx:scale,sy:scale,tx,ty};
+}
+function nearOriginalFits(groups:Group[],scale:number,aspect:number,move:boolean){
+ const fits:Fit[]=[],placed:Pt[][]=[];
+ const order=[...groups].sort((a,b)=>polygonArea(b.ring)-polygonArea(a.ring)||a.index-b.index);
+ const offsets:Pt[]=[[0,0]];
+ if(move){
+  // Search nearby positions before farther ones, in physical map proportions.
+  // No rectangular packing constraint is imposed on the final coastline.
+  const step=.03;
+  for(let radius=1;radius<=24;radius++){
+   const count=Math.min(32,Math.max(8,Math.ceil(radius*4)));
+   for(let i=0;i<count;i++){const angle=(i+.381966*radius)*Math.PI*2/count;offsets.push([Math.cos(angle)*radius*step/aspect,Math.sin(angle)*radius*step]);}
+  }
+ }
+ for(const g of order){
+  let chosen:Fit|null=null,outline:Pt[]|null=null;
+  for(const offset of offsets){
+   const fit=localFit(g,scale,offset);if(!fit)continue;
+   const ring=g.ring.map(p=>mapPoint(p,fit));
+   if(placed.some(r=>ringsMeet(r,ring)))continue;
+   chosen=fit;outline=ring;break;
+  }
+  if(!chosen||!outline)return null;
+  fits[g.index]=chosen;placed.push(outline);
+ }
+ return fits;
+}
+function tryOrganicPlacement(plan:WorldPlan,groups:Group[],features:Feature[],target:{min:number;max:number;aim:number},aspect:number,overlap:boolean){
+ if(groups.length>24)return null;
+ const total=groups.reduce((n,g)=>n+polygonArea(g.ring),0);
+ const lakeArea=plan.lakes.reduce((n,l)=>n+polygonArea(l.pts),0);
+ const net=Math.max(total*.5,total-lakeArea);
+ const wanted=Math.sqrt(target.aim/net),minimum=Math.sqrt(Math.min(target.aim,target.min+.006)/net);
+ // Prefer the existing centers for coverage-only failures. Only translate
+ // groups if a direct expansion cannot achieve even the lower coverage bound.
+ for(const move of overlap?[true]:[false,true]){
+  for(let i=0;i<=8;i++){
+   const scale=wanted+(minimum-wanted)*i/8;
+   const fits=nearOriginalFits(groups,scale,aspect,move);if(!fits)continue;
+   const candidate=applyFits(plan,groups,features,fits),coverage=plannedLandCoverage(candidate);
+   if(coverage!==null&&coverage>=target.min&&coverage<=target.max&&candidate.landmasses!.every(r=>!!loreBoundary("region",r,64)))return {candidate,coverage};
+  }
+ }
+ return null;
 }
 /** Repair only fresh, freely positioned original world drafts. A null return
  * means no safe fit: the caller still rejects the proposal or requests its
@@ -125,8 +181,9 @@ export function fitProposedWorldLayout(plan:WorldPlan,balance:LandBalance,aspect
   g.weight=area(g.box);
   if(g.weight<=1e-9||polygonArea(g.ring)/g.weight<.015)return null;
  }
- let chosen:WorldPlan|null=null,chosenCoverage=0;
- for(const margin of [.025,.01]){
+ const organic=tryOrganicPlacement(plan,groups,features,target,aspect,overlap);
+ let chosen:WorldPlan|null=organic?.candidate??null,chosenCoverage=organic?.coverage??0;
+ if(!chosen)for(const margin of [.025,.01]){
   const rects:Rect[]=[];slots(groups,{x0:margin,y0:margin,x1:1-margin,y1:1-margin},aspect,rects);
   for(const uniform of [true,false]){
    const max=apply(plan,groups,features,rects,1,uniform),maxCoverage=plannedLandCoverage(max)??0;
@@ -150,5 +207,5 @@ export function fitProposedWorldLayout(plan:WorldPlan,balance:LandBalance,aspect
   if(chosen&&Math.abs(chosenCoverage-target.aim)<.035)break;
  }
  if(!chosen)return null;
- return {...chosen,layoutAdjustment:{version:1,reason:overlap?(coverage?"both":"overlap"):"coverage",landmasses:clean.length,beforeCoverage:before,afterCoverage:chosenCoverage,uncertainFeatures:features.filter(f=>f.uncertain).length}};
+ return {...chosen,layoutAdjustment:{version:1,reason:overlap?(coverage?"both":"overlap"):"coverage",method:organic?"local":"packed",landmasses:clean.length,beforeCoverage:before,afterCoverage:chosenCoverage,uncertainFeatures:features.filter(f=>f.uncertain).length}};
 }
