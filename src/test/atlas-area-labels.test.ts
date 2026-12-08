@@ -4,7 +4,8 @@ import {pointInPolygon,type Pt} from "@/lib/ek/geometry";
 const rect=(a:number,b:number,c:number,d:number):Pt[]=>[[a,b],[c,b],[c,d],[a,d]];
 describe("Atlas area label fitting",()=>{
  it("prioritises a named area over an overlapping draft label on a phone",()=>{
-  const geometry=rect(.2,.2,.45,.5),labels=placeAtlasAreaLabels([{id:"draft",name:"Region 01",geometry,proposal:true,selected:false},{id:"named",name:"Coed Du",geometry,proposal:false,selected:false}],375,188);
+  // A shallow shared area can fit one label, but not both.
+  const geometry=rect(.2,.2,.45,.34),labels=placeAtlasAreaLabels([{id:"draft",name:"Region 01",geometry,proposal:true,selected:false},{id:"named",name:"Coed Du",geometry,proposal:false,selected:false}],375,188);
   expect(labels.has("named")).toBe(true);expect(labels.has("draft")).toBe(false);
  });
  it("shows small region labels as the author zooms, and always keeps the selected label",()=>{
