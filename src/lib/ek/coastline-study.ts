@@ -6,7 +6,7 @@ import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
 import {landBalanceDirection,worldLandBalanceTarget,landBalanceSchema,type LandBalance} from "./world-land-balance";
 import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
-import {approvedCoastlinesSchema,type ApprovedCoastlines} from "./approved-coastlines";
+import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,type ApprovedCoastlines} from "./approved-coastlines";
 export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
@@ -26,7 +26,7 @@ export function coastlineStats(rings:Pt[][]){
 /** Approved outlines are authoritative; never rescale to meet a land target. */
 export function assertApprovedCoastlines(value:ApprovedCoastlines,balance:LandBalance){
  const rings=value.rings;
- if(rings.some(r=>!loreBoundary("region",r,64))||rings.some((r,i)=>rings.slice(i+1).some(q=>ringsMeet(r,q))))throw Error("The coastline contains intersecting or invalid outlines.");
+ if(rings.some(r=>!loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES))||rings.some((r,i)=>rings.slice(i+1).some(q=>ringsMeet(r,q))))throw Error("The coastline contains intersecting or invalid outlines.");
  const w=256,h=128,mask=plannedLandMask({landmasses:rings,lakes:[]},w,h);
  const fraction=mask.reduce((n,v)=>n+v,0)/mask.length,target=worldLandBalanceTarget(balance);
  if(fraction<.02||fraction>.95)throw Error("The coastline has insufficient land or ocean.");

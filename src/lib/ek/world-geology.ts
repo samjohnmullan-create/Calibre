@@ -60,7 +60,7 @@ function refineRing(ring:Pt[],seed:number,protectedAreas:Rect[],maxVertices:numb
 export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlineDetail:WorldGeology["coastlineDetail"];islandDensity:WorldGeology["islandDensity"]},coverageRange?:{min:number;max:number}):WorldPlan{
  if(!plan.landmasses?.length)return plan;
  if(plan.geology)return plan;
- const rings=plan.landmasses.map(r=>loreBoundary("region",r,64));
+ const rings=plan.landmasses.map(r=>loreBoundary("region",r,160));
  if(rings.some(r=>!r))throw Error("Spark proposed an invalid coastline. Generate a fresh world plan.");
  const originals=rings as Pt[][];
  for(let i=0;i<originals.length;i++)for(let j=i+1;j<originals.length;j++)if(ringsMeet(originals[i],originals[j]))throw Error("Spark proposed overlapping landmasses. Generate a fresh world plan.");

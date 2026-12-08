@@ -86,7 +86,7 @@ export function atlasWorldDraftSchema(continentCount:number,compact=false){
 type GeographyDraft = WorldPlanDraft & { landmasses?: {x:number;y:number}[][] };
 // Persisted outlines may contain deterministic refinement vertices, while
 // the model's initial outline remains limited to 24 points per landmass.
-const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(64);
+const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(160);
 export const coastlineDetailSchema=z.enum(["exact","natural"]);
 export const islandDensitySchema=z.enum(["lore","sparse","archipelago"]);
 export const geologySchema=z.object({
