@@ -33,6 +33,8 @@ import { WorldArtworkReview } from "./WorldArtworkReview";
 import { AtlasArtworkComparison } from "./AtlasArtworkComparison";
 import type {ReliefDetailMode} from "@/lib/ek/terrain-detail";
 import { renderPhysicalMap } from "@/lib/ek/ai/geography-reference";
+import {renderLayeredMap} from "@/lib/ek/ai/atlas-layered-map-client";
+import {layeredStyleRef} from "@/lib/ek/atlas-layered-render";
 import {plannedLandCoverage,type LandBalance} from "@/lib/ek/world-land-balance";
 import {inspectMapImage} from "@/lib/ek/ai/map-image-review";
 import {blocksPlannedArtwork} from "@/lib/ek/world-artwork-review";
@@ -265,11 +267,11 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const form=new FormData();form.set("project_id",projectId);form.set("kind","world");form.set("style_ref",request.styleRef);form.set("size",request.size);form.set("brief",request.brief);form.set("context",request.context);form.set("world_plan",JSON.stringify(approved));form.set("lat_north","90");form.set("lat_south","-90");form.set("span_km",String(request.spanKm));form.set("region_name",request.label);form.set("region_density",request.regionDensity);
       if(request.focusEntryId)form.set("focus_entry_id",request.focusEntryId);
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);
-      setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local?"builtin:topographic":request.styleRef,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
+      setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local?layeredStyleRef(request.styleRef):request.styleRef,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
       if(local){
         setStage("Rendering approved geography…");
         await new Promise<void>(resolve=>setTimeout(resolve,0));
-        const src=renderPhysicalMap(approved,w,h,true).toDataURL("image/png");
+        const src=(await renderLayeredMap(approved,w,h,request.styleRef)).toDataURL("image/png");
         if(scopeRef.current!==scope)return;setPhysical(true);setImg(src);setFinal(true);scrollToReview.current=true;return;
       }
       if(canQueue&&background){
@@ -284,15 +286,22 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     }catch(e){if(scopeRef.current===scope){setErr(e instanceof Error?e.message:"Artwork could not be rendered.");setFinal(false);}}
     finally{if(scopeRef.current===scope)setBusy(false);}
   }
-  function chooseArtwork(src:string,locked:boolean){
+  function chooseArtwork(src:string,locked:boolean,lockedStyle?:string){
     const meta=generatedMeta.current;if(!meta)return;
-    meta.styleRef=locked?"builtin:topographic":String(comparisonForm.current?.get("style_ref")??meta.styleRef);
+    meta.styleRef=locked?(lockedStyle??"builtin:topographic"):String(comparisonForm.current?.get("style_ref")??meta.styleRef);
     setPhysical(locked);setImg(src);setReviewed(false);setReviewVersion(n=>n+1);
   }
-  function recoverPlan(){
-    if(!plan?.landmasses?.length||busy)return;
-    try{const [w,h]=generatedSize.split("x").map(Number);chooseArtwork(renderPhysicalMap(plan,w,h,isGlobeMapSize(generatedSize)).toDataURL("image/png"),true);setErr(null);}
-    catch(e){setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}
+  async function recoverPlan(texture=false){
+    if(!plan?.landmasses?.length||busy||guidedBusy)return;
+    setBusy(true);setStage("Compositing locked geographic layers…");
+    try{
+      const [w,h]=generatedSize.split("x").map(Number),globe=isGlobeMapSize(generatedSize),style=String(comparisonForm.current?.get("style_ref")??generatedMeta.current?.styleRef??"builtin:painted");
+      const source=texture&&originalArtwork?await loadImage(originalArtwork):undefined;
+      const rendered=globe?await renderLayeredMap(plan,w,h,style,source):renderPhysicalMap(plan,w,h,false);
+      if(scopeRef.current!==scope)return;
+      chooseArtwork(rendered.toDataURL("image/png"),true,globe?layeredStyleRef(style):undefined);setErr(null);
+    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}
+    finally{if(scopeRef.current===scope)setBusy(false);}
   }
   async function useMap(includePlan:boolean){
     const meta=generatedMeta.current;
@@ -387,7 +396,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} onRecover={plan.landmasses?.length?recoverPlan:undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
+      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
       {comparisonForm.current&&originalArtwork&&<AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
