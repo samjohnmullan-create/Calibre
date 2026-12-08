@@ -1,12 +1,13 @@
 import {z} from "zod";
 import {type Pt} from "./geometry";
-import {polygonArea,traceLandmasses,smoothMask,simplify} from "./landmass";
+import {polygonArea,smoothMask} from "./landmass";
+import {traceSphericalMask,simplifySphericalRing,sphericalComponents} from "./spherical-crust";
 import {loreBoundary} from "./lore-drafts";
 import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
 import {landBalanceDirection,worldLandBalanceTarget,landBalanceSchema,type LandBalance} from "./world-land-balance";
 import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
-import {approvedCoastlinesSchema,type ApprovedCoastlines} from "./approved-coastlines";
+import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,type ApprovedCoastlines} from "./approved-coastlines";
 export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
@@ -26,7 +27,7 @@ export function coastlineStats(rings:Pt[][]){
 /** Approved outlines are authoritative; never rescale to meet a land target. */
 export function assertApprovedCoastlines(value:ApprovedCoastlines,balance:LandBalance){
  const rings=value.rings;
- if(rings.some(r=>!loreBoundary("region",r,64))||rings.some((r,i)=>rings.slice(i+1).some(q=>ringsMeet(r,q))))throw Error("The coastline contains intersecting or invalid outlines.");
+ if(rings.some(r=>!loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES))||rings.some((r,i)=>rings.slice(i+1).some(q=>ringsMeet(r,q))))throw Error("The coastline contains intersecting or invalid outlines.");
  const w=256,h=128,mask=plannedLandMask({landmasses:rings,lakes:[]},w,h);
  const fraction=mask.reduce((n,v)=>n+v,0)/mask.length,target=worldLandBalanceTarget(balance);
  if(fraction<.02||fraction>.95)throw Error("The coastline has insufficient land or ocean.");
@@ -53,19 +54,26 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
   raw[i]=v<128&&a>=240?1:0;
  }
  if(gray/raw.length>.12)throw Error("The provider returned shaded or coloured artwork instead of a simple coastline silhouette.");
- const mask=smoothMask(raw,w,h),candidates=traceLandmasses(mask,w,h,{eps:.0012,minFrac:.00012,max:60});
- const rings:Pt[][]=[];
- for(let ring of candidates){
-  ring=ring.map(([x,y]):Pt=>[x<=1.01/w?0:x>=1-1.01/w?1:x,y<=1.01/h?0:y>=1-1.01/h?1:y]);
-  ring=ring.filter((p,i)=>i===0||p[0]!==ring[i-1][0]||p[1]!==ring[i-1][1]);
-  if(ring.length>1&&ring[0][0]===ring.at(-1)![0]&&ring[0][1]===ring.at(-1)![1])ring.pop();
-  for(let eps=.001;ring.length>64&&eps<.025;eps*=1.5)ring=simplify(ring,eps);
-  ring=ring.map(([x,y]):Pt=>[Math.round(x*1000000)/1000000,Math.round(y*1000000)/1000000]);
-  const valid=loreBoundary("region",ring,64);
-  if(!valid)throw Error("A coastline could not be traced into a valid outline. Choose another silhouette.");
-  rings.push(valid);
+ const mask=smoothMask(raw,w,h),cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=Math.max(4,w*h*.00012)?1:0);
+ const candidates=traceSphericalMask(clean,w,h);
+ if(candidates.length>60)throw Error("The image contains too many disconnected land fragments. Use a simpler silhouette.");
+ let rings:Pt[][]|undefined;
+ for(const tolerance of [.0015,.0023,.0035,.0055,.008]){
+  const traced:Pt[][]=[];
+  for(const ring of candidates){
+   let valid:Pt[]|undefined;
+   for(let e=tolerance;e<.025;e*=1.3){
+    const r=simplifySphericalRing(ring,e);
+    if(r.length>MAX_APPROVED_COASTLINE_VERTICES)continue;
+    valid=loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES);if(valid)break;
+   }
+   if(!valid)break;traced.push(valid);
+  }
+  if(traced.length!==candidates.length||traced.reduce((n,r)=>n+r.length,0)>2400)continue;
+  const check=approvedCoastlinesSchema.safeParse({version:1,rings:traced,poles});if(!check.success)continue;
+  try{assertApprovedCoastlines(check.data,balance);rings=traced;break;}catch{/* Try another bounded simplification; never accept invalid geometry. */}
  }
- if(rings.reduce((n,r)=>n+r.length,0)>2400)throw Error("The silhouette has too many coastline vertices for an editable world. Choose a simpler study.");
+ if(!rings)throw Error("A coastline could not be traced into a valid outline for the selected land balance and poles. Choose another silhouette.");
  const result=approvedCoastlinesSchema.parse({version:1,rings,poles});
  assertApprovedCoastlines(result,balance);
  const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h);

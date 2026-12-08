@@ -1,3 +1,4 @@
+import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useServerFn} from "@tanstack/react-start";
@@ -5,7 +6,7 @@ import {Button} from "@/components/ui/button";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {mapCoinActions} from "@/lib/ek/coins";
 import {atlasLayers} from "@/lib/ek/atlas-layer-model";
-import {canRenderGuided,guidedPhysicalLayers,GUIDED_PLANNING_LEASE_MS,type GuidedChange,type GuidedDraft,type GuidedRequest,type GuidedRevision,type GuidedPhysicalLayer,type GuidedPresentation} from "@/lib/ek/atlas-guided-draft";
+import {canRenderGuided,guidedPhysicalLayers,generatedGuidedLayers,nextGuidedLayer,GUIDED_PLANNING_LEASE_MS,type GuidedChange,type GuidedDraft,type GuidedRequest,type GuidedRevision,type GuidedPhysicalLayer,type GuidedPresentation} from "@/lib/ek/atlas-guided-draft";
 import {changeGuidedAtlasDraft,getGuidedAtlasDraft,planGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {physicalGrid} from "@/lib/ek/world-geography";
 import {classifyBiome} from "@/lib/ek/climate";
@@ -13,10 +14,9 @@ import {elevColor} from "@/lib/ek/elevation";
 import {SURFACE_RAMPS} from "@/lib/ek/globe-survey";
 import {polarIceDepth,POLAR_ICE_RGB} from "@/lib/ek/polar-settings";
 import {worldPlanWarnings,plannedBiomeAt} from "@/lib/ek/world-plan";
-import {proposeWorldRegions} from "@/lib/ek/world-regions";
 import type {Pt} from "@/lib/ek/geometry";
 
-type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"regions";
+type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"regions"|DevelopmentLayer;
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
 function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
@@ -24,7 +24,8 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
  const grid=useMemo(()=>plan?physicalGrid(elevationOnly?{...plan,lakes:[]}:plan,2,true,192):null,[plan,elevationOnly]);
  const canvas=useRef<HTMLCanvasElement>(null);
  const raster=!!grid&&["elevation","climate","rainfall","biomes"].includes(view);
- const regions=useMemo(()=>plan&&view==="regions"?proposeWorldRegions(plan,draft.request.regionDensity,2,true):[],[plan,view,draft.request.regionDensity]);
+ const regions=draft.regions??[];
+ const development=developmentLayers.includes(view as DevelopmentLayer)?draft.development?.[view as DevelopmentLayer]??[]:[];
  useEffect(()=>{
   const c=canvas.current;if(!c||!grid||!raster)return;
   c.width=grid.width;c.height=grid.height;const ctx=c.getContext("2d");if(!ctx)return;
@@ -54,10 +55,11 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
     {view==="elevation"&&<>{plan.elevation.ridges.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke="#4b3f31" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}{plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*500} r="4" fill="#fff7df" stroke="#392e22" strokeWidth="1.5"/>)}</>}
     {view==="hydrology"&&<>{plan.lakes.map((l,i)=><polygon key={i} points={points(l.pts)} fill="#45a8de" stroke="#12476b" strokeWidth="1"/>)}{plan.rivers.map((r,i)=><polyline key={i} points={points(r.pts)} stroke="#156d9e" strokeWidth="1.8" fill="none" vectorEffect="non-scaling-stroke"/>)}</>}
     {view==="biomes"&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill="none" stroke={b.fantasy?"#c026d3":"#ffffff"} strokeDasharray="4 3" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>)}
+    {development.map((f,i)=>f.kind==="line"?<polyline key={"dev"+i} points={points(f.geometry)} stroke="#eac67c" strokeWidth="2" strokeDasharray="4 2" fill="none" vectorEffect="non-scaling-stroke"/>:<g key={"dev"+i}><circle cx={f.geometry[0][0]*1000} cy={f.geometry[0][1]*500} r="5" fill={view==="resources"?"#e5b54d":"#f1e2bc"} stroke="#31352c" strokeWidth="1.6"/><text x={f.geometry[0][0]*1000+7} y={f.geometry[0][1]*500-5} fontSize="12" fill="#fff8d7" stroke="#1e293b" paintOrder="stroke" strokeWidth="2.4">{i+1}</text></g>)}
     {view==="regions"&&regions.map((r,i)=><polygon key={i} points={points(r.geometry)} fill="#f5dba522" stroke="#fff5d5" strokeDasharray="4 3" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>)}
    </svg>}
   </div>
-  <p className="text-xs text-muted-foreground">{view==="coastlines"?"Black permanent land · white ocean. Polar sea ice is water, not land.":view==="elevation"?"Green lowland · brown highland · pale summits. Modelled relief, not a survey.":view==="hydrology"?"Blue rivers and lakes; review outlets and terrain warnings.":view==="climate"?"Cool blue to warm orange/red. Estimated annual temperature.":view==="rainfall"?"Dry ochre to wet blue. Estimated annual rainfall.":view==="biomes"?"Modelled natural biomes; dashed outlines are proposed zones (purple for fantasy).":regions.length+" proposed natural regions, calculated from this physical geography. Not political borders."}</p>
+  <p className="text-xs text-muted-foreground">{view==="coastlines"?"Black permanent land · white ocean. Polar sea ice is water, not land.":view==="elevation"?"Green lowland · brown highland · pale summits. Modelled relief, not a survey.":view==="hydrology"?"Blue rivers and lakes; review outlets and terrain warnings.":view==="climate"?"Cool blue to warm orange/red. Estimated annual temperature.":view==="rainfall"?"Dry ochre to wet blue. Estimated annual rainfall.":view==="biomes"?"Modelled natural biomes; dashed outlines are proposed zones (purple for fantasy).":developmentLayers.includes(view as DevelopmentLayer)?development.length+" optional geographic proposals, not established lore.":regions.length+" proposed natural regions, calculated from this physical geography. Not political borders."}</p>
  </div>;
 }
 export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
@@ -86,23 +88,25 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
    const r=await change({data:{projectId,expected:row?.revision??0,action}});
    if(!r.ok)throw Error(r.error);
    accept(r.current);
-   if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen")setView(action.layer);}
+   if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
   });
  }
- function runPlan(){
-  if(!row||!draft?.coastlineLocked||draft.physical||draft.planning)return;
+ function runPlan(stage?:"elevation"|"biomes"){
+  if(!row||!draft?.coastlineLocked||draft.planning||(!stage&&draft.physical)||stage&&nextGuidedLayer(draft)!==stage)return;
   void work(async()=>{
-   const r=await plan({data:{projectId,expected:row.revision}});
+   const r=await plan({data:{projectId,expected:row.revision,...(stage?{stage}:{})}});
    if(!r.ok)throw Error(r.error);
-   accept(r.current);if(scopeRef.current===scope){setNotice("Physical geography saved. Review the layers before requesting artwork.");setView("elevation");}
+   accept(r.current);if(scopeRef.current===scope){setNotice(stage?"Layer candidate saved. Review it before approval.":"Physical geography saved. Review the layers before requesting artwork.");setView(stage??"elevation");}
   });
  }
- const next=draft?.physical?guidedPhysicalLayers[draft.approved.length]:undefined;
+ const next=draft?.coastlineLocked?nextGuidedLayer(draft):undefined;
+ const generated=draft?generatedGuidedLayers(draft):[];
+ const viewedAvailable=view==="coastlines"||view==="rainfall"&&generated.includes("climate")||view==="regions"&&!!draft?.regions||generated.includes(view as GuidedPhysicalLayer)||developmentLayers.includes(view as DevelopmentLayer)&&draft?.development?.[view as DevelopmentLayer]!==undefined;
  const viewLayer=view==="rainfall"?"climate":view;
  const warnings=useMemo(()=>draft?.physical?worldPlanWarnings(draft.physical,2):[],[draft?.physical]);
  if(!owner)return null;
  return <section id="atlas-guided-world" className="scroll-mt-20 space-y-3 rounded-lg border p-3" aria-label="Saved guided world generation">
-  <div><h3 className="font-display text-lg">Guided world · saved layers</h3><p className="text-xs text-muted-foreground">One personal cloud workspace per project. Save a coastline, lock it, then review physical layers before spending coins on artwork. Reopen this workspace on another device.</p></div>
+  <div><h3 className="font-display text-lg">Guided world · saved layers</h3><p className="text-xs text-muted-foreground">One personal cloud workspace per project. Save and lock the coastline, generate or regenerate individual layers, and approve each before continuing. Reopen saved revisions on another device. Paid Spark layer calls need this screen open.</p></div>
   {query.isPending?<p role="status" className="text-xs">Reading saved workspace…</p>:query.isError?<p role="alert" className="text-sm text-destructive">Could not read the saved workspace. It has not been replaced.</p>:<>
    {row&&draft?<>
     <div className="space-y-1 rounded border p-2 text-xs">
@@ -115,33 +119,53 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
      <p className="text-muted-foreground">Change style, model, globe resolution or proposed-region density in the form below, then save those presentation settings here. Existing physical approvals remain locked.</p>
     </div>
     <div className="flex flex-wrap gap-1.5">
-     {(["coastlines",...(draft.physical?[...guidedPhysicalLayers,"rainfall","regions"]:[])] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
+     {(["coastlines",...generated,...(generated.includes("climate")?["rainfall"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
     </div>
-    <LayerPreview draft={draft} view={view}/>
+    {viewedAvailable?<LayerPreview draft={draft} view={view}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
     <div className="space-y-1 text-xs">
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}
     </div>
     {draft.planning?<div role="status" className="space-y-2 rounded border p-2 text-xs">
-     <p>Terrain planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
+     <p>{draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
      {Date.now()-draft.planning.startedAt>=GUIDED_PLANNING_LEASE_MS&&<Button type="button" size="sm" variant="outline" disabled={blocked} onClick={()=>{if(window.confirm("The recorded request is old. Check your coin history first. Recover the workspace without automatically retrying the paid request?"))edit({kind:"recover"});}}>Recover interrupted planning</Button>}
-    </div>:draft.coastlineLocked&&!draft.physical?<div className="space-y-2">
-     <p className="text-xs text-muted-foreground">One existing Spark terrain-planning call produces a candidate for elevation, water and biome review. Climate is calculated locally. Keep this screen open for the planning request.</p>
-     <SparkButton type="button" actions={["write"]} className="w-full" disabled={blocked} onClick={runPlan}>Plan physical geography only</SparkButton>
-    </div>:draft.physical&&<>
+    </div>:draft.coastlineLocked&&<>
+     {next&&<div className="space-y-2 rounded-lg border p-3">
+      <h4 className="font-medium text-sm">Next · {atlasLayers[next].label}</h4>
+      <p className="text-xs text-muted-foreground">{next==="elevation"?"Build connected mountain belts and relief from the approved land, or let Spark plan just the named elevation features from your lore.":next==="hydrology"?"Calculate downhill rivers and plausible inland lakes from approved elevation and preliminary rainfall. No elevation changes.":next==="climate"?"Calculate the annual temperature and rainfall fields from accepted terrain and water.": "Classify natural environments from climate, or ask Spark to propose lore-aware and fantasy biome zones."}</p>
+      <Button type="button" className="h-auto min-h-11 w-full whitespace-normal" variant="outline" disabled={blocked} onClick={()=>edit({kind:"generateLayer",layer:next,seed:crypto.getRandomValues(new Uint32Array(1))[0]})}>{generated.includes(next)?"Regenerate":"Generate"} {next==="elevation"?"elevation":next==="hydrology"?"rivers & lakes":next==="climate"?"climate":"natural biomes"} · free</Button>
+      {(next==="elevation"||next==="biomes")&&<SparkButton type="button" actions={["write"]} className="w-full" disabled={blocked} onClick={()=>runPlan(next)}>Spark · {next==="elevation"?"lore-aware elevation only":"lore-aware biome zones only"}</SparkButton>}
+      {generated.includes(next)&&<p className="text-xs text-muted-foreground">Regenerating this open layer replaces its current candidate and later candidates, never approved upstream layers. Earlier revisions are retained.</p>}
+      {!draft.physical&&<details className="rounded border p-2 text-xs"><summary>Alternative · combined physical planning</summary><p className="my-2 text-muted-foreground">One legacy Spark request produces a candidate for all four physical layers. Keep this screen open during paid planning.</p><SparkButton type="button" actions={["write"]} className="w-full" disabled={blocked} onClick={()=>runPlan()}>Plan all physical layers together</SparkButton></details>}
+      {generated.includes(next)&&<Button type="button" size="sm" variant="ghost" onClick={()=>setView(next)}>Review current candidate</Button>}
+     </div>}
      <div className="space-y-1.5">{guidedPhysicalLayers.map(id=>{
-      const approved=draft.approved.includes(id);
+      const approved=draft.approved.includes(id),available=generated.includes(id);
       return <div key={id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-xs">
-       <span className="font-medium">{atlasLayers[id].label} · {approved?"Approved":id===next?"Review next":"Awaiting previous layers"}</span>
-       {approved?<Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer and its downstream approvals? The saved candidate remains in place."))edit({kind:"reopen",layer:id});}}>Reopen</Button>:id===next?<Button type="button" size="sm" disabled={blocked||viewLayer!==id} onClick={()=>edit({kind:"approve",layer:id})}>Approve layer</Button>:null}
+       <span className="font-medium">{atlasLayers[id].label} · {approved?"Approved":id===next?available?"Review next":"Generate next":"Awaiting previous layers"}</span>
+       {approved?<Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer and its downstream approvals? The saved candidate remains in place."))edit({kind:"reopen",layer:id});}}>Reopen</Button>:id===next&&available?<Button type="button" size="sm" disabled={blocked||viewLayer!==id} onClick={()=>edit({kind:"approve",layer:id})}>Approve layer</Button>:null}
       </div>;
      })}</div>
      {warnings.length>0&&<details className="rounded border p-2 text-xs"><summary className="cursor-pointer">Physical model review notes ({warnings.length})</summary><ul className="mt-1 list-disc space-y-1 pl-4">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
-     <p className="text-xs text-muted-foreground">Approval is a review checkpoint, not a guarantee of physical accuracy. To replace the combined physical candidate, reopen elevation first. Natural regions are generated as editable proposals after physical approval.</p>
-     <Button type="button" variant="outline" size="sm" disabled={blocked||draft.approved.length>0} onClick={()=>{if(window.confirm("Discard this physical candidate from the active revision? Earlier revisions remain saved."))edit({kind:"discardPhysical"});}}>Discard physical draft</Button>
+     {draft.physical&&<details className="rounded border p-2 text-xs"><summary>Replace all physical candidates</summary><p className="my-2 text-muted-foreground">Reopen elevation before discarding the whole candidate. Saved coastline and previous revisions remain.</p><Button type="button" variant="outline" size="sm" disabled={blocked||draft.approved.length>0} onClick={()=>{if(window.confirm("Discard this physical candidate from the active revision? Earlier revisions remain saved."))edit({kind:"discardPhysical"});}}>Discard physical draft</Button></details>}
+     {draft.approved.length===4&&<div className="space-y-2 rounded-lg border p-3">
+      <h4 className="text-sm font-medium">Natural regions · {draft.regionsApproved?"Approved":draft.request.regionDensity==="off"?"Skipped":draft.regions?"Review required":"Ready to generate"}</h4>
+      <p className="text-xs text-muted-foreground">Draft natural regions follow the accepted geography. They are not kingdoms, cultural claims or administrative boundaries.</p>
+      {draft.request.regionDensity!=="off"&&<><Button type="button" variant="outline" className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked||!!draft.regionsApproved} onClick={()=>edit({kind:"generateRegions"})}>{draft.regions?"Regenerate":"Generate"} natural regions · free</Button>{draft.regions&&<><Button type="button" size="sm" variant="ghost" onClick={()=>setView("regions")}>Review {draft.regions.length} regions</Button>{draft.regionsApproved?<Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={()=>edit({kind:"reopenRegions"})}>Reopen regions</Button>:<Button type="button" size="sm" disabled={blocked||view!=="regions"} onClick={()=>edit({kind:"approveRegions"})}>Approve regions</Button>}</>}</>}
+     </div>}
+     {draft.approved.length===4&&(draft.request.regionDensity==="off"||draft.regionsApproved)&&<details className="space-y-2 rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Optional · resources, civilisation &amp; trade</summary>
+      <p className="text-xs text-muted-foreground">Generate draft map features based on terrain, climate, water and resources. No new lore entries, political ownership, confirmed deposits or populations are invented. Only approved proposals are imported.</p>
+      {developmentLayers.map(id=>{const d=draft.development,approved=!!d?.approved.includes(id),next=developmentLayers[d?.approved.length??0]===id,candidates=d?.[id];
+       return <div key={id} className="space-y-2 rounded border p-2 text-xs"><strong>{atlasLayers[id].label} · {approved?"Approved":next?"Open":"Awaiting previous layer"}</strong>
+       {next&&!approved&&<Button type="button" variant="outline" size="sm" disabled={blocked} onClick={()=>edit({kind:"generateDevelopment",layer:id})}>{candidates?"Regenerate":"Generate"} proposals · free</Button>}
+       {candidates&&<><Button type="button" variant="ghost" size="sm" onClick={()=>setView(id)}>Review {candidates.length} proposals</Button>{view===id&&<ol className="list-decimal space-y-1 pl-4">{candidates.map((f,i)=><li key={i}><b>{f.label}</b> · {f.note}</li>)}</ol>}</>}
+       {approved?<Button type="button" variant="ghost" size="sm" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer? Dependent proposals will be cleared from the active revision, but history is retained."))edit({kind:"reopenDevelopment",layer:id});}}>Reopen</Button>:next&&candidates&&<Button type="button" size="sm" disabled={blocked||view!==id} onClick={()=>edit({kind:"approveDevelopment",layer:id})}>Approve proposals</Button>}</div>;
+      })}
+      <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing political and influence layers after import rather than treating geographic suitability as ownership.</p>
+     </details>}
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
-      <p className="text-xs font-medium">All physical layers approved. Artwork can use this exact plan without another terrain-planning charge.</p>
-      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(row,true)}>Preview geography-locked terrain · free</Button>
+      <p className="text-xs font-medium">Approved geography ready. No further terrain planning charge is needed.</p>
+      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(row,true)}>Preview layered geography · free</Button>
       <SparkButton type="button" actions={mapCoinActions(draft.request.size)} className="w-full" disabled={blocked} onClick={()=>void onRender(row,false)}>Render final artwork only</SparkButton>
      </div>}
     </>}

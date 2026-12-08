@@ -1,3 +1,5 @@
+import {developmentLayers,developmentLayerSchema,guidedDevelopmentSchema,proposedNaturalRegionsSchema,type DevelopmentLayer} from "./atlas-overlay-proposals";
+import {proposeDevelopment} from "./atlas-development-proposals";
 import {z} from "zod";
 import {fullAtlasWorldInputSchema} from "./atlas-full-world";
 import {approvedCoastlinesSchema} from "./approved-coastlines";
@@ -5,6 +7,8 @@ import {assertApprovedCoastlines} from "./coastline-study";
 import {worldPlanInputSchema,type WorldPlan} from "./world-plan";
 import {worldPlanningInputSchema} from "./world-planning-input";
 import {atlasWorldArtworkModelSchema} from "./atlas-map-queue";
+import {generateLocalPhysicalLayer} from "./atlas-staged-geography";
+import {proposeWorldRegions} from "./world-regions";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
 export type GuidedPhysicalLayer=typeof guidedPhysicalLayers[number];
 export const guidedPresentationSchema=z.object({size:z.enum(["2048x1024","4096x2048"]),styleRef:z.string().min(1).max(128),artworkModel:atlasWorldArtworkModelSchema.nullable(),regionDensity:z.enum(["off","sparse","moderate","dense"])}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
@@ -19,13 +23,20 @@ const layer=z.enum(guidedPhysicalLayers);
 export const guidedDraftSchema=z.object({
  version:z.literal(1),request:guidedRequestSchema,coastlineLocked:z.boolean(),
  physical:worldPlanInputSchema.nullable(),approved:z.array(layer).max(4),
- planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative()}).nullable(),
+ // Legacy combined plans have no generated prefix and remain readable.
+ generated:z.array(layer).max(4).optional(),regions:proposedNaturalRegionsSchema.optional(),regionsApproved:z.boolean().optional(),development:guidedDevelopmentSchema.optional(),
+ planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes"]).optional()}).nullable(),
  error:z.string().max(1000).nullable(),
 }).superRefine((draft,ctx)=>{
  if(draft.approved.some((value,i)=>value!==guidedPhysicalLayers[i])||
     (!draft.coastlineLocked&&(!!draft.physical||!!draft.planning||draft.approved.length>0))||
     (!draft.physical&&draft.approved.length>0)||
-    (!!draft.planning&&(!!draft.physical||draft.approved.length>0))||
+    (!!draft.planning&&!draft.planning.stage&&(!!draft.physical||draft.approved.length>0))||
+    (!!draft.planning?.stage&&guidedPhysicalLayers[draft.approved.length]!==draft.planning.stage)||
+    (draft.generated!==undefined&&(draft.generated.some((v,i)=>v!==guidedPhysicalLayers[i])||draft.generated.length<draft.approved.length||(!draft.physical&&draft.generated.length>0)||(!!draft.physical&&!draft.generated.length)))||
+    (draft.regions!==undefined&&draft.approved.length!==4)||
+    (draft.regionsApproved===true&&(!draft.regions||draft.approved.length!==4))||
+    (draft.development!==undefined&&(draft.approved.length!==4||(draft.request.regionDensity!=="off"&&!draft.regionsApproved)))||
     (draft.physical&&!matchesGuidedCoast(draft.request,draft.physical))){
    ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid guided layer approvals or physical geography."});
  }
@@ -40,15 +51,37 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("approve"),layer}),
  z.object({kind:z.literal("reopen"),layer}),
  z.object({kind:z.literal("discardPhysical")}),
+ z.object({kind:z.literal("generateLayer"),layer,seed:z.number().int().min(0).max(4294967295)}),
+ z.object({kind:z.literal("generateRegions")}),
+ z.object({kind:z.literal("approveRegions")}),
+ z.object({kind:z.literal("reopenRegions")}),
+ z.object({kind:z.literal("generateDevelopment"),layer:developmentLayerSchema}),
+ z.object({kind:z.literal("approveDevelopment"),layer:developmentLayerSchema}),
+ z.object({kind:z.literal("reopenDevelopment"),layer:developmentLayerSchema}),
  z.object({kind:z.literal("presentation"),settings:guidedPresentationSchema}),
  z.object({kind:z.literal("recover")}),
  z.object({kind:z.literal("restore"),revision:z.number().int().positive()}),
 ]);
 export type GuidedChange=z.infer<typeof guidedChangeSchema>;
 export const GUIDED_PLANNING_LEASE_MS=15*60*1000;
+export function generatedGuidedLayers(draft:GuidedDraft){return draft.generated??(draft.physical?[...guidedPhysicalLayers]:[]);}
+export function nextGuidedLayer(draft:GuidedDraft){return guidedPhysicalLayers[draft.approved.length];}
+function requireOpenLayer(draft:GuidedDraft,layer:GuidedPhysicalLayer){
+ if(!draft.coastlineLocked||draft.planning||nextGuidedLayer(draft)!==layer)throw Error("Approve the preceding layers and reopen the layer you want to generate.");
+ if(layer!=="elevation"&&!draft.physical)throw Error("Generate the elevation layer first.");
+}
+export function setGuidedPhysicalLayer(draft:GuidedDraft,layer:GuidedPhysicalLayer,physical:WorldPlan){
+ requireOpenLayer(draft,layer);
+ if(!matchesGuidedCoast(draft.request,physical))throw Error("A layer cannot change the approved coastline or planet settings.");
+ // Prevent a generator result from modifying an already accepted upstream layer.
+ const old=draft.physical;
+ if(layer!=="elevation"&&old&&JSON.stringify(old.elevation)!==JSON.stringify(physical.elevation))throw Error("A downstream layer cannot change approved elevation.");
+ if((layer==="climate"||layer==="biomes")&&old&&(JSON.stringify(old.rivers)!==JSON.stringify(physical.rivers)||JSON.stringify(old.lakes)!==JSON.stringify(physical.lakes)))throw Error("A downstream layer cannot change approved water.");
+ return guidedDraftSchema.parse({...draft,physical,generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionsApproved:undefined,development:undefined,error:null});
+}
 export function matchesGuidedCoast(request:GuidedRequest,plan:WorldPlan){
  const coast=request.approvedCoastlines;
- return !plan.sourceImagePath&&!plan.elevation.sourceImagePath&&!plan.layerBasis&&
+ return !plan.sourceImagePath&&!plan.elevation.sourceImagePath&&!plan.layerBasis&&!plan.generationOverlays&&
   JSON.stringify(plan.landmasses)===JSON.stringify(coast.rings)&&
   JSON.stringify(plan.polarSettings)===JSON.stringify(coast.poles)&&
   plan.spanKm===request.spanKm&&plan.latitudes.north===90&&plan.latitudes.south===-90&&
@@ -72,22 +105,57 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  let next:GuidedDraft;
  switch(action.kind){
   case "lock":next={...current,coastlineLocked:true,error:null};break;
-  case "unlock":next={...current,coastlineLocked:false,physical:null,approved:[],error:null};break;
+  case "unlock":next={...current,coastlineLocked:false,physical:null,approved:[],generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,error:null};break;
   case "approve":{
-   if(!current.physical||guidedPhysicalLayers[current.approved.length]!==action.layer)throw Error("Review and approve the preceding physical layers first.");
+   if(!current.physical||!generatedGuidedLayers(current).includes(action.layer)||guidedPhysicalLayers[current.approved.length]!==action.layer)throw Error("Review and approve the preceding physical layers first.");
    next={...current,approved:[...current.approved,action.layer]};break;
   }
   case "reopen":{
    const index=current.approved.indexOf(action.layer);if(index<0)throw Error("That layer has not been approved.");
-   next={...current,approved:current.approved.slice(0,index)};break;
+   next={...current,approved:current.approved.slice(0,index),regions:undefined,regionsApproved:undefined,development:undefined};break;
   }
   case "presentation":{
    const settings=guidedPresentationSchema.parse(action.settings);
-   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined}};break;
+   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined}:{})};break;
+  }
+  case "generateLayer":{
+   requireOpenLayer(current,action.layer);
+   const physical=generateLocalPhysicalLayer(current.request,current.physical,action.layer,action.seed);
+   return setGuidedPhysicalLayer(current,action.layer,physical);
+  }
+  case "generateRegions":{
+   if(!current.physical||current.approved.length!==4||current.regionsApproved)throw Error("Approve all physical layers and reopen natural regions before generating.");
+   next={...current,regions:proposeWorldRegions(current.physical,current.request.regionDensity,2,true),regionsApproved:false,development:undefined};break;
+  }
+  case "approveRegions":{
+   if(!current.regions||current.approved.length!==4)throw Error("Generate and review natural regions first.");
+   next={...current,regionsApproved:true};break;
+  }
+  case "reopenRegions":{
+   if(!current.regionsApproved)throw Error("Natural regions are not approved.");
+   next={...current,regionsApproved:false,development:undefined};break;
+  }
+  case "generateDevelopment":case "approveDevelopment":case "reopenDevelopment":{
+   if(!current.physical||current.approved.length!==4||(current.request.regionDensity!=="off"&&!current.regionsApproved))throw Error("Approve the physical and natural region layers first.");
+   const d:import("./atlas-overlay-proposals").GuidedDevelopment=current.development??{approved:[]},index=developmentLayers.indexOf(action.layer);
+   if(action.kind==="reopenDevelopment"){
+    if(!d.approved.includes(action.layer))throw Error("That layer has not been approved.");
+    const development={...d,approved:d.approved.slice(0,index)};
+    for(const id of developmentLayers.slice(index+1))delete development[id];
+    next={...current,development};break;
+   }
+   if(developmentLayers[d.approved.length]!==action.layer)throw Error("Approve the preceding development layers first.");
+   if(action.kind==="generateDevelopment"){
+    const development={...d,[action.layer]:proposeDevelopment(current.physical,action.layer,d)};
+    for(const id of developmentLayers.slice(index+1))delete development[id];
+    next={...current,development};break;
+   }
+   if(d[action.layer]===undefined)throw Error("Generate and review the proposals first.");
+   next={...current,development:{...d,approved:[...d.approved,action.layer]}};break;
   }
   case "discardPhysical":
    if(current.approved.length)throw Error("Reopen elevation before replacing the physical plan.");
-   next={...current,physical:null,error:null};break;
+   next={...current,physical:null,generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,error:null};break;
   default:throw Error("Unsupported draft change.");
  }
  return guidedDraftSchema.parse(next);
@@ -101,6 +169,16 @@ export function finishGuidedPlanning(current:GuidedDraft,id:string,physical:Worl
  if(current.planning?.id!==id)throw Error("The planning revision is no longer current.");
  return guidedDraftSchema.parse({...current,planning:null,physical,approved:[],error:error?.slice(0,1000)??null});
 }
+export function startGuidedLayerPlanning(current:GuidedDraft,id:string,stage:"elevation"|"biomes",now=Date.now()){
+ requireOpenLayer(current,stage);
+ assertApprovedCoastlines(current.request.approvedCoastlines,current.request.landBalance);
+ return guidedDraftSchema.parse({...current,planning:{id,startedAt:now,stage},error:null});
+}
+export function finishGuidedLayerPlanning(current:GuidedDraft,id:string,physical:WorldPlan|null,error:string|null){
+ if(current.planning?.id!==id||!current.planning.stage)throw Error("The layer planning revision is no longer current.");
+ const clean=guidedDraftSchema.parse({...current,planning:null,error:error?.slice(0,1000)??null});
+ return physical?setGuidedPhysicalLayer(clean,current.planning.stage,physical):clean;
+}
 export function canRenderGuided(draft:GuidedDraft|null|undefined):draft is GuidedDraft&{physical:WorldPlan}{
- return !!draft?.coastlineLocked&&!!draft.physical&&!draft.planning&&draft.approved.length===guidedPhysicalLayers.length&&matchesGuidedCoast(draft.request,draft.physical);
+ return !!draft?.coastlineLocked&&!!draft.physical&&!draft.planning&&draft.approved.length===guidedPhysicalLayers.length&&(draft.request.regionDensity==="off"||draft.regionsApproved===true||(draft.generated===undefined&&draft.regions===undefined))&&matchesGuidedCoast(draft.request,draft.physical);
 }
