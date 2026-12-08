@@ -2,15 +2,20 @@ import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import type {AtlasMapQueue} from "../atlas-map-queue";
+import {fullAtlasWorldInputSchema} from "../atlas-full-world";
+import {worldPlanningInputSchema} from "../world-planning-input";
+import {isGlobeMapSize} from "../globe-map-format";
+import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
+import {isHdSize} from "../coins";
 const project=z.object({projectId:z.string().uuid()});
 export const listAtlasMapJobs=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project)
  .handler(async({data,context}):Promise<AtlasMapQueue>=>{
-  const {durableAtlasMapEnabled,listDurableAtlasMaps}=await import("./durable-atlas-map.server");
+  const {durableAtlasMapEnabled,durableAtlasFullWorldEnabled,listDurableAtlasMaps}=await import("./durable-atlas-map.server");
   if(!durableAtlasMapEnabled())return {enabled:false,jobs:[]};
   const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
   if(role.error)throw Error("Atlas queue access could not be checked.");
   if(!role.data)return {enabled:false,jobs:[]};
-  return {enabled:true,jobs:await listDurableAtlasMaps(context.userId,data.projectId)};
+  return {enabled:true,fullWorldEnabled:durableAtlasFullWorldEnabled(),jobs:await listDurableAtlasMaps(context.userId,data.projectId)};
  });
 export const getAtlasMapJob=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project.extend({id:z.string().uuid()}))
  .handler(async({data,context})=>{
@@ -23,4 +28,34 @@ export const getAtlasMapJob=createServerFn({method:"POST"}).middleware([requireS
    if(!result)throw Error("This map artwork is not ready or has expired.");
    return {ok:true as const,...result};
   }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Map draft could not be opened."};}
+ });
+
+export const queueFullAtlasWorld=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(fullAtlasWorldInputSchema)
+ .handler(async({data,context})=>{
+  try{
+   const {durableAtlasFullWorldEnabled,startDurableAtlasFullWorld}=await import("./durable-atlas-map.server");
+   if(!durableAtlasFullWorldEnabled())throw Error("Full background world generation is not enabled.");
+   const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
+   if(role.error||!role.data)throw Error("Only world owners and editors can generate maps.");
+   if(!process.env.OPENROUTER_API_KEY?.trim())throw Error("OpenRouter is not configured for map generation.");
+   const {userTier,sparkModeOf}=await import("./coins.server");
+   const tier=await userTier(context.userId);
+   if(isHdSize(data.size)&&tier<1)throw Error("High-res maps are part of the Smith plan.");
+   let rules:StyleRules|null=builtinStyle(data.styleRef)?.rules??null;
+   if(!rules){
+    const r=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",data.styleRef).maybeSingle();
+    if(!r.error&&r.data&&isStyleRules(r.data.rules))rules=r.data.rules;
+   }
+   if(!rules)throw Error("Choose an available map style.");
+   const [w,h]=data.size.split("x").map(Number),globe=isGlobeMapSize(data.size);
+   const planning=worldPlanningInputSchema.parse({...data,imageDataUrl:null,aspect:w/h,globeTexture:globe,...(globe?{north:90,south:-90}:{})});
+   const {prepareWorldPlanning}=await import("./world-plan-prepared.server");
+   const prepared=await prepareWorldPlanning(context.supabase,planning);
+   if(!prepared.ok)return prepared;
+   const meta={size:data.size,styleRef:data.styleRef,brief:data.brief,regionDensity:data.regionDensity,focusEntryId:data.focusEntryId,label:data.label};
+   const response=await startDurableAtlasFullWorld({userId:context.userId,projectId:data.projectId,id:data.id},{version:2,planning:prepared.payload,meta,rules,context:data.context},await sparkModeOf(context.userId));
+   if(response.status!==202)throw Error(await response.text());
+   const job=await response.json() as {id:string;status:string};
+   return {ok:true as const,id:job.id,status:job.status};
+  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"The background world could not be submitted."};}
  });

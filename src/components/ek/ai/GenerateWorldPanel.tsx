@@ -5,8 +5,9 @@ import { LAT_PRESETS } from "@/lib/ek/climate";
 import { useServerFn } from "@tanstack/react-start";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useReviewQueue} from "@/components/ek/ReviewQueue";
-import {listAtlasMapJobs,getAtlasMapJob} from "@/lib/ek/ai/atlas-map-queue.functions";
+import {listAtlasMapJobs,getAtlasMapJob,queueFullAtlasWorld} from "@/lib/ek/ai/atlas-map-queue.functions";
 import {atlasMapJobsKey,type AtlasMapJob} from "@/lib/ek/atlas-map-queue";
+import {fullAtlasWorldInputSchema} from "@/lib/ek/atlas-full-world";
 import {activityPollingInterval} from "@/lib/ek/spark-activity";
 import { planWorld } from "@/lib/ek/ai/world-plan.functions";
 import { worldPlanWarnings, type WorldPlan, type WorldGeology } from "@/lib/ek/world-plan";
@@ -40,6 +41,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const queue=useQuery({queryKey:queueKey,enabled:!!owner,queryFn:()=>listQueue({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running")),retry:false});
   const [background,setBackground]=useState(true),[queueNotice,setQueueNotice]=useState("");
   const canQueue=queue.data?.enabled===true;
+  const canQueueFull=canQueue&&queue.data?.fullWorldEnabled===true;
+  const submitFull=useServerFn(queueFullAtlasWorld);
   const [styleRef, setStyleRef] = useState(DEFAULT_STYLE_REF);
   const [size, setSize] = useState<string>(WORLD_MAP_SIZES[0].size);
   const globeTexture = isGlobeMapSize(size);
@@ -103,6 +106,17 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const compositionDirection=mode==="sketch"?"":composition==="central"?"Place the main continental mass across the central longitudes and middle latitudes; smaller landmasses offset around it. ":composition==="asymmetric"?"Use asymmetric, irregular continent spacing, contrasting ocean basins and a clearly populated interior. ":composition==="hemispheres"?"Use two unequal concentrations of land, one in each hemisphere, with open ocean between them and meaningful land in interior longitudes. ":"Use an organic irregular geographic arrangement with land in interior longitudes, not four corner clusters. ";
       form.set("brief", (focusBrief+compositionDirection+brief+" "+layoutBrief).slice(0,2000));
       form.set("context", geo.map((e) => `${e.name} (${e.type})${e.summary ? `: ${e.summary}` : ""}`).join("; ").slice(0, 1900));
+      if(mode==="lore"&&canQueueFull&&background){
+        const input=fullAtlasWorldInputSchema.parse({id:crypto.randomUUID(),projectId,brief:String(form.get("brief")??""),north:latitudes.north,south:latitudes.south,spanKm:spanKm??null,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail,islandDensity,reliefDetail,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:String(form.get("context")??"")});
+        setStage("Submitting full world generation…");
+        try{
+          const queued=await submitFull({data:input});
+          if(!queued.ok)throw Error(queued.error);
+          setQueueNotice("World submitted to Spark Activity. Geography planning and artwork generation now run independently of this browser.");
+        }catch(e){setQueueNotice("Submission could not be confirmed. Check the background queue before starting another map.");throw e;}
+        finally{void qc.invalidateQueries({queryKey:queueKey});}
+        return;
+      }
       let imageDataUrl: string | null = null;
       if (mode === "sketch" && sketchFile.current) {
         const url = URL.createObjectURL(sketchFile.current);
@@ -160,9 +174,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     <div className="grid min-w-0 gap-4 rounded-2xl border p-3 xl:grid-cols-2 xl:gap-6 xl:p-5">
       <div className="space-y-4">
         <p className="font-display text-xl"><span className="text-flame">Spark</span> map maker</p>
-        {canQueue&&<details open className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Background map artwork ({queue.data?.jobs.length??0})</summary><div className="mt-2 space-y-2">
+        {canQueue&&<details open className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Background world generation ({queue.data?.jobs.length??0})</summary><div className="mt-2 space-y-2">
           <p className="text-xs text-muted-foreground">Completed artwork and its geography are retained for seven days. Nothing is added to Atlas until you review and import it.</p>
-          {(queue.data?.jobs??[]).map(job=><div key={job.id} className="space-y-1 rounded border p-2"><p className="text-sm font-medium">{job.name}</p><p className="text-xs text-muted-foreground">{new Date(job.createdAt).toLocaleString()} · {job.status==="completed"?"Ready to review":job.status==="running"?"Generating artwork":job.status}</p>{job.error&&<p className="text-xs text-destructive">{job.error}</p>}{job.status==="completed"&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void openQueued(job)}>Review map &amp; geography</Button>}</div>)}
+          {(queue.data?.jobs??[]).map(job=><div key={job.id} className="space-y-1 rounded border p-2"><p className="text-sm font-medium">{job.name}</p><p className="text-xs text-muted-foreground">{new Date(job.createdAt).toLocaleString()} · {job.status==="completed"?"Ready to review":job.status==="running"?(job.phase==="planning"?"Planning geography":"Generating artwork"):job.status}</p>{job.error&&<p className="text-xs text-destructive">{job.error}</p>}{job.status==="completed"&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void openQueued(job)}>Review map &amp; geography</Button>}</div>)}
           <Button type="button" size="sm" variant="ghost" disabled={queue.isFetching} onClick={()=>void queue.refetch()}>Refresh background maps</Button>
         </div></details>}
         {queue.isError&&<p className="text-xs text-muted-foreground">Background status unavailable; ordinary map generation remains available. <Button size="sm" variant="ghost" onClick={()=>void queue.refetch()}>Retry</Button></p>}
@@ -195,7 +209,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           <p className="text-xs text-muted-foreground">Unlocks distances, a scale bar and travel times. Change it any time in map settings.</p></div>
         <div className="space-y-1.5"><Label>Brief</Label><Textarea rows={3} maxLength={1000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. a shattered northern continent, a great inland sea, volcanic southern isles" /></div>
         {geo.length > 0 && <p className="text-xs text-muted-foreground">Uses your lore: {geo.map((e) => e.name).join(", ")}</p>}
-        {canQueue&&mode==="lore"&&<label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={background} onChange={e=>setBackground(e.target.checked)} className="mt-1"/><span>Render artwork in background<span className="block text-xs text-muted-foreground">Keep Atlas open through geography planning and submission. Then continue elsewhere; the artwork is saved to Activity.</span></span></label>}
+        {canQueue&&mode==="lore"&&<label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={background} onChange={e=>setBackground(e.target.checked)} className="mt-1"/><span>{canQueueFull?"Generate entire world in background":"Render artwork in background"}<span className="block text-xs text-muted-foreground">{canQueueFull?"After submission, geography and artwork run independently. Review the finished world in Spark Activity.":"Keep Atlas open through geography planning and submission. Then continue elsewhere; the artwork is saved to Activity."}</span></span></label>}
         <p className="text-xs text-muted-foreground">Physical geography is prepared before the artwork. Proposed regions are a separate editable layer.</p>
         </fieldset>
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}

@@ -15,25 +15,7 @@ import {z} from "zod";
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
 
-const GLOBE_LAYOUT = [
-  "Create a single seamless 2:1 equirectangular color texture for the outside surface of a sphere. Draw one flat, uninterrupted rectangular map: longitude increases evenly from left to right, latitude evenly from top to bottom. North Pole at the top edge, South Pole at the bottom edge, equator exactly halfway down.",
-  "Every pixel is part of the world. Extend surface colour continuously to the image edges. Wherever there is no land or ice, use the same continuous ocean, including along the edges and between continents. Coastlines trace land against water, never the outline of the map itself.",
-  "Exclude double hemispheres, ovals, a figure-eight silhouette, interrupted or lobed projections, circular map edges, blank paper margins, frames, globe curvature, perspective, a horizon and space.",
-].join("\n");
-
-function globeSurfaceStyle(rules: StyleRules, styleRef: string) {
-  const { land, water, ink, accent, paper } = rules.palette;
-  const texture = styleRef === "builtin:parchment"
-    ? "Even, fine antique paper grain embedded in both land and ocean colors."
-    : rules.texture;
-  return [
-    "SURFACE ART — apply the selected style only to the geography. Keep the rectangular projection and uniform edge-to-edge coverage.",
-    `Use land ${land}, ocean ${water}, linework ${ink}, and accents ${accent}. If used, the paper tone ${paper} belongs inside the surface texture only.`,
-    `Linework: ${rules.linework} Terrain treatment: ${rules.terrain} Surface texture: ${texture}`,
-    rules.notes && `Additional surface styling: ${rules.notes}`,
-    rules.forbidden.length ? `Style exclusions: ${rules.forbidden.join("; ")}.` : "",
-  ].filter(Boolean).join("\n");
-}
+import {GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 
 async function mapReference(value: FormDataEntryValue | null): Promise<Blob | null> {
   if (!(value instanceof File) || !value.size || value.size > MAX_IMAGE) return null;
@@ -144,7 +126,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap) : parts.filter(Boolean).join("\n\n");
+  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);

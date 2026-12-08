@@ -1,6 +1,6 @@
 import type {SupabaseClient} from "@supabase/supabase-js";
 import {z} from "zod";
-import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,type AtlasMapJob,type AtlasMapQueueMeta} from "../atlas-map-queue";
+import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,type AtlasMapJob,type AtlasMapQueueMeta,type AtlasMapBaseMeta} from "../atlas-map-queue";
 import {isHdSize,NOT_ENOUGH_COINS,RATE_LIMITED} from "../coins";
 import type {SparkMode} from "../spark-modes";
 import {TENCENT_IMAGE_MODEL,TENCENT_ASPECT_RATIOS,TENCENT_RESOLUTIONS} from "./cloud-artwork-models";
@@ -15,11 +15,12 @@ type Prepared=z.infer<typeof preparedSchema>;
 type Scope={userId:string;projectId:string;id:string};
 export type AtlasMapRef=Scope&{createdAt:string};
 type StartResult={job:AtlasMapJob;start:false}|{job:AtlasMapJob;start:true;inputPath:string}|{error:string};
-type Load={status:"ready";inputPath:string;resultPath:string}|{status:"stale"|"denied"};
+type Load={status:"ready";inputPath:string;resultPath:string;fullWorld?:boolean;phase?:"planning"|"rendering";mode?:SparkMode;meta?:unknown}|{status:"stale"|"denied"};
 type Reserve={status:"reserved"|"stale"|"denied"|"limited"|"insufficient"};
 type Cleanup={id:string;kind:"input"|"result";path:string};
 export type AtlasMapWorker={rpc:(operation:string,args:Record<string,unknown>)=>Promise<unknown>;read:(path:string)=>Promise<Blob>;write:(path:string,blob:Blob)=>Promise<void>;remove:(path:string)=>Promise<void>;generate:(p:Prepared)=>Promise<Response>;refund:(ledger:string)=>Promise<boolean>};
 export const durableAtlasMapEnabled=()=>process.env.CALIBRE_DURABLE_ATLAS==="1";
+export const durableAtlasFullWorldEnabled=()=>durableAtlasMapEnabled()&&process.env.CALIBRE_DURABLE_ATLAS_FULL_WORLD==="1";
 async function admin(){return (await import("@/integrations/supabase/client.server")).supabaseAdmin as unknown as SupabaseClient;}
 async function rpc(operation:string,args:Record<string,unknown>){
  const {data,error}=await (await admin()).rpc("calibre_spark_atlas_queue",{operation,args});
@@ -65,15 +66,30 @@ export async function startDurableAtlasMap(scope:Scope,meta:AtlasMapQueueMeta,mo
   const prepared=preparedSchema.parse({version:1,prompt,size:parsed.size,aspectRatio,resolution,guide:{mime:guide.type,data:Buffer.from(await guide.arrayBuffer()).toString("base64")}});
   body=new Blob([JSON.stringify(prepared)],{type:"application/json"});if(body.size>MAX_INPUT)throw Error("Input too large");
  }catch{return new Response("The background map request could not be prepared.",{status:400});}
+ return enqueueAtlasMap(scope,meta,mode,body,false);
+}
+export async function startDurableAtlasFullWorld(scope:Scope,raw:unknown,mode:SparkMode){
+ if(!durableAtlasFullWorldEnabled())return new Response("Full background world generation is not enabled.",{status:503});
+ try{
+  const {parseFullAtlasInput}=await import("./atlas-full-world.server");
+  const input=parseFullAtlasInput(raw,scope.projectId),body=new Blob([JSON.stringify(input)],{type:"application/json"});
+  if(body.size>MAX_INPUT)throw Error("Input too large");
+  return await enqueueAtlasMap(scope,input.meta,mode,body,true);
+ }catch{return new Response("The background world request could not be prepared. Check Activity before retrying.",{status:400});}
+}
+async function enqueueAtlasMap(scope:Scope,meta:AtlasMapBaseMeta|AtlasMapQueueMeta,mode:SparkMode,body:Blob,fullWorld:boolean){
  let started:StartResult;
- try{started=await rpc("start",{...scope,meta,mode,hd:isHdSize(meta.size)}) as StartResult;}catch{return new Response("Background storage is unavailable. Check Activity before retrying.",{status:503});}
+ try{started=await rpc("start",{...scope,meta,mode,hd:isHdSize(meta.size),...(fullWorld?{fullWorld:true}:{})}) as StartResult;}catch{return new Response("Background storage is unavailable. Check Activity before retrying.",{status:503});}
  if("error" in started)return new Response(started.error,{status:409});
  const response=()=>Response.json({id:started.job.id,status:started.job.status},{status:202,headers:{"Cache-Control":"no-store"}});
  if(!started.start)return response();
  const ref:AtlasMapRef={...scope,createdAt:started.job.createdAt};
  try{if(!own(started.inputPath,ref))throw Error("Invalid input scope.");await write(started.inputPath,body);}
  catch{await rpc("fail",{...ref,error:"The private geography upload failed. No artwork generation was started."}).catch(()=>{});return new Response("Could not upload the geography. Check Activity before retrying.",{status:503});}
- try{const [{start},{sparkAtlasMapWorkflow}]=await Promise.all([import("workflow/api"),import("@/workflows/spark-atlas-map")]);await start(sparkAtlasMapWorkflow,[ref]);}
+ try{const {start}=await import("workflow/api");
+  if(fullWorld){const {sparkAtlasFullWorldWorkflow}=await import("@/workflows/spark-atlas-full-world");await start(sparkAtlasFullWorldWorkflow,[ref]);}
+  else{const {sparkAtlasMapWorkflow}=await import("@/workflows/spark-atlas-map");await start(sparkAtlasMapWorkflow,[ref]);}
+ }
  catch{console.warn("Atlas workflow dispatch was not confirmed",ref.id);}
  return response();
 }
@@ -84,12 +100,15 @@ export async function executeDurableAtlasMap(ref:AtlasMapRef,worker=defaults()){
   if(loaded.status==="stale")return;
   if(loaded.status!=="ready"){await worker.rpc("fail",{...ref,error:"Map access changed before rendering."});return;}
   if(!own(loaded.inputPath,ref)||!own(loaded.resultPath,ref))throw Error("Invalid job storage scope.");
+  if(loaded.fullWorld&&loaded.phase!=="rendering")return;
   const blob=await worker.read(loaded.inputPath);if(blob.size>MAX_INPUT)throw Error("Invalid stored map input.");
-  const prepared=preparedSchema.parse(JSON.parse(await blob.text()));
+  const raw:unknown=JSON.parse(await blob.text());
+  let prepared=loaded.fullWorld?null:preparedSchema.parse(raw);
   const reserve=await worker.rpc("reserve",ref) as Reserve;
   if(reserve.status==="stale")return;
   if(reserve.status!=="reserved"){await worker.rpc("fail",{...ref,error:reserve.status==="limited"?RATE_LIMITED:reserve.status==="insufficient"?NOT_ENOUGH_COINS:"Map access or subscription changed."});return;}
   claimed=true;
+  if(!prepared){const {prepareFullAtlasArtwork}=await import("./atlas-full-world.server");prepared=preparedSchema.parse(prepareFullAtlasArtwork(raw,loaded.meta,ref.projectId));}
   const response=await worker.generate(prepared),format=mime.safeParse(response.headers.get("Content-Type"));
   if(!response.ok||!format.success)throw Error("Unsupported map image.");
   const image=await response.blob();if(!image.size||image.size>ATLAS_MAX_RESULT)throw Error("Map result exceeds storage limit.");
@@ -100,5 +119,32 @@ export async function executeDurableAtlasMap(ref:AtlasMapRef,worker=defaults()){
  }catch(e){
   if(claimed)await worker.rpc("fail",{...ref,error:e instanceof ArtworkProviderError?e.message:"Atlas could not finish this map artwork. Check Activity before starting a new generation."}).catch(()=>{});
   else console.warn("Atlas map attempt could not be confirmed",ref.id);
+ }finally{await reconcile(ref.userId,worker).catch(()=>{});}
+}
+
+/** First stage holds its planning ledger until artwork completes. A failed
+ * full-world job can reconcile both charges without paying for a discarded plan. */
+export async function executeDurableAtlasPlanning(ref:AtlasMapRef,worker=defaults(),plan=async(raw:unknown,mode:SparkMode,projectId:string)=>(await import("./atlas-full-world.server")).planFullAtlas(raw,mode,projectId)):Promise<boolean>{
+ let claimed=false;
+ try{
+  const loaded=await worker.rpc("load",ref) as Load;
+  if(loaded.status==="stale")return false;
+  if(loaded.status!=="ready"){await worker.rpc("fail",{...ref,error:"World access changed before planning."});return false;}
+  if(!loaded.fullWorld||!own(loaded.inputPath,ref)||!own(loaded.resultPath,ref))throw Error("Invalid full-world scope.");
+  if(loaded.phase==="rendering")return true;
+  if(loaded.phase!=="planning"||(loaded.mode!=="lite"&&loaded.mode!=="thinking"))throw Error("Invalid planning stage.");
+  const blob=await worker.read(loaded.inputPath);if(blob.size>MAX_INPUT)throw Error("Invalid stored world input.");
+  const raw:unknown=JSON.parse(await blob.text());
+  const reserve=await worker.rpc("reserve_plan",ref) as Reserve;
+  if(reserve.status==="stale")return false;
+  if(reserve.status!=="reserved"){await worker.rpc("fail",{...ref,error:reserve.status==="limited"?RATE_LIMITED:reserve.status==="insufficient"?NOT_ENOUGH_COINS:"World planning access or subscription changed."});return false;}
+  claimed=true;
+  const meta=await plan(raw,loaded.mode,ref.projectId);
+  if(await worker.rpc("planned",{...ref,meta})!==true)throw Error("The world plan could not be recorded.");
+  return true;
+ }catch{
+  if(claimed)await worker.rpc("fail",{...ref,error:"Atlas could not finish the world plan. Check Activity before starting another generation."}).catch(()=>{});
+  else console.warn("Atlas planning attempt could not be confirmed",ref.id);
+  return false;
  }finally{await reconcile(ref.userId,worker).catch(()=>{});}
 }

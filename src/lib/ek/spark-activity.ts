@@ -108,5 +108,5 @@ export function audioActivityItem(job: import("./background-scene").BackgroundAu
 }
 
 export function atlasMapActivityItem(job:import("./atlas-map-queue").AtlasMapJob):ActivityItem{
- return {id:job.id,entryId:null,name:job.name,kind:"map",time:Date.parse(job.createdAt),group:job.status==="completed"?"Ready":job.status==="running"?"Active":"Failed",status:job.status==="completed"?"Map ready":job.status==="running"?"Drawing map":job.status==="expired"?"Expired":"Failed",error:job.error};
+ return {id:job.id,entryId:null,name:job.name,kind:"map",time:Date.parse(job.createdAt),group:job.status==="completed"?"Ready":job.status==="running"?"Active":"Failed",status:job.status==="completed"?"Map ready":job.status==="running"?(job.phase==="planning"?"Planning geography":"Drawing map"):job.status==="expired"?"Expired":"Failed",error:job.error};
 }
