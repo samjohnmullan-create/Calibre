@@ -93,7 +93,7 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
     instructions,payload.text,data.imageDataUrl,correction?"z-ai/glm-5.3-flash":modelFor("write",mode),effortFor(mode),
     {label:correction?"atlas world plan correction":"atlas world plan",maxTokens:data.imageDataUrl?16000:24000});
    const planned=makeWorldPlan(data.approvedCoastlines?{...draft,landmasses:undefined}:draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
-   const plan:import("@/lib/ek/world-plan").WorldPlan=data.approvedCoastlines?{...planned,landmasses:data.approvedCoastlines.rings,coastlineSource:"image-silhouette",polarSettings:data.approvedCoastlines.poles}:planned;
+   const plan:import("@/lib/ek/world-plan").WorldPlan=data.approvedCoastlines?{...planned,landmasses:data.approvedCoastlines.rings,coastlineSource:data.approvedCoastlines.proceduralSeed!==undefined?"procedural":"image-silhouette",...(data.approvedCoastlines.proceduralSeed!==undefined?{coastlineSeed:data.approvedCoastlines.proceduralSeed}:{}),polarSettings:data.approvedCoastlines.poles}:planned;
    if(!data.imageDataUrl&&!plan.landmasses?.length)throw Error("No valid coastlines planned.");
    const aspect=data.globeTexture?2:data.aspect??1.5;
    // A new unconstrained world may repair overlapping or undersized AI proposals.

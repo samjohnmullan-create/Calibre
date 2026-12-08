@@ -11,7 +11,9 @@ export function polarDirection(poles:PolarSettings){
 /** A visual annual ice cap, not a seasonal sea-ice simulation. */
 export function polarIceAt(poles:PolarSettings|undefined,x:number,y:number){
  if(!poles)return false;
- const distance=.075+.015*Math.sin(x*Math.PI*2)+.010*Math.sin(x*Math.PI*6+.8);
+ const distance=polarIceDepth(x);
  return (poles.north==="ice"&&y<distance)||(poles.south==="ice"&&1-y<distance);
 }
 export const POLAR_ICE_RGB=[177,215,240] as const;
+
+export function polarIceDepth(x:number){return .075+.015*Math.sin(x*Math.PI*2)+.010*Math.sin(x*Math.PI*6+.8);}
