@@ -99,7 +99,7 @@ begin
     update public.calibre_spark_atlas_jobs set meta=args->'meta',phase='rendering'
       where id=jid and user_id=uid and project_id=pid and created_at=attempt and status='running' and full_world and phase='planning'
         and created_at>=ts-interval '15 minutes' and planning_ledger is not null and ledger is null
-        and meta=(args->'meta'-'plan');
+        and meta=((args->'meta')-'plan'::text);
     get diagnostics affected=row_count;
     return to_jsonb(affected=1);
   when 'reserve' then
