@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect,vi} from "vitest";
-import {executeDurableAtlasMap,type AtlasMapRef,type AtlasMapWorker} from "@/lib/ek/ai/durable-atlas-map.server";
+import {executeDurableAtlasMap,executeDurableAtlasPlanning,type AtlasMapRef,type AtlasMapWorker} from "@/lib/ek/ai/durable-atlas-map.server";
 import {atlasMapActivityItem} from "@/lib/ek/spark-activity";
 const ref:AtlasMapRef={userId:"owner",projectId:"world",id:"job",createdAt:"2026-12-07T00:00:00Z"};
 const input="owner/job/attempt/request.json",output="owner/job/attempt/result";
@@ -42,5 +42,39 @@ describe("durable Atlas artwork",()=>{
  });
  it("maps job states into shared Spark Activity",()=>{
   expect(atlasMapActivityItem({id:"job",createdAt:ref.createdAt,status:"completed",name:"World map",error:null})).toMatchObject({kind:"map",group:"Ready",entryId:null,status:"Map ready"});
+ });
+});
+
+describe("durable full-world planning",()=>{
+ const meta={label:"World map",size:"2048x1024",styleRef:"builtin:parchment",brief:"",regionDensity:"moderate",focusEntryId:null,plan:{version:1}} as unknown as import("@/lib/ek/atlas-map-queue").AtlasMapQueueMeta;
+ const loaded={status:"ready",inputPath:input,resultPath:output,fullWorld:true,phase:"planning",mode:"thinking"};
+ it("claims planning once, persists its output and only then permits rendering",async()=>{
+  const {worker,calls}=fixture({load:loaded,reserve_plan:{status:"reserved"},planned:true});
+  const plan=vi.fn(async()=>meta);
+  expect(await executeDurableAtlasPlanning(ref,worker,plan)).toBe(true);
+  expect(plan).toHaveBeenCalledExactlyOnceWith(prepared,"thinking","world");
+  expect(calls.slice(0,3)).toEqual(["load","reserve_plan","planned"]);
+  expect(worker.rpc).toHaveBeenCalledWith("planned",{...ref,meta});
+  expect(worker.generate).not.toHaveBeenCalled();
+ });
+ it("does not replay a paid planning claim or replan a completed stage",async()=>{
+  const plan=vi.fn(async()=>meta);
+  const stale=fixture({load:loaded,reserve_plan:{status:"stale"}});
+  expect(await executeDurableAtlasPlanning(ref,stale.worker,plan)).toBe(false);
+  const finished=fixture({load:{...loaded,phase:"rendering"}});
+  expect(await executeDurableAtlasPlanning(ref,finished.worker,plan)).toBe(true);
+  expect(plan).not.toHaveBeenCalled();
+  expect(finished.calls).not.toContain("reserve_plan");
+ });
+ it("fails and reconciles a claimed planning job when the provider fails",async()=>{
+  const {worker}=fixture({load:loaded,reserve_plan:{status:"reserved"},refunds:[{id:"job",ledger:"plan-ledger"}]});
+  expect(await executeDurableAtlasPlanning(ref,worker,async()=>{throw Error("Interrupted");})).toBe(false);
+  expect(worker.rpc).toHaveBeenCalledWith("fail",expect.objectContaining({id:"job"}));
+  expect(worker.refund).toHaveBeenCalledWith("plan-ledger");
+ });
+ it("does not draw an unplanned full world",async()=>{
+  const {worker}=fixture({load:loaded});await executeDurableAtlasMap(ref,worker);
+  expect(worker.generate).not.toHaveBeenCalled();expect(worker.read).not.toHaveBeenCalled();
+  expect(atlasMapActivityItem({id:"job",createdAt:ref.createdAt,status:"running",phase:"planning",name:"World map",error:null})).toMatchObject({group:"Active",status:"Planning geography"});
  });
 });
