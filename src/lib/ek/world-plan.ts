@@ -59,6 +59,27 @@ export type WorldPlanDraft = z.infer<typeof worldPlanSchema>;
 export const worldGeographyDraftSchema = worldPlanSchema.extend({
   landmasses: z.array(z.array(point).min(3).max(24)).min(1).max(100),
 });
+/** Bound the provider's original-world output, rather than trusting prose limits.
+ * Leave the existing persisted plan and sketch schemas unchanged. For unusually
+ * large continent counts, use fewer initial coastline vertices per ring. */
+export function atlasWorldDraftSchema(continentCount:number,compact=false){
+ const count=Math.max(1,Math.min(99,Math.round(Number.isFinite(continentCount)?continentCount:3)));
+ const rings=Math.min(100,count+(compact?6:12));
+ const vertices=Math.max(6,Math.min(compact?16:24,Math.floor((compact?360:600)/rings)));
+ const xy=z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)});
+ const points=(min:number,max:number)=>z.array(xy).min(min).max(max);
+ return worldGeographyDraftSchema.extend({
+  lowlandM:z.number().min(0).max(9000),
+  landmasses:points(3,vertices).array().min(1).max(rings),
+  peaks:z.array(z.object({x:xy.shape.x,y:xy.shape.y,m:z.number().min(0).max(9000),r:z.number().positive(),name:z.string().max(60)})).max(12),
+  ridges:z.array(z.object({pts:points(2,compact?12:20),m:z.number().min(0).max(9000),w:z.number().positive()})).max(6),
+  plateaus:z.array(z.object({pts:points(3,compact?12:20),m:z.number().min(0).max(9000)})).max(4),
+  rivers:z.array(z.object({name:z.string().max(60),pts:points(2,compact?12:24)})).max(6),
+  lakes:z.array(z.object({name:z.string().max(60),pts:points(3,compact?12:20)})).max(4),
+  biomes:z.array(z.object({kind:z.string().max(80),fantasy:z.boolean(),pts:points(3,compact?12:20),reason:z.string().max(180)})).max(12),
+  notes:z.string().max(400),
+ });
+}
 type GeographyDraft = WorldPlanDraft & { landmasses?: {x:number;y:number}[][] };
 // Persisted outlines may contain deterministic refinement vertices, while
 // the model's initial outline remains limited to 24 points per landmass.

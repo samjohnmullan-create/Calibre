@@ -6,7 +6,7 @@ import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-ge
 import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
 import {landBalanceDirection,assertWorldLandBalance} from "@/lib/ek/world-land-balance";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
-import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, worldGeographyDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
+import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
 
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
@@ -54,7 +54,8 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
 /** A single bounded correction is part of the same map-planning reservation.
  * A completed but invalid new-world proposal may be regenerated once using
  * the already-integrated alternate structured model. Never replay timeouts,
- * refusals, truncated responses, rate limits, or uncertain provider failures.
+ * refusals, rate limits, or uncertain provider failures. A confirmed output-limit
+ * response may receive the same one bounded correction, never a partial-plan import.
  * Sketches are not regenerated automatically. */
 export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:SparkMode){
  const {data,loreBiomes,variation}=payload;
@@ -64,7 +65,8 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
  const failure=(e:unknown):WorldPlanningFailure=>{
   if(e instanceof WorldPlanningFailure)return e;
   if(e instanceof GatewayError){
-   if(e.status===502&&["The AI returned an unreadable answer. Try again.","The AI returned an invalid answer. Try again."].includes(e.message))return new WorldPlanningFailure("invalid-response","Spark received an invalid structured geography response.");
+   if(e.kind==="output-limit")return new WorldPlanningFailure("output-limit","The geography model exhausted its output limit before completing the plan.");
+   if(e.status===502&&["The AI returned an unreadable answer. Try again.","The AI returned an invalid answer. Try again.","OpenRouter returned no usable answer."].includes(e.message))return new WorldPlanningFailure("invalid-response","Spark received an invalid structured geography response.");
    return new WorldPlanningFailure("provider",e.message);
   }
   if(e instanceof ZodError)return new WorldPlanningFailure("invalid-plan","Spark proposed invalid geography values or coastline coordinates.");
@@ -78,10 +80,11 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
  for(let attempt=0;attempt<2;attempt++){
   const correction=attempt>0;
   try{
-   const instructions=payload.instructions+(correction&&prior?"\nCORRECTION — the previous new-world proposal was rejected: "+prior.message+" Produce a fresh complete valid plan using the original world settings and authored lore. Verify the entire map's land area, distinct ordered nonintersecting outlines, numeric coordinates, and terrain placement before returning. Do not return an explanation in place of the structured result.":"");
-   const draft=await runStructured(data.imageDataUrl?worldPlanSchema:worldGeographyDraftSchema,
+   const compactDirection=data.imageDataUrl?"":"\nOUTPUT BUDGET — produce only the requested JSON object. Use the fewest points necessary for coherent geography, decimal coordinates rounded to three or four places, short names and one brief reason per zone. Respect the schema array and string limits; do not repeat points or add prose outside the result. Major coastlines are anchors for deterministic refinement, not exhaustive coastline traces.";
+   const instructions=payload.instructions+compactDirection+(correction&&prior?"\nCORRECTION — the previous new-world proposal was rejected: "+prior.message+" Produce a fresh complete valid plan using the original world settings and authored lore. Verify the entire map's land area, distinct ordered nonintersecting outlines, numeric coordinates, and terrain placement before returning. Do not return an explanation in place of the structured result.":"");
+   const draft=await runStructured(data.imageDataUrl?worldPlanSchema:atlasWorldDraftSchema(data.continentCount,correction),
     instructions,payload.text,data.imageDataUrl,correction?"z-ai/glm-5.3-flash":modelFor("write",mode),effortFor(mode),
-    {label:correction?"atlas world plan correction":"atlas world plan"});
+    {label:correction?"atlas world plan correction":"atlas world plan",maxTokens:data.imageDataUrl?16000:24000});
    const plan=makeWorldPlan(draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
    if(!data.imageDataUrl&&!plan.landmasses?.length)throw Error("No valid coastlines planned.");
    const geology=variation?prepareWorldGeology(plan,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}):plan;
