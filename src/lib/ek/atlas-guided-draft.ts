@@ -163,6 +163,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "setBindingRealm":{
    if(current.approved.length!==4||!current.physical)throw Error("Approve the physical layers first.");
+   if(current.loreBindings?.approved&&current.loreBindings.realmId!==action.realmId)throw Error("Reopen the lore placements before changing worlds.");
    if(current.loreBindings?.items.length&&current.loreBindings.realmId!==action.realmId)throw Error("Remove existing lore bindings before changing worlds.");
    next={...current,loreBindings:current.loreBindings??{realmId:action.realmId,items:[],approved:false}};
    if(next.loreBindings?.realmId!==action.realmId)next={...next,loreBindings:{realmId:action.realmId,items:[],approved:false}};break;
