@@ -28,7 +28,7 @@ export const atlasLayers:Record<AtlasLayerId,Definition>={
 };
 export const atlasLayerIdSchema=z.enum(atlasLayerIds);
 const revisionSchema=z.string().regex(/^r1:[0-9a-f]{16}:[0-9]+$/);
-const revisionRecordSchema=z.object({layer:atlasLayerIdSchema,revision:revisionSchema,inputs:z.record(atlasLayerIdSchema,revisionSchema)});
+const revisionRecordSchema=z.object({layer:atlasLayerIdSchema,revision:revisionSchema,inputs:z.partialRecord(atlasLayerIdSchema,revisionSchema)});
 /** The initial accepted physical basis, stored beside the existing plan.
  * Immutable in this release. It is NOT a history of every subsequent edit. */
 export const atlasLayerBasisSchema=z.object({version:z.literal(1),records:z.array(revisionRecordSchema).max(atlasLayerIds.length)}).superRefine((basis,ctx)=>{

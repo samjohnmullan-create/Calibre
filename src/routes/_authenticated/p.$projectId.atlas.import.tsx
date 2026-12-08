@@ -143,7 +143,7 @@ function ImportWizard() {
           const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
           const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
           const acceptedPlan=gen.worldPlan&&elevation?{...gen.worldPlan,sourceImagePath:imagePath,elevation}:null;
-          const layerBasis=acceptedPlan&&dims&&dims.width>0&&dims.height>0?acceptedPhysicalBasis(acceptedPlan,dims.width/dims.height,imagePath):undefined;
+          const layerBasis=acceptedPlan&&dims&&dims.w>0&&dims.h>0?acceptedPhysicalBasis(acceptedPlan,dims.w/dims.h,imagePath):undefined;
           const writes = [
             { label: "latitude", path: climatePath(projectId, id), key: "climate-lat", value: lat },
             { label: "world plan", path: worldPlanPath(projectId, id), key: "world-plan", value: acceptedPlan && { ...acceptedPlan, ...(layerBasis?{layerBasis}:{}) } },

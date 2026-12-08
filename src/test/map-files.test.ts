@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const { list, download } = vi.hoisted(() => ({list:vi.fn(),download:vi.fn()}));
 vi.mock("@/integrations/supabase/client",()=>({supabase:{storage:{from:()=>({list,download})}}}));
-import { loadElevation, loadLatitudes, loadWorldPlan, readMapJson } from "@/lib/ek/map-files";
+import { loadElevation, loadLatitudes, loadWorldPlan, readMapJson, loadWater } from "@/lib/ek/map-files";
 const path="project/elevation/map.json";
 const data=(value:unknown)=>({data:{text:async()=>JSON.stringify(value)},error:null});
 describe("Atlas saved terrain reads",()=>{
@@ -32,4 +32,13 @@ describe("Atlas saved terrain reads",()=>{
   download.mockResolvedValueOnce(data({north:60,south:20}));
   expect(await loadLatitudes(path)).toEqual({version:1,north:60,south:20});
  });
+});
+
+it("validates saved hydrology and distinguishes absent from failed reads",async()=>{
+ list.mockResolvedValueOnce({data:[],error:null});expect(await loadWater(path)).toBeNull();
+ list.mockResolvedValue({data:[{name:"map.json"}],error:null});
+ const water={version:1,sourceImagePath:"project/maps/map/v2.png",rivers:[],lakes:[]};
+ download.mockResolvedValueOnce(data(water));expect(await loadWater(path)).toEqual(water);
+ download.mockResolvedValueOnce(data({version:1}));await expect(loadWater(path)).rejects.toThrow("unsupported format");
+ download.mockResolvedValueOnce({data:null,error:{message:"offline"}});await expect(loadWater(path)).rejects.toThrow("read saved map data");
 });

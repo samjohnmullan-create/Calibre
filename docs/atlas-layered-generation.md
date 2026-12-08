@@ -1,0 +1,32 @@
+# Atlas: approved layered generation roadmap
+
+Decision: the final picture must represent the geographic data, not become the geographic data. This replaces repeated attempts to draw the entire planet in a single AI image or pack coordinate-generated polygons into a land budget. Do not treat visual quality as verified merely because topology tests pass.
+
+## Dependency sequence
+
+1. **Planet configuration and coordinate reference.** Define map projection, world size/circumference, latitude extent, north convention and sea level. Later add gravity, rotation, axial tilt, orbital/calendar settings and non-Earth/fantasy overrides. Use existing Earth-like defaults until explicitly replaced.
+2. **Land and oceans.** Original two-colour mask. Independent north and south pole settings, continental shelves and major enclosed seas; seam-continuous full globe. Author review and lock the actual geometry. Use mask editing, seed/variations and visual reference to judge quality. No charge for local preview. An AI-generated silhouette can be a candidate, not authority.
+3. **Elevation and geology.** Generate a relief/height field and ocean depths with mountain ranges, basins, plateaus, faults, volcanic zones and shelf transitions. Retain real values and use transparent overlays. Preserve approved land geometry.
+4. **Hydrology.** Derive drainage from terrain and preliminary climate/runoff; identify plausible lakes, rivers, deltas, confluences and catchments. Author constraints and magical exceptions are explicit.
+5. **Final climate.** Use physical geography (including accepted lakes) for latitude, temperature, rainfall, wind, rain shadows, currents and seasonal overlays. Avoid a cyclic dependency between final climate and initial drainage: derive preliminary rainfall before the water pass and recompute after it.
+6. **Ecology.** Natural classification and authored/fantasy biomes, habitats, plants and species distributions.
+7. **Natural regions and resources.** Distinct categories: continents at coastline stage, landforms after relief, watersheds after water, climatic regions after climate, ecological regions after biome classification, resource areas after geology/ecology. Regions can overlap across types and remain editable lore-linked shapes; no automatic kingdoms.
+8. **Civilisation.** Propose settlement locations, ports, population and cultures from suitable terrain and existing lore. Existing canon is a constraint, not a duplicate generated record.
+9. **Political geography.** Countries, administrative divisions, disputed borders, unclaimed areas and time-dependent territorial ownership. Keep culture separate from political ownership.
+10. **Commerce and infrastructure.** Roads, passes, shipping routes, trade networks, resources and journeys. Later settlement growth may depend on these networks; avoid recursive automatic regeneration.
+11. **Artwork.** Generate masked textures/shading in passes or use a geography-locked renderer, while the underlying canonical data remains unchanged. Symbols, labels, borders, roads and tokens are independent vector overlays. The physical base artwork can be generated before civilisation if desired; political changes must not force repainting terrain.
+12. **Living Atlas.** Historical variants, subjective explorer maps, map lenses, nested maps with parent coordinate transforms, lore and studio integration. Historical events can alter geography through explicit versioned edits rather than replacing the present map.
+
+User workflow: Quick (automatic stages with final review), Guided (land, terrain, civilisation, artwork checkpoints), Advanced (each layer). Save drafts in private storage, make long paid stages resumable and visible in Spark Activity, disclose costs per stage and verify actual preview appearance before approving. A later change creates a new revision, preserves earlier approved data, and flags affected dependent layers without silently changing the author's lore.
+
+## Phase 1 in this change
+
+- Typed dependency registry including physical, natural, cultural, political, infrastructure and artwork layers; artwork depends on physical data only. Dependency order is not overlay stacking order.
+- New accepted map plans retain an initial revision basis (content fingerprints and dependency fingerprints), within the existing private world-plan JSON. Older plans are read unchanged and comparison derives a legacy basis from the original plan. No database migration. Not a security hash, immutable history of later revisions, or separate persisted climate raster.
+- Map setup & readiness shows which physical documents match the initial approval, which were edited, which are missing, and which dependencies need review. Unsupported overlay categories are explicitly marked not tracked yet. The current climate calculation is derived, not an independently approved snapshot.
+- Flat terrain, water analysis, climate planning and globe survey use accepted outlines and current matching saved lakes; original plan lakes only if there is no matching water document. For artwork-only maps, existing colour-derived land classifier remains. Do not treat pending or failed accepted-plan/water reads as permission to guess from the artwork. A changed artwork path still triggers the existing stale-plan guard. Imported artwork is not replaced.
+- No automatic re-generation, removal or lore changes. Layer fingerprints omit purely descriptive peak and water names and image bindings from the physical terrain/water signatures; artwork has its own image-path signature. Planet basis includes scale, latitude/wind and aspect. Matching means matching initial documents, not proof of geographical accuracy.
+
+## Still to build
+
+Persistent per-stage drafts/revisions and explicit layer locks/restore/re-approval, job dependency scheduling with cost accounting, natural region and other overlay version tracking, stable spherical coordinate and mask storage that can represent lakes and seam-crossing continents without polygon compromises, independently reviewed elevation and hydrology passes, final constrained composite artwork, cross-studio/timeline integration and true visual quality checks. Existing approved plan and accepted preview paths continue working while these are developed. The initial basis currently compares against original import and does not automatically move forward after a reviewed edit. The present coastline generation models are not being changed by this foundation release.
