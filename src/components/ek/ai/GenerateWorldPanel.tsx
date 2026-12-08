@@ -22,7 +22,10 @@ import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
 import { WorldArtworkReview } from "./WorldArtworkReview";
 import { AtlasArtworkComparison } from "./AtlasArtworkComparison";
 import type {ReliefDetailMode} from "@/lib/ek/terrain-detail";
-import { geographyReferenceFile } from "@/lib/ek/ai/geography-reference";
+import { renderPhysicalMap } from "@/lib/ek/ai/geography-reference";
+import {plannedLandCoverage,type LandBalance} from "@/lib/ek/world-land-balance";
+import {inspectMapImage} from "@/lib/ek/ai/map-image-review";
+import {blocksPlannedArtwork} from "@/lib/ek/world-artwork-review";
 import { proposeWorldRegions, type ProposedRegion, type RegionDensity } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,7 +49,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [styleRef, setStyleRef] = useState(DEFAULT_STYLE_REF);
   const [size, setSize] = useState<string>(WORLD_MAP_SIZES[0].size);
   const globeTexture = isGlobeMapSize(size);
-  const [land, setLand] = useState("balanced");
+  const [land, setLand] = useState<LandBalance>("balanced");
   const [composition,setComposition]=useState("organic");
   const [regionDensity,setRegionDensity]=useState<RegionDensity>("moderate");
   const [coastlineDetail,setCoastlineDetail]=useState<WorldGeology["coastlineDetail"]>("natural");
@@ -63,6 +66,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
   const [originalArtwork,setOriginalArtwork]=useState<string|null>(null);
   const comparisonForm=useRef<FormData|null>(null);
+  const [physical,setPhysical]=useState(false);
+  const [reviewVersion,setReviewVersion]=useState(0);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [mode, setMode] = useState<"lore" | "sketch">("lore");
   const sketch = useRef<SketchHandle | null>(null);
@@ -86,7 +91,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
 
   async function go() {
-    setBusy(true); setErr(null); setQueueNotice(""); setOriginalArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
+    setBusy(true); setErr(null); setQueueNotice(""); setPhysical(false);setOriginalArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
     try {
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
@@ -107,7 +112,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       form.set("brief", (focusBrief+compositionDirection+brief+" "+layoutBrief).slice(0,2000));
       form.set("context", geo.map((e) => `${e.name} (${e.type})${e.summary ? `: ${e.summary}` : ""}`).join("; ").slice(0, 1900));
       if(mode==="lore"&&canQueueFull&&background){
-        const input=fullAtlasWorldInputSchema.parse({id:crypto.randomUUID(),projectId,brief:String(form.get("brief")??""),north:latitudes.north,south:latitudes.south,spanKm:spanKm??null,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail,islandDensity,reliefDetail,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:String(form.get("context")??"")});
+        const input=fullAtlasWorldInputSchema.parse({id:crypto.randomUUID(),projectId,brief:String(form.get("brief")??""),north:latitudes.north,south:latitudes.south,spanKm:spanKm??null,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail,islandDensity,reliefDetail,landBalance:land,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:String(form.get("context")??"")});
         setStage("Submitting full world generation…");
         try{
           const queued=await submitFull({data:input});
@@ -122,7 +127,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         const url = URL.createObjectURL(sketchFile.current);
         try { imageDataUrl = await downscale(url); } finally { URL.revokeObjectURL(url); }
       }
-      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null, coastlineDetail, islandDensity, reliefDetail } });
+      const result = await planFn({ data: { projectId, brief: String(form.get("brief") ?? ""), north: latitudes.north, south: latitudes.south, spanKm: spanKm ?? null, imageDataUrl, requestedBiomes, globeTexture, aspect: WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect, continentCount: Number(continents), focusEntryId: focus?.id ?? null, coastlineDetail, islandDensity, reliefDetail,landBalance:land } });
       if (!result.ok) throw new Error(result.error);
       const proposedRegions=mode==="lore"?proposeWorldRegions(result.plan,regionDensity,WORLD_MAP_SIZES.find(s=>s.size===size)?.aspect??1.5,globeTexture):[];
       setRegions(proposedRegions);
@@ -130,9 +135,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       generatedMeta.current = { regions:proposedRegions, styleRef, brief: String(form.get("brief") ?? ""), spanKm, latitudes: result.plan.latitudes, worldPlan: result.plan, loreEntryId: focus?.id };
       form.set("world_plan", JSON.stringify(result.plan));
       if (mode === "lore" && result.plan.landmasses?.length) {
-        setStage("Preparing physical geography…");
-        const [w,h] = size.split("x").map(Number);
-        form.set("geography_reference", await geographyReferenceFile(result.plan,w/h,globeTexture));
+        // The server renders a fresh reference directly from this plan.
         comparisonForm.current=form;
       }
       if(mode==="lore"&&canQueue&&background&&result.plan.landmasses?.length){
@@ -156,15 +159,28 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const [w,h]=meta.size.split("x").map(Number);
       const regions=proposeWorldRegions(meta.plan,meta.regionDensity,w/h,globe);
       generatedMeta.current={styleRef:meta.styleRef,brief:meta.brief,spanKm:meta.plan.spanKm??undefined,latitudes:meta.plan.latitudes,worldPlan:meta.plan,regions,loreEntryId:meta.focusEntryId??undefined};
-      comparisonForm.current=null;setMode("lore");setPlan(meta.plan);setRegions(regions);setOriginalArtwork(src);setImg(src);setFinal(true);setReviewed(false);setGeneratedSize(meta.size);setGeneration(n=>n+1);
+      const form=new FormData();form.set("project_id",projectId);form.set("kind","world");form.set("style_ref",meta.styleRef);form.set("size",meta.size);form.set("brief",meta.brief);form.set("world_plan",JSON.stringify(meta.plan));
+      form.set("lat_north",String(meta.plan.latitudes.north));form.set("lat_south",String(meta.plan.latitudes.south));if(meta.plan.spanKm)form.set("span_km",String(meta.plan.spanKm));
+      comparisonForm.current=form;setPhysical(false);setMode("lore");setPlan(meta.plan);setRegions(regions);setOriginalArtwork(src);setImg(src);setFinal(true);setReviewed(false);setGeneratedSize(meta.size);setGeneration(n=>n+1);
     }catch(e){setErr(e instanceof Error?e.message:"Could not open the queued map.");}
     finally{setBusy(false);}
+  }
+  function chooseArtwork(src:string,locked:boolean){
+    const meta=generatedMeta.current;if(!meta)return;
+    meta.styleRef=locked?"builtin:topographic":String(comparisonForm.current?.get("style_ref")??meta.styleRef);
+    setPhysical(locked);setImg(src);setReviewed(false);setReviewVersion(n=>n+1);
+  }
+  function recoverPlan(){
+    if(!plan?.landmasses?.length||busy)return;
+    try{const [w,h]=generatedSize.split("x").map(Number);chooseArtwork(renderPhysicalMap(plan,w,h,isGlobeMapSize(generatedSize)).toDataURL("image/png"),true);setErr(null);}
+    catch(e){setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}
   }
   async function useMap(includePlan:boolean){
     const meta=generatedMeta.current;
     if(!img||!final||!meta||(includePlan&&!reviewed))return;
     setBusy(true);
     try{
+      if(includePlan&&!physical){const {report}=await inspectMapImage(img,meta.worldPlan,isGlobeMapSize(generatedSize));if(blocksPlannedArtwork(report))throw Error("This artwork does not match its geography. Choose a different image or the geography-locked terrain map.");}
       const file=await dataUrlToFile(img,"world-map.png");
       const {worldPlan,regions,...artworkMeta}=meta;
       onUse(file,includePlan?meta:artworkMeta);
@@ -189,8 +205,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} /></div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3">
           <div className="space-y-1.5"><Label>Shape</Label><Select value={size} onValueChange={setSize}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{WORLD_MAP_SIZES.map((o) => <SelectItem key={o.size} value={o.size}>{o.label}</SelectItem>)}</SelectContent></Select></div>
-          {mode === "lore" && <><div className="space-y-1.5"><Label>Land / sea</Label><Select value={land} onValueChange={setLand}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
-            <SelectItem value="mostly ocean with islands">Mostly sea</SelectItem><SelectItem value="balanced">Balanced</SelectItem><SelectItem value="mostly land with inland seas">Mostly land</SelectItem></SelectContent></Select></div>
+          {mode === "lore" && <><div className="space-y-1.5"><Label>Land / sea</Label><Select value={land} onValueChange={v=>setLand(v as LandBalance)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+            <SelectItem value="mostly ocean with islands">Mostly sea (5–24% land)</SelectItem><SelectItem value="balanced">Balanced (25–55% land)</SelectItem><SelectItem value="mostly land with inland seas">Mostly land (55–85% land)</SelectItem><SelectItem value="lore">Follow lore · no fixed coverage</SelectItem></SelectContent></Select></div>
           <div className="space-y-1.5"><Label htmlFor="continent-count">Continents</Label><Select value={mode2} onValueChange={setContinentModeRaw}><SelectTrigger id="continent-count" aria-label="Continents"><SelectValue /></SelectTrigger><SelectContent>
             <SelectItem value="lore" disabled={!loreContinents.length}>From lore ({loreContinents.length})</SelectItem>{["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent></Select></div></>}
         </div>
@@ -219,12 +235,12 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             {mode==="sketch"&&<Button variant="outline" disabled={busy} onClick={()=>{setImg(null);setPlan(null);setReviewed(false);}}>Back to sketch</Button>}
           </> : <SparkButton actions={mapCoinActions(size, true)} variant="spark" className="w-full" disabled={busy} onClick={go}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? stage : "Ignite with Spark"}</SparkButton>}
         </div>
-        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. Island preference is a planning guide, not a guaranteed count.</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
+        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.landmasses?.length?Math.round((plannedLandCoverage(plan)??0)*100)+"% planned land · ":""}{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. Island preference is a planning guide, not a guaranteed count.</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
         {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<div className="min-w-0 space-y-3"><WorldArtworkReview key={generation} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
-      {comparisonForm.current&&originalArtwork&&<AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={(src,physical)=>{const meta=generatedMeta.current;if(!meta)return;meta.styleRef=physical?"builtin:topographic":String(comparisonForm.current?.get("style_ref")??meta.styleRef);setImg(src);setReviewed(false);}}/>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      {img&&final&&plan?<div className="min-w-0 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} onRecover={plan.landmasses?.length?recoverPlan:undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
+      {comparisonForm.current&&originalArtwork&&<AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
         {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />

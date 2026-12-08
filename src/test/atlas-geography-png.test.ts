@@ -8,7 +8,7 @@ const plan=makeWorldPlan({...draft,landmasses:[[{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:
 describe("server geography guide",()=>{
  it("renders a valid reproducible PNG with the globe aspect",()=>{
   const a=atlasGeographyPng(plan,2,true),b=atlasGeographyPng(plan,2,true);
-  expect(imageSize(a)).toMatchObject({width:512,height:256,type:"png"});expect(a.equals(b)).toBe(true);
+  expect(imageSize(a)).toMatchObject({width:1024,height:512,type:"png"});expect(a.equals(b)).toBe(true);
  });
  it("includes rivers, lakes and coastlines in base pixels, not overlays",()=>{
   const {width,height,rgba}=atlasGeographyRaster(plan,2,true);

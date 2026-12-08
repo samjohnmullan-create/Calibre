@@ -16,6 +16,7 @@ const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048
 const MAX_IMAGE = 12 * 1024 * 1024;
 
 import {GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
+import {atlasGeographyPng} from "./atlas-geography-png.server";
 
 async function mapReference(value: FormDataEntryValue | null): Promise<Blob | null> {
   if (!(value instanceof File) || !value.size || value.size > MAX_IMAGE) return null;
@@ -91,8 +92,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   let image: Blob | null = null;
   if (kind === "world") {
     if (geographyReferenceRequired) {
-      image = await mapReference(form.get("geography_reference"));
-      if (!image) return new Response("The geographical reference is missing or invalid.", { status: 400 });
+      // Rebuild from the current plan. Never trust a browser-supplied geography image
+      // that may belong to a different generation or project.
+      try{const [w,h]=size.split("x").map(Number);image=new Blob([new Uint8Array(atlasGeographyPng(worldPlan!,w/h,globeMap))],{type:"image/png"});}
+      catch{return new Response("The geographical reference could not be rendered from this world plan.",{status:400});}
       parts.push("The input is the authoritative physical geography guide. Render its coastlines, relief, lakes, river network and biome distribution directly into the base artwork; do not relocate or remove them or invent major physical features. The reference is not a decorative overlay. Preserve exact positions, scale and projection; only change visual treatment.");
     }
     parts.push(`Create a top-level world map. ${brief}`, context && `Known world lore: ${context}`,
@@ -126,7 +129,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
+  const prompt = benchmarkModel ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);

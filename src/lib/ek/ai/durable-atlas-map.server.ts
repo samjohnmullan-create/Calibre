@@ -142,8 +142,8 @@ export async function executeDurableAtlasPlanning(ref:AtlasMapRef,worker=default
   const meta=await plan(raw,loaded.mode,ref.projectId);
   if(await worker.rpc("planned",{...ref,meta})!==true)throw Error("The world plan could not be recorded.");
   return true;
- }catch{
-  if(claimed)await worker.rpc("fail",{...ref,error:"Atlas could not finish the world plan. Check Activity before starting another generation."}).catch(()=>{});
+ }catch(e){
+  if(claimed)await worker.rpc("fail",{...ref,error:e instanceof Error&&e.message.startsWith("Spark proposed")?e.message:"Atlas could not finish the world plan. Check Activity before starting another generation."}).catch(()=>{});
   else console.warn("Atlas planning attempt could not be confirmed",ref.id);
   return false;
  }finally{await reconcile(ref.userId,worker).catch(()=>{});}

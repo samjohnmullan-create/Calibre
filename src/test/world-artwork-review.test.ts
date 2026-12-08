@@ -1,6 +1,6 @@
 import { describe,expect,it } from "vitest";
 import { makeWorldPlan,type WorldPlanDraft } from "@/lib/ek/world-plan";
-import { reviewWorldArtwork,riverClimb } from "@/lib/ek/world-artwork-review";
+import { reviewWorldArtwork,riverClimb,blocksPlannedArtwork } from "@/lib/ek/world-artwork-review";
 
 const width=100,height=50;
 const base:WorldPlanDraft={lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:""};
@@ -60,4 +60,15 @@ it("measures expected land and planned lake water without claiming visual terrai
  const missingLake=reviewWorldArtwork(plan,mask(land),width,height);
  expect(missingLake.landOverlap).toBeLessThan(1);expect(missingLake.lakeWaterShare).toBe(0);
  expect(reviewWorldArtwork(plan,new Uint8Array(width*height).fill(1),width,height).landOverlap).toBeNull();
+});
+
+it("blocks severe land mismatch, allows matching maps and distinguishes an inconclusive detector",()=>{
+ const plan=makeWorldPlan({...base,landmasses:[[{x:.1,y:.1},{x:.4,y:.1},{x:.4,y:.4},{x:.1,y:.4}]]},{},40000);
+ const mismatch=reviewWorldArtwork(plan,mask((x,y)=>x>.55&&y>.55),width,height);
+ expect(mismatch.plannedLandFraction).toBeCloseTo(.09,2);expect(mismatch.landOverlap).toBe(0);
+ expect(blocksPlannedArtwork(mismatch)).toBe(true);
+ const matching=reviewWorldArtwork(plan,mask((x,y)=>x>.1&&x<.4&&y>.1&&y<.4),width,height);
+ expect(blocksPlannedArtwork(matching)).toBe(false);
+ const unknown=reviewWorldArtwork(plan,new Uint8Array(width*height).fill(1),width,height);
+ expect(unknown.landOverlap).toBeNull();expect(blocksPlannedArtwork(unknown)).toBe(false);
 });

@@ -49,8 +49,8 @@ export const BUILTIN_STYLES: StyleDef[] = [
   { ref: "builtin:satellite", name: "Satellite-like realism", version: 1, builtin: true, rules: {
     palette: { land: "#6b7a4a", water: "#1f3f5a", ink: "#000000", accent: "#c9b98a", paper: "#000000" },
     linework: "No drawn lines at all; boundaries are natural.",
-    terrain: "Photoreal orbital imagery: forests dark green, deserts ochre, snow on peaks, sediment in river mouths, scattered thin clouds allowed.",
-    typography: "none", texture: "Natural imagery only.", view: "Strictly nadir (straight down) orbital view, no earth curvature, no frame.",
+    terrain: "Photoreal orbital surface texture of the supplied fictional terrain: forests dark green, deserts ochre, snow on peaks, sediment in existing river mouths. Never substitute real-world geography.",
+    typography: "none", texture: "Natural imagery only.", view: "Strictly nadir (straight down) orbital view of the supplied fictional planet, no curvature, no frame.",
     forbidden: [...NO_TEXT, "drawn borders", "icons", "painterly style"], notes: "" } },
 ];
 export const DEFAULT_STYLE_REF = "builtin:parchment";

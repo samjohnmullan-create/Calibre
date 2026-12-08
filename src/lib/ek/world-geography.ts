@@ -6,7 +6,7 @@ import { drainageModel, type PlanningGrid } from "./geography-planning";
 
 /** Planned land, independent of image colours. Lakes are holes in this physical land mask. */
 export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, width:number,height:number): Uint8Array {
-  if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width*height>262144)throw Error("Invalid geography raster.");
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width*height>1048576)throw Error("Invalid geography raster.");
   const mask=new Uint8Array(width*height);
   const paint=(rings:Pt[][],value:number)=>{
     for(const ring of rings){
