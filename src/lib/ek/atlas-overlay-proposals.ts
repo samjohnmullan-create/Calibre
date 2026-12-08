@@ -8,7 +8,7 @@ export const proposedDevelopmentFeatureSchema=z.object({layer:developmentLayerSc
  if(f.layer==="infrastructure"?(f.kind!=="line"||f.geometry.length<2):(f.kind!=="marker"||f.geometry.length!==1))c.addIssue({code:z.ZodIssueCode.custom,message:"Invalid development overlay geometry."});
 });
 export type ProposedDevelopmentFeature=z.infer<typeof proposedDevelopmentFeatureSchema>;
-const proposals=z.array(proposedDevelopmentFeatureSchema).max(40);
+const proposals=z.array(proposedDevelopmentFeatureSchema).max(40).refine(items=>items.reduce((n,f)=>n+f.geometry.length,0)<=3200,"Too many route vertices.");
 export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional()});
 export type GenerationOverlays=z.infer<typeof generationOverlaysSchema>;
 export const guidedDevelopmentSchema=z.object({

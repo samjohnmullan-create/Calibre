@@ -102,7 +102,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   let geographyReferenceRequired = false,worldPlan:WorldPlan|undefined;
   if ((kind === "world" || kind === "sketch") && form.get("world_plan")) {
     const raw = form.get("world_plan");
-    if (typeof raw !== "string" || raw.length > 100_000) return new Response("Invalid world plan.", { status: 400 });
+    if (typeof raw !== "string" || raw.length > 512_000) return new Response("Invalid world plan.", { status: 400 });
     try {
       const plan = worldPlanInputSchema.parse(JSON.parse(raw));worldPlan=plan;
       geographyReferenceRequired = kind === "world" && !!plan.landmasses?.length;

@@ -7,7 +7,6 @@ import {polarIceAt,POLAR_ICE_RGB} from "./polar-settings";
 import {isWater} from "./landmass";
 import {elevColor} from "./elevation";
 import {SURFACE_RAMPS} from "./globe-survey";
-import {pointInPolygon} from "./geometry";
 
 export const layeredStyles=["builtin:satellite","builtin:painted","builtin:topographic","builtin:parchment","builtin:modern","builtin:sketch"] as const;
 export type LayeredStyle=typeof layeredStyles[number];
@@ -72,8 +71,8 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
    }
    const du=1/g.width,dv=1/g.height;
    const ha=sample(g.heightM,g.width,g.height,u-du,v),hb=sample(g.heightM,g.width,g.height,u+du,v),hc=sample(g.heightM,g.width,g.height,u,v-dv),hd=sample(g.heightM,g.width,g.height,u,v+dv);
-   const gradient=(hb-ha+hd-hc)/2,cliff=clamp(Math.abs(hb-ha)+Math.abs(hd-hc),0,5000);
-   const shade=clamp(1+gradient/2400,.58,1.34)+(rough*.065+detail*.055)*(parchment?.55:1)+textureAt(i,true);
+   const gradient=(hb-ha+hd-hc)/2;
+   const shade=clamp(1+gradient/2400,.58,1.34)+(rough*.065+detail*.055)*(parchment ? .55 : 1)+textureAt(i,true);
    // Fill all accepted mainland pixels. Model raster rounding near the
    // shore never changes the output land mask.
    if(!g.land[nearest]||!wet[i])rgb=parchment?[215,199,158]:mix(rgb,[163,171,115],.28);

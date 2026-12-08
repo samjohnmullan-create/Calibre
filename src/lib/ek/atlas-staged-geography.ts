@@ -5,7 +5,7 @@ import {prepareWorldTerrain} from "./terrain-detail";
 import {plannedLandMask,physicalGrid} from "./world-geography";
 import {drainageModel,cellPoint,type PlanningGrid} from "./geography-planning";
 import {validateElevationLand,type ElevationModel} from "./elevation";
-import {pointInPolygon,type Pt} from "./geometry";
+import {bbox,pointInPolygon,type Pt} from "./geometry";
 import {polygonArea} from "./landmass";
 import {traceSphericalMask,simplifySphericalRing} from "./spherical-crust";
 import {loreBoundary} from "./lore-drafts";
@@ -38,13 +38,13 @@ export function localStagedElevation(request:GuidedRequest,seed:number):WorldPla
  const selected:Pt[]=[];
  const land=(base.landmasses??[]).slice().sort((a,b)=>polygonArea(b)-polygonArea(a));
  for(const ring of land.slice(0,18)){
-  const area=polygonArea(ring);if(area<.003||ridges.length>=18)continue;
+  const area=polygonArea(ring);if(area<.003||ridges.length>=18)continue;const bounds=bbox(ring);
   const number=Math.min(3,Math.max(1,Math.round(area/.075)));
   for(let r=0;r<number&&ridges.length<18;r++){
    let best=-1,score=-1;
    for(let i=0;i<mask.length;i++){
     if(!mask[i]||dist[i]<3)continue;const p=xy(i);
-    if(!pointInPolygon(p,ring)||selected.some(q=>Math.hypot((p[0]-q[0])*2,p[1]-q[1])<.065))continue;
+    if(p[0]<bounds.x0||p[0]>bounds.x1||p[1]<bounds.y0||p[1]>bounds.y1||!pointInPolygon(p,ring)||selected.some(q=>Math.hypot((p[0]-q[0])*2,p[1]-q[1])<.065))continue;
     const rank=dist[i]*(.65+.7*random());if(rank>score){best=i;score=rank;}
    }
    if(best<0)continue;
