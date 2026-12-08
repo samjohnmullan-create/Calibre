@@ -9,7 +9,7 @@ import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema, typ
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
 import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
-import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema} from "../atlas-map-queue";
+import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema,atlasQueueMetadataFits} from "../atlas-map-queue";
 import {coastlineStudyPrompt,coastlineStudyRequestSchema} from "../coastline-study";
 import {z} from "zod";
 
@@ -171,6 +171,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     const [w,h]=size.split("x").map(Number);
     const aspectRatio:TencentAspectRatio=globeMap?"2:1":w>h?"3:2":w<h?"2:3":"1:1";
+    if(!atlasQueueMetadataFits(meta.data))return new Response("This detailed geography exceeds the background metadata limit. Turn off background artwork to render it in this session without losing approved layers.",{status:413});
     const {startDurableAtlasMap}=await import("./durable-atlas-map.server");
     return startDurableAtlasMap({userId:caller.userId,projectId,id:backgroundJob},meta.data,mode,prompt,image,aspectRatio,isHdSize(size)?"4K":globeMap?"2K":"1.5K");
   }

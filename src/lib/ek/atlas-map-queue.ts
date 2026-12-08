@@ -16,3 +16,7 @@ export type AtlasMapJob={id:string;createdAt:string;status:"running"|"completed"
 export type AtlasMapQueue={enabled:boolean;fullWorldEnabled?:boolean;jobs:AtlasMapJob[]};
 export const atlasMapJobsKey=(owner:string|null,projectId:string)=>["spark-atlas-map-jobs",owner,projectId] as const;
 export const ATLAS_MAX_RESULT=18*1024*1024;
+
+// The deployed JSONB queue contract is 180,000 bytes. Reserve space for
+// PostgreSQL JSONB separators and expanded number formatting.
+export function atlasQueueMetadataFits(meta:unknown){return new TextEncoder().encode(JSON.stringify(meta)).length<=150000;}

@@ -19,9 +19,9 @@ export function proposeDevelopment(plan:WorldPlan,layer:DevelopmentLayer,prior:G
  if(layer==="resources"){
   const candidates=new Map<string,{index:number;name:string;note:string;score:number}[]>();
   for(let i=0;i<g.land.length;i++){
-   if(!g.land[i])continue;const p=cellPoint(g,i),b=plannedBiomeAt(plan,p,false)??classifyBiome(g.temperature[i],g.rain[i],g.heightM[i]);
+   if(!g.land[i])continue;const p=cellPoint(g,i);if(plan.biomes.some(b=>b.fantasy&&pointInPolygon(p,b.pts)))continue;const b=plannedBiomeAt(plan,p,false)??classifyBiome(g.temperature[i],g.rain[i],g.heightM[i]);
    const label=b.resources?"Potential "+b.label.toLowerCase()+" resources":g.heightM[i]>1300?"Potential highland stone and mineral resources":"Potential local resources";
-   const key=b.id,score=Math.min(1,g.rain[i]/900)+Math.min(.5,d.runoff[i]/30)+(g.heightM[i]>1200?.3:0);
+   const key=b.id,score=Math.min(1,g.rain[i]/900)+Math.min(.5,d.runoff[i]/30)+(g.heightM[i]>1200 ? .3 : 0);
    const list=candidates.get(key)??[];list.push({index:i,name:label,note:"Environmental resource potential based on "+b.label.toLowerCase()+". "+(b.resources?"Examples to review: "+b.resources+". ":"")+"Not confirmed deposits, species, crop yields or quantities.",score});candidates.set(key,list);
   }
   for(const list of candidates.values()){

@@ -131,7 +131,7 @@ export function sparkStagedBiomes(plan:WorldPlan,request:GuidedRequest,biomes:Wo
   for(let i=0;i<land.length;i++)if(pointInPolygon(cellPoint(grid,i),ring)){n++;if(!land[i])wet++;}
   return n>0&&wet/n<.025;
  });
- if(zones.length!==proposed.biomes.length)throw Error("One or more biome zones fall outside approved land. Review the lore and retry.");
+ if(zones.length!==proposed.biomes.length||proposed.biomes.length!==biomes.length)throw Error("One or more biome zones are unknown or fall outside approved land. Review the lore and retry.");
  return worldPlanInputSchema.parse({...plan,biomes:zones,customBiomes:proposed.customBiomes,requestedBiomes:proposed.requestedBiomes});
 }
 export function generateLocalPhysicalLayer(request:GuidedRequest,plan:WorldPlan|null,layer:GuidedPhysicalLayer,seed:number):WorldPlan{

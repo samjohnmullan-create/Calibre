@@ -3,6 +3,7 @@ import {describe,it,expect} from "vitest";
 import {canRenderGuided,changeGuidedDraft,generatedGuidedLayers,guidedDraftSchema,guidedRequestSchema,startGuidedLayerPlanning,finishGuidedLayerPlanning,setGuidedPhysicalLayer,type GuidedDraft} from "@/lib/ek/atlas-guided-draft";
 import {approvedDevelopment,generationOverlaysSchema} from "@/lib/ek/atlas-overlay-proposals";
 import {layeredRaster} from "@/lib/ek/atlas-layered-render";
+import {atlasQueueMetadataFits} from "@/lib/ek/atlas-map-queue";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {worldPlanInputSchema} from "@/lib/ek/world-plan";
 import {pointInPolygon} from "@/lib/ek/geometry";
@@ -80,6 +81,13 @@ describe("independent staged Atlas pipeline",()=>{
   expect(a.land).not.toEqual(b.land);expect(a.water).not.toEqual(b.water);
   for(let i=0;i<expected.length;i++)expect(a.land[i*4+3]).toBe(expected[i]?255:0);
  },20000);
+ it("retains authored fantasy colours without modifying masks and bounds background metadata",()=>{
+  const p=generate(locked(),"elevation").physical!,a=layeredRaster(p,"builtin:painted",128);
+  const fantasy=worldPlanInputSchema.parse({...p,biomes:[{kind:"mana-waste",fantasy:true,pts:[[.23,.25],[.7,.25],[.7,.5],[.23,.5]],reason:"Authored anomaly"}]});
+  const b=layeredRaster(fantasy,"builtin:painted",128);
+  expect(a.mainland).toEqual(b.mainland);expect(a.water).toEqual(b.water);expect(a.land).not.toEqual(b.land);
+  expect(atlasQueueMetadataFits({plan:p})).toBe(true);expect(atlasQueueMetadataFits({note:"é".repeat(90000)})).toBe(false);
+ });
  it("runs the natural coast through all physical stages and exports visual preview rasters",()=>{
   const coast=generateNaturalCoastlines({seed:105,count:5,balance:"balanced",composition:"organic",poles:{north:"ice",south:"land"},islands:"lore"});
   let d=changeGuidedDraft(changeGuidedDraft(null,{kind:"capture",request:{...request,continentCount:5,regionDensity:"off",approvedCoastlines:coast.approved}}),{kind:"lock"});

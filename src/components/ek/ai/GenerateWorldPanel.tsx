@@ -10,7 +10,7 @@ import { useServerFn } from "@tanstack/react-start";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {useReviewQueue} from "@/components/ek/ReviewQueue";
 import {listAtlasMapJobs,getAtlasMapJob,queueFullAtlasWorld} from "@/lib/ek/ai/atlas-map-queue.functions";
-import {atlasMapJobsKey,type AtlasMapJob,type AtlasWorldArtworkModel} from "@/lib/ek/atlas-map-queue";
+import {atlasQueueMetadataFits,atlasMapJobsKey,type AtlasMapJob,type AtlasWorldArtworkModel} from "@/lib/ek/atlas-map-queue";
 import {supportsAtlasBenchmark} from "@/lib/ek/ai/atlas-map-benchmark";
 import {TENCENT_IMAGE_MODEL} from "@/lib/ek/ai/cloud-artwork-models";
 import {traceCoastlineStudy} from "@/lib/ek/coastline-study";
@@ -277,6 +277,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         if(scopeRef.current!==scope)return;setPhysical(true);setImg(src);setFinal(true);scrollToReview.current=true;return;
       }
       if(canQueue&&background){
+        const queueMeta={plan:approved,size:request.size,styleRef:request.styleRef,brief:request.brief,regionDensity:request.regionDensity,focusEntryId:request.focusEntryId??null,label:request.label,artworkModel:request.artworkModel};
+        if(!atlasQueueMetadataFits(queueMeta))throw Error("This detailed geography exceeds the background metadata limit. Turn off background artwork to render it in this session; approved layers are retained.");
         const id=crypto.randomUUID();form.set("background_job",id);setStage("Submitting approved artwork…");
         try{await queueAtlasMap(form);if(scopeRef.current===scope){setTracked({scope,id});setQueueNotice("Approved geography submitted for artwork only. Review the result when ready.");setPlan(null);setRegions([]);generatedMeta.current=null;comparisonForm.current=null;}}
         catch(e){if(scopeRef.current===scope)setQueueNotice("Artwork submission could not be confirmed. Check the background queue before retrying.");throw e;}
