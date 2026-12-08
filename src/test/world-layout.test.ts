@@ -45,7 +45,11 @@ describe("Atlas deterministic proposed-world fitting",()=>{
   expect(fitProposedWorldLayout(good,"balanced",2)).toBe(good);
   expect(fitProposedWorldLayout({...good,sourceImagePath:"existing"},"balanced",2)).toBeNull();
   expect(fitProposedWorldLayout(good,"lore",2)).toBeNull();
-  expect(fitProposedWorldLayout(make([[{x:.1,y:.1},{x:.8,y:.8},{x:.8,y:.1},{x:.1,y:.8},{x:.1,y:.4}]]),"balanced",2)).toBeNull();
+  expect(fitProposedWorldLayout({...good,landmasses:[[[.1,.1],[.8,.8],[.8,.1],[.1,.8]]]},"balanced",2)).toBeNull();
+ });
+ it("expands an undersized but non-overlapping natural proposal without inventing islands",()=>{
+  const original=make([ring(.1,.1,.2),ring(.6,.6,.2)]),fixed=fitProposedWorldLayout(original,"balanced",2)!;
+  expect(fixed?.layoutAdjustment?.reason).toBe("coverage");expect(fixed.landmasses).toHaveLength(2);expect(disjoint(fixed.landmasses!)).toBe(true);expect(()=>assertWorldLandBalance(fixed,"balanced")).not.toThrow();
  });
  it("flags ambiguous feature ownership without dropping the feature",()=>{
   const original=make([ring(.1,.1,.5),ring(.3,.3,.5)],{peaks:[{x:.4,y:.4,m:3000,r:.03,name:"Shared"}]});
