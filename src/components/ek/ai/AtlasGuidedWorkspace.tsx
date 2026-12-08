@@ -1,3 +1,4 @@
+import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
 import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -159,10 +160,11 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
        return <div key={id} className="space-y-2 rounded border p-2 text-xs"><strong>{atlasLayers[id].label} · {approved?"Approved":next?"Open":"Awaiting previous layer"}</strong>
        {next&&!approved&&<Button type="button" variant="outline" size="sm" disabled={blocked} onClick={()=>edit({kind:"generateDevelopment",layer:id})}>{candidates?"Regenerate":"Generate"} proposals · free</Button>}
        {candidates&&<><Button type="button" variant="ghost" size="sm" onClick={()=>setView(id)}>Review {candidates.length} proposals</Button>{view===id&&<ol className="list-decimal space-y-1 pl-4">{candidates.map((f,i)=><li key={i}><b>{f.label}</b> · {f.note}</li>)}</ol>}</>}
-       {approved?<Button type="button" variant="ghost" size="sm" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer? Dependent proposals will be cleared from the active revision, but history is retained."))edit({kind:"reopenDevelopment",layer:id});}}>Reopen</Button>:next&&candidates&&<Button type="button" size="sm" disabled={blocked||view!==id} onClick={()=>edit({kind:"approveDevelopment",layer:id})}>Approve proposals</Button>}</div>;
+       {approved?<Button type="button" variant="ghost" size="sm" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer? Dependent proposals and their lore placements will be cleared from the active revision, but history is retained."))edit({kind:"reopenDevelopment",layer:id});}}>Reopen</Button>:next&&candidates&&<Button type="button" size="sm" disabled={blocked||view!==id} onClick={()=>edit({kind:"approveDevelopment",layer:id})}>Approve proposals</Button>}</div>;
       })}
-      <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing political and influence layers after import rather than treating geographic suitability as ownership.</p>
+      <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing-lore placement step below or edit the political and influence layers after import rather than treating geographic suitability as ownership.</p>
      </details>}
+     {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} projectId={projectId} disabled={blocked} onChange={edit}/>}
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
       <p className="text-xs font-medium">Approved geography ready. No further terrain planning charge is needed.</p>
       <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(row,true)}>Preview layered geography · free</Button>
