@@ -5,6 +5,7 @@ import { completePhysicalPlan } from "@/lib/ek/world-geography";
 import {prepareWorldGeology,geologicalPlanningDirection} from "@/lib/ek/world-geology";
 import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-detail";
 import {landBalanceDirection,assertWorldLandBalance} from "@/lib/ek/world-land-balance";
+import {fitProposedWorldLayout} from "@/lib/ek/world-layout";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
 
@@ -87,9 +88,14 @@ export async function executeWorldPlanning(payload:PreparedWorldPlanning,mode:Sp
     {label:correction?"atlas world plan correction":"atlas world plan",maxTokens:data.imageDataUrl?16000:24000});
    const plan=makeWorldPlan(draft,lat,data.spanKm,data.requestedBiomes,loreBiomes);
    if(!data.imageDataUrl&&!plan.landmasses?.length)throw Error("No valid coastlines planned.");
-   const geology=variation?prepareWorldGeology(plan,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}):plan;
-   if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
    const aspect=data.globeTexture?2:data.aspect??1.5;
+   // A new unconstrained world may repair overlapping or undersized AI proposals.
+   // Never rearrange a sketch, exact outline, selected lore subject or lore-led coverage.
+   const fitted=!data.imageDataUrl&&!data.focusEntryId&&data.coastlineDetail==="natural"&&data.landBalance!=="lore"?fitProposedWorldLayout(plan,data.landBalance,aspect):null;
+   if(fitted?.layoutAdjustment)console.info("Atlas repaired proposed geography",{reason:fitted.layoutAdjustment.reason,landmasses:fitted.layoutAdjustment.landmasses,before:fitted.layoutAdjustment.beforeCoverage,after:fitted.layoutAdjustment.afterCoverage,uncertainFeatures:fitted.layoutAdjustment.uncertainFeatures});
+   const geography=fitted??plan;
+   const geology=variation?prepareWorldGeology(geography,{seed:variation.layoutSeed,coastlineDetail:data.coastlineDetail,islandDensity:data.islandDensity}):geography;
+   if(!data.imageDataUrl)assertWorldLandBalance(geology,data.landBalance);
    const terrain=variation?prepareWorldTerrain(geology,data.reliefDetail,variation.layoutSeed,aspect,!!data.globeTexture):geology;
    const physical=data.imageDataUrl?plan:completePhysicalPlan(terrain,aspect,!!data.globeTexture);
    const result=worldPlanInputSchema.safeParse({...physical,...(variation?{geographyVariation:variation}:{})});

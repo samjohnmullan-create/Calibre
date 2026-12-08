@@ -98,6 +98,8 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
   if (!rings.length || rings.length > 100 || rings.some(r => Math.abs(polygonArea(r)) < 0.000001 || new Set(r.map(p=>p.join(","))).size < 3)) throw Error("Invalid planned coastline.");
   return rings;
 }
+export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
+export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
 export type WorldPlan = {
   sourceImagePath?: string;
   landmasses?: Pt[][];
@@ -109,6 +111,7 @@ export type WorldPlan = {
   requestedBiomes?: string[];
   geographyVariation?: GeographyVariation;
   geology?: WorldGeology;
+  layoutAdjustment?: WorldLayoutAdjustment;
 };
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
@@ -118,6 +121,7 @@ export const worldPlanInputSchema = z.object({
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),
   geographyVariation: geographyVariationSchema.optional(),
   geology: geologySchema.optional(),
+  layoutAdjustment:worldLayoutAdjustmentSchema.optional(),
   version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90) }), spanKm: z.number().positive().nullable(),
   elevation: z.object({ detail:terrainDetailSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),
@@ -152,6 +156,7 @@ export function makeWorldPlan(draft: GeographyDraft, latitudes: Partial<Latitude
 export function worldPlanWarnings(plan: WorldPlan, aspect = 1): string[] {
   const missing = biomeRequestRules(plan.requestedBiomes ?? [], plan.customBiomes ?? []).required.filter((b) => !plan.biomes.some((zone) => zone.kind === b.id));
   return [
+    ...(plan.layoutAdjustment?[`Atlas separated or resized newly proposed landmasses before rendering. Review their new positions, relative sizes, climate and named features.${plan.layoutAdjustment.uncertainFeatures?` ${plan.layoutAdjustment.uncertainFeatures} feature placements had uncertain original landmass membership.`:""}`]:[]),
     ...plan.rivers.filter((r) => r.pts.some((p, i) => i > 0 && heightAt(plan.elevation, p[0], p[1], aspect) > heightAt(plan.elevation, r.pts[i - 1][0], r.pts[i - 1][1], aspect) + 50))
       .map((r) => `${r.name || "A river"} crosses rising terrain; review its course.`),
     ...missing.map((b) => `${b.label} was requested but is missing from the plan; review before accepting.`),

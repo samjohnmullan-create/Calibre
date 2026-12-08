@@ -28,7 +28,14 @@ describe("Atlas planning failure recovery",()=>{
   expect(run.mock.calls[1][4]).toBe("z-ai/glm-5.3-flash");
   expect(run.mock.calls[1][6]).toEqual({label:"atlas world plan correction",maxTokens:24000});
  });
- it("does not allow invalid overlapping geometry through to artwork",async()=>{
+ it("repairs overlapping natural whole-world proposals without another provider call",async()=>{
+  run.mockResolvedValue(draft([ring(.1,.1,.5),ring(.3,.3,.5)]));
+  const r=await executeWorldPlanning({...payload,data:{...data,coastlineDetail:"natural"}},"thinking");
+  expect(r.ok).toBe(true);
+  if(r.ok){expect(r.plan.layoutAdjustment?.reason).toBe("overlap");expect(plannedLandCoverage(r.plan)).toBeGreaterThan(.25);expect(r.plan.landmasses).toHaveLength(2);}
+  expect(run).toHaveBeenCalledTimes(1);
+ });
+ it("does not allow invalid overlapping exact geometry through to artwork",async()=>{
   run.mockResolvedValue(draft([ring(.1,.1,.5),ring(.3,.3,.5)]));
   const r=await executeWorldPlanning(payload,"thinking");
   expect(r).toMatchObject({ok:false,code:"invalid-geography"});
