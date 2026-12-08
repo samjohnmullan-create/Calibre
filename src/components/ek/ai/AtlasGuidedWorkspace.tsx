@@ -144,7 +144,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
       const approved=draft.approved.includes(id),available=generated.includes(id);
       return <div key={id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-xs">
        <span className="font-medium">{atlasLayers[id].label} · {approved?"Approved":id===next?available?"Review next":"Generate next":"Awaiting previous layers"}</span>
-       {approved?<Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer and its downstream approvals? The saved candidate remains in place."))edit({kind:"reopen",layer:id});}}>Reopen</Button>:id===next&&available?<Button type="button" size="sm" disabled={blocked||viewLayer!==id} onClick={()=>edit({kind:"approve",layer:id})}>Approve layer</Button>:null}
+       {approved?<Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={()=>{if(window.confirm("Reopen this layer and its downstream approvals? The saved candidate remains in place. Dependent overlay proposals and lore bindings will need review."))edit({kind:"reopen",layer:id});}}>Reopen</Button>:id===next&&available?<Button type="button" size="sm" disabled={blocked||viewLayer!==id} onClick={()=>edit({kind:"approve",layer:id})}>Approve layer</Button>:null}
       </div>;
      })}</div>
      {warnings.length>0&&<details className="rounded border p-2 text-xs"><summary className="cursor-pointer">Physical model review notes ({warnings.length})</summary><ul className="mt-1 list-disc space-y-1 pl-4">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}

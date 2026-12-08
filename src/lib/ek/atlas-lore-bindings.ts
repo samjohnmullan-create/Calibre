@@ -5,7 +5,7 @@ import type {WorldPlan} from "./world-plan";
 import type {GuidedDraft} from "./atlas-guided-draft";
 import {approvedDevelopment,type ProposedDevelopmentFeature} from "./atlas-overlay-proposals";
 
-import {loreOverlayDefinitions,lorePlacementSetSchema,type LoreOverlayKind,type LoreBinding,type LorePlacementSet,type BindableLore,type LoreAnchor} from "./atlas-lore-binding-schema";
+import {loreOverlayDefinitions,lorePlacementSetSchema,type LoreOverlayKind,type LoreBinding,type LorePlacementSet,type BindableLore,type LoreAnchor,type LoreBindings} from "./atlas-lore-binding-schema";
 export * from "./atlas-lore-binding-schema";
 export function bindableLore(entry:BindableLore,realmId:string,kind?:LoreOverlayKind){
  return entry.realm_id===realmId&&!entry.is_secret&&isCanonical(entry.properties)&&(!kind||loreOverlayDefinitions[kind].types.includes(entry.type));
@@ -85,4 +85,9 @@ export function relatedBindingAnchors(draft:GuidedDraft,entryId:string,kind:Lore
   return e&&loreOverlayDefinitions[p.kind].shape==="area"&&related.some(r=>r.target_id===p.entryId)&&bindingAtYear(p,e,year);
  });
  return bindingAnchors(draft,kind).filter(a=>parents.some(p=>a.geometry.length===1?pointInPolygon(a.geometry[0],p.geometry):a.geometry.length>=3&&boundaryWithin(a.geometry,p.geometry))).map(a=>a.index);
+}
+
+/** Preserve unrelated approved geography links when a later source layer is reopened. */
+export function retainLoreBindings(bindings:LoreBindings|undefined,removed:readonly LoreOverlayKind[]):LoreBindings|undefined{
+ if(!bindings)return undefined;const items=bindings.items.filter(b=>!removed.includes(b.kind));return {...bindings,items,approved:bindings.approved&&items.length===bindings.items.length};
 }

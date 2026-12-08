@@ -1,5 +1,5 @@
 import {loreBindingsSchema,loreBindingSchema} from "./atlas-lore-binding-schema";
-import {materializeLoreBindings} from "./atlas-lore-bindings";
+import {materializeLoreBindings,retainLoreBindings} from "./atlas-lore-bindings";
 import {developmentLayers,developmentLayerSchema,guidedDevelopmentSchema,proposedNaturalRegionsSchema,type DevelopmentLayer} from "./atlas-overlay-proposals";
 import {proposeDevelopment} from "./atlas-development-proposals";
 import {z} from "zod";
@@ -124,7 +124,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "presentation":{
    const settings=guidedPresentationSchema.parse(action.settings);
-   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined}:{})};break;
+   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])}:{})};break;
   }
   case "generateLayer":{
    requireOpenLayer(current,action.layer);
@@ -133,7 +133,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "generateRegions":{
    if(!current.physical||current.approved.length!==4||current.regionsApproved)throw Error("Approve all physical layers and reopen natural regions before generating.");
-   next={...current,regions:proposeWorldRegions(current.physical,current.request.regionDensity,2,true),regionsApproved:false,development:undefined,loreBindings:undefined};break;
+   next={...current,regions:proposeWorldRegions(current.physical,current.request.regionDensity,2,true),regionsApproved:false,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])};break;
   }
   case "approveRegions":{
    if(!current.regions||current.approved.length!==4)throw Error("Generate and review natural regions first.");
@@ -141,7 +141,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "reopenRegions":{
    if(!current.regionsApproved)throw Error("Natural regions are not approved.");
-   next={...current,regionsApproved:false,development:undefined,loreBindings:undefined};break;
+   next={...current,regionsApproved:false,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])};break;
   }
   case "generateDevelopment":case "approveDevelopment":case "reopenDevelopment":{
    if(!current.physical||current.approved.length!==4||(current.request.regionDensity!=="off"&&!current.regionsApproved))throw Error("Approve the physical and natural region layers first.");
@@ -150,13 +150,13 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
     if(!d.approved.includes(action.layer))throw Error("That layer has not been approved.");
     const development={...d,approved:d.approved.slice(0,index)};
     for(const id of developmentLayers.slice(index+1))delete development[id];
-    next={...current,development,loreBindings:undefined};break;
+    next={...current,development,loreBindings:retainLoreBindings(current.loreBindings,action.layer==="resources"?["resource","settlement","route"]:action.layer==="settlements"?["settlement","route"]:["route"])};break;
    }
    if(developmentLayers[d.approved.length]!==action.layer)throw Error("Approve the preceding development layers first.");
    if(action.kind==="generateDevelopment"){
     const development={...d,[action.layer]:proposeDevelopment(current.physical,action.layer,d)};
     for(const id of developmentLayers.slice(index+1))delete development[id];
-    next={...current,development,loreBindings:undefined};break;
+    next={...current,development,loreBindings:retainLoreBindings(current.loreBindings,action.layer==="resources"?["resource","settlement","route"]:action.layer==="settlements"?["settlement","route"]:["route"])};break;
    }
    if(d[action.layer]===undefined)throw Error("Generate and review the proposals first.");
    next={...current,development:{...d,approved:[...d.approved,action.layer]}};break;

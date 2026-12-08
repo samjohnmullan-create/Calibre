@@ -1,4 +1,5 @@
-import {approvedDevelopment} from "@/lib/ek/atlas-overlay-proposals";
+import {materializeLoreBindings,unboundDevelopment,validateLorePlacements} from "@/lib/ek/atlas-lore-bindings";
+import {supabase} from "@/integrations/supabase/client";
 import { mapCoinActions } from "@/lib/ek/coins";
 import {AtlasGuidedWorkspace} from "./AtlasGuidedWorkspace";
 import {canRenderGuided,guidedRequestSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
@@ -262,7 +263,14 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current!==scope)return;
       if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
       const {request,physical}=latest.current.draft;
-      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:approvedDevelopment(latest.current.draft.development)}};
+      const placements=materializeLoreBindings(latest.current.draft);
+      if(placements?.items.length){
+        const entries=await supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",projectId).in("id",[...new Set(placements.items.map(i=>i.entryId))]);
+        if(entries.error)throw Error("Could not recheck approved lore placements before rendering.");
+        validateLorePlacements(placements,entries.data??[],physical);
+      }
+      if(scopeRef.current!==scope)return;
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(placements?.items.length?{lorePlacements:placements}:{})}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);
