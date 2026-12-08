@@ -1,7 +1,7 @@
 import { useEffect,useMemo,useRef,useState } from "react";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { readMapJson } from "@/lib/ek/map-files";
+import { loadWater } from "@/lib/ek/map-files";
 import { matchesMapArtwork,type ElevationModel } from "@/lib/ek/elevation";
 import type { WorldPlan } from "@/lib/ek/world-plan";
 import type { Pt } from "@/lib/ek/geometry";
@@ -11,11 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select";
 
-async function loadWater(path:string){
- const raw=await readMapJson(path);if(raw===null)return null;
- const parsed=hydrologySchema.safeParse(raw);if(!parsed.success)throw new Error("Saved water data has an unsupported format.");
- return parsed.data;
-}
 export function useHydrology({map,active,readForPlanning=false,interactive,canEdit,terrainBusy,elevation,plan,mask,gw,gh}:{readForPlanning?:boolean;map:MapRow;active:boolean;interactive:boolean;canEdit:boolean;terrainBusy:boolean;elevation:ElevationModel|null|undefined;plan:WorldPlan|null|undefined;mask:Uint8Array|null|undefined;gw:number;gh:number}){
  const qc=useQueryClient(),path=hydrologyPath(map.project_id,map.id),queryKey=["hydrology",path];
  const query=useQuery({queryKey,queryFn:()=>loadWater(path),enabled:active||readForPlanning,staleTime:60_000});

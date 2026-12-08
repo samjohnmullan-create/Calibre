@@ -1,7 +1,7 @@
 import { bandMoisture, latAt, simulate, type Latitudes } from "./climate";
 import { heightfield, type ElevationModel } from "./elevation";
 
-export type GlobeTerrain = { elevation: ElevationModel | null; latitudes: Latitudes; spanKm: number };
+export type GlobeTerrain = { elevation: ElevationModel | null; latitudes: Latitudes; spanKm: number; geography?:Pick<import("./world-plan").WorldPlan,"landmasses"|"lakes">|null };
 
 const byte = (amount: number) => Math.round(255 * Math.max(0, Math.min(1, amount)));
 
