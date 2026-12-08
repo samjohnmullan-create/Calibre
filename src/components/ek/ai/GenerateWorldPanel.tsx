@@ -1,3 +1,4 @@
+import {approvedDevelopment} from "@/lib/ek/atlas-overlay-proposals";
 import { mapCoinActions } from "@/lib/ek/coins";
 import {AtlasGuidedWorkspace} from "./AtlasGuidedWorkspace";
 import {canRenderGuided,guidedRequestSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
@@ -235,7 +236,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       await loadImage(src);if(scopeRef.current!==scope)return;
       const [w,h]=meta.size.split("x").map(Number);
       setStage("Preparing the geography review…");await new Promise<void>(resolve=>setTimeout(resolve,0));
-      const regions=proposeWorldRegions(meta.plan,meta.regionDensity,w/h,globe);
+      const regions=meta.plan.generationOverlays?.regions??proposeWorldRegions(meta.plan,meta.regionDensity,w/h,globe);
       if(scopeRef.current!==scope)return;
       generatedMeta.current={styleRef:meta.styleRef,brief:meta.brief,spanKm:meta.plan.spanKm??undefined,latitudes:meta.plan.latitudes,worldPlan:meta.plan,regions,loreEntryId:meta.focusEntryId??undefined};
       const form=new FormData();form.set("project_id",projectId);form.set("kind","world");form.set("style_ref",meta.styleRef);form.set("size",meta.size);form.set("brief",meta.brief);form.set("world_plan",JSON.stringify(meta.plan));
@@ -260,7 +261,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const latest=await getGuided({data:{projectId}});
       if(scopeRef.current!==scope)return;
       if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
-      const {request,physical:approved}=latest.current.draft;
+      const {request,physical}=latest.current.draft;
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:approvedDevelopment(latest.current.draft.development)}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=latest.current.draft.regions??proposeWorldRegions(approved,request.regionDensity,w/h,true);

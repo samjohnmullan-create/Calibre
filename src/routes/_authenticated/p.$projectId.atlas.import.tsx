@@ -142,7 +142,7 @@ function ImportWizard() {
         if (gen && !editId) {
           const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
           const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
-          const acceptedPlan=gen.worldPlan&&elevation?{...gen.worldPlan,sourceImagePath:imagePath,elevation}:null;
+          const acceptedPlan=gen.worldPlan&&elevation?{...gen.worldPlan,generationOverlays:undefined,sourceImagePath:imagePath,elevation}:null;
           const layerBasis=acceptedPlan&&dims&&dims.w>0&&dims.h>0?acceptedPhysicalBasis(acceptedPlan,dims.w/dims.h,imagePath):undefined;
           const writes = [
             { label: "latitude", path: climatePath(projectId, id), key: "climate-lat", value: lat },
@@ -171,6 +171,18 @@ function ImportWizard() {
             else{qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});}
           }else failed=true;
           if(failed)toast.warning("Map saved, but proposed regions could not be saved. Check whether the regions layer is locked.");
+        }
+        if(gen?.worldPlan?.generationOverlays?.development?.length&&!editId&&!missingTerrain.includes("world plan")){
+          const defs=[{id:"resources",category:"economy",name:"Proposed resources",color:"#c9a227"},{id:"settlements",category:"settlements",name:"Proposed settlement sites",color:"#d4a24c"},{id:"infrastructure",category:"infrastructure",name:"Proposed trade routes",color:"#b07a3c"}] as const;
+          for(const def of defs){
+            const proposals=gen.worldPlan.generationOverlays.development.filter(f=>f.layer===def.id);if(!proposals.length)continue;
+            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category",def.category).eq("name",def.name).limit(1).maybeSingle();
+            let layer=existing.data,failed=!!existing.error;
+            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:def.category,color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
+            if(layer&&!layer.locked&&!failed){const rows=proposals.map((f,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,kind:f.kind,geometry:f.geometry as never,label:f.label,note:f.note,style:{border:"dashed",development_proposal:true} as never,sort:i}));const written=await supabase.from("map_features").insert(rows);failed=!!written.error;}else failed=true;
+            if(failed)toast.warning("Map saved, but "+def.name.toLowerCase()+" could not be imported. The guided draft retains the proposals.");
+          }
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
         }
         if (gen?.landmasses?.length && !editId) {
           let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
