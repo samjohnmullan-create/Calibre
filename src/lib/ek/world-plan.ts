@@ -99,7 +99,7 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
   if (!rings.length || rings.length > 100 || rings.some(r => Math.abs(polygonArea(r)) < 0.000001 || new Set(r.map(p=>p.join(","))).size < 3)) throw Error("Invalid planned coastline.");
   return rings;
 }
-export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
+export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),method:z.enum(["local","packed"]).optional(),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
 export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
 export type WorldPlan = {
   sourceImagePath?: string;

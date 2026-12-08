@@ -57,7 +57,7 @@ function refineRing(ring:Pt[],seed:number,protectedAreas:Rect[],maxVertices:numb
 }
 /** Only for a newly proposed plan, before drainage, rendering and subdivision.
  * Existing saved plans are never passed through this operation. */
-export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlineDetail:WorldGeology["coastlineDetail"];islandDensity:WorldGeology["islandDensity"]}):WorldPlan{
+export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlineDetail:WorldGeology["coastlineDetail"];islandDensity:WorldGeology["islandDensity"]},coverageRange?:{min:number;max:number}):WorldPlan{
  if(!plan.landmasses?.length)return plan;
  if(plan.geology)return plan;
  const rings=plan.landmasses.map(r=>loreBoundary("region",r,64));
@@ -65,6 +65,11 @@ export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlin
  const originals=rings as Pt[][];
  for(let i=0;i<originals.length;i++)for(let j=i+1;j<originals.length;j++)if(ringsMeet(originals[i],originals[j]))throw Error("Spark proposed overlapping landmasses. Generate a fresh world plan.");
  const coast=originals.slice(),protectedAreas=protectedBounds(plan);
+ const respectsCoverage=(candidate:Pt[],index:number)=>{
+  if(!coverageRange)return true;
+  const landmasses=coast.map((r,j)=>j===index?candidate:r),mask=plannedLandMask({landmasses,lakes:plan.lakes},128,128),fraction=mask.reduce((n,v)=>n+v,0)/mask.length;
+  return fraction>=coverageRange.min&&fraction<=coverageRange.max;
+ };
  let remaining=Math.max(0,2400-originals.reduce((n,r)=>n+r.length,0)),refined=0;
  if(options.coastlineDetail==="natural"){
   const order=originals.map((ring,index)=>({index,area:polygonArea(ring)})).sort((a,b)=>b.area-a.area||a.index-b.index).slice(0,16);
@@ -78,7 +83,7 @@ export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlin
     let changed=false;
     for(const strength of [1,.65,.35]){
      const candidate=organicFittedCoast(ring,seed,strength,limit,protection);
-     if(candidate.length<=ring.length||!loreBoundary("region",candidate,64)||!acceptableCoastArea(candidate,ring)||Math.sign(signedArea(candidate))!==Math.sign(signedArea(ring))||!preservesCoastFeatures(candidate,protection,span)||coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;
+     if(candidate.length<=ring.length||!loreBoundary("region",candidate,64)||!acceptableCoastArea(candidate,ring)||Math.sign(signedArea(candidate))!==Math.sign(signedArea(ring))||!preservesCoastFeatures(candidate,protection,span)||!respectsCoverage(candidate,index)||coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;
      coast[index]=candidate;remaining-=candidate.length-ring.length;refined++;changed=true;break;
     }
     if(changed)continue;
@@ -86,7 +91,7 @@ export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlin
    const candidate=refineRing(ring,seed,protectedAreas,limit);
    if(candidate.length===ring.length||!loreBoundary("region",candidate,64))continue;
    if(Math.sign(signedArea(candidate))!==Math.sign(signedArea(ring))||Math.abs(polygonArea(candidate)-area)>area*.07)continue;
-   if(coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;
+   if(!respectsCoverage(candidate,index)||coast.some((other,j)=>j!==index&&ringsMeet(candidate,other)))continue;
    coast[index]=candidate;remaining-=candidate.length-ring.length;refined++;
   }
  }

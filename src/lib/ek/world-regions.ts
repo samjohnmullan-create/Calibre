@@ -2,7 +2,7 @@ import { bbox, pointInPolygon, type Pt } from "./geometry";
 import { polygonArea, splitPolygon } from "./landmass";
 import type { WorldPlan } from "./world-plan";
 import { physicalGrid } from "./world-geography";
-import {boundaryWithin,loreBoundary} from "./lore-drafts";
+import {loreBoundary} from "./lore-drafts";
 import { classifyBiome } from "./climate";
 import {drainageModel} from "./geography-planning";
 import {extendNaturalBoundary,splitAlongPolyline,watershedSamples,watershedFragmentation,type BasinSample} from "./region-partition";
@@ -22,6 +22,12 @@ function simple(p:Pt[]){
     if(crosses(p[i],p[(i+1)%p.length],p[j],p[(j+1)%p.length]))return false;
   }
   return polygonArea(p)>1e-8;
+}
+/** Intersections computed by the splitter can differ by a few floating-point
+ * ulps from the parent edge. Tolerate those, not a real escape from the coast. */
+function within(child:Pt[],parent:Pt[]){
+ const onEdge=(p:Pt)=>parent.some((a,i)=>{const b=parent[(i+1)%parent.length];return Math.abs(cross(a,b,p))<1e-9&&p[0]>=Math.min(a[0],b[0])-1e-9&&p[0]<=Math.max(a[0],b[0])+1e-9&&p[1]>=Math.min(a[1],b[1])-1e-9&&p[1]<=Math.max(a[1],b[1])+1e-9;});
+ return child.every((a,i)=>{const b=child[(i+1)%child.length],mid:Pt=[(a[0]+b[0])/2,(a[1]+b[1])/2];return [a,mid].every(q=>pointInPolygon(q,parent)||onEdge(q))&&!parent.some((c,j)=>crosses(a,b,c,parent[(j+1)%parent.length]));});
 }
 function overlaps(a:Pt[],b:Pt[]){
   if(a.some(p=>pointInPolygon(p,b))||b.some(p=>pointInPolygon(p,a)))return true;
@@ -56,7 +62,7 @@ function split(p:Pt[],preferred:Cut[],samples:readonly BasinSample[]){
   const local=samples.filter(s=>pointInPolygon(s.point,p));
   let best:{parts:[Pt[],Pt[]];score:number;natural:boolean;curved:boolean}|null=null;
   for(const c of cuts){
-    const parts=c.path?splitAlongPolyline(p,c.path):splitPolygon(p,c.a,c.b);if(!parts||!parts.every(r=>simple(r)&&!!loreBoundary("region",r,400)&&boundaryWithin(r,p)))continue;
+    const parts=c.path?splitAlongPolyline(p,c.path):splitPolygon(p,c.a,c.b);if(!parts||!parts.every(r=>simple(r)&&!!loreBoundary("region",r,400)&&within(r,p)))continue;
     const areas=parts.map(polygonArea),small=Math.min(...areas);
     if(small<area*.24||Math.abs(areas[0]+areas[1]-area)>1e-7)continue;
     const score=small/area+(c.natural?(c.path?.length ? .18 : .09):c.organic ? .055 : 0)-.32*watershedFragmentation(local,parts[0]);
