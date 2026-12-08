@@ -5,7 +5,7 @@ import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles
 import { toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
 import type { MapGrid } from "@/lib/ek/map-grid";
-import { streamImage } from "./stream-image";
+import { streamImage,imageResponseError } from "./stream-image";
 
 // Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
 // region maps stay at standard resolution unless the user picks high res.
@@ -137,6 +137,26 @@ export async function generateMap(form: FormData, onFrame: (src: string, final: 
   const token = data.session?.access_token;
   if (!token) throw new Error("Please sign in again.");
   await streamImage("/api/generate-map", form, onFrame, undefined, { Authorization: `Bearer ${token}` });
+}
+
+/** Queue only the artwork phase; the server has accepted the geography guide. */
+export async function queueAtlasMap(form:FormData){
+ const {data}=await supabase.auth.getSession(),token=data.session?.access_token;
+ if(!token)throw Error("Please sign in again.");
+ const res=await fetch("/api/generate-map",{method:"POST",body:form,headers:{Authorization:"Bearer "+token}});
+ if(res.status!==202)throw Error(await imageResponseError(res));
+ const result=await res.json() as {id?:string;status?:string};
+ if(!result.id)throw Error("Submission unconfirmed. Check Spark Activity before starting another job.");
+ return result;
+}
+export async function loadQueuedMapImage(url:string,maxBytes:number,mime:string):Promise<string>{
+ const response=await fetch(url,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store"});
+ if(!response.ok||!response.body)throw Error("Map artwork is unavailable.");
+ const reader=response.body.getReader(),parts:Uint8Array[]=[];let size=0;
+ try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>maxBytes)throw Error("Map artwork exceeds the download limit.");parts.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
+ if(!size)throw Error("Map artwork is empty.");
+ const blob=new Blob(parts.map(p=>new Uint8Array(p)),{type:mime});
+ return await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>typeof r.result==="string"?resolve(r.result):reject(Error("Could not read map artwork."));r.onerror=()=>reject(Error("Could not read map artwork."));r.readAsDataURL(blob);});
 }
 
 /** Parent features inside a child's region, re-expressed as placements of the same lore on the child map. */

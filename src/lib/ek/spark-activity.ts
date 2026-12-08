@@ -48,7 +48,7 @@ export type ActivityItem = {
   id: string;
   entryId: string | null;
   name: string;
-  kind: "review" | "artwork" | "reference-sheet" | "character-draft" | "audio";
+  kind: "review" | "artwork" | "reference-sheet" | "character-draft" | "audio" | "map";
   chapterId?: string;
   audioKind?: "speech"|"ambience"|"effects"|"music"|"music-pro";
   time: number;
@@ -105,4 +105,8 @@ export function audioActivityItem(job: import("./background-scene").BackgroundAu
  return {id:job.id,entryId:job.entryId??null,chapterId:job.chapterId??undefined,audioKind:job.audioKind??"speech",name:job.label,kind:"audio",time:Date.parse(job.createdAt),
  group:job.status==="ready"?"Ready":job.status==="failed"?"Failed":"Active",
  status:job.status==="ready"?"Audio ready":job.status==="failed"?"Failed":job.status==="running"?"Generating audio":"Queued",error:job.error};
+}
+
+export function atlasMapActivityItem(job:import("./atlas-map-queue").AtlasMapJob):ActivityItem{
+ return {id:job.id,entryId:null,name:job.name,kind:"map",time:Date.parse(job.createdAt),group:job.status==="completed"?"Ready":job.status==="running"?"Active":"Failed",status:job.status==="completed"?"Map ready":job.status==="running"?"Drawing map":job.status==="expired"?"Expired":"Failed",error:job.error};
 }

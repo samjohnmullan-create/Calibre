@@ -1,0 +1,14 @@
+import {z} from "zod";
+import {worldPlanInputSchema} from "./world-plan";
+export const atlasMapSizes=["2048x1024","4096x2048","1536x1024","1024x1024","1024x1536","3072x2048","2048x2048","2048x3072"] as const;
+export const atlasMapQueueMetaSchema=z.object({
+ plan:worldPlanInputSchema.refine(p=>!!p.landmasses?.length&&!p.sourceImagePath,"A new planned world is required."),
+ size:z.enum(atlasMapSizes),styleRef:z.string().min(1).max(128),brief:z.string().max(2000),
+ regionDensity:z.enum(["off","sparse","moderate","dense"]),focusEntryId:z.string().uuid().nullable(),
+ label:z.string().min(1).max(120),
+});
+export type AtlasMapQueueMeta=z.infer<typeof atlasMapQueueMetaSchema>;
+export type AtlasMapJob={id:string;createdAt:string;status:"running"|"completed"|"failed"|"expired";error:string|null;name:string};
+export type AtlasMapQueue={enabled:boolean;jobs:AtlasMapJob[]};
+export const atlasMapJobsKey=(owner:string|null,projectId:string)=>["spark-atlas-map-jobs",owner,projectId] as const;
+export const ATLAS_MAX_RESULT=18*1024*1024;

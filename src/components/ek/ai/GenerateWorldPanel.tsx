@@ -3,6 +3,11 @@ import { SparkButton } from "@/components/ek/SparkButton";
 import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
 import { useServerFn } from "@tanstack/react-start";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
+import {useReviewQueue} from "@/components/ek/ReviewQueue";
+import {listAtlasMapJobs,getAtlasMapJob} from "@/lib/ek/ai/atlas-map-queue.functions";
+import {atlasMapJobsKey,type AtlasMapJob} from "@/lib/ek/atlas-map-queue";
+import {activityPollingInterval} from "@/lib/ek/spark-activity";
 import { planWorld } from "@/lib/ek/ai/world-plan.functions";
 import { worldPlanWarnings, type WorldPlan, type WorldGeology } from "@/lib/ek/world-plan";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -10,7 +15,7 @@ import { useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useLoreIndex } from "@/lib/ek/api";
 import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
-import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap } from "@/lib/ek/ai/map-gen-client";
+import { SIZE_OPTIONS, dataUrlToFile, downscale, generateMap,queueAtlasMap,loadQueuedMapImage } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
 import { SketchCanvas, type SketchHandle } from "./SketchCanvas";
 import { WorldArtworkReview } from "./WorldArtworkReview";
@@ -30,6 +35,11 @@ const WORLD_MAP_SIZES = [...GLOBE_MAP_SIZES, ...SIZE_OPTIONS];
 /** Generate a top-level world map from the world's lore; returns the image as a file for the normal import steps. */
 export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; onUse: (file: File, meta: { styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; regions?: ProposedRegion[]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan; loreEntryId?: string }) => void }) {
   const { data: lore = [] } = useLoreIndex(projectId);
+  const owner=useReviewQueue().owner,qc=useQueryClient(),listQueue=useServerFn(listAtlasMapJobs),getQueued=useServerFn(getAtlasMapJob);
+  const queueKey=atlasMapJobsKey(owner,projectId);
+  const queue=useQuery({queryKey:queueKey,enabled:!!owner,queryFn:()=>listQueue({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running")),retry:false});
+  const [background,setBackground]=useState(true),[queueNotice,setQueueNotice]=useState("");
+  const canQueue=queue.data?.enabled===true;
   const [styleRef, setStyleRef] = useState(DEFAULT_STYLE_REF);
   const [size, setSize] = useState<string>(WORLD_MAP_SIZES[0].size);
   const globeTexture = isGlobeMapSize(size);
@@ -73,7 +83,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const geo = [...(focus ? [focus] : []), ...lore.filter((e) => e.id !== focus?.id && ["continent", "kingdom", "region", "territory"].includes(e.type)), ...lore.filter((e) => e.id !== focus?.id && e.summary && ["world", "biome", "settlement", "faction", "culture", "event", "landmark"].includes(e.type))].slice(0, 40);
 
   async function go() {
-    setBusy(true); setErr(null); setOriginalArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
+    setBusy(true); setErr(null); setQueueNotice(""); setOriginalArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
     try {
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
@@ -111,9 +121,30 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         form.set("geography_reference", await geographyReferenceFile(result.plan,w/h,globeTexture));
         comparisonForm.current=form;
       }
+      if(mode==="lore"&&canQueue&&background&&result.plan.landmasses?.length){
+        form.set("background_job",crypto.randomUUID());form.set("region_density",regionDensity);if(focus)form.set("focus_entry_id",focus.id);
+        setStage("Submitting background artwork…");
+        try{await queueAtlasMap(form);setQueueNotice("Artwork submitted to Spark Activity. You can leave Atlas or lock your screen once the job appears in the queue.");}
+        catch(e){setQueueNotice("Submission could not be confirmed. Check the background queue before starting another map.");throw e;}
+        finally{void qc.invalidateQueries({queryKey:queueKey});}
+        setPlan(null);setRegions([]);generatedMeta.current=null;comparisonForm.current=null;return;
+      }
       setStage("Rendering the map artwork…");
       await generateMap(form, (src, f) => { setImg(src); setFinal(f); if(f){setReviewed(false);setOriginalArtwork(src);} });
     } catch (e) { setFinal(false); setErr((e as Error).message); } finally { setBusy(false); }
+  }
+  async function openQueued(job:AtlasMapJob){
+    if(busy||job.status!=="completed")return;
+    setBusy(true);setErr(null);setQueueNotice("");
+    try{
+      const result=await getQueued({data:{projectId,id:job.id}});if(!result.ok)throw Error(result.error);
+      const meta=result.meta,src=await loadQueuedMapImage(result.url,result.maxBytes,result.mime),globe=isGlobeMapSize(meta.size);
+      const [w,h]=meta.size.split("x").map(Number);
+      const regions=proposeWorldRegions(meta.plan,meta.regionDensity,w/h,globe);
+      generatedMeta.current={styleRef:meta.styleRef,brief:meta.brief,spanKm:meta.plan.spanKm??undefined,latitudes:meta.plan.latitudes,worldPlan:meta.plan,regions,loreEntryId:meta.focusEntryId??undefined};
+      comparisonForm.current=null;setMode("lore");setPlan(meta.plan);setRegions(regions);setOriginalArtwork(src);setImg(src);setFinal(true);setReviewed(false);setGeneratedSize(meta.size);setGeneration(n=>n+1);
+    }catch(e){setErr(e instanceof Error?e.message:"Could not open the queued map.");}
+    finally{setBusy(false);}
   }
   async function useMap(includePlan:boolean){
     const meta=generatedMeta.current;
@@ -129,6 +160,13 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     <div className="grid min-w-0 gap-4 rounded-2xl border p-3 xl:grid-cols-2 xl:gap-6 xl:p-5">
       <div className="space-y-4">
         <p className="font-display text-xl"><span className="text-flame">Spark</span> map maker</p>
+        {canQueue&&<details open className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Background map artwork ({queue.data?.jobs.length??0})</summary><div className="mt-2 space-y-2">
+          <p className="text-xs text-muted-foreground">Completed artwork and its geography are retained for seven days. Nothing is added to Atlas until you review and import it.</p>
+          {(queue.data?.jobs??[]).map(job=><div key={job.id} className="space-y-1 rounded border p-2"><p className="text-sm font-medium">{job.name}</p><p className="text-xs text-muted-foreground">{new Date(job.createdAt).toLocaleString()} · {job.status==="completed"?"Ready to review":job.status==="running"?"Generating artwork":job.status}</p>{job.error&&<p className="text-xs text-destructive">{job.error}</p>}{job.status==="completed"&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void openQueued(job)}>Review map &amp; geography</Button>}</div>)}
+          <Button type="button" size="sm" variant="ghost" disabled={queue.isFetching} onClick={()=>void queue.refetch()}>Refresh background maps</Button>
+        </div></details>}
+        {queue.isError&&<p className="text-xs text-muted-foreground">Background status unavailable; ordinary map generation remains available. <Button size="sm" variant="ghost" onClick={()=>void queue.refetch()}>Retry</Button></p>}
+        {queueNotice&&<p role="status" className="rounded border p-3 text-sm">{queueNotice}</p>}
         <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="inline-flex rounded-lg border p-0.5" role="tablist">
           {(["lore", "sketch"] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setImg(null);setPlan(null);setReviewed(false); }} className={cn("rounded-md px-3 py-1.5 text-sm", mode === m ? "bg-accent font-medium" : "text-muted-foreground")}>{m === "lore" ? "From lore" : "Sketch it"}</button>)}
@@ -157,6 +195,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           <p className="text-xs text-muted-foreground">Unlocks distances, a scale bar and travel times. Change it any time in map settings.</p></div>
         <div className="space-y-1.5"><Label>Brief</Label><Textarea rows={3} maxLength={1000} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. a shattered northern continent, a great inland sea, volcanic southern isles" /></div>
         {geo.length > 0 && <p className="text-xs text-muted-foreground">Uses your lore: {geo.map((e) => e.name).join(", ")}</p>}
+        {canQueue&&mode==="lore"&&<label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={background} onChange={e=>setBackground(e.target.checked)} className="mt-1"/><span>Render artwork in background<span className="block text-xs text-muted-foreground">Keep Atlas open through geography planning and submission. Then continue elsewhere; the artwork is saved to Activity.</span></span></label>}
         <p className="text-xs text-muted-foreground">Physical geography is prepared before the artwork. Proposed regions are a separate editable layer.</p>
         </fieldset>
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}

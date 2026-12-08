@@ -4,11 +4,13 @@ import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
 import { isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { SKETCH_LEGEND } from "@/lib/ek/sketch-legend";
 import { planSettlement, settlementPrompt } from "@/lib/ek/settlement";
-import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema } from "@/lib/ek/world-plan";
+import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema, type WorldPlan } from "@/lib/ek/world-plan";
 
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
 import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
+import {atlasMapQueueMetaSchema} from "../atlas-map-queue";
+import {z} from "zod";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
@@ -56,7 +58,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const str = (k: string) => { const v = form.get(k); return typeof v === "string" ? v.slice(0, 2000) : ""; };
   const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
   const stream = str("stream") !== "false";
-  const benchmarkModel=str("benchmark_model");
+  const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job");
   const worldMap = kind === "world" || kind === "sketch";
   const globeMap = worldMap && isGlobeMapSize(size);
   if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
@@ -90,12 +92,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const planet = mapLatitudes
     ? planetPrompt(mapLatitudes, Number.isFinite(span) && span > 0 ? span : null, styleRef === "builtin:satellite" || /satellite|orbital/i.test(rules.terrain + rules.view), globeMap) : "";
   if (planet && (kind === "world" || kind === "sketch")) parts.push(planet);
-  let geographyReferenceRequired = false;
+  let geographyReferenceRequired = false,worldPlan:WorldPlan|undefined;
   if ((kind === "world" || kind === "sketch") && form.get("world_plan")) {
     const raw = form.get("world_plan");
     if (typeof raw !== "string" || raw.length > 100_000) return new Response("Invalid world plan.", { status: 400 });
     try {
-      const plan = worldPlanInputSchema.parse(JSON.parse(raw));
+      const plan = worldPlanInputSchema.parse(JSON.parse(raw));worldPlan=plan;
       geographyReferenceRequired = kind === "world" && !!plan.landmasses?.length;
       parts.push(biomeRequestPrompt(plan.requestedBiomes ?? []));
       if(plan.geology?.oceanDepthModel)parts.push("The physical guide includes an approximate shallow continental shelf and deeper offshore ocean colors. Preserve coastline and inland lake positions; do not depict the depth colors as new islands or political borders.");
@@ -148,6 +150,19 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const tier = await userTier(caller.userId);
   if (kind !== "world" && kind !== "sketch" && tier < 2) return new Response("Detailed child maps are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });
   if (isHdSize(size) && tier < 1) return new Response("High-res maps are part of the Smith plan. Upgrade on the Coins page.", { status: 403 });
+  if(backgroundJob){
+    if(kind!=="world"||benchmarkModel||!worldPlan||!geographyReferenceRequired||!image||!z.string().uuid().safeParse(backgroundJob).success)return new Response("Background artwork requires a new planned world and geography guide.",{status:400});
+    const meta=atlasMapQueueMetaSchema.safeParse({plan:worldPlan,size,styleRef,brief,regionDensity:str("region_density"),focusEntryId:str("focus_entry_id")||null,label:str("region_name").slice(0,120)||"World map"});
+    if(!meta.success)return new Response("Invalid background map metadata.",{status:400});
+    if(meta.data.focusEntryId){
+      const focus=await supabase.from("lore_entries").select("id").eq("project_id",projectId).eq("id",meta.data.focusEntryId).maybeSingle();
+      if(focus.error||!focus.data)return new Response("The map subject is unavailable.",{status:403});
+    }
+    const [w,h]=size.split("x").map(Number);
+    const aspectRatio:TencentAspectRatio=globeMap?"2:1":w>h?"3:2":w<h?"2:3":"1:1";
+    const {startDurableAtlasMap}=await import("./durable-atlas-map.server");
+    return startDurableAtlasMap({userId:caller.userId,projectId,id:backgroundJob},meta.data,mode,prompt,image,aspectRatio,isHdSize(size)?"4K":globeMap?"2K":"1.5K");
+  }
   const coinId = await reserveCoins(caller.userId, isHdSize(size) ? "map_hd" : "map", mode);
   if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
   if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
