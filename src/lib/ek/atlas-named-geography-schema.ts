@@ -24,3 +24,5 @@ export const namedGeographyExportSchema=z.object({
 export type NamedGeographyExport=z.infer<typeof namedGeographyExportSchema>;
 export const namedRegionProposalSchema=z.object({areas:z.array(z.object({entryId:id,geometry:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(3).max(40),reason:z.string().max(300)})).max(30)});
 export const namedContinentSuggestionSchema=z.object({assignments:namedContinentAssignmentsSchema});
+// Compact request-local lore indices avoid repeating long UUIDs in vision output.
+export const compactContinentSuggestionSchema=z.object({matches:z.array(z.object({lore:z.number().int().min(0).max(199),anchor:z.number().int().min(0).max(59)})).max(60)});

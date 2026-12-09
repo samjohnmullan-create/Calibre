@@ -41,7 +41,7 @@ function statusError(status:number):GatewayError{
 }
 /** Shared structured Spark actions use the same server-only OpenRouter key as Species Creator.
  * No automatic retry on refusal, timeout, partial output or billing failures. */
-export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|readonly string[]|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low",options?:{maxTokens?:number;label?:string;visionModel?:string}):Promise<z.infer<T>>{
+export async function runStructured<T extends z.ZodTypeAny>(schema:T,instructions:string,text:string,imageDataUrl:string|readonly string[]|null,model=STRUCTURED_TEXT_MODELS.low as string,effort:"low"|"medium"="low",options?:{maxTokens?:number;label?:string;visionModel?:string;reasoningEffort?:"minimal"|"low"}):Promise<z.infer<T>>{
  const apiKey=process.env.OPENROUTER_API_KEY?.trim();
  if(!apiKey)throw new GatewayError(503,"Calibre's server has no OpenRouter API key configured.");
  const images=typeof imageDataUrl==="string"?(imageDataUrl?[imageDataUrl]:[]):imageDataUrl??[];
@@ -51,7 +51,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  for(const image of images)content.push({type:"image_url",image_url:{url:image}});
  const signal=AbortSignal.timeout(115000);
  const started=Date.now();
- const reasoning=structuredReasoning(selected);
+ const reasoning=options?.reasoningEffort?{effort:options.reasoningEffort,exclude:true}:structuredReasoning(selected);
  const send=async(strict:boolean)=>{
   try{return await fetch("https://openrouter.ai/api/v1/chat/completions",{
    method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json","HTTP-Referer":"https://calibreco.com.au","X-Title":"Calibre Spark"},
@@ -80,7 +80,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  if(choice?.message?.refusal||choice?.finish_reason==="content_filter")throw new GatewayError(422,"The selected provider declined the request.");
  if(choice?.finish_reason==="length"){
  console.warn("Spark output limit",{model:selected,task:options?.label??"structured",completionTokens:data?.usage?.completion_tokens,reasoningTokens:data?.usage?.completion_tokens_details?.reasoning_tokens});
- throw new GatewayError(422,options?.label?.startsWith("atlas world plan")?"The geography model reached its output limit before completing the world plan.":options?.label==="lore review"?"The selected model reached its output limit. Choose Facts & connections or a different model and run another review. Your original lore is unchanged.":"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.","output-limit");
+ throw new GatewayError(422,options?.label?.startsWith("atlas world plan")?"The geography model reached its output limit before completing the world plan.":options?.label==="atlas continent identity review"?"The continent matcher reached its output limit. Saved identities and coastline are unchanged; retry missing matches or assign a known continent manually.":options?.label==="atlas named region batch"?"The region planner reached its output limit. Saved proposals are unchanged; try the smaller batch option.":options?.label==="lore review"?"The selected model reached its output limit. Choose Facts & connections or a different model and run another review. Your original lore is unchanged.":"The model ran out of space before completing the review. Try a smaller entry or another Spark mode.","output-limit");
  }
  const value=choice?.message?.content;
  if(typeof value!=="string"||!value.trim())throw new GatewayError(502,"OpenRouter returned no usable answer.");
