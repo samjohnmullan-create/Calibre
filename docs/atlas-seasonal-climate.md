@@ -1,0 +1,9 @@
+# Atlas — seasonal climate preview
+
+Guided world climate and rainfall previews now offer a 12-step circular-orbit explorer, axial tilt from 0° to 45° (Earth-like default 23.44°), and a potential snowfall layer. The four equinox/solstice labels are relative to hemispheres and do not assume a fictional calendar's months or seasons.
+
+The deterministic model calculates daily mean insolation including polar day/night, applies a one-step thermal lag and approximate water-distance moderation (longitude wraps on a world), and redistributes existing annual rainfall with a migrating latitude moisture belt. The average temperature and total precipitation over all steps preserve the original annual fields. Potential snowfall is the frozen share of precipitation expressed as liquid-water equivalent, not snowpack, sea ice or snow depth. Monthly rainfall uses an annualised intensity scale to compare with the annual colour ramp.
+
+This is an optional exploratory local preview, not a new persisted planet setting, atmospheric or ocean circulation solver, or canonical climate revision. Axial tilt does not yet recompute annual climate or habitat classifications. Lakes count as water; distance is a coarse raster proxy, not a geodesic ocean fetch. No existing plans, water, borders, lore, artwork, calendars, or layer approvals are changed. No migration, paid calls, or additional network requests. Subsequent milestones: persisted planetary settings with explicit climate reapproval, annual model recalibration, ocean and pressure-belt modelling, seasonal runoff/ice, imported globe and calendar-linked season selection, and cross-studio climate consumers.
+
+Tests cover polar illumination, hemispheric opposition, conservation, coastal moderation, seam wrapping, zero tilt and invalid inputs. Authenticated browser/mobile testing still required.
