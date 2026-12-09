@@ -43,10 +43,20 @@ function inlandLakeMarks(cells:Uint8Array,land:Uint8Array,previous?:TerrainOverl
   return true;
  };
  const components=maskComponents(cells,2,W,H);
- for(const c of components){
-  const safe=new Uint8Array(W*H);
-  for(const i of c.indices){cells[i]=0;if(interior(i))safe[i]=2;}
-  const kept=maskComponents(safe,2,W,H)[0];
+ const safe=new Uint8Array(W*H),owner=new Int32Array(W*H).fill(-1);
+ // Label the original components once, then find their largest surviving
+ // inland fragments in one pass. Thousands of stray blue pixels must not
+ // trigger a full raster scan for each speck.
+ for(let k=0;k<components.length;k++)for(const i of components[k].indices){
+  cells[i]=0;owner[i]=k;if(interior(i))safe[i]=2;
+ }
+ const largest=new Map<number,{size:number;indices:number[]}>();
+ for(const c of maskComponents(safe,2,W,H)){
+  const k=owner[c.indices[0]];
+  if(!largest.has(k))largest.set(k,c);
+ }
+ for(let k=0;k<components.length;k++){
+  const c=components[k],kept=largest.get(k);
   if(!kept||kept.size<4||kept.size/c.size<.70){review.omitted++;continue;}
   if(kept.size!==c.size)review.trimmed++;
   for(const i of kept.indices)cells[i]=2;
