@@ -232,6 +232,6 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
 
   </>}
   <Button type="button" variant="ghost" size="sm" disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>Refresh saved workspace</Button>
-  {busy&&<p role="status" className="text-xs">Saving or planning this revision…</p>}{notice&&<p role="status" className="text-xs">{notice}</p>}{error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
+  {busy&&<p role="status" className="text-xs">Saving or planning this revision…</p>}{notice&&<p role="status" className="text-xs">{notice}</p>}{error&&error!==draft?.error&&<p role="alert" className="text-xs text-destructive">{error}</p>}
  </section>;
 }
