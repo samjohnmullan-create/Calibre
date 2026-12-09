@@ -20,13 +20,16 @@ import type {Pt} from "@/lib/ek/geometry";
 
 type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"regions"|DevelopmentLayer;
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
-function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
+function LayerPreview({draft,view,blocked,onSaveClimate}:{draft:GuidedDraft;view:Preview;blocked:boolean;onSaveClimate:(axialTilt:number)=>void}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
  const elevationOnly=view==="elevation";
  const grid=useMemo(()=>plan?physicalGrid(elevationOnly?{...plan,lakes:[]}:plan,2,true,192):null,[plan,elevationOnly]);
  const [seasonal,setSeasonal]=useState(false);
  const [phase,setPhase]=useState(0);
- const [tilt,setTilt]=useState(DEFAULT_AXIAL_TILT);
+ const savedTilt=plan?.seasonalClimate?.axialTilt;
+ const [tilt,setTilt]=useState(savedTilt??DEFAULT_AXIAL_TILT);
+ useEffect(()=>{setTilt(savedTilt??DEFAULT_AXIAL_TILT);},[savedTilt]);
+ const climateOpen=draft.coastlineLocked&&draft.approved.length===2&&!draft.planning&&generatedGuidedLayers(draft).includes("climate");
  const [snow,setSnow]=useState(false);
  const climateView=view==="climate"||view==="rainfall";
  const waterDistance=useMemo(()=>grid&&climateView&&seasonal?waterDistanceCells(grid):undefined,[grid,climateView,seasonal]);
@@ -51,14 +54,14 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
  },[grid,view,raster,plan,season,snow]);
  return <div className="space-y-2">
   {climateView&&grid&&<details className="space-y-2 rounded border p-2 text-xs" open={seasonal||undefined}>
-   <summary className="cursor-pointer font-medium">Seasonal climate preview</summary>
+   <summary className="cursor-pointer font-medium">Seasonal climate {savedTilt===undefined?"preview":"· saved tilt "+savedTilt.toFixed(2)+"°"}</summary>
    <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={seasonal} onChange={e=>setSeasonal(e.target.checked)}/> Explore the orbit instead of the annual average</label>
    {seasonal&&<div className="space-y-2">
     <label className="block">Orbit · {seasonalPhaseLabel(phase)} ({phase+1}/{SEASON_PHASES})<input className="block min-h-10 w-full" type="range" min={0} max={SEASON_PHASES-1} step={1} value={phase} onChange={e=>setPhase(Number(e.target.value))}/></label>
     <label className="block">Axial tilt · {tilt.toFixed(1)}°<input className="block min-h-10 w-full" type="range" min={0} max={45} step={0.01} value={tilt} onChange={e=>setTilt(Number(e.target.value))}/></label>
     <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={snow} onChange={e=>setSnow(e.target.checked)}/> Show potential snowfall instead</label>
-    <Button type="button" size="sm" variant="ghost" onClick={()=>{setPhase(0);setTilt(DEFAULT_AXIAL_TILT);setSnow(false);}}>Reset preview</Button>
-    <p className="text-muted-foreground">Equal orbital steps, not calendar months. Approximate Earth-like seasonal circulation; preview only. Approved annual climate, water, biomes and lore are unchanged.</p>
+    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={blocked||!climateOpen||savedTilt===tilt} onClick={()=>onSaveClimate(tilt)}>Save axial tilt to world</Button><Button type="button" size="sm" variant="ghost" onClick={()=>{setPhase(0);setTilt(savedTilt??DEFAULT_AXIAL_TILT);setSnow(false);}}>Reset preview</Button></div>
+    <p className="text-muted-foreground">{!climateOpen?"Reopen Climate to save a new tilt. ":savedTilt===tilt?"This tilt is saved. ":"Preview changes are not saved until you choose Save axial tilt to world. "}Equal orbital steps, not calendar months. The saved setting travels with the world plan; annual climate and accepted water remain unchanged. Review climate and downstream layers before import.</p>
    </div>}
   </details>}
   <div className="relative overflow-hidden rounded border bg-white" style={{aspectRatio:"2 / 1"}}>
@@ -142,7 +145,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
     <div className="flex flex-wrap gap-1.5">
      {(["coastlines",...generated,...(generated.includes("climate")?["rainfall"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
     </div>
-    {viewedAvailable?<LayerPreview draft={draft} view={view}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
+    {viewedAvailable?<LayerPreview key={scope} draft={draft} view={view} blocked={blocked} onSaveClimate={axialTilt=>edit({kind:"setSeasonalClimate",settings:{version:1,axialTilt}})}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
     <div className="space-y-1 text-xs">
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}

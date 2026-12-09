@@ -1,3 +1,4 @@
+import {z} from "zod";
 import {bandMoisture,latAt} from "./climate";
 import type {PlanningGrid} from "./geography-planning";
 
@@ -5,6 +6,9 @@ import type {PlanningGrid} from "./geography-planning";
  * equinox. These are not months in the author's calendar. */
 export const SEASON_PHASES=12;
 export const DEFAULT_AXIAL_TILT=23.44;
+/** Optional authored orbital configuration. Versioned independently of annual climate. */
+export const seasonalClimateSettingsSchema=z.object({version:z.literal(1),axialTilt:z.number().min(0).max(45)});
+export type SeasonalClimateSettings=z.infer<typeof seasonalClimateSettingsSchema>;
 const TAU=Math.PI*2, RAD=Math.PI/180;
 const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 export function solarDeclination(phase:number,tilt:number){

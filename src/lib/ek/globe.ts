@@ -3,6 +3,7 @@ import { windAt } from "@/lib/ek/climate";
 import type { Pt } from "@/lib/ek/geometry";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import { makeGlobeSurvey,globeSurfacePixels,type GlobeSurface,type GlobeSurvey } from "./globe-survey";
+import type {SeasonalField} from "./atlas-seasonal-climate";
 import { globeWeatherGrid, type GlobeTerrain } from "@/lib/ek/globe-weather";
 
 export type GlobeView = { longitude: number; latitude: number; zoom: number };
@@ -248,10 +249,10 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, climateWidth, climateHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       },
       getSurvey(){return survey;},
-      setSurface(surface:GlobeSurface){
+      setSurface(surface:GlobeSurface,seasonal?:SeasonalField){
         const show=surface!=="artwork"&&!!survey&&(surface!=="elevation"||survey.hasElevation);
         gl.uniform1i(surfaceUniform,show?1:0);
-        if(show&&survey&&surface!=="artwork"){gl.activeTexture(gl.TEXTURE3);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,survey.width,survey.height,0,gl.RGBA,gl.UNSIGNED_BYTE,globeSurfacePixels(survey,surface));}
+        if(show&&survey&&surface!=="artwork"){gl.activeTexture(gl.TEXTURE3);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,survey.width,survey.height,0,gl.RGBA,gl.UNSIGNED_BYTE,globeSurfacePixels(survey,surface,seasonal));}
       },
       draw(view: GlobeView, seconds: number, showWeather: boolean) {
         gl.uniform1i(weather, showWeather ? 1 : 0);

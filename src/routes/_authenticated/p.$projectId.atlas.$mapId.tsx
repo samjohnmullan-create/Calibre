@@ -309,9 +309,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     geography: elev.geography,
+    seasonalClimate: elev.seasonalClimate,
     latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
     spanKm: spanKm ?? spanForScale(map.scale),
-  }), [elev.model,elev.geography, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale]);
+  }), [elev.model,elev.geography,elev.seasonalClimate, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale]);
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
