@@ -198,13 +198,13 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    const settings=seasonalClimateSettingsSchema.parse(action.settings);
    // When circulation feedback is active, the new tilt also changes the annual
    // estimate. Accepted water is never rewritten. Downstream review is required.
-   next={...current,physical:{...current.physical!,seasonalClimate:settings,biomes:[],customBiomes:undefined},generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
+   next={...current,physical:{...current.physical!,seasonalClimate:settings,biomes:[],customBiomes:undefined,biomeZoneReview:undefined},generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "setClimateFeedback":{
    requireOpenLayer(current,"climate");
    if(!generatedGuidedLayers(current).includes("climate"))throw Error("Generate and review the climate layer before selecting its model.");
    const old=current.physical!;
-   const physical={...old,climateFeedback:action.enabled?"circulation-v1" as const:undefined,biomes:[],customBiomes:undefined};
+   const physical={...old,climateFeedback:action.enabled?"circulation-v1" as const:undefined,biomes:[],customBiomes:undefined,biomeZoneReview:undefined};
    next={...current,physical,generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "generateLayer":{

@@ -1,6 +1,7 @@
 import type {PreparedWorldPlanning} from "./world-plan-prepared.server";
 import type {GuidedDraft} from "../atlas-guided-draft";
-import {atlasWorldDraftSchema} from "../world-plan";
+import {atlasWorldDraftSchema,loreBiomePrompt,biomeRequestPrompt} from "../world-plan";
+import {NATURAL_BIOMES,FANTASY_BIOMES} from "../climate";
 import {sparkStagedElevation,sparkStagedBiomes} from "../atlas-staged-geography";
 import {effortFor,modelFor,type SparkMode} from "../spark-modes";
 import {terrainPlanningDirection} from "../terrain-detail";
@@ -21,7 +22,7 @@ export async function executeStagedSpark(prepared:PreparedWorldPlanning,draft:Gu
   }
   if(!draft.physical)throw Error("Approved physical layers are missing.");
   const {elevation,rivers,lakes,latitudes}=draft.physical;
-  const result=await runStructured(schema.pick({biomes:true}),instruction+"\nBIOME ZONES ONLY. Read the existing elevation and hydrology; use the latitude, height and rainfall constraints. Natural climate classification is already computed; propose authored zones or explicitly requested fantasy anomalies only. Do not invent magical zones unrequested. Keep each zone on land and avoid lakes. Prior physical data: "+JSON.stringify({elevation,rivers,lakes,latitudes}),prepared.text,null,modelFor("write",mode),effortFor(mode),{label:"atlas biome layer",maxTokens:10000});
-  return {ok:true as const,plan:sparkStagedBiomes(draft.physical,request,result.biomes,prepared.loreBiomes)};
+  const result=await runStructured(schema.pick({biomes:true}),instruction+"\nBIOME ZONES ONLY. Read the existing elevation and hydrology; use the latitude, height and rainfall constraints. Natural climate classification is already computed; propose authored zones or explicitly requested fantasy anomalies only. Do not invent magical zones unrequested. Keep each zone on land and avoid lakes. Return an empty list if no explicit lore or requested zone is appropriate; never duplicate the natural climate layer. Use EXACT catalog IDs or the supplied lore IDs as kind. Natural catalog: "+NATURAL_BIOMES.map(b=>b.id).join(", ")+". Fantasy catalog (only where explicitly supported): "+FANTASY_BIOMES.map(b=>b.id).join(", ")+". "+biomeRequestPrompt(request.requestedBiomes)+loreBiomePrompt(prepared.loreBiomes)+" Prior physical data: "+JSON.stringify({elevation,rivers,lakes,latitudes}),prepared.text,null,modelFor("write",mode),effortFor(mode),{label:"atlas biome layer",maxTokens:10000});
+  return {ok:true as const,plan:sparkStagedBiomes(draft.physical,request,result.biomes,prepared.loreBiomes,prepared.text)};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"The selected layer could not be planned."};}
 }
