@@ -21,7 +21,7 @@ import type {Pt} from "@/lib/ek/geometry";
 
 type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"circulation"|"regions"|DevelopmentLayer;
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
-function LayerPreview({draft,view,blocked,onSaveClimate}:{draft:GuidedDraft;view:Preview;blocked:boolean;onSaveClimate:(axialTilt:number)=>void}){
+function LayerPreview({draft,view,blocked,onSaveClimate,onFeedback}:{draft:GuidedDraft;view:Preview;blocked:boolean;onSaveClimate:(axialTilt:number)=>void;onFeedback:(enabled:boolean)=>void}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
  const elevationOnly=view==="elevation";
  const grid=useMemo(()=>plan?physicalGrid(elevationOnly?{...plan,lakes:[]}:plan,2,true,192):null,[plan,elevationOnly]);
@@ -54,6 +54,12 @@ function LayerPreview({draft,view,blocked,onSaveClimate}:{draft:GuidedDraft;view
   ctx.putImageData(image,0,0);
  },[grid,view,raster,plan,season,snow]);
  return <div className="space-y-2">
+  {climateView&&grid&&<details className="space-y-2 rounded border p-2 text-xs">
+   <summary className="cursor-pointer font-medium">Annual climate model · {plan?.climateFeedback?"Circulation feedback":"Standard"}</summary>
+   <p className="text-muted-foreground">Circulation feedback adds bounded effects from orbital insolation, pressure belts and upwind ocean heat to the original terrain climate. Reclassification uses these estimates, not painted colours. It is an approximate model.</p>
+   <Button type="button" size="sm" variant="outline" disabled={blocked||!climateOpen} onClick={()=>{if(window.confirm("Save this annual climate model? Re-review climate and regenerate downstream proposals. Existing accepted rivers and lakes remain; reopen Hydrology separately if they need recalculation. Previous revisions remain available."))onFeedback(!plan?.climateFeedback);}}>{plan?.climateFeedback?"Return to standard model":"Use circulation feedback"}</Button>
+   {!climateOpen&&<p className="text-muted-foreground">Reopen the climate layer to change its saved model.</p>}
+  </details>}
   {climateView&&grid&&<details className="space-y-2 rounded border p-2 text-xs" open={seasonal||undefined}>
    <summary className="cursor-pointer font-medium">Seasonal climate {savedTilt===undefined?"preview":"· saved tilt "+savedTilt.toFixed(2)+"°"}</summary>
    <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={seasonal} onChange={e=>setSeasonal(e.target.checked)}/> Explore the orbit instead of the annual average</label>
@@ -62,7 +68,7 @@ function LayerPreview({draft,view,blocked,onSaveClimate}:{draft:GuidedDraft;view
     <label className="block">Axial tilt · {tilt.toFixed(1)}°<input className="block min-h-10 w-full" type="range" min={0} max={45} step={0.01} value={tilt} onChange={e=>setTilt(Number(e.target.value))}/></label>
     <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={snow} onChange={e=>setSnow(e.target.checked)}/> Show potential snowfall instead</label>
     <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={blocked||!climateOpen||savedTilt===tilt} onClick={()=>onSaveClimate(tilt)}>Save axial tilt to world</Button><Button type="button" size="sm" variant="ghost" onClick={()=>{setPhase(0);setTilt(savedTilt??DEFAULT_AXIAL_TILT);setSnow(false);}}>Reset preview</Button></div>
-    <p className="text-muted-foreground">{!climateOpen?"Reopen Climate to save a new tilt. ":savedTilt===tilt?"This tilt is saved. ":"Preview changes are not saved until you choose Save axial tilt to world. "}Equal orbital steps, not calendar months. The saved setting travels with the world plan; annual climate and accepted water remain unchanged. Review climate and downstream layers before import.</p>
+    <p className="text-muted-foreground">{!climateOpen?"Reopen Climate to save a new tilt. ":savedTilt===tilt?"This tilt is saved. ":"Preview changes are not saved until you choose Save axial tilt to world. "}Equal orbital steps, not calendar months. The saved setting travels with the world plan. Annual estimates change with tilt when circulation feedback is enabled; accepted water remains unchanged. Review climate and downstream layers before import.</p>
    </div>}
   </details>}
   <div className="relative overflow-hidden rounded border bg-white" style={{aspectRatio:"2 / 1"}}>
@@ -146,7 +152,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
     <div className="flex flex-wrap gap-1.5">
      {(["coastlines",...generated,...(generated.includes("climate")?["rainfall","circulation"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="circulation"?"Circulation":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
     </div>
-    {viewedAvailable&&view==="circulation"&&draft.physical?<AtlasCirculationPanel key={scope} geography={draft.physical} latitudes={draft.physical.latitudes} axialTilt={draft.physical.seasonalClimate?.axialTilt}/>:viewedAvailable?<LayerPreview key={scope} draft={draft} view={view} blocked={blocked} onSaveClimate={axialTilt=>edit({kind:"setSeasonalClimate",settings:{version:1,axialTilt}})}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
+    {viewedAvailable&&view==="circulation"&&draft.physical?<AtlasCirculationPanel key={scope} geography={draft.physical} latitudes={draft.physical.latitudes} axialTilt={draft.physical.seasonalClimate?.axialTilt}/>:viewedAvailable?<LayerPreview key={scope} draft={draft} view={view} blocked={blocked} onSaveClimate={axialTilt=>edit({kind:"setSeasonalClimate",settings:{version:1,axialTilt}})} onFeedback={enabled=>edit({kind:"setClimateFeedback",enabled})}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
     <div className="space-y-1 text-xs">
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}
