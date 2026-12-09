@@ -1,6 +1,6 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
-import {AtlasRegionOverlayPanel,readRegionProposal} from "./AtlasRegionOverlayPanel";
-import {AtlasTerrainOverlayPanel,readTerrainProposal} from "./AtlasTerrainOverlayPanel";
+import {AtlasRegionOverlayPanel} from "./AtlasRegionOverlayPanel";
+import {AtlasTerrainOverlayPanel} from "./AtlasTerrainOverlayPanel";
 import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {AtlasSeasonalWaterPanel} from "@/components/ek/atlas/AtlasSeasonalWaterPanel";
@@ -131,22 +131,14 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
   void work(async()=>{
    const r=await regionImage({data:{projectId,expected:row.revision,direction}});
    if(!r.ok)throw Error(r.error);
-   accept(r.current);
-   if(scopeRef.current!==scope)return;
-   const overlay=await readRegionProposal(r.source,r.current.draft.request.approvedCoastlines);
-   const saved=await change({data:{projectId,expected:r.current.revision,action:{kind:"setRegionOverlay",overlay}}});
-   if(!saved.ok)throw Error(saved.error);
-   accept(saved.current);if(scopeRef.current===scope)setNotice("Region overlay saved. Select and name areas before approving.");
+   accept(r.current);if(scopeRef.current===scope)setNotice("Region overlay clipped to your locked coastline and saved. Select and name areas before approving.");
   });
  }
  function runTerrainImage(direction:string){
   if(!row||!draft||!draft.coastlineLocked||draft.regionStage==="open"||draft.planning||draft.approved.length)return;
   void work(async()=>{
    const r=await regionImage({data:{projectId,expected:row.revision,direction,stage:"terrain"}});
-   if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current!==scope)return;
-   const overlay=await readTerrainProposal(r.source,r.current.draft.request.approvedCoastlines);
-   const saved=await change({data:{projectId,expected:r.current.revision,action:{kind:"setTerrainOverlay",overlay,seed:crypto.getRandomValues(new Uint32Array(1))[0]}}});
-   if(!saved.ok)throw Error(saved.error);accept(saved.current);if(scopeRef.current===scope){setView("elevation");setNotice("Terrain overlay and physical candidate saved. Review mountains and water.");}
+   if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current===scope){setView("elevation");setNotice("Terrain overlay and physical candidate saved. Review mountains and water.");}
   });
  }
  function runPlan(stage?:"elevation"|"biomes"){
