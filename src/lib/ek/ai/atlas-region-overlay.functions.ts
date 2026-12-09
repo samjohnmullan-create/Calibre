@@ -62,7 +62,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
      }else{
       const overlay=traceTerrainOverlay(rgba,request.approvedCoastlines);
       finished=changeGuidedDraft(finished,{kind:"setTerrainOverlay",overlay,seed:crypto.getRandomValues(new Uint32Array(1))[0]});
-      pixels=terrainOverlayPixels(overlay);
+      pixels=terrainOverlayPixels(finished.terrainOverlay??overlay);
      }
      // Return a clean, registered transparent raster, never provider matte.
      const frame=padAtlasRaster(pixels,REGION_WIDTH,REGION_HEIGHT);

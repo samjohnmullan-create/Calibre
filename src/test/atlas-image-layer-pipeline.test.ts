@@ -2,10 +2,10 @@
 import {describe,it,expect} from "vitest";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
 import {REGION_WIDTH as W,REGION_HEIGHT as H,REGION_PALETTE,traceRegionOverlay,vectorizeRegionOverlay} from "@/lib/ek/atlas-region-overlay";
-import {traceTerrainOverlay,terrainOverlayPixels,terrainOverlayPrompt,TERRAIN_COLORS,physicalFromTerrainOverlay} from "@/lib/ek/atlas-terrain-overlay";
+import {traceTerrainOverlay,terrainOverlayPixels,terrainOverlayPrompt,TERRAIN_COLORS,physicalFromTerrainOverlay,terrainCandidateFromOverlay,decodeTerrain} from "@/lib/ek/atlas-terrain-overlay";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {boundaryWithin} from "@/lib/ek/lore-drafts";
-import {guidedRequestSchema} from "@/lib/ek/atlas-guided-draft";
+import {guidedRequestSchema,changeGuidedDraft} from "@/lib/ek/atlas-guided-draft";
 import {padAtlasRaster} from "@/lib/ek/ai/atlas-layer-image.server";
 import {cropCategoricalLayer,fillNearbyLand} from "@/lib/ek/atlas-overlay-mask";
 import {encodeAtlasPng} from "@/lib/ek/ai/atlas-geography-png.server";
@@ -50,5 +50,47 @@ describe("server-side categorical mask registration",()=>{
  it("repairs nearby land without crossing a water gap or creating new colours",()=>{
   const cells=Uint8Array.from([1,0,0,0,0,0,2]),land=Uint8Array.from([1,1,1,0,1,1,1]);
   expect(Array.from(fillNearbyLand(cells,land,7,1,2))).toEqual([1,1,1,0,2,2,2]);
+ });
+});
+
+describe("partial terrain recovery",()=>{
+ const request=guidedRequestSchema.parse({projectId:"00000000-0000-4000-8000-000000000001",brief:"Original",context:"",north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:null,requestedBiomes:[],coastlineDetail:"exact",islandDensity:"lore",reliefDetail:"smooth",landBalance:"balanced",approvedCoastlines:coast,size:"2048x1024",styleRef:"builtin:parchment",regionDensity:"moderate",label:"World"});
+ function fixture(){
+  const rgba=new Uint8ClampedArray(W*H*4);
+  const paint=(x0:number,y0:number,x1:number,y1:number,color:readonly number[])=>{
+   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)rgba.set([...color,255],(y*W+x)*4);
+  };
+  paint(35,28,75,34,TERRAIN_COLORS[0]); // valid mountain belt
+  paint(95,45,103,51,TERRAIN_COLORS[1]); // valid inland lake
+  paint(45,14,57,22,TERRAIN_COLORS[1]); // minor coastal contact, removable
+  paint(80,13,88,16,TERRAIN_COLORS[1]); // mostly coastal, omit
+  paint(0,90,2,95,TERRAIN_COLORS[1]); // seam, omit
+  return rgba;
+ }
+ it("retains inland mountains and lakes, trims minor contact and reports discarded lake marks",()=>{
+  const traced=traceTerrainOverlay(fixture(),coast);
+  expect(traced.lakeReview).toEqual({trimmed:1,omitted:2});
+  const candidate=terrainCandidateFromOverlay(request,traced,42),land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H);
+  expect(candidate.physical.landmasses).toEqual(coast.rings);
+  expect(candidate.physical.elevation.peaks.length).toBeGreaterThan(0);
+  expect(candidate.physical.lakes).toHaveLength(2);
+  const final=decodeTerrain(candidate.overlay);
+  const lakeMask=plannedLandMask({landmasses:candidate.physical.lakes.map(l=>l.pts),lakes:[]},W,H);
+  for(let i=0;i<final.length;i++){
+   expect(final[i]===2).toBe(lakeMask[i]===1);
+   if(final[i]===2){expect(land[i]).toBe(1);expect(land[i-1]).toBe(1);expect(land[i+1]).toBe(1);expect(land[i-W]).toBe(1);expect(land[i+W]).toBe(1);}
+  }
+  expect(candidate.overlay.lakeReview?.omitted).toBe(2);
+  const locked=changeGuidedDraft(null,{kind:"captureAndLock",request:{...request,approvedCoastlines:{...coast,proceduralSeed:42}}});
+  const skipped=changeGuidedDraft(locked,{kind:"skipRegionOverlay"});
+  const saved=changeGuidedDraft(skipped,{kind:"setTerrainOverlay",overlay:traced,seed:42});
+  expect(saved.terrainOverlay).toEqual(candidate.overlay);
+  expect(saved.physical?.lakes).toHaveLength(2);
+  expect(saved.approved).toEqual([]);
+ },15000);
+ it("never invents a lake when only a coastal mark is supplied",()=>{
+  const rgba=new Uint8ClampedArray(W*H*4);
+  for(let y=14;y<16;y++)for(let x=45;x<65;x++)rgba.set([...TERRAIN_COLORS[1],255],(y*W+x)*4);
+  expect(()=>traceTerrainOverlay(rgba,coast)).toThrow();
  });
 });

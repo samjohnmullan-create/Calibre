@@ -14,7 +14,7 @@ import {generateLocalPhysicalLayer} from "./atlas-staged-geography";
 import {proposeWorldRegions} from "./world-regions";
 import {seasonalClimateSettingsSchema} from "./atlas-seasonal-climate";
 import {regionOverlaySchema,validateRegionOverlay,vectorizeRegionOverlay} from "./atlas-region-overlay";
-import {terrainOverlaySchema,validateTerrainOverlay,physicalFromTerrainOverlay} from "./atlas-terrain-overlay";
+import {terrainOverlaySchema,validateTerrainOverlay,terrainCandidateFromOverlay} from "./atlas-terrain-overlay";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
 export type GuidedPhysicalLayer=typeof guidedPhysicalLayers[number];
 export const guidedPresentationSchema=z.object({size:z.enum(["2048x1024","4096x2048"]),styleRef:z.string().min(1).max(128),artworkModel:atlasWorldArtworkModelSchema.nullable(),regionDensity:z.enum(["off","sparse","moderate","dense"])}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
@@ -167,7 +167,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "setTerrainOverlay":{
    if(!current.coastlineLocked||current.regionStage==="open"||current.approved.length)throw Error("Review the regions and reopen elevation before replacing terrain.");
-   const overlay=validateTerrainOverlay(action.overlay,current.request.approvedCoastlines),physical=physicalFromTerrainOverlay(current.request,overlay,action.seed);
+   const {overlay,physical}=terrainCandidateFromOverlay(current.request,action.overlay,action.seed);
    next={...current,terrainOverlay:overlay,physical,generated:["elevation","hydrology"],regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "approveTerrainOverlay":{
