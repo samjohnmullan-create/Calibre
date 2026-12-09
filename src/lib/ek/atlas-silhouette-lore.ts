@@ -1,16 +1,12 @@
 import {z} from "zod";
+import {publicCanonical,atlasGeographicScope} from "./geographic-realm";
+import type {PolarSettings} from "./polar-settings";
 export type CoastlineLoreEntry={id:string;type:string;name:string;realm_id:string|null;summary?:string|null;is_secret?:boolean|null;properties?:unknown};
 /** No cross-realm or secret facts. Without an explicit selected world,
  * only auto-select when there is one unambiguous world/realm. */
 export function coastlineLoreScope(entries:readonly CoastlineLoreEntry[],focusEntryId:string|null){
- const safe=entries.filter(e=>!e.is_secret&&(e.type==="world"||e.type==="continent"));
- const worlds=safe.filter(e=>e.type==="world");
- const chosen=focusEntryId?safe.find(e=>e.id===focusEntryId&&e.type==="world"):worlds.length===1?worlds[0]:undefined;
- if(focusEntryId&&!chosen)return [];
- if(!chosen&&worlds.length>1)return [];
- if(chosen)return safe.filter(e=>e.id===chosen.id||e.type==="continent"&&e.realm_id===chosen.realm_id&&(chosen.realm_id!==null||worlds.length===1)).sort((a,b)=>a.type==="world"?-1:b.type==="world"?1:a.name.localeCompare(b.name)).slice(0,25);
- const realms=new Set(safe.map(e=>e.realm_id));
- return realms.size<=1?safe.slice(0,25):[];
+ const safe=entries.filter(e=>publicCanonical(e)&&(e.type==="world"||e.type==="continent"));
+ return atlasGeographicScope(safe,focusEntryId).sort((a,b)=>a.type==="world"?-1:b.type==="world"?1:a.name.localeCompare(b.name)).slice(0,25);
 }
 const explicitPole=z.enum(["land","ice","ocean"]);
 export const silhouetteSettingsSchema=z.object({
@@ -23,4 +19,31 @@ export function silhouetteLoreText(entries:readonly CoastlineLoreEntry[]){
   const props=(Array.isArray(e.properties)?e.properties:[]).filter(p=>p&&typeof p.key==="string"&&/continent|landmass|geograph|coast|island|ocean|sea|pole|hemisphere|latitude|location|border|size|shape|position/i.test(p.key)).slice(0,6).map(p=>String(p.key).slice(0,80)+": "+String(p.value??"").slice(0,140));
   return [e.type+" "+e.name.slice(0,100),e.summary?.slice(0,300),...props].filter(Boolean).join(" · ");
  }).join("\n").slice(0,6500);
+}
+
+
+export type LandmassRole="major"|"northPole"|"southPole"|"islands";
+export function landmassRole(entry:CoastlineLoreEntry):LandmassRole{
+ const properties=Array.isArray(entry.properties)?entry.properties:[];
+ const kind=properties.find(p=>p&&typeof p.key==="string"&&/^(landmass type|landmass kind|geographic kind)$/i.test(p.key.trim()))?.value;
+ const explicit=String(kind??"").trim().toLowerCase();
+ if(/^(major continent|continent|mainland)$/.test(explicit))return "major";
+ if(/^(north pole|north polar land)$/.test(explicit))return "northPole";
+ if(/^(south pole|south polar land)$/.test(explicit))return "southPole";
+ if(/^(island|islands|island chain|island arc|archipelago)$/.test(explicit))return "islands";
+ const summary=(entry.summary??"").trim().toLowerCase();
+ if(/^(the )?north pole(?:\s|$)/.test(summary))return "northPole";
+ if(/^(the )?south pole(?:\s|$)/.test(summary))return "southPole";
+ const description=summary.includes("—")?summary.split("—")[1]?.trim()??"":summary;
+ if(/^(a |an |the )?(volcanic )?(island (arc|chain|group)|archipelago)(?:\s|$|[.,])/.test(description))return "islands";
+ return "major";
+}
+export function coastlineLandmassCounts(entries:readonly CoastlineLoreEntry[],poles:PolarSettings){
+ const continents=entries.filter(e=>e.type==="continent"),roles=continents.map(landmassRole);
+ const mainland=roles.filter(r=>r==="major").length,polar=roles.filter(r=>r==="northPole"||r==="southPole").length,islands=roles.filter(r=>r==="islands").length;
+ const landPoles=Number(poles.north==="land")+Number(poles.south==="land");
+ return {entries:continents.length,mainland,polar,islands,landPoles,major:Math.max(1,mainland+landPoles)};
+}
+export function coastlineRoleText(entries:readonly CoastlineLoreEntry[]){
+ return entries.filter(e=>e.type==="continent").map(e=>e.name.slice(0,100)+": "+({major:"major continental mainland",northPole:"north polar record; follow selected north pole type",southPole:"south polar record; follow selected south pole type",islands:"secondary island chain, not a separate major mainland"})[landmassRole(e)]).join("; ");
 }

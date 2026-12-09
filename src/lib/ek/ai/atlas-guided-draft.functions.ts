@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,validateLorePlacements} from "../atlas-lore-bindings";
 import {createServerFn} from "@tanstack/react-start";
 import type {SupabaseClient} from "@supabase/supabase-js";
@@ -43,9 +44,8 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
      const set=materializeLoreBindings(next,true);
      if(set?.items.length){
       const ids=[...new Set(set.items.map(i=>i.entryId))];
-      const read=await context.supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",data.projectId).in("id",ids);
-      if(read.error)throw Error("Could not verify existing lore.");
-      validateLorePlacements(set,read.data??[],next.physical??undefined);
+      const entries=(await readResolvedAtlasLore(context.supabase,data.projectId,true)).filter(e=>ids.includes(e.id));
+      validateLorePlacements(set,entries,next.physical??undefined);
      }
     }
    }

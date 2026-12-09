@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "../geographic-realm-data";
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
@@ -38,9 +39,8 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     if(!rules)throw Error("Choose an available final map style.");
     prompt=seedreamTier?(await import("./atlas-map-benchmark")).atlasBenchmarkPrompt(rules,request.brief,true,row.draft.physical??undefined)+"\nUse the first reference as the physical placement guide, not a flat colour palette. The second reference fixes the land and inland-water silhouette. Render natural habitat transitions, continuous detailed ridges, and no polygon-shaped fills.":finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
    }else{
-    const read=await context.supabase.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",stage==="regions"?["world","continent","region"]:["world","continent","region","landmark"]).order("name").limit(250);
-    if(read.error)throw Error("Could not read layer-specific geographic lore.");
-    const entries=read.data??[],focus=request.focusEntryId&&entries.some(e=>e.id===request.focusEntryId&&e.type==="world")?request.focusEntryId:null;
+    const entries=await readResolvedAtlasLore(context.supabase,data.projectId),focus=request.focusEntryId;
+    if(focus&&!entries.some(e=>e.id===focus&&e.type==="world"))throw Error("The selected world has no resolved geographic lore. Review the world links first.");
     prompt=stage==="regions"?regionOverlayPrompt(regionLoreScope(entries,focus),data.direction,request.regionDensity):terrainOverlayPrompt(terrainLoreScope(entries,focus),data.direction,row.draft.regionStage==="approved"&&!!row.draft.regionOverlay);
    }
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");

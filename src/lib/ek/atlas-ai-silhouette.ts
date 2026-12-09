@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {landBalanceSchema,worldLandBalanceTarget,type LandBalance} from "./world-land-balance";
-import {silhouetteLoreText,type CoastlineLoreEntry} from "./atlas-silhouette-lore";
+import {silhouetteLoreText,coastlineRoleText,type CoastlineLoreEntry} from "./atlas-silhouette-lore";
 import {traceCoastlineStudy} from "./coastline-study";
 import {assertNotEarthSilhouette,assertOriginalImageCoastline} from "./atlas-earth-screen";
 
@@ -23,6 +23,7 @@ export function aiSilhouettePrompt(settings:SilhouetteImageSettings,lore:readonl
   polarDirection(settings.poles),
   "Do not reproduce Earth or recognizable real continents. Avoid generic Earth-shaped arrangements, repeated oval islands, corner clusters or a grid. No inland lakes, rivers, mountains, ice, regions, labels, borders, grids, texture, shading, typography or final artwork. This stage is continental shape only.",
   brief.trim()?"Author's coastline direction: "+brief.trim().slice(0,700):"",
+  lore.length?"Named landmass roles: "+coastlineRoleText(lore):"",
   lore.length?"World and continent lore only: "+silhouetteLoreText(lore).slice(0,3000):"",
   "Return the single framed silhouette image."
  ].filter(Boolean).join("\n");

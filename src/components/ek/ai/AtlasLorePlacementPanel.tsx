@@ -1,3 +1,4 @@
+import {effectiveAtlasLore} from "@/lib/ek/geographic-realm";
 import {useState,useMemo,useRef,useEffect,type KeyboardEvent} from "react";
 import {useServerFn} from "@tanstack/react-start";
 import {SparkButton} from "@/components/ek/SparkButton";
@@ -18,11 +19,12 @@ const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
 const field="w-full min-w-0 rounded-md border bg-background px-2 py-2 text-sm";
 export function AtlasLorePlacementPanel({draft,revision,projectId,disabled,onChange}:{draft:GuidedDraft;revision?:number;projectId:string;disabled:boolean;onChange:(action:GuidedChange)=>void}){
  const lore=useLoreIndex(projectId),realms=useRealms(projectId),relationships=useRelationships(projectId),chronology=useProjectChronology(projectId);
+ const resolvedLore=useMemo(()=>effectiveAtlasLore(lore.data??[],relationships.data??[]),[lore.data,relationships.data]);
  const bindings=draft.loreBindings,realmId=bindings?.realmId??"";
  const calendar=calendarForRealm(chronology.data?.calendars??[],realmId||null);
  const [kind,setKind]=useState<LoreOverlayKind>("political"),[anchor,setAnchor]=useState(""),[entryId,setEntryId]=useState(""),[from,setFrom]=useState(""),[to,setTo]=useState(""),[yearText,setYearText]=useState("");
  const year=yearText.trim()?parseCalendarYear(yearText,calendar):null,yearInvalid=!!yearText.trim()&&(year===null||Math.abs(year)>1000000000);
- const entries=useMemo(()=>(lore.data??[]).filter(e=>bindableLore(e,realmId,kind)).sort((a,b)=>a.name.localeCompare(b.name)),[lore.data,realmId,kind]);
+ const entries=useMemo(()=>resolvedLore.filter(e=>bindableLore(e,realmId,kind)).sort((a,b)=>a.name.localeCompare(b.name)),[resolvedLore,realmId,kind]);
  const anchors=useMemo(()=>bindingAnchors(draft,kind),[draft,kind]);
  const selectedEntry=entries.find(e=>e.id===entryId);
  const selectedAnchor=anchors.find(a=>String(a.index)===anchor);
@@ -41,21 +43,21 @@ export function AtlasLorePlacementPanel({draft,revision,projectId,disabled,onCha
   }catch(e){if(scopeRef.current===suggestionScope)setSuggestionNote(e instanceof Error?e.message:"Could not suggest areas.");}
   finally{suggestionBusy.current=false;setSuggesting(false);}
  }
- const ready=!!realmId&&!!chronology.data&&!chronology.isError&&!lore.isError&&!realms.isError&&!!lore.data;
+ const ready=!!realmId&&!!chronology.data&&!chronology.isError&&!lore.isError&&!realms.isError&&!relationships.isError&&!!lore.data&&!!relationships.data;
  const editable=ready&&!disabled&&!bindings?.approved;
  const current=useMemo(()=>{try{return materializeLoreBindings(draft,true);}catch{return undefined;}},[draft]);
- const hint=useMemo(()=>{if(!entryId||yearInvalid||!ready||!relationships.data)return [];return relatedBindingAnchors(draft,entryId,kind,year,lore.data??[],relationships.data);},[draft,entryId,kind,year,yearInvalid,ready,lore.data,relationships.data]);
- const visible=(current?.items??[]).filter(item=>{const e=(lore.data??[]).find(e=>e.id===item.entryId&&bindableLore(e,realmId,item.kind));return !!e&&!yearInvalid&&bindingAtYear(item,e,year);});
+ const hint=useMemo(()=>{if(!entryId||yearInvalid||!ready||!relationships.data)return [];return relatedBindingAnchors(draft,entryId,kind,year,resolvedLore,relationships.data);},[draft,entryId,kind,year,yearInvalid,ready,resolvedLore,relationships.data]);
+ const visible=(current?.items??[]).filter(item=>{const e=resolvedLore.find(e=>e.id===item.entryId&&bindableLore(e,realmId,item.kind));return !!e&&!yearInvalid&&bindingAtYear(item,e,year);});
  let issue="";let candidate:LorePlacementSet|undefined;
  if(editable&&selectedEntry&&selectedAnchor&&years&&bindings){
-  try{candidate=validateLorePlacements({realmId,items:[...(current?.items??[]),{id:"00000000-0000-4000-8000-000000000000",kind,anchor:selectedAnchor.index,entryId,from:years.valid_from,to:years.valid_to,geometry:selectedAnchor.geometry}]},lore.data??[],draft.physical??undefined);}
+  try{candidate=validateLorePlacements({realmId,items:[...(current?.items??[]),{id:"00000000-0000-4000-8000-000000000000",kind,anchor:selectedAnchor.index,entryId,from:years.valid_from,to:years.valid_to,geometry:selectedAnchor.geometry}]},resolvedLore,draft.physical??undefined);}
   catch(e){issue=e instanceof Error?e.message:"Invalid placement.";}
  }
  function period(b:{from:number|null;to:number|null}){return (b.from===null?"Open start":formatYear(b.from,calendar))+" – "+(b.to===null?"Open end":formatYear(b.to,calendar));}
  return <details className="space-y-3 rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Optional · existing lore, borders &amp; history {bindings?.approved?"· Approved":""}</summary>
  <p className="text-xs text-muted-foreground">Attach existing canonical entries to approved geography. A kingdom can span several regions; language, religion and culture can overlap borders. Different eras can use the same region. These are reviewed map placements, not newly generated ownership relationships or lore.</p>
  <div className="space-y-1.5"><Label htmlFor="atlas-binding-realm">World calendar</Label><select id="atlas-binding-realm" className={field} value={realmId} disabled={disabled||!!bindings?.approved||!!bindings?.items.length||!realms.data} onChange={e=>{if(e.target.value){setEntryId("");setAnchor("");onChange({kind:"setBindingRealm",realmId:e.target.value});}}}><option value="">Choose an existing world</option>{(realms.data??[]).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
- {realmId&&<><p className="text-xs text-muted-foreground">Only public, canonical entries assigned to this world are eligible. Unassigned, secret and other-world lore is deliberately excluded. {calendar?"Using "+calendar.name+".":"Using whole local years."}</p>
+ {realmId&&<><p className="text-xs text-muted-foreground">Only public, canonical entries with a resolved world are eligible. Unresolved, conflicting, secret and other-world lore is excluded. {calendar?"Using "+calendar.name+".":"Using whole local years."}</p>
  {!ready?<p role="status" className="text-xs">World lore or calendar is unavailable. Refresh before editing.</p>:<>
  <div className="space-y-1"><Label htmlFor="atlas-binding-view-year">Preview year (optional)</Label><Input id="atlas-binding-view-year" value={yearText} onChange={e=>setYearText(e.target.value)} placeholder="Blank = all eras"/>{yearInvalid&&<p className="text-xs text-destructive">Enter a valid whole local year.</p>}</div>
  <div className="overflow-hidden rounded border bg-[#31536c]" style={{aspectRatio:"2 / 1"}}>
@@ -79,7 +81,7 @@ export function AtlasLorePlacementPanel({draft,revision,projectId,disabled,onCha
   {!years&&<p role="alert" className="text-xs text-destructive">Use valid whole years in chronological order.</p>}{issue&&<p role="alert" className="text-xs text-destructive">{issue}</p>}
   <Button type="button" className="w-full min-h-11 whitespace-normal" disabled={!candidate||!selectedAnchor||!years||!selectedEntry} onClick={()=>{if(candidate&&selectedAnchor&&years&&selectedEntry){onChange({kind:"addLoreBinding",binding:{id:crypto.randomUUID(),kind,anchor:selectedAnchor.index,entryId:selectedEntry.id,from:years.valid_from,to:years.valid_to}});}}}>Save linked placement</Button>
  </div>}
- <div className="space-y-1.5">{(bindings?.items??[]).map(b=>{const e=(lore.data??[]).find(e=>e.id===b.entryId&&bindableLore(e,realmId,b.kind));return <div key={b.id} className="flex flex-wrap items-start justify-between gap-2 rounded border p-2 text-xs"><div><b>{e?.name??"Unavailable or no longer eligible lore"}</b><p>{loreOverlayDefinitions[b.kind].label} · {bindingAnchors(draft,b.kind).find(a=>a.index===b.anchor)?.label??"Unavailable anchor"}</p><p className="text-muted-foreground">{period(b)}</p></div>{!bindings?.approved&&<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={()=>onChange({kind:"removeLoreBinding",id:b.id})}>Remove</Button>}</div>;})}</div>
+ <div className="space-y-1.5">{(bindings?.items??[]).map(b=>{const e=resolvedLore.find(e=>e.id===b.entryId&&bindableLore(e,realmId,b.kind));return <div key={b.id} className="flex flex-wrap items-start justify-between gap-2 rounded border p-2 text-xs"><div><b>{e?.name??"Unavailable or no longer eligible lore"}</b><p>{loreOverlayDefinitions[b.kind].label} · {bindingAnchors(draft,b.kind).find(a=>a.index===b.anchor)?.label??"Unavailable anchor"}</p><p className="text-muted-foreground">{period(b)}</p></div>{!bindings?.approved&&<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={()=>onChange({kind:"removeLoreBinding",id:b.id})}>Remove</Button>}</div>;})}</div>
  {bindings?.approved?<Button type="button" variant="outline" disabled={disabled} onClick={()=>onChange({kind:"reopenLoreBindings"})}>Reopen lore placements</Button>:<Button type="button" disabled={disabled||!bindings?.items.length||!ready} onClick={()=>onChange({kind:"approveLoreBindings"})}>Approve lore placements</Button>}
  {bindings?.items.length&&!bindings.approved?<p className="text-xs text-muted-foreground">Open placements will not import until approved. The physical map can be rendered independently.</p>:null}
  </>}</>}

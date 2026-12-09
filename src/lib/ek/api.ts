@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import type { Pt } from "./geometry";
 import { readAllPages, removeProjectFiles } from "./pagination";
+import {syncGeographicLocation} from "./geographic-realm-data";
 
 type T = Database["public"]["Tables"];
 export type Project = T["projects"]["Row"];
@@ -98,7 +99,9 @@ export async function createEntry(input: { project_id: string; name: string; typ
 }
 export async function createRelationship(input: { project_id: string; source_id: string; target_id: string; rel_type: string; valid_from?: number | null; valid_to?: number | null }) {
   const r = await supabase.from("entity_relationships").upsert(input, { onConflict: "source_id,target_id,rel_type", ignoreDuplicates: true }).select("*");
-  return unwrap(r);
+  const rows=unwrap(r);
+  if(rows.length)await syncGeographicLocation(supabase,input.project_id,input);
+  return rows;
 }
 
 /** Invalidate everything that derives from lore names so renames propagate. */
