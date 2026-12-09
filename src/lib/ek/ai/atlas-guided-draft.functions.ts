@@ -66,7 +66,7 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
    if(!row||row.revision!==data.expected)throw Error("Saved draft changed. Refresh before planning.");
    const id=crypto.randomUUID(),next=data.stage?startGuidedLayerPlanning(row.draft,id,data.stage):startGuidedPlanning(row.draft,id);
    const {prepareWorldPlanning,executeWorldPlanning}=await import("./world-plan-prepared.server");
-   const prepared=await prepareWorldPlanning(context.supabase,guidedPlanningInput(next.request));
+   const prepared=await prepareWorldPlanning(context.supabase,guidedPlanningInput(next.request),data.stage==="biomes");
    if(!prepared.ok)throw Error(prepared.error);
    reserved=await store.appendGuidedRevision(scope,data.expected,next);
    const running=reserved;

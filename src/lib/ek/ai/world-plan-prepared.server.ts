@@ -9,6 +9,7 @@ import {fitProposedWorldLayout} from "@/lib/ek/world-layout";
 import {assertApprovedCoastlines} from "@/lib/ek/coastline-study";
 import {coastlinePromptRings} from "@/lib/ek/coastline-prompt-summary";
 import {polarDirection} from "@/lib/ek/polar-settings";
+import {biomeStageLoreScope} from "../atlas-biome-zones";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
 
@@ -21,7 +22,7 @@ import type {WorldPlanningInput} from "../world-planning-input";
 export type PreparedWorldPlanning={version:1;data:WorldPlanningInput;instructions:string;text:string;loreBiomes:LoreBiome[];variation?:GeographyVariation;project:{name:string;description:string|null}};
 
 /** Capture only caller-authorized lore, before dispatching a worker. */
-export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:WorldPlanningInput){
+export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:WorldPlanningInput,biomesOnly=false){
     const { data: project } = await db.from("projects").select("id, name, description").eq("id", data.projectId).maybeSingle();
     if (!project) return { ok: false as const, error: "Project not found." };
     const { data: lore, error } = await db.from("lore_entries").select("id, name, type, summary, properties").eq("project_id", data.projectId).in("type", ["world", "continent", "region", "biome", "settlement", "landmark", "kingdom", "territory"]).limit(60);
@@ -34,7 +35,15 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
     }
     // Biomes the author wrote are planned from their own lore, whether or not the catalog knows the kind.
     const { data: biomeLore } = await db.from("lore_entries").select("id, name, summary, properties").eq("project_id", data.projectId).eq("type", "biome").eq("is_secret", false).limit(12);
-    const loreBiomes = (biomeLore ?? []).map(loreBiome);
+    let loreBiomes = (biomeLore ?? []).map(loreBiome);
+    let scopedBiomeText:string|undefined;
+    if(biomesOnly){
+      const read=await db.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",["world","continent","region","biome"]).order("name").limit(250);
+      if(read.error)return {ok:false as const,error:"Could not read biome lore."};
+      const scoped=biomeStageLoreScope(read.data??[],data.focusEntryId);
+      loreBiomes=scoped.filter(e=>e.type==="biome").slice(0,20).map(loreBiome);
+      scopedBiomeText=JSON.stringify(scoped.map(e=>({id:e.id,type:e.type,name:e.name,summary:e.summary?.slice(0,900),properties:e.properties}))).slice(0,16000);
+    }
 
     if(data.approvedCoastlines){try{if(!data.globeTexture||data.imageDataUrl)throw Error("A coastline study requires a full globe.");assertApprovedCoastlines(data.approvedCoastlines,data.landBalance);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid approved coastlines."};}}
     const lat=cleanLatitudes({north:data.north,south:data.south});
@@ -52,7 +61,8 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
         "If a sketch is attached, keep its coastline, ridges, rivers and stamps in their exact positions; infer heights rather than rearranging it. notes: short climate/watershed rationale and uncertainties. " + biomeRequestPrompt(data.requestedBiomes) + loreBiomePrompt(loreBiomes) + (variation&&!data.approvedCoastlines ? geographyVariationPrompt(variation) : "");
     const text=`${project.name}: ${project.description ?? ""}\n${planetPrompt(lat, data.spanKm, false)}\nBrief: ${data.brief}\nSelected map subject (primary authored constraints; other worlds are not this world): ${JSON.stringify(selectedLore)}\nExisting lore: ${JSON.stringify(lore ?? [])}\nNatural kinds: ${NATURAL_BIOMES.map((b) => b.id).join(", ")}\nFantasy kinds: ${FANTASY_BIOMES.map((b) => b.id).join(", ")}`;
     const fixed=data.approvedCoastlines?`\nAPPROVED COASTLINE — the following polygons are immutable. Do not generate new landmasses or change their shapes, positions or sizes. Place terrestrial terrain and named biome features inside approved land. Rivers may end on the shore. ${polarDirection(data.approvedCoastlines.poles)} Return terrain, rivers, lakes and biomes only, not coastlines. Approximate normalized placement guide rings: ${JSON.stringify(coastlinePromptRings(data.approvedCoastlines.rings))}`:"";
-    const payload:PreparedWorldPlanning={version:1,data,instructions:instructions+fixed,text,loreBiomes,variation,project:{name:project.name,description:project.description}};
+    const scopedText=biomesOnly?`${project.name}\nBrief: ${data.brief}\nScoped established world/region/biome lore: ${scopedBiomeText??"[]"}`:text;
+    const payload:PreparedWorldPlanning={version:1,data,instructions:instructions+fixed,text:scopedText,loreBiomes,variation,project:{name:project.name,description:project.description}};
     return {ok:true as const,payload};
 }
 

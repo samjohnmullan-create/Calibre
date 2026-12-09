@@ -7,7 +7,7 @@ import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LO
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
 import { pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
-import {clipBiomeProposalToLand} from "./map-biome-clipping";
+import {clipBiomeProposalToDryLand,MAX_BIOME_ZONE_VERTICES,MAX_BIOME_ZONE_TOTAL} from "./map-biome-clipping";
 import {polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {terrainDetailSchema} from "./terrain-detail";
 import {MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,PROCEDURAL_COASTLINE_VERTICES} from "./approved-coastlines";
@@ -107,6 +107,8 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
 }
 export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),method:z.enum(["local","packed"]).optional(),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
 export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
+export const biomeZoneReviewSchema=z.object({accepted:z.number().int().min(0).max(40),adjusted:z.array(z.string().max(80)).max(40),omitted:z.array(z.object({kind:z.string().max(80),reason:z.enum(["unknown","unsupported-fantasy","invalid-outline","outside-dry-land","geometry-budget"])})).max(40)});
+export type BiomeZoneReview=z.infer<typeof biomeZoneReviewSchema>;
 export type WorldPlan = {
   /** Initial accepted layer provenance; older plans without it remain readable. */
   layerBasis?:import("./atlas-layer-model").AtlasLayerBasis;
@@ -123,6 +125,7 @@ export type WorldPlan = {
   biomes: { kind: string; fantasy: boolean; pts: Pt[]; reason: string }[];
   /** Biomes from the author's lore that this plan zones, with the colour and look maps should give them. */
   customBiomes?: LoreBiome[];
+  biomeZoneReview?:BiomeZoneReview;
   requestedBiomes?: string[];
   geographyVariation?: GeographyVariation;
   geology?: WorldGeology;
@@ -137,6 +140,7 @@ export const worldPlanInputSchema = z.object({
   sourceImagePath: z.string().optional(),
   landmasses: z.array(landRing).min(1).max(100).refine(rings=>rings.every(r=>r.length<=PROCEDURAL_COASTLINE_VERTICES)||rings.reduce((n,r)=>n+r.length,0)<=MAX_APPROVED_COASTLINE_TOTAL,"Detailed coastline vertex budget exceeded.").optional(),
   requestedBiomes: requestedBiomesSchema.optional(),
+  biomeZoneReview:biomeZoneReviewSchema.optional(),
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),
   geographyVariation: geographyVariationSchema.optional(),
   geology: geologySchema.optional(),
@@ -146,7 +150,7 @@ export const worldPlanInputSchema = z.object({
   elevation: z.object({ detail:terrainDetailSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),
   lakes: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(3).max(40) })).max(30),
-  biomes: z.array(z.object({ kind: z.string(), fantasy: z.boolean(), pts: z.array(tuplePoint).min(3).max(40), reason: z.string().max(300) })).max(40),
+  biomes: z.array(z.object({ kind: z.string(), fantasy: z.boolean(), pts: z.array(tuplePoint).min(3).max(MAX_BIOME_ZONE_VERTICES), reason: z.string().max(300) })).max(40).refine(zones=>zones.reduce((n,z)=>n+z.pts.length,0)<=MAX_BIOME_ZONE_TOTAL,"Biome boundary budget exceeded."),
 });
 export const worldPlanPath = (projectId: string, mapId: string) => `${projectId}/world-plan/${mapId}.json`;
 const pts = (ps: { x: number; y: number }[]): Pt[] => ps.slice(0, 40).map((p) => [Math.max(0, Math.min(1, p.x)), Math.max(0, Math.min(1, p.y))]);
@@ -214,7 +218,7 @@ export function planBiomeZones(plan: WorldPlan | null | undefined): { entryId: s
   return (plan?.biomes ?? []).flatMap((zone) => {
     const own = plan?.customBiomes?.find((b) => b.id === zone.kind);
     if (!own || seen.has(own.entryId) || zone.pts.length < 3) return [];
-    const geometry=plan?.landmasses?.length?clipBiomeProposalToLand(zone.pts,plan.landmasses):zone.pts;
+    const geometry=plan?.landmasses?.length?clipBiomeProposalToDryLand(zone.pts,plan.landmasses,plan.lakes.map(l=>l.pts)):zone.pts;
     if(!geometry)return [];
     seen.add(own.entryId);
     return [{ entryId: own.entryId, name: own.name, geometry }];
