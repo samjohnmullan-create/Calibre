@@ -7,7 +7,7 @@ import { compileModelPrompt } from "./model-prompt";
 import { parentalReferenceDirection } from "@/lib/ek/parental-references";
 import { getCloudArtworkModel, GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
 import {atlasMapTestModel,atlasBenchmarkSettings} from "./atlas-map-benchmark";
-import {ATLAS_FINAL_GPT,ATLAS_FINAL_GPT_SIZE,ATLAS_FINAL_MAX_BYTES} from "../atlas-final-artwork";
+import {ATLAS_FINAL_GPT,ATLAS_FINAL_GPT_SIZE,ATLAS_FINAL_MAX_BYTES,ATLAS_FINAL_SEEDREAM_55,ATLAS_FINAL_SEEDREAM_45} from "../atlas-final-artwork";
 import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -25,7 +25,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
-type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high" | "max"; nativeAtlasFinal?: boolean; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high" | "max"; nativeAtlasFinal?: boolean; seedreamAtlasFinal?: "2K"|"4K"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
 export function prepareOpenRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): PreparedImagePrompt {
   if (options?.map) return budgetArtworkPrompt(prompt,prompt,model);
@@ -100,13 +100,15 @@ export async function generateOpenRouterArtwork(
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
   const nativeFinal=options?.nativeAtlasFinal===true;
   if(nativeFinal&&(!options?.map||model!==ATLAS_FINAL_GPT||size!==ATLAS_FINAL_GPT_SIZE||transparent))throw new ArtworkProviderError("Invalid native Atlas final artwork settings.",400);
-  const highRes=nativeFinal||model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
-  const maxBase64=nativeFinal?Math.ceil(ATLAS_FINAL_MAX_BYTES/3)*4:(highRes?24:16)*1024*1024;
+  const seedreamFinal=options?.seedreamAtlasFinal;
+  if(seedreamFinal&&(!options?.map||nativeFinal||transparent||options?.mapBenchmark||options?.cloudResolution||refs.length>4||!(seedreamFinal==="2K"&&model===ATLAS_FINAL_SEEDREAM_55&&size==="2048x1024"||seedreamFinal==="4K"&&model===ATLAS_FINAL_SEEDREAM_45&&size==="4096x2048")))throw new ArtworkProviderError("Invalid Seedream Atlas final resolution or model.",400);
+  const highRes=nativeFinal||!!seedreamFinal||model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
+  const maxBase64=nativeFinal||seedreamFinal?Math.ceil(ATLAS_FINAL_MAX_BYTES/3)*4:(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
   if (riverflow && refs.reduce((n, ref) => n + ref.image.size, 0) > 3_000_000) throw new ArtworkProviderError("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.", 400);
   if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
   if (cloud && (transparent || refs.length > cloud.maxReferences)) throw new ArtworkProviderError("This model requires opaque artwork and supports up to " + cloud.maxReferences + " references.", 400);
-  if (!MODELS.has(model) && !cloud && !riverflow) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
+  if (!MODELS.has(model) && !cloud && !riverflow && !seedreamFinal) throw new ArtworkProviderError("The configured artwork model is not supported by this integration.", 503);
   const recraft = model.startsWith("recraft/");
   const aspectRatio = benchmark?.aspectRatio ?? artworkOutputRatio(size,model);
   const cloudSettings = model === GROK_IMAGE_MODEL ? { resolution: "1K", quality: "low" } :
@@ -122,7 +124,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prepared.prompt,
-      ...(nativeFinal ? { size, quality: "max", background: "opaque", output_format: "webp", output_compression: 100 } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      ...(nativeFinal ? { size, quality: "max", background: "opaque", output_format: "webp", output_compression: 100 } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
