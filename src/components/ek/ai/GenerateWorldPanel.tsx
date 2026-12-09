@@ -7,8 +7,8 @@ import {planAtlasSilhouetteSettings} from "@/lib/ek/ai/atlas-silhouette-lore.fun
 import {generateAtlasSilhouetteImage} from "@/lib/ek/ai/atlas-ai-silhouette.functions";
 import type {traceOriginalSilhouette} from "@/lib/ek/atlas-ai-silhouette";
 import {coastlineLoreScope, type CoastlineLoreEntry} from "@/lib/ek/atlas-silhouette-lore";
-import {canRenderGuided,guidedRequestSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
-import {getGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
+import {canRenderGuided,guidedRequestSchema,guidedSilhouetteSetupSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
+import {getGuidedAtlasDraft,changeGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {cropAtlasLayer} from "./AtlasTerrainOverlayPanel";
 import { SparkButton } from "@/components/ek/SparkButton";
@@ -78,7 +78,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [poles,setPoles]=useState<PolarSettings>({north:"ice",south:"land"});
   const [study,setStudy]=useState<{key:string;source?:string;error?:string;result?:ReturnType<typeof generateProceduralCoastlines>|ReturnType<typeof generateNaturalCoastlines>|ReturnType<typeof traceOriginalSilhouette>}|null>(null);
   const generatingStudy=useRef<string|null>(null);
-  const [acceptedStudy,setAcceptedStudy]=useState("");
+  const [silhouetteAttempt,setSilhouetteAttempt]=useState<"idle"|"running"|"failed">("idle");
   const [seedInput,setSeedInput]=useState("");
   const [size, setSize] = useState<string>(WORLD_MAP_SIZES[0].size);
   const globeTexture = isGlobeMapSize(size);
@@ -109,7 +109,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [guidedBusy,setGuidedBusy]=useState(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const planFn = useServerFn(planWorld);
-  const getGuided=useServerFn(getGuidedAtlasDraft),generateLayerImage=useServerFn(generateAtlasRegionOverlay);
+  const getGuided=useServerFn(getGuidedAtlasDraft),changeGuided=useServerFn(changeGuidedAtlasDraft),generateLayerImage=useServerFn(generateAtlasRegionOverlay);
+  const guidedKey=["atlas-guided-workspace",owner,projectId] as const;
+  const savedWorkspace=useQuery({queryKey:guidedKey,enabled:!!owner,queryFn:()=>getGuided({data:{projectId}}),retry:false,refetchOnWindowFocus:true});
+  const savedRow=savedWorkspace.data?.current??null;
   const [plan, setPlan] = useState<WorldPlan | null>(null);
   const [reviewed,setReviewed]=useState(false);
   const [generatedSize,setGeneratedSize]=useState("");
@@ -129,7 +132,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
 
   useEffect(()=>{
     if(previousScope.current===scope)return;
-    previousScope.current=scope;opened.current=null;scrollToReview.current=false;setTracked(null);setStudy(null);setAcceptedStudy("");setGuidedBusy(false);setBusy(false);setErr(null);setQueueNotice("");setImg(null);setPlan(null);setRegions([]);setFinal(false);setReviewed(false);setOriginalArtwork(null);setPhysical(false);comparisonForm.current=null;generatedMeta.current=null;
+    previousScope.current=scope;opened.current=null;scrollToReview.current=false;setTracked(null);setStudy(null);setSilhouetteAttempt("idle");setGuidedBusy(false);setBusy(false);setErr(null);setQueueNotice("");setImg(null);setPlan(null);setRegions([]);setFinal(false);setReviewed(false);setOriginalArtwork(null);setPhysical(false);comparisonForm.current=null;generatedMeta.current=null;
   },[scope]);
   const useAI=mode==="lore"&&globeTexture&&geographyMethod==="gpt";
   const useNatural=mode==="lore"&&globeTexture&&geographyMethod==="heightfield";
@@ -139,9 +142,40 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   studyRequest.composition+=". "+(islandDensity==="sparse"?"Use few secondary islands.":islandDensity==="archipelago"?"Include some minor island chains.":"Follow lore for islands.");
   const studyKey=JSON.stringify([scope,focusId,geographyMethod,studyRequest.count,studyRequest.balance,studyRequest.composition,studyRequest.poles,brief,coastlineLore.map(e=>[e.id,e.name,e.summary,e.properties]),useProcedural?seedInput.trim():""]);
   const currentStudy=study?.key===studyKey?study:null;
-  const approvedCoastlines=requiresCoastline&&acceptedStudy===studyKey?currentStudy?.result?.approved:undefined;
+  const approvedCoastlines=requiresCoastline&&currentStudy?.result&&savedRow?.draft.coastlineLocked&&JSON.stringify(savedRow.draft.request.approvedCoastlines)===JSON.stringify(currentStudy.result.approved)?currentStudy.result.approved:undefined;
   const guidedPresentation=guidedPresentationSchema.safeParse({size,styleRef,artworkModel:artworkModel===TENCENT_IMAGE_MODEL?null:artworkModel,regionDensity});
-  const guidedCandidate=requiresCoastline&&currentStudy?.result?guidedRequestSchema.safeParse({projectId,brief:(studyRequest.brief+" "+studyRequest.composition+"; "+continents+" major continents; land/sea: "+land+".").slice(0,2000),north:90,south:-90,spanKm,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail:"exact",islandDensity,reliefDetail,landBalance:land,approvedCoastlines:currentStudy.result.approved,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:studyRequest.context,...(artworkModel!==TENCENT_IMAGE_MODEL?{artworkModel}:{})}):null;
+  const guidedSetup=guidedSilhouetteSetupSchema.safeParse({projectId,brief:(studyRequest.brief+" "+studyRequest.composition+"; "+continents+" major continents; land/sea: "+land+".").slice(0,2000),north:90,south:-90,spanKm,requestedBiomes,continentCount:Number(continents),focusEntryId:focus?.id??null,coastlineDetail:"exact",islandDensity,reliefDetail,landBalance:land,size,styleRef,regionDensity,label:focus?.name.slice(0,120)||"World map",context:studyRequest.context,...(artworkModel!==TENCENT_IMAGE_MODEL?{artworkModel}:{})});
+  const savedPreview=!!currentStudy?.result&&!!savedRow&&JSON.stringify(savedRow.draft.request.approvedCoastlines)===JSON.stringify(currentStudy.result.approved);
+  const workspaceUnavailable=!owner||savedWorkspace.isPending||savedWorkspace.isError||!!savedRow?.draft.planning;
+  function cacheGuidedRevision(current:GuidedRevision){
+    qc.setQueryData<Awaited<ReturnType<typeof getGuided>>>(guidedKey,previous=>({current,history:[{revision:current.revision,createdAt:current.createdAt,coastlineLocked:current.draft.coastlineLocked,physical:!!current.draft.physical,approved:current.draft.approved.length,planning:!!current.draft.planning},...(previous?.history??[]).filter(h=>h.revision!==current.revision)].slice(0,12)}));
+  }
+  async function prepareReplacement(){
+    if(!owner||!guidedSetup.success)throw Error("Choose valid full-world settings first.");
+    const latest=await getGuided({data:{projectId}});
+    if(scopeRef.current!==scope)return null;
+    qc.setQueryData(guidedKey,latest);
+    if(latest.current?.draft.planning)throw Error("Another Atlas layer is still generating. Finish or recover it first.");
+    if(latest.current?.draft.coastlineLocked&&!window.confirm("Start a new silhouette? A successful generation replaces the active draft and its layers. The previous draft remains in saved revisions; imported maps are unchanged."))return null;
+    return {expected:latest.current?.revision??0,setup:guidedSetup.data};
+  }
+  async function saveLocalSilhouette(replacement:NonNullable<Awaited<ReturnType<typeof prepareReplacement>>>,outline:import("@/lib/ek/approved-coastlines").ApprovedCoastlines){
+    const request=guidedRequestSchema.parse({...replacement.setup,approvedCoastlines:outline});
+    const response=await changeGuided({data:{projectId,expected:replacement.expected,action:{kind:"replaceSilhouette",request}}});
+    if(!response.ok)throw Error(response.error);
+    cacheGuidedRevision(response.current);
+  }
+  async function approveCurrentSilhouette(){
+    if(busy||guidedBusy||pending||workspaceUnavailable||!savedRow||savedRow.draft.coastlineLocked||!savedPreview)return;
+    setGuidedBusy(true);setErr(null);
+    try{
+      const response=await changeGuided({data:{projectId,expected:savedRow.revision,action:{kind:"lock"}});
+      if(!response.ok)throw Error(response.error);
+      cacheGuidedRevision(response.current);
+      if(scopeRef.current===scope){document.getElementById("atlas-guided-world")?.scrollIntoView({behavior:"smooth",block:"start"});}
+    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not approve the silhouette.");}
+    finally{if(scopeRef.current===scope)setGuidedBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
+  }
   const activeJob=queue.data?.jobs.find(j=>j.id===activeId),pending=!!activeId&&(!activeJob||activeJob.status==="running");
   const statusText=activeJob?.status==="failed"||activeJob?.status==="expired"?activeJob.error??"Map generation could not finish.":activeJob?.status==="completed"?"Map artwork is ready.":activeJob?.phase==="rendering"?"Generating map artwork in the background…":"Planning world geography in the background…";
   async function deleteGenerations(target:import("@/lib/ek/atlas-generation-history").AtlasGenerationRemoval){
@@ -160,37 +194,47 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current!==scope)return;
       if(!result.ok)throw Error(result.error);
       const s=result.settings;
-      setContinentModeRaw(String(s.count));setLand(s.balance);setPoles(s.poles);setComposition(s.composition);setIslandDensity(s.islands);setSeedInput("");setStudy(null);setAcceptedStudy("");setSilhouetteNotice(s.reason+" Review the settings, then generate the free silhouette.");
+      setContinentModeRaw(String(s.count));setLand(s.balance);setPoles(s.poles);setComposition(s.composition);setIslandDensity(s.islands);setSeedInput("");setStudy(null);setSilhouetteNotice(s.reason+" Review the settings, then generate the free silhouette.");
     }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not read the coastline lore.");}
     finally{if(scopeRef.current===scope)setBusy(false);}
   }
   async function generateStudy(){
-    if(busy||guidedBusy||pending||!requiresCoastline||generatingStudy.current===scope)return;
+    if(busy||guidedBusy||pending||workspaceUnavailable||!requiresCoastline||generatingStudy.current===scope)return;
     generatingStudy.current=scope;
-    setBusy(true);setStage(useAI?"GPT Image · drawing original continental silhouette…":"Generating original continental layout…");setErr(null);setStudy(null);setAcceptedStudy("");setQueueNotice("");setImg(null);setPlan(null);setFinal(false);setReviewed(false);setOriginalArtwork(null);generatedMeta.current=null;comparisonForm.current=null;
+    setBusy(true);setStage("Checking active Atlas draft…");setErr(null);
+    let started=false;
     try{
+      const replacement=await prepareReplacement();if(!replacement)return;
+      started=true;setSilhouetteAttempt("running");setStage(useAI?"GPT Image · drawing original continental silhouette…":"Generating original continental layout…");setStudy(null);setQueueNotice("");setImg(null);setPlan(null);setFinal(false);setReviewed(false);setOriginalArtwork(null);generatedMeta.current=null;comparisonForm.current=null;
       if(useAI){
-        const response=await generateSilhouette({data:{projectId,focusEntryId:focus?.type==="world"?focus.id:null,brief,settings:{count:Number(continents),balance:land,poles,composition,islands:islandDensity}}});
+        const response=await generateSilhouette({data:{projectId,focusEntryId:focus?.type==="world"?focus.id:null,brief,settings:{count:Number(continents),balance:land,poles,composition,islands:islandDensity},workspace:replacement}});
         if(scopeRef.current!==scope)return;
-        if(!response.ok){const source="source" in response&&typeof response.source==="string"?response.source:undefined;setStudy({key:studyKey,source,error:response.error});return;}
-        setStudy({key:studyKey,source:response.source,result:response.result});return;
+        if(!response.ok){const source="source" in response&&typeof response.source==="string"?response.source:undefined;setStudy({key:studyKey,source,error:response.error});setSilhouetteAttempt("failed");return;}
+        if(!response.current)throw Error("Could not confirm the saved silhouette. Refresh saved revisions before retrying.");
+        cacheGuidedRevision(response.current);
+        setStudy({key:studyKey,source:response.source,result:response.result});setSilhouetteAttempt("idle");return;
       }
       // Let the busy state paint before bounded geometry generation on a phone.
       await new Promise<void>(resolve=>setTimeout(resolve,0));
       const seed=seedInput.trim()?Number(seedInput):crypto.getRandomValues(new Uint32Array(1))[0];
       const settings={seed,count:Number(continents),balance:land,poles,composition,islands:islandDensity};
       const result=useNatural?await generateNaturalCoastlinesAsync(settings):generateProceduralCoastlines(settings);
-      if(scopeRef.current===scope)setStudy({key:studyKey,result});
+      if(scopeRef.current!==scope)return;
+      await saveLocalSilhouette(replacement,result.approved);
+      if(scopeRef.current===scope){setStudy({key:studyKey,result});setSilhouetteAttempt("idle");}
     }catch(e){
-      if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not generate original continental geography.");
-    }finally{if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);}
+      if(scopeRef.current===scope){if(started)setSilhouetteAttempt("failed");setErr(e instanceof Error?e.message:"Could not generate original continental geography.");}
+    }finally{if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
   }
   async function importSilhouette(file:File){
-    if(busy||guidedBusy||pending||!useAI||generatingStudy.current===scope)return;
+    if(busy||guidedBusy||pending||workspaceUnavailable||!useAI||generatingStudy.current===scope)return;
     if(file.size>10*1024*1024){setErr("Use a silhouette image under 10 MB.");return;}
-    generatingStudy.current=scope;setBusy(true);setStage("Tracing the existing image · free");setErr(null);setAcceptedStudy("");
-    const url=URL.createObjectURL(file);
+    generatingStudy.current=scope;setBusy(true);setStage("Checking active Atlas draft…");setErr(null);
+    const url=URL.createObjectURL(file);let started=false;
     try{
+      const replacement=await prepareReplacement();if(!replacement)return;
+      started=true;setSilhouetteAttempt("running");setStudy(null);setStage("Tracing the existing image · free");
+      setImg(null);setPlan(null);setFinal(false);setReviewed(false);setOriginalArtwork(null);generatedMeta.current=null;comparisonForm.current=null;
       const image=await loadImage(url),scale=Math.min(1,1536/image.naturalWidth,1536/image.naturalHeight),canvas=document.createElement("canvas");
       canvas.width=Math.round(image.naturalWidth*scale);canvas.height=Math.round(image.naturalHeight*scale);
       const ctx=canvas.getContext("2d");if(!ctx)throw Error("Could not inspect the silhouette image.");
@@ -200,9 +244,11 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       canvas.width=crop.width;canvas.height=crop.height;
       const data=ctx.createImageData(crop.width,crop.height);data.data.set(crop.rgba);ctx.putImageData(data,0,0);
       const source=canvas.toDataURL("image/png"),result=traceOriginalSilhouette(crop.rgba,crop.width,crop.height,poles,land);
-      if(scopeRef.current===scope)setStudy({key:studyKey,source,result});
-    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not trace the image.");}
-    finally{URL.revokeObjectURL(url);if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);}
+      if(scopeRef.current!==scope)return;
+      await saveLocalSilhouette(replacement,result.approved);
+      if(scopeRef.current===scope){setStudy({key:studyKey,source,result});setSilhouetteAttempt("idle");}
+    }catch(e){if(scopeRef.current===scope){if(started)setSilhouetteAttempt("failed");setErr(e instanceof Error?e.message:"Could not trace the image.");}}
+    finally{URL.revokeObjectURL(url);if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
   }
   async function go() {
     if(busy||guidedBusy||pending||requiresCoastline&&!approvedCoastlines)return;
@@ -434,10 +480,12 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {err && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {requiresCoastline&&<section className="min-w-0 space-y-3 rounded-lg border p-3">
           <h3 className="font-medium">1 · Generate and review silhouette</h3>
+          <p className="text-xs text-muted-foreground">A successful new silhouette becomes the active draft. Previous drafts remain in saved revisions; failed generations do not replace them.</p>
+          {workspaceUnavailable&&<p role="status" className="text-xs text-muted-foreground">{savedWorkspace.isError?"Saved workspace is unavailable. Refresh before spending coins.":savedRow?.draft.planning?"Finish or recover the current layer before generating a new silhouette.":"Checking saved workspace…"}</p>}
           <p className="text-xs text-muted-foreground">{useAI?"GPT Image draws an original black-and-white image from your world and continent lore. Atlas rejects recognizable Earth geography and invalid traces before you can save it.":"Generate an original seeded layout locally. Black is permanent land; white is ocean."} Polar ice is separate. The approved outlines are locked before other layers.</p>
-          {useAI?<SparkButton type="button" actions={mapCoinActions("1536x1024")} className="w-full min-h-11 whitespace-normal" disabled={busy||guidedBusy||pending} onClick={()=>void generateStudy()}>{currentStudy?"Regenerate silhouette · GPT Image":"Generate silhouette with AI · GPT Image"}</SparkButton>:<Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending} onClick={()=>void generateStudy()}>{seedInput.trim()?"Generate from seed · free":currentStudy?"Reroll original coastline · free":"Generate original coastline · free"}</Button>}
-          {useAI&&<label className="block rounded border p-2 text-xs"><span className="font-medium">Trace an existing silhouette · free</span><span className="block text-muted-foreground">Reuse the original black-and-white map image without another AI generation.</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||guidedBusy||pending} className="mt-2 block max-w-full text-xs" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void importSilhouette(file);}}/></label>}
-          {study&&!currentStudy&&<p className="text-xs text-muted-foreground">Geography settings changed; generate a fresh study before continuing.</p>}
+          {useAI?<SparkButton type="button" actions={mapCoinActions("1536x1024")} className="w-full min-h-11 whitespace-normal" disabled={busy||guidedBusy||pending||workspaceUnavailable||!guidedSetup.success} onClick={()=>void generateStudy()}>{currentStudy?"Regenerate silhouette · GPT Image":"Generate silhouette with AI · GPT Image"}</SparkButton>:<Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending||workspaceUnavailable||!guidedSetup.success} onClick={()=>void generateStudy()}>{seedInput.trim()?"Generate from seed · free":currentStudy?"Reroll original coastline · free":"Generate original coastline · free"}</Button>}
+          {useAI&&<label className="block rounded border p-2 text-xs"><span className="font-medium">Trace an existing silhouette · free</span><span className="block text-muted-foreground">Reuse the original black-and-white map image without another AI generation.</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||guidedBusy||pending||workspaceUnavailable||!guidedSetup.success} className="mt-2 block max-w-full text-xs" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void importSilhouette(file);}}/></label>}
+          {study&&!currentStudy&&<p className="text-xs text-muted-foreground">Setup changed. Your saved outline remains available below; generate again only if you want a different coastline.</p>}
           {currentStudy&&<div className="space-y-2">
             {currentStudy.source&&<><p className="text-xs font-medium">Original silhouette image</p><img src={currentStudy.source} alt="Original black and white continent silhouette" className="block w-full rounded border"/><Button asChild variant="ghost" size="sm"><a href={currentStudy.source} download="atlas-silhouette.png">Save original silhouette image</a></Button></>}
             {currentStudy.error&&<div role="alert" className="rounded border border-destructive/40 p-2 text-xs text-destructive">{currentStudy.error} No coastline was accepted. The standard failed-generation refund path applies; check coin history if needed.</div>}
@@ -449,13 +497,12 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             <p className="text-xs text-muted-foreground">Largest landmass: {Math.round(currentStudy.result.largestShare*100)}% of planned land. {"overlap" in currentStudy.result?"Land alignment: "+(currentStudy.result.overlap*100).toFixed(1)+"%. ":""}{"edgeAlignment" in currentStudy.result?"Coastline alignment: "+(currentStudy.result.edgeAlignment*100).toFixed(1)+"%. "+currentStudy.result.vertices+" boundary points. ":""}{currentStudy.result.approved.proceduralSeed!==undefined?"Seed: "+currentStudy.result.approved.proceduralSeed+". ":""} Coverage is measured on the rectangular map, not spherical surface area.</p>
             {"method" in currentStudy.result&&currentStudy.result.method==="dense"&&<p className="text-xs text-muted-foreground">Dense layout uses irregular ocean corridors; secondary island creation is omitted when space is limited.</p>}
             {currentStudy.result.largestShare<.25&&land!=="mostly ocean with islands"&&<p className="text-xs text-destructive">Land is relatively fragmented. Review whether this is the continental layout you want.</p>}
-            <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={acceptedStudy===studyKey} disabled={busy||guidedBusy||pending} onChange={e=>setAcceptedStudy(e.target.checked?studyKey:"")}/><span>Approve these exact coastlines for the optional legacy quick-world action.</span></label>
-            <Button type="button" variant="secondary" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending||!guidedCandidate?.success} onClick={()=>document.getElementById("atlas-guided-world")?.scrollIntoView({behavior:"smooth",block:"start"})}>Continue to save &amp; lock this silhouette</Button></>}
-            <Button type="button" variant="ghost" size="sm" disabled={busy||guidedBusy||pending} onClick={()=>{setStudy(null);setAcceptedStudy("");}}>Discard silhouette preview</Button>
+            {savedPreview&&savedRow&&!savedRow.draft.coastlineLocked?<Button type="button" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending||workspaceUnavailable} onClick={()=>void approveCurrentSilhouette()}>Approve silhouette &amp; continue to regions</Button>:savedPreview&&savedRow?.draft.coastlineLocked?<p className="text-xs font-medium">This coastline is approved and locked.</p>:<p className="text-xs text-destructive">This preview is not the active saved draft. Refresh before approving geography.</p>}</>}
+            <Button type="button" variant="ghost" size="sm" disabled={busy||guidedBusy||pending} onClick={()=>{setStudy(null);setSilhouetteAttempt("idle");}}>Hide image preview</Button>
           </div>}
-          <p className="text-xs text-muted-foreground">{useAI?"One standard map generation charge. Invalid images are rejected within the server refund path; no automatic paid retry. The preview is temporary until you save and lock the outline.":"Free previews use no AI or Spark coins."} Later layers use the locked geography.</p>
+          <p className="text-xs text-muted-foreground">{useAI?"One standard map generation charge. Invalid images are rejected within the server refund path; no automatic paid retry. Successful outlines are automatically saved as the current draft; download the original image preview if you want to keep it.":"Free previews use no AI or Spark coins."} Later layers use the locked geography.</p>
         </section>}
-        <AtlasGuidedWorkspace key={scope} projectId={projectId} owner={owner} candidate={guidedCandidate?.success?guidedCandidate.data:null} presentation={guidedPresentation.success?guidedPresentation.data:null} disabled={busy||pending} onBusy={setGuidedBusy} onRender={renderGuided}/>
+        {silhouetteAttempt==="running"?<p role="status" className="rounded border p-3 text-xs">Generating a new silhouette. The previous workspace is hidden until this generation finishes.</p>:silhouetteAttempt==="failed"?<div className="space-y-2 rounded border p-3 text-xs"><p>The new generation was not confirmed as saved. Previous work has not been deliberately changed. Retry, or explicitly reopen the saved draft.</p><Button type="button" size="sm" disabled={busy||guidedBusy||pending} variant="outline" onClick={()=>{setStudy(null);setSilhouetteAttempt("idle");void qc.invalidateQueries({queryKey:guidedKey});}}>Resume saved workspace</Button></div>:<AtlasGuidedWorkspace key={scope+":"+(savedRow?.draft.silhouetteReview?"review":"layers")} projectId={projectId} owner={owner} previewed={savedPreview} presentation={guidedPresentation.success?guidedPresentation.data:null} disabled={busy||pending} onBusy={setGuidedBusy} onRender={renderGuided}/>}
         <details className="rounded-lg border p-3" open={!requiresCoastline||undefined}><summary className="cursor-pointer text-sm font-medium">{requiresCoastline?"Advanced · quick world (legacy)":"Generate map"}</summary><div className="mt-2 flex flex-wrap gap-2">
           {requiresCoastline&&<p className="w-full text-xs text-muted-foreground">Skips the separate layer reviews. Use the saved layered builder for more control.</p>}
           {img && final ? <>

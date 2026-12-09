@@ -154,3 +154,23 @@ describe("simplified terrain and environment stages",()=>{
   expect(()=>startGuidedImagePlanning(ready,id,"finalArtwork")).toThrow();
  });
 });
+
+describe("active silhouette replacement",()=>{
+ it("replaces the active coast atomically without retaining downstream layers or mutating the earlier revision",()=>{
+  const old=approved(),newRequest=guidedRequestSchema.parse({...request,approvedCoastlines:{...request.approvedCoastlines,proceduralSeed:43,rings:[[[.16,.18],[.78,.18],[.78,.62],[.16,.62]],[[0,.9],[1,.9],[1,1],[0,1]]]}});
+  const before=JSON.stringify(old),next=changeGuidedDraft(old,{kind:"replaceSilhouette",request:newRequest});
+  expect(next.request.approvedCoastlines).toEqual(newRequest.approvedCoastlines);
+  expect(next.coastlineLocked).toBe(false);expect(next.silhouetteReview).toBe(true);
+  expect(next.physical).toBeNull();expect(next.approved).toEqual([]);expect(next.regionOverlay).toBeUndefined();expect(next.loreBindings).toBeUndefined();
+  expect(JSON.stringify(old)).toBe(before);
+  expect(guidedDraftSchema.parse(JSON.parse(JSON.stringify(next)))).toEqual(next);
+  expect(()=>startGuidedPlanning(next,id)).toThrow();
+  const lockedNew=changeGuidedDraft(next,{kind:"lock"});
+  expect(lockedNew.coastlineLocked).toBe(true);expect(lockedNew.silhouetteReview).toBeUndefined();expect(lockedNew.regionStage).toBe("open");
+  expect(()=>startGuidedPlanning(lockedNew,id)).toThrow(/region overlay/);
+ });
+ it("does not replace a recorded running request",()=>{
+  const running=startGuidedPlanning(locked(),id,100);
+  expect(()=>changeGuidedDraft(running,{kind:"replaceSilhouette",request},101)).toThrow(/still recorded/);
+ });
+});
