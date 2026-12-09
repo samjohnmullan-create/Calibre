@@ -112,7 +112,7 @@ describe("exact region conversion on detailed coasts",()=>{
   expect(converted.coverage).toBeGreaterThan(.97);expect(converted.review.missingLabels).toEqual([]);expect(JSON.stringify(overlay)).toBe(before);
   const claimed=new Uint8Array(W*H);
   for(const r of converted.regions){
-   const id=Number(r.note.match(/colour (\\d+)/)?.[1]),mask=plannedLandMask({landmasses:[r.geometry],lakes:[]},W,H);
+   const id=Number(r.note.match(/colour (\d+)/)?.[1]),mask=plannedLandMask({landmasses:[r.geometry],lakes:[]},W,H);
    for(let i=0;i<mask.length;i++)if(mask[i]){expect(parseInt(overlay.cells[i],16)).toBe(id);expect(land[i]).toBe(1);claimed[i]=1;}
   }
   expect(claimed.reduce((n,v)=>n+v,0)).toBe(converted.review.covered);
