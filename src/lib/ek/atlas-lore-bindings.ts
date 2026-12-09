@@ -1,5 +1,5 @@
 import {isCanonical} from "./canon-status";
-import {boundaryWithin} from "./lore-drafts";
+import {regionBoundaryWithin} from "./atlas-region-vectors";
 import {pointInPolygon} from "./geometry";
 import type {WorldPlan} from "./world-plan";
 import type {ProposedRegion} from "./world-regions";
@@ -48,7 +48,7 @@ export function validateLorePlacements(set:LorePlacementSet,entries:readonly Bin
   if(!years)throw Error("The placement dates do not overlap the lore entry's lifetime.");
   if(plan?.landmasses?.length){
    const shape=loreOverlayDefinitions[item.kind].shape;
-   if(shape==="area"&&!plan.landmasses.some(r=>boundaryWithin(item.geometry,r)))throw Error("A linked area extends outside the approved landmass.");
+   if(shape==="area"&&!plan.landmasses.some(r=>regionBoundaryWithin(item.geometry,r)))throw Error("A linked area extends outside the approved landmass.");
    if(shape==="marker"&&(!plan.landmasses.some(r=>pointInPolygon(item.geometry[0],r))||plan.lakes.some(l=>pointInPolygon(item.geometry[0],l.pts))))throw Error("A linked site is not on approved dry land.");
   }
   return {item,entry,years};
@@ -85,7 +85,7 @@ export function relatedBindingAnchors(draft:BindingDraft,entryId:string,kind:Lor
   const e=entries.find(e=>e.id===p.entryId&&bindableLore(e,realm,p.kind));
   return e&&loreOverlayDefinitions[p.kind].shape==="area"&&related.some(r=>r.target_id===p.entryId)&&bindingAtYear(p,e,year);
  });
- return bindingAnchors(draft,kind).filter(a=>parents.some(p=>a.geometry.length===1?pointInPolygon(a.geometry[0],p.geometry):a.geometry.length>=3&&boundaryWithin(a.geometry,p.geometry))).map(a=>a.index);
+ return bindingAnchors(draft,kind).filter(a=>parents.some(p=>a.geometry.length===1?pointInPolygon(a.geometry[0],p.geometry):a.geometry.length>=3&&regionBoundaryWithin(a.geometry,p.geometry))).map(a=>a.index);
 }
 
 /** Preserve unrelated approved geography links when a later source layer is reopened. */

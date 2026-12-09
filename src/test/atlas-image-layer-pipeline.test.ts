@@ -94,3 +94,30 @@ describe("partial terrain recovery",()=>{
   expect(()=>traceTerrainOverlay(rgba,coast)).toThrow();
  });
 });
+
+
+describe("exact region conversion on detailed coasts",()=>{
+ it("preserves colour cells, enclosed holes, and narrow coastal land without erosion",()=>{
+  const detailed=approvedCoastlinesSchema.parse({version:1,poles:{north:"ice",south:"land"},rings:[
+   [[.12,.18],[.76,.18],[.76,.35],[.70,.35],[.70,.41],[.77,.41],[.77,.70],[.40,.70],[.40,.61],[.31,.61],[.31,.70],[.12,.70]],
+   [[.82,.30],[.865,.30],[.865,.35],[.82,.35]],[[0,.9],[1,.9],[1,1],[0,1]]
+  ]});
+  const land=plannedLandMask({landmasses:detailed.rings,lakes:[]},W,H),rgba=new Uint8ClampedArray(W*H*4);
+  for(let i=0;i<land.length;i++)if(land[i]){
+   const x=(i%W+.5)/W,y=(Math.floor(i/W)+.5)/H;
+   const id=y>.9?3:x>.81?2:x>.37&&x<.55&&y>.35&&y<.52?1:0;
+   const c=REGION_PALETTE[id];rgba.set([1,3,5].map(k=>parseInt(c.slice(k,k+2),16)).concat(255),i*4);
+  }
+  const overlay=traceRegionOverlay(rgba,detailed),before=JSON.stringify(overlay),converted=vectorizeRegionOverlay(overlay,detailed);
+  expect(converted.coverage).toBeGreaterThan(.97);expect(converted.review.missingLabels).toEqual([]);expect(JSON.stringify(overlay)).toBe(before);
+  const claimed=new Uint8Array(W*H);
+  for(const r of converted.regions){
+   const id=Number(r.note.match(/colour (\d+)/)?.[1]),mask=plannedLandMask({landmasses:[r.geometry],lakes:[]},W,H);
+   for(let i=0;i<mask.length;i++)if(mask[i]){expect(parseInt(overlay.cells[i],16)).toBe(id);expect(land[i]).toBe(1);claimed[i]=1;}
+  }
+  expect(claimed.reduce((n,v)=>n+v,0)).toBe(converted.review.covered);
+  const limited=vectorizeRegionOverlay(overlay,detailed,1000);
+  expect(limited.regions.length).toBeGreaterThan(0);expect(limited.coverage).toBeLessThan(converted.coverage);
+  expect(limited.review.covered).toBeLessThan(limited.review.marked);
+ },15000);
+});
