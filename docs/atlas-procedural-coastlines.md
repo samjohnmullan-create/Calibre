@@ -13,3 +13,7 @@ This is bounded generative cartography, not plate tectonics. Very unusual combin
 ## Retirement of unconstrained AI silhouettes
 
 A subsequent user report confirmed that the experimental Seedream silhouette can still reproduce recognizable Earth despite the original-world prompt. New globe creation now offers original natural heightfields (recommended default), structured seeded continents, and a clearly labelled legacy Spark coordinate planner. The paid text-to-image coastline option is removed from the UI; stale authenticated client requests receive HTTP 410 before any coin reservation or provider call. Existing saved image-silhouette world plans, approved rings, manual sketches, tracing helpers and final artwork model choices are unchanged. This prevents repeat use of that failing generation path; it does not assert that arbitrary maps are automatically checked against all known planets. Original heightfield geography is independent of an image model. The free geography-locked renderer preserves the accepted silhouette exactly; optional AI artwork can still deviate and requires the existing review. No paid generation or retroactive coin refund performed.
+
+## Subsequent GPT Image first stage
+
+The old unconstrained Seedream route remains retired. The new default is a separate GPT Image first-stage request with a blank frame, scoped geographic lore, independent Earth-mask screening and server-side tracing/refund handling. The free procedural methods remain available. See atlas-simple-layer-workflow.md for the current workflow.

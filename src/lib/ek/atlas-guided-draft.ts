@@ -6,6 +6,7 @@ import {z} from "zod";
 import {fullAtlasWorldInputSchema} from "./atlas-full-world";
 import {approvedCoastlinesSchema} from "./approved-coastlines";
 import {assertApprovedCoastlines} from "./coastline-study";
+import {assertOriginalImageCoastline} from "./atlas-earth-screen";
 import {worldPlanInputSchema,type WorldPlan} from "./world-plan";
 import {worldPlanningInputSchema} from "./world-planning-input";
 import {atlasWorldArtworkModelSchema} from "./atlas-map-queue";
@@ -136,6 +137,8 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  if(action.kind==="capture"||action.kind==="captureAndLock"){
   if(current?.coastlineLocked)throw Error("Unlock the saved coastline before replacing it. Previous revisions are retained.");
   assertApprovedCoastlines(action.request.approvedCoastlines,action.request.landBalance);
+  // Screen newly captured image outlines without changing historical saved maps.
+  if(action.kind==="captureAndLock")assertOriginalImageCoastline(action.request.approvedCoastlines);
   return guidedDraftSchema.parse({version:1,request:action.request,coastlineLocked:action.kind==="captureAndLock",...(action.kind==="captureAndLock"?{regionStage:"open"}:{}),physical:null,approved:[],planning:null,error:null});
  }
  if(!current)throw Error("Save a coastline first.");
