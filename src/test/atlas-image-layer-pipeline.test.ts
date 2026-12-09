@@ -6,7 +6,10 @@ import {traceTerrainOverlay,terrainOverlayPixels,terrainOverlayPrompt,TERRAIN_CO
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {boundaryWithin} from "@/lib/ek/lore-drafts";
 import {guidedRequestSchema,changeGuidedDraft} from "@/lib/ek/atlas-guided-draft";
-import {padAtlasRaster} from "@/lib/ek/ai/atlas-layer-image.server";
+import {padAtlasRaster,atlasLayerReferences,finalAtlasImagePrompt} from "@/lib/ek/ai/atlas-layer-image.server";
+import {atlasFinalArtworkSchema,atlasFinalPath} from "@/lib/ek/atlas-final-artwork";
+import {builtinStyle} from "@/lib/ek/map-styles";
+import {imageSize} from "image-size";
 import {cropCategoricalLayer,fillNearbyLand} from "@/lib/ek/atlas-overlay-mask";
 import {encodeAtlasPng} from "@/lib/ek/ai/atlas-geography-png.server";
 import {decodeAtlasMaskPng} from "@/lib/ek/ai/atlas-png-decode.server";
@@ -121,3 +124,19 @@ describe("exact region conversion on detailed coasts",()=>{
   expect(limited.review.covered).toBeLessThan(limited.review.marked);
  },15000);
 });
+
+
+it("keeps native final art metadata bounded and does not pass flat planning colours to the artist",async()=>{
+ const request=guidedRequestSchema.parse({projectId:"00000000-0000-4000-8000-000000000001",brief:"Original",context:"",north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:null,requestedBiomes:[],coastlineDetail:"exact",islandDensity:"lore",reliefDetail:"smooth",landBalance:"balanced",approvedCoastlines:{...coast,proceduralSeed:42},size:"2048x1024",styleRef:"builtin:painted",regionDensity:"off",label:"World"});
+ let d=changeGuidedDraft(null,{kind:"captureAndLock",request});d=changeGuidedDraft(d,{kind:"skipRegionOverlay"});
+ for(const layer of ["elevation","hydrology","climate","biomes"] as const){d=changeGuidedDraft(d,{kind:"generateLayer",layer,seed:42});d=changeGuidedDraft(d,{kind:"approve",layer});}
+ const refs=atlasLayerReferences(d,"final");expect(refs.map(r=>r.path)).toEqual(["atlas-coastline","atlas-physical"]);
+ for(const r of refs){const info=imageSize(new Uint8Array(await r.image.arrayBuffer()));expect(info.width!/info.height!).toBe(2);}
+ const prompt=finalAtlasImagePrompt(builtinStyle("builtin:painted")!.rules,"",d.physical!);
+ expect(prompt).toContain("not a coloured diagram");expect(prompt).toContain("no padding");
+ const art=atlasFinalArtworkSchema.parse({id:"00000000-0000-4000-8000-000000000002",artist:"gpt",width:3840,height:1920,mime:"image/webp",bytes:1234});
+ expect(atlasFinalPath("user",art)).toBe("user/"+art.id+"/guided-final.webp");
+ expect(atlasFinalArtworkSchema.safeParse({...art,width:3840,height:2160}).success).toBe(false);
+ const edited=changeGuidedDraft({...d,finalArtwork:art},{kind:"reopen",layer:"biomes"});
+ expect(edited.finalArtwork).toBeUndefined();expect(d.approved).toHaveLength(4);
+},30000);

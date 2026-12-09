@@ -117,6 +117,6 @@ export function riverClimb(points: Pt[],plan: WorldPlan,aspect=1):number{
 
 /** Conservative safety gate. Low-confidence colour estimates still need human review.
  * A severe spatial mismatch cannot be accepted with the original geographic data. */
-export function blocksPlannedArtwork(report:ArtworkPlanReview|null|undefined){
- return report?.reliableMask===true&&report.landOverlap!==null&&report.landOverlap<.5;
+export function blocksPlannedArtwork(report:ArtworkPlanReview|null|undefined,strictGeography=false){
+ return report?.reliableMask===true&&report.landOverlap!==null&&report.landOverlap<(strictGeography ? .80 : .5);
 }

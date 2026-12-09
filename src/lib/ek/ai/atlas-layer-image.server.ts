@@ -1,9 +1,11 @@
 import {encodeAtlasPng,atlasGeographyRaster} from "./atlas-geography-png.server";
 import {paddedRegionReference,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
-import {terrainOverlayPixels} from "../atlas-terrain-overlay";
 import type {GuidedDraft} from "../atlas-guided-draft";
 import type {LoadedReference} from "./artwork-reference.server";
 import {rulesToPrompt,type StyleRules} from "../map-styles";
+import {plannedLandMask} from "../world-geography";
+import {bbox} from "../geometry";
+import type {WorldPlan} from "../world-plan";
 /** Native GPT 3:2 frame with the 2:1 map in its central 75%. Exact
  * frame shared by silhouette, categorical overlays and rendered terrain. */
 export function padAtlasRaster(rgba:Uint8ClampedArray,w:number,h:number){
@@ -21,21 +23,30 @@ export function layerReference(frame:{width:number;height:number;rgba:Uint8Clamp
  return {path,label,image:new Blob([new Uint8Array(encodeAtlasPng(frame.width,frame.height,frame.rgba))],{type:"image/png"})};
 }
 export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"|"final"){
- const refs=[layerReference(paddedRegionReference(draft.request.approvedCoastlines),"atlas-coastline","Immutable coastline reference")];
- if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(draft.regionOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
  if(stage==="final"){
   if(!draft.physical)throw Error("Approved terrain missing.");
-  if(draft.terrainOverlay)refs.push(layerReference(padAtlasRaster(terrainOverlayPixels(draft.terrainOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-terrain-marks","Approved mountain/lake guide; symbols only"));
-  const raster=atlasGeographyRaster(draft.physical,2,true);
-  refs.push(layerReference(padAtlasRaster(raster.rgba,raster.width,raster.height),"atlas-physical","Authoritative physical geography and environments"));
+  // Full-frame 2:1 references. No planning palette or categorical region
+  // image is passed to the artist as an appearance reference.
+  const width=1024,height=512,mask=plannedLandMask({landmasses:draft.physical.landmasses,lakes:draft.physical.lakes},width,height),rgba=new Uint8ClampedArray(mask.length*4);
+  for(let i=0;i<mask.length;i++){const v=mask[i]?0:255;rgba.set([v,v,v,255],i*4);}
+  const physical=atlasGeographyRaster({...draft.physical,biomes:[],customBiomes:undefined},2,true);
+  return [layerReference({width,height,rgba},"atlas-coastline","Exact registered land and inland-water silhouettes"),layerReference(physical,"atlas-physical","Terrain and climate placement guide only, not a visual style reference")];
  }
+ const refs=[layerReference(paddedRegionReference(draft.request.approvedCoastlines),"atlas-coastline","Immutable coastline reference")];
+ if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(draft.regionOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
+
  return refs;
 }
-export function finalAtlasImagePrompt(rules:StyleRules,direction:string){
+export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:WorldPlan){
+ const zones=(plan?.biomes??[]).map(z=>{
+  const b=bbox(z.pts),name=plan?.customBiomes?.find(c=>c.id===z.kind)?.name??z.kind;
+  return name+" near normalized bounds "+[b.x0,b.y0,b.x1,b.y1].map(v=>v.toFixed(3)).join(", ")+(z.fantasy?" (authored fantasy habitat)":"");
+ }).join("; ");
  return [
- "Render the approved fictional geography as a finished map. This is a styling pass, not a geography design task. All references use a 3:2 frame with the exact 2:1 world centred vertically (12.5% to 87.5% of height). Preserve this frame, scale, coastlines, mountain positions, lake shapes and river courses. The physical geography guide is authoritative if any reference disagrees.",
- "Do not add, remove, move, rotate or resize any continent or water body. Never substitute Earth. Region colours and terrain marks are only positional references. Do not paint them as flat colours or show borders, labels, markers, grid lines, compass, text or new geographic features. Keep oceans continuous; render land relief, vegetation and water naturally.",
+ "Create the actual finished high-detail fictional atlas artwork, not a coloured diagram, GIS preview, terrain-analysis image, or height-map render. Both references are registered full-width 2:1 equirectangular maps. Fill the entire image edge to edge at exactly 2:1; no padding, border or cropping. Reference one fixes the precise land and water silhouettes; reference two indicates the established terrain, climate, mountain belts and river/lake positions. Preserve their scale, orientation, seam and coastlines, including small islands.",
+ "Paint new detailed artwork across the whole world. Use the physical guide for location only, never copy its flat colour patches, pixel edges, simple mountain blobs or grid boundaries. Forests, deserts, grasslands and tundra must transition naturally through irregular ecotones, valleys, rain shadows, rock textures and vegetation. Show fine varied continuous ridgelines with foothills and river valleys, not isolated uniform white mounds. Keep ocean continuous and organic. No region colour blocks, polygonal biome borders, labels, political borders, markers, symbols, legend, or substitute real-world continents. Preserve existing mountains, lake shapes and river courses; do not introduce major new land or water bodies.",
+ zones?"Authored habitat locations (approximate normalized x/y bounds, not polygon edges to trace): "+zones:"",
  rulesToPrompt(rules),direction?"Styling direction only: "+direction.slice(0,500):"",
- "Keep top and bottom padding neutral grey. Return a single opaque map in the same frame."
+ "Output one opaque, polished cartographic illustration with fine geographic detail at native output resolution."
  ].filter(Boolean).join("\n");
 }

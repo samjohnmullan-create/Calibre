@@ -220,3 +220,15 @@ describe("Grok and Muse artwork", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+
+it("requests true maximum native 2:1 GPT Sunburst map size and maximum quality without affecting normal image requests",async()=>{
+ const png=Buffer.from([137,80,78,71,13,10,26,10,0]).toString("base64"),fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:png}]})));
+ vi.stubGlobal("fetch",fetcher);
+ await generateOpenRouterArtwork("key","Atlas","3840x1920",false,[],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-sunburst",map:true,binary:true,nativeAtlasFinal:true});
+ const body=JSON.parse(fetcher.mock.calls[0][1].body);
+ expect(body).toMatchObject({model:"openai/gpt-image-2.6-sunburst",size:"3840x1920",quality:"max",output_format:"webp",output_compression:100,background:"opaque",n:1});
+ expect(body.aspect_ratio).toBeUndefined();
+ await expect(generateOpenRouterArtwork("key","Atlas","4096x2048",false,[],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-sunburst",map:true,nativeAtlasFinal:true})).rejects.toThrow(/Invalid native Atlas/);
+ expect(fetcher).toHaveBeenCalledTimes(1);
+});
