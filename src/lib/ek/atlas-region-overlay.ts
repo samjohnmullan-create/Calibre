@@ -3,6 +3,9 @@ import type {ApprovedCoastlines} from "./approved-coastlines";
 import {plannedLandMask} from "./world-geography";
 import type {CoastlineLoreEntry} from "./atlas-silhouette-lore";
 import {coastlineLoreScope} from "./atlas-silhouette-lore";
+import {maskComponents,componentPolygon} from "./atlas-mask-vectors";
+import type {ProposedRegion} from "./world-regions";
+import {proposedNaturalRegionsSchema} from "./atlas-overlay-proposals";
 
 export const REGION_WIDTH=192,REGION_HEIGHT=96;
 export const REGION_PALETTE=[
@@ -89,4 +92,26 @@ export function regionOverlaySummary(overlay:RegionOverlay){
   for(let i=0;i<cells.length;i++)if(cells[i]===l.id){const x=i%REGION_WIDTH,y=Math.floor(i/REGION_WIDTH);n++;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
   return {name:l.name,cells:n,bounds:[x0/REGION_WIDTH,y0/REGION_HEIGHT,(x1+1)/REGION_WIDTH,(y1+1)/REGION_HEIGHT].map(v=>Math.round(v*100)/100)};
  });
+}
+
+/** Trace the approved colour groups into the same editable region format
+ * used by existing Atlas imports and historical territory anchors.
+ * Disconnected components receive their own selectable polygons. */
+export function vectorizeRegionOverlay(overlay:RegionOverlay,coast:ApprovedCoastlines){
+ const clean=validateRegionOverlay(overlay,coast),cells=decodeRegionCells(clean),regions:ProposedRegion[]=[];
+ let covered=0,vertices=0,marked=0,omitted=0;
+ for(const v of cells)if(v)marked++;
+ for(const label of clean.labels){
+  let part=0;
+  for(const component of maskComponents(cells,label.id,REGION_WIDTH,REGION_HEIGHT)){
+   if(component.size<8){omitted++;continue;}
+   const candidate=componentPolygon(component.indices,REGION_WIDTH,REGION_HEIGHT,coast.rings,400);
+   if(!candidate||regions.length>=60||vertices+candidate.geometry.length>10000){omitted++;continue;}
+   part++;vertices+=candidate.geometry.length;covered+=candidate.inside;
+   regions.push({label:(label.name+(part>1?" · "+part:"")).slice(0,120),geometry:candidate.geometry,note:"Traced from the approved GPT Image region mask. Boundary is a conservative vector approximation; review before import. No political ownership assigned."});
+  }
+ }
+ const coverage=covered/Math.max(1,marked);
+ if(!regions.length||coverage<.70||clean.labels.some(l=>!regions.some(r=>r.label===l.name||r.label.startsWith(l.name+" · "))))throw Error("The coloured regions could not be traced faithfully enough. Review a new region overlay or explicitly use natural geographic regions instead.");
+ return {regions:proposedNaturalRegionsSchema.parse(regions),coverage,omitted};
 }

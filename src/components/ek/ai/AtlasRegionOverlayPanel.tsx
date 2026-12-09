@@ -54,6 +54,6 @@ export function AtlasRegionOverlayPanel({coast,overlay,stage,blocked,editable,on
    {label&&editable&&stage==="open"&&<div className="flex flex-wrap items-center gap-2"><span className="size-4 rounded" style={{background:REGION_PALETTE[label.id-1]}}/><input className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" aria-label="Region name" maxLength={120} value={name} onChange={e=>setName(e.target.value)}/><Button type="button" size="sm" variant="outline" disabled={blocked||!name.trim()||name.trim()===label.name} onClick={()=>onChange({...overlay,labels:overlay.labels.map(l=>l.id===label.id?{...l,name:name.trim()}:l)})}>Save name</Button></div>}
    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" onClick={exportOverlay}>Export transparent WebP</Button>{editable&&stage==="open"&&<Button type="button" size="sm" disabled={blocked} onClick={onApprove}>Approve region overlay</Button>}</div>
   </>}
-  <p className="text-xs text-muted-foreground">Saved areas are raster-backed planning groups, not final editable boundary polygons. Final natural regions and political assignments still use the existing later geography workflow.</p>
+  <p className="text-xs text-muted-foreground">Saved areas are raster-backed planning groups. After terrain and climate are approved, Atlas traces these colours into editable geographic polygons for import and territory assignment.</p>
  </section>;
 }
