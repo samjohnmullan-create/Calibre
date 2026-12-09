@@ -1,4 +1,5 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
+import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -18,7 +19,7 @@ import {polarIceDepth,POLAR_ICE_RGB} from "@/lib/ek/polar-settings";
 import {worldPlanWarnings,plannedBiomeAt} from "@/lib/ek/world-plan";
 import type {Pt} from "@/lib/ek/geometry";
 
-type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"regions"|DevelopmentLayer;
+type Preview="coastlines"|GuidedPhysicalLayer|"rainfall"|"circulation"|"regions"|DevelopmentLayer;
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
 function LayerPreview({draft,view,blocked,onSaveClimate}:{draft:GuidedDraft;view:Preview;blocked:boolean;onSaveClimate:(axialTilt:number)=>void}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
@@ -125,7 +126,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
  }
  const next=draft?.coastlineLocked?nextGuidedLayer(draft):undefined;
  const generated=draft?generatedGuidedLayers(draft):[];
- const viewedAvailable=view==="coastlines"||view==="rainfall"&&generated.includes("climate")||view==="regions"&&!!draft?.regions||generated.includes(view as GuidedPhysicalLayer)||developmentLayers.includes(view as DevelopmentLayer)&&draft?.development?.[view as DevelopmentLayer]!==undefined;
+ const viewedAvailable=view==="coastlines"||(view==="rainfall"||view==="circulation")&&generated.includes("climate")||view==="regions"&&!!draft?.regions||generated.includes(view as GuidedPhysicalLayer)||developmentLayers.includes(view as DevelopmentLayer)&&draft?.development?.[view as DevelopmentLayer]!==undefined;
  const viewLayer=view==="rainfall"?"climate":view;
  const warnings=useMemo(()=>draft?.physical?worldPlanWarnings(draft.physical,2):[],[draft?.physical]);
  if(!owner)return null;
@@ -143,9 +144,9 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
      <p className="text-muted-foreground">Change style, model, globe resolution or proposed-region density in the form below, then save those presentation settings here. Existing physical approvals remain locked.</p>
     </div>
     <div className="flex flex-wrap gap-1.5">
-     {(["coastlines",...generated,...(generated.includes("climate")?["rainfall"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
+     {(["coastlines",...generated,...(generated.includes("climate")?["rainfall","circulation"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="circulation"?"Circulation":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
     </div>
-    {viewedAvailable?<LayerPreview key={scope} draft={draft} view={view} blocked={blocked} onSaveClimate={axialTilt=>edit({kind:"setSeasonalClimate",settings:{version:1,axialTilt}})}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
+    {viewedAvailable&&view==="circulation"&&draft.physical?<AtlasCirculationPanel key={scope} geography={draft.physical} latitudes={draft.physical.latitudes} axialTilt={draft.physical.seasonalClimate?.axialTilt}/>:viewedAvailable?<LayerPreview key={scope} draft={draft} view={view} blocked={blocked} onSaveClimate={axialTilt=>edit({kind:"setSeasonalClimate",settings:{version:1,axialTilt}})}/>:<p className="rounded border p-3 text-xs">This layer has no candidate yet. Generate it below using the locked preceding geography.</p>}
     <div className="space-y-1 text-xs">
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}
