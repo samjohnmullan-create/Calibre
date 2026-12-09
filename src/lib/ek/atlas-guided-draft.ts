@@ -17,6 +17,8 @@ import {regionOverlaySchema,validateRegionOverlay,vectorizeRegionOverlay,regionT
 import {regionPayloadBytes} from "./atlas-region-vectors";
 import {terrainOverlaySchema,validateTerrainOverlay,terrainCandidateFromOverlay} from "./atlas-terrain-overlay";
 import {atlasFinalArtworkSchema} from "./atlas-final-artwork";
+import {namedGeographySchema,namedContinentAssignmentsSchema} from "./atlas-named-geography-schema";
+import {validateNamedGeometry} from "./atlas-named-geography";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
 export type GuidedPhysicalLayer=typeof guidedPhysicalLayers[number];
 export const guidedPresentationSchema=z.object({size:z.enum(["2048x1024","4096x2048"]),styleRef:z.string().min(1).max(128),artworkModel:atlasWorldArtworkModelSchema.nullable(),regionDensity:z.enum(["off","sparse","moderate","dense"])}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
@@ -37,6 +39,7 @@ export const guidedDraftSchema=z.object({
  // Legacy combined plans have no generated prefix and remain readable.
  generated:z.array(layer).max(4).optional(),regions:proposedNaturalRegionsSchema.optional(),regionTraceReview:regionTraceReviewSchema.optional(),regionsApproved:z.boolean().optional(),development:guidedDevelopmentSchema.optional(),loreBindings:loreBindingsSchema.optional(),
  planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes","regionOverlay","terrainOverlay","finalArtwork"]).optional()}).nullable(),
+ namedGeography:namedGeographySchema.optional(),
  finalArtwork:atlasFinalArtworkSchema.optional(),
  error:z.string().max(1000).nullable(),
 }).superRefine((draft,ctx)=>{
@@ -52,6 +55,7 @@ export const guidedDraftSchema=z.object({
     (draft.terrainOverlay&&!draft.physical)||
     (draft.regionStage==="approved"&&!draft.regionOverlay)||(draft.regionOverlay&&draft.regionStage!=="approved"&&draft.regionStage!=="open")||
     (draft.regionStage==="open"&&!!draft.physical)||
+    (!!draft.namedGeography&&(!draft.coastlineLocked||draft.namedGeography.worldEntryId!==draft.request.focusEntryId||(draft.namedGeography.approved?draft.regionStage!=="skipped":draft.regionStage!=="open")))||
     (draft.generated!==undefined&&(draft.generated.some((v,i)=>v!==guidedPhysicalLayers[i])||draft.generated.length<draft.approved.length||(!draft.physical&&draft.generated.length>0)||(!!draft.physical&&!draft.generated.length)))||
     (draft.regions!==undefined&&draft.approved.length!==4)||
     (draft.regionsApproved===true&&(!draft.regions||draft.approved.length!==4))||
@@ -60,6 +64,7 @@ export const guidedDraftSchema=z.object({
     (draft.physical&&!matchesGuidedCoast(draft.request,draft.physical))){
    ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid guided layer approvals or physical geography."});
  }else{
+  if(draft.namedGeography){try{validateNamedGeometry(draft.namedGeography,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid named geographic placement."});}}
   if(draft.regionOverlay){try{validateRegionOverlay(draft.regionOverlay,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid saved region overlay."});}}
   if(draft.terrainOverlay){try{validateTerrainOverlay(draft.terrainOverlay,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid saved terrain overlay."});}}
   if(draft.loreBindings){try{materializeLoreBindings(draft,true);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid or unavailable lore binding anchors."});}}
@@ -72,6 +77,12 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("capture"),request:guidedRequestSchema}),
  z.object({kind:z.literal("captureAndLock"),request:guidedRequestSchema}),
  z.object({kind:z.literal("replaceSilhouette"),request:guidedRequestSchema}),
+ z.object({kind:z.literal("setNamedContinents"),realmId:z.string().uuid(),assignments:namedContinentAssignmentsSchema}),
+ z.object({kind:z.literal("approveNamedContinents"),allowMissing:z.boolean()}),
+ z.object({kind:z.literal("reopenNamedContinents")}),
+ z.object({kind:z.literal("removeNamedRegion"),entryId:z.string().uuid()}),
+ z.object({kind:z.literal("approveNamedRegions"),allowMissing:z.boolean()}),
+ z.object({kind:z.literal("reopenNamedRegions")}),
  z.object({kind:z.literal("openRegionOverlay")}),
  z.object({kind:z.literal("setRegionOverlay"),overlay:regionOverlaySchema}),
  z.object({kind:z.literal("approveRegionOverlay")}),
@@ -158,14 +169,41 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  let next:GuidedDraft;
  switch(action.kind){
   case "lock":next={...current,coastlineLocked:true,...(current.silhouetteReview?{silhouetteReview:undefined,regionStage:"open" as const}:{}),error:null};break;
-  case "unlock":next={...current,coastlineLocked:false,silhouetteReview:current.regionStage!==undefined?true:current.silhouetteReview,regionStage:undefined,regionOverlay:undefined,terrainOverlay:undefined,physical:null,approved:[],generated:undefined,regions:undefined,regionTraceReview:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
+  case "unlock":next={...current,coastlineLocked:false,silhouetteReview:current.regionStage!==undefined?true:current.silhouetteReview,regionStage:undefined,regionOverlay:undefined,namedGeography:undefined,terrainOverlay:undefined,physical:null,approved:[],generated:undefined,regions:undefined,regionTraceReview:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
+  case "setNamedContinents":case "approveNamedContinents":case "reopenNamedContinents":case "removeNamedRegion":case "approveNamedRegions":case "reopenNamedRegions":{
+   if(!current.coastlineLocked||current.physical||!current.request.focusEntryId)throw Error("Review named geography on the locked silhouette before generating terrain.");
+   const g=current.namedGeography;
+   if(action.kind==="setNamedContinents"){
+    if(g?.continentsApproved)throw Error("Reopen continent identities before changing them.");
+    next={...current,regionStage:"open",namedGeography:{worldEntryId:current.request.focusEntryId,realmId:action.realmId,assignments:action.assignments,continentsApproved:false,areas:[],issues:[],approved:false},error:null};break;
+   }
+   if(!g)throw Error("Assign the named continents first.");
+   if(action.kind==="approveNamedContinents"){
+    if(g.continentsApproved||!g.assignments.length)throw Error("Choose at least one continent identity first.");
+    next={...current,namedGeography:{...g,continentsApproved:true},error:null};break;
+   }
+   if(action.kind==="reopenNamedContinents"){
+    next={...current,regionStage:"open",namedGeography:{...g,continentsApproved:false,approved:false,areas:[],issues:[]},error:null};break;
+   }
+   if(action.kind==="reopenNamedRegions"){
+    if(!g.approved)throw Error("Named regions are not approved.");
+    next={...current,regionStage:"open",namedGeography:{...g,approved:false},error:null};break;
+   }
+   if(!g.continentsApproved||g.approved)throw Error("Approve continents and open the named region review first.");
+   if(action.kind==="removeNamedRegion"){next={...current,namedGeography:{...g,areas:g.areas.filter(a=>a.entryId!==action.entryId)},error:null};break;}
+   if(!g.areas.length&&!action.allowMissing)throw Error("Generate and review named areas first.");
+   // The named layer replaces the anonymous categorical proposal, not
+   // the coast or later independently calculated natural-region substrate.
+   next={...current,regionStage:"skipped",regionOverlay:undefined,namedGeography:{...g,approved:true},error:null};break;
+  }
   case "openRegionOverlay":case "setRegionOverlay":case "approveRegionOverlay":case "skipRegionOverlay":{
    if(!current.coastlineLocked||current.physical)throw Error("Region layout can be edited before terrain is generated. The saved terrain must be discarded explicitly first.");
-   if(action.kind==="openRegionOverlay"){next={...current,regionStage:"open",error:null};break;}
+   if(action.kind==="openRegionOverlay"){next={...current,regionStage:"open",namedGeography:undefined,error:null};break;}
    if(current.regionStage!=="open")throw Error("Open the region overlay for editing first.");
-   if(action.kind==="skipRegionOverlay"){next={...current,regionStage:"skipped",regionOverlay:undefined,error:null};break;}
-   if(action.kind==="setRegionOverlay"){next={...current,regionOverlay:validateRegionOverlay(action.overlay,current.request.approvedCoastlines),error:null};break;}
+   if(action.kind==="skipRegionOverlay"){next={...current,regionStage:"skipped",regionOverlay:undefined,namedGeography:undefined,error:null};break;}
+   if(action.kind==="setRegionOverlay"){if(current.namedGeography)throw Error("Choose the anonymous-region alternative explicitly before changing its overlay.");next={...current,regionOverlay:validateRegionOverlay(action.overlay,current.request.approvedCoastlines),error:null};break;}
    if(!current.regionOverlay)throw Error("Generate and review a region overlay first.");
+   if(current.namedGeography)throw Error("Review the named layer or explicitly reopen the anonymous alternative.");
    next={...current,regionStage:"approved",error:null};break;
   }
   case "setTerrainOverlay":{

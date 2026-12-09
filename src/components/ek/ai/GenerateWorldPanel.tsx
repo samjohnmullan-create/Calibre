@@ -1,3 +1,5 @@
+import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
+import {materializeNamedGeography} from "@/lib/ek/atlas-named-geography";
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,unboundDevelopment,validateLorePlacements} from "@/lib/ek/atlas-lore-bindings";
 import {supabase} from "@/integrations/supabase/client";
@@ -362,8 +364,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         const entries=(await readResolvedAtlasLore(supabase,projectId,true)).filter(e=>ids.has(e.id));
         validateLorePlacements(placements,entries,physical);
       }
+      const named=latest.current.draft.namedGeography?.approved?materializeNamedGeography(latest.current.draft.namedGeography,request.approvedCoastlines,await readNamedCatalog(supabase,projectId,request.focusEntryId,request.approvedCoastlines)):undefined;
       if(scopeRef.current!==scope)return;
-      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(placements?.items.length?{lorePlacements:placements}:{})}};
+      if(named&&placements&&placements.realmId!==named.realmId)throw Error("Optional lore placements must use the same world as named geography.");
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(placements?.items.length?{lorePlacements:{...placements,items:placements.items.filter(p=>!((p.kind==="continent"&&named?.continents.some(c=>c.entryId===p.entryId&&c.anchor===p.anchor))||(p.kind==="region"&&named?.areas.some(a=>a.entryId===p.entryId&&p.from===null&&p.to===null)))}}:{})}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);

@@ -1,4 +1,5 @@
 import {lorePlacementSetSchema} from "./atlas-lore-binding-schema";
+import {namedGeographyExportSchema} from "./atlas-named-geography-schema";
 import {MAX_APPROVED_COASTLINE_VERTICES} from "./approved-coastlines";
 import {z} from "zod";
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
@@ -11,7 +12,7 @@ export const proposedDevelopmentFeatureSchema=z.object({layer:developmentLayerSc
 });
 export type ProposedDevelopmentFeature=z.infer<typeof proposedDevelopmentFeatureSchema>;
 const proposals=z.array(proposedDevelopmentFeatureSchema).max(40).refine(items=>items.reduce((n,f)=>n+f.geometry.length,0)<=3200,"Too many route vertices.");
-export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional(),lorePlacements:lorePlacementSetSchema.optional()});
+export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional(),lorePlacements:lorePlacementSetSchema.optional(),namedGeography:namedGeographyExportSchema.optional()});
 export type GenerationOverlays=z.infer<typeof generationOverlaysSchema>;
 export const guidedDevelopmentSchema=z.object({
  resources:proposals.optional(),settlements:proposals.optional(),infrastructure:proposals.optional(),approved:z.array(developmentLayerSchema).max(3)

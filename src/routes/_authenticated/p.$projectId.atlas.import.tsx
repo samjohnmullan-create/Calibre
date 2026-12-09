@@ -1,4 +1,6 @@
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
+import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
+import {validateNamedExport} from "@/lib/ek/atlas-named-geography";
 import {loreOverlayDefinitions,loreOverlayKinds,validateLorePlacements,bindableLore,type BindableLore} from "@/lib/ek/atlas-lore-bindings";
 import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
@@ -101,8 +103,8 @@ function ImportWizard() {
       setDims(d); setFile(f); setPreview(URL.createObjectURL(f)); setGen(meta ?? null);
       if (meta?.loreEntryId) useExistingLore(meta.loreEntryId);
       else if (!name) setName(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "));
-      const linked=meta?.worldPlan?.generationOverlays?.lorePlacements;
-      if(linked?.items.length){setRealmId(linked.realmId);setScale("world");setParentId("none");const existing=lore.find(e=>e.id===meta?.loreEntryId&&e.type==="world"&&bindableLore(e,linked.realmId));if(!existing){setLoreId(null);setCreateLore(false);}}
+      const linked=meta?.worldPlan?.generationOverlays?.lorePlacements,named=meta?.worldPlan?.generationOverlays?.namedGeography,linkedRealm=named?.realmId??(linked?.items.length?linked.realmId:undefined);
+      if(linkedRealm){setRealmId(linkedRealm);setScale("world");setParentId("none");const existing=lore.find(e=>e.id===meta?.loreEntryId&&e.type==="world"&&bindableLore(e,linkedRealm));if(!existing){setLoreId(null);setCreateLore(false);}}
       if (!editId || !editing?.image_path) setStep(1);
     } catch (e) { toast.error((e as Error).message); }
   }
@@ -112,7 +114,8 @@ function ImportWizard() {
     setBusy(true);
     try {
       let realm = realmId || null;
-      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements;
+      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography;
+      if(named){const plan=gen?.worldPlan;if(!plan?.landmasses?.length||!plan.polarSettings||realm!==named.realmId||parentId!=="none"||scale!=="world"||loreId&&loreId!==named.worldEntryId)throw Error("Import named geography as a top-level map in its reviewed world.");const coast={version:1 as const,rings:plan.landmasses,poles:plan.polarSettings};validateNamedExport(named,coast,await readNamedCatalog(supabase,projectId,named.worldEntryId,coast));}
       let placementEntries:BindableLore[]=[];
       if(placements?.items.length){
         if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
@@ -197,6 +200,23 @@ function ImportWizard() {
           }
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
         }
+        if(named&&!editId&&!missingTerrain.includes("world plan")){
+          const defs=[{kind:"continent",category:"landmass",name:"Lore continents",color:"#a08c5b"},{kind:"land",category:"natural",name:"Lore named regions",color:"#73956b"},{kind:"marine",category:"natural",name:"Lore seas & straits",color:"#368db9"},{kind:"subsurface",category:"natural",name:"Lore subsurface regions",color:"#9270ba"}] as const;
+          let failedCount=0;
+          for(const def of defs){
+            const items=def.kind==="continent"?named.continents:named.areas.filter(a=>a.kind===def.kind);if(!items.length)continue;
+            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category",def.category).eq("name",def.name).limit(1).maybeSingle();
+            let layer=existing.data,failed=!!existing.error;
+            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:def.category,color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
+            if(layer&&!layer.locked&&!failed){
+              const rows=items.map((a,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:a.entryId,kind:"area",geometry:a.geometry as never,label:null,note:"Reviewed named geographic outline; existing lore relationship retained.",style:{fill:def.kind==="continent" ? .04 : .12,border:def.kind==="subsurface"?"dashed":"solid"} as never,sort:i}));
+              const written=await supabase.from("map_features").insert(rows);failed=!!written.error;
+            }else failed=true;
+            if(failed)failedCount+=items.length;
+          }
+          if(failedCount)toast.warning(failedCount+" named geography placements could not be imported. Check locked layers; the saved draft retains them.");
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
+        }
         if(placements?.items.length&&!editId&&!missingTerrain.includes("world plan")){
           let failedCount=0;
           for(const kind of loreOverlayKinds){
@@ -213,7 +233,7 @@ function ImportWizard() {
           if(failedCount)toast.warning(failedCount+" linked lore placements could not be imported. Check locked layers; saved guided revisions retain them.");
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
         }
-        if (gen?.landmasses?.length && !editId) {
+        if (gen?.landmasses?.length && !editId && !named) {
           let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
           if (!layer) ({ data: layer } = await supabase.from("overlay_layers").insert({ project_id: projectId, name: "Landmasses", category: "landmass", color: "#a08c5b" }).select("id").single());
           if (layer) {
