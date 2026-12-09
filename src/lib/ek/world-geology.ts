@@ -1,6 +1,7 @@
 import {bbox,pointInPolygon,type Pt} from "./geometry";
 import {polygonArea} from "./landmass";
 import {loreBoundary} from "./lore-drafts";
+import {MAX_APPROVED_COASTLINE_VERTICES,PROCEDURAL_COASTLINE_TOTAL} from "./approved-coastlines";
 import {plannedLandMask} from "./world-geography";
 import type {WorldPlan,WorldGeology} from "./world-plan";
 import {organicFittedCoast,coastProtection,preservesCoastFeatures,acceptableCoastArea} from "./organic-coastline";
@@ -60,7 +61,7 @@ function refineRing(ring:Pt[],seed:number,protectedAreas:Rect[],maxVertices:numb
 export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlineDetail:WorldGeology["coastlineDetail"];islandDensity:WorldGeology["islandDensity"]},coverageRange?:{min:number;max:number}):WorldPlan{
  if(!plan.landmasses?.length)return plan;
  if(plan.geology)return plan;
- const rings=plan.landmasses.map(r=>loreBoundary("region",r,160));
+ const rings=plan.landmasses.map(r=>loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES));
  if(rings.some(r=>!r))throw Error("Spark proposed an invalid coastline. Generate a fresh world plan.");
  const originals=rings as Pt[][];
  for(let i=0;i<originals.length;i++)for(let j=i+1;j<originals.length;j++)if(ringsMeet(originals[i],originals[j]))throw Error("Spark proposed overlapping landmasses. Generate a fresh world plan.");
@@ -70,7 +71,7 @@ export function prepareWorldGeology(plan:WorldPlan,options:{seed:number;coastlin
   const landmasses=coast.map((r,j)=>j===index?candidate:r),mask=plannedLandMask({landmasses,lakes:plan.lakes},128,128),fraction=mask.reduce((n,v)=>n+v,0)/mask.length;
   return fraction>=coverageRange.min&&fraction<=coverageRange.max;
  };
- let remaining=Math.max(0,2400-originals.reduce((n,r)=>n+r.length,0)),refined=0;
+ let remaining=Math.max(0,PROCEDURAL_COASTLINE_TOTAL-originals.reduce((n,r)=>n+r.length,0)),refined=0;
  if(options.coastlineDetail==="natural"){
   const order=originals.map((ring,index)=>({index,area:polygonArea(ring)})).sort((a,b)=>b.area-a.area||a.index-b.index).slice(0,16);
   for(const {index,area} of order){

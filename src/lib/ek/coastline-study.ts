@@ -7,7 +7,7 @@ import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
 import {landBalanceDirection,worldLandBalanceTarget,landBalanceSchema,type LandBalance} from "./world-land-balance";
 import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
-import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,type ApprovedCoastlines} from "./approved-coastlines";
+import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,type ApprovedCoastlines} from "./approved-coastlines";
 export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
@@ -42,9 +42,39 @@ export function assertApprovedCoastlines(value:ApprovedCoastlines,balance:LandBa
  }
  return fraction;
 }
-/** Convert an opaque black/white image into bounded editable polygons.
- * Inland holes and many disconnected tiny specks are deliberately not retained.
- * The overlap check prevents silently accepting a substantially changed outline. */
+/** Area overlap alone is a poor coast-quality measure. Compare coastline
+ * pixels bidirectionally within one pixel of the original trace raster.
+ * The projection frame is excluded; poles and seam are checked separately. */
+export function coastlineFidelity(source:Uint8Array,traced:Uint8Array,w:number,h:number){
+ if(source.length!==w*h||traced.length!==w*h)throw Error("Invalid coastline comparison.");
+ let intersection=0,union=0;
+ const edge=(mask:Uint8Array)=>{
+  const out=new Uint8Array(mask.length);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x;if(!mask[i])continue;
+   if(x>0&&!mask[i-1]||x<w-1&&!mask[i+1]||y>0&&!mask[i-w]||y<h-1&&!mask[i+w])out[i]=1;
+  }
+  return out;
+ };
+ const a=edge(source),b=edge(traced);
+ const match=(from:Uint8Array,to:Uint8Array)=>{
+  let n=0,ok=0;
+  for(let i=0;i<from.length;i++)if(from[i]){
+   n++;const x=i%w,y=Math.floor(i/w);let near=false;
+   for(let dy=-1;dy<=1&&!near;dy++)for(let dx=-1;dx<=1&&!near;dx++){
+    const xx=x+dx,yy=y+dy;if(xx>=0&&xx<w&&yy>=0&&yy<h&&to[yy*w+xx])near=true;
+   }
+   if(near)ok++;
+  }
+  return n?ok/n:0;
+ };
+ for(let i=0;i<source.length;i++){if(source[i]&&traced[i])intersection++;if(source[i]||traced[i])union++;}
+ return {overlap:intersection/Math.max(1,union),edgeAlignment:Math.min(match(a,b),match(b,a))};
+}
+export const MIN_COAST_AREA_ALIGNMENT=.975,MIN_COAST_EDGE_ALIGNMENT=.95;
+/** Trace the original thresholded mask first. A light-filter fallback is
+ * allowed only if its result still matches the original, unfiltered mask.
+ * Never trade coastline fidelity for a lower vertex count. */
 export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,poles:PolarSettings,balance:LandBalance){
  if(w<32||h<16||w*h>1048576||rgba.length!==w*h*4||Math.abs(w/h-2)>.04)throw Error("Use a 2:1 globe silhouette.");
  const raw=new Uint8Array(w*h);let gray=0;
@@ -54,31 +84,27 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
   raw[i]=v<128&&a>=240?1:0;
  }
  if(gray/raw.length>.12)throw Error("The provider returned shaded or coloured artwork instead of a simple coastline silhouette.");
- const mask=smoothMask(raw,w,h),cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=Math.max(4,w*h*.00012)?1:0);
- const candidates=traceSphericalMask(clean,w,h);
- if(candidates.length>60)throw Error("The image contains too many disconnected land fragments. Use a simpler silhouette.");
- let rings:Pt[][]|undefined;
- for(const tolerance of [.0015,.0023,.0035,.0055,.008]){
-  const traced:Pt[][]=[];
-  for(const ring of candidates){
-   let valid:Pt[]|undefined;
-   for(let e=tolerance;e<.025;e*=1.3){
-    const r=simplifySphericalRing(ring,e);
-    if(r.length>MAX_APPROVED_COASTLINE_VERTICES)continue;
-    valid=loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES);if(valid)break;
+ const tolerances=[.25,.38,.5,.65,.85].map(px=>px/h);
+ for(const mask of [raw,smoothMask(raw,w,h)]){
+  const cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=4?1:0);
+  let candidates:Pt[][];
+  try{candidates=traceSphericalMask(clean,w,h);}catch{continue;}
+  if(!candidates.length||candidates.length>60)continue;
+  for(const tolerance of tolerances){
+   const rings:Pt[][]=[];
+   for(const ring of candidates){
+    const valid=loreBoundary("region",simplifySphericalRing(ring,tolerance),MAX_APPROVED_COASTLINE_VERTICES);
+    if(!valid)break;
+    rings.push(valid);
    }
-   if(!valid)break;traced.push(valid);
+   if(rings.length!==candidates.length||rings.reduce((n,r)=>n+r.length,0)>MAX_APPROVED_COASTLINE_TOTAL)continue;
+   const check=approvedCoastlinesSchema.safeParse({version:1,rings,poles});
+   if(!check.success)continue;
+   try{assertApprovedCoastlines(check.data,balance);}catch{continue;}
+   const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h),quality=coastlineFidelity(raw,traced,w,h);
+   if(quality.overlap<MIN_COAST_AREA_ALIGNMENT||quality.edgeAlignment<MIN_COAST_EDGE_ALIGNMENT)continue;
+   return {approved:check.data,...coastlineStats(rings),...quality,vertices:rings.reduce((n,r)=>n+r.length,0)};
   }
-  if(traced.length!==candidates.length||traced.reduce((n,r)=>n+r.length,0)>2400)continue;
-  const check=approvedCoastlinesSchema.safeParse({version:1,rings:traced,poles});if(!check.success)continue;
-  try{assertApprovedCoastlines(check.data,balance);rings=traced;break;}catch{/* Try another bounded simplification; never accept invalid geometry. */}
  }
- if(!rings)throw Error("A coastline could not be traced into a valid outline for the selected land balance and poles. Choose another silhouette.");
- const result=approvedCoastlinesSchema.parse({version:1,rings,poles});
- assertApprovedCoastlines(result,balance);
- const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h);
- let intersection=0,union=0;
- for(let i=0;i<mask.length;i++){if(mask[i]&&traced[i])intersection++;if(mask[i]||traced[i])union++;}
- if(!union||intersection/union<.90)throw Error("The traced coastline differs too much from the image. Avoid inland holes or intricate tiny fragments in this experimental mode.");
- return {approved:result,...coastlineStats(rings),overlap:intersection/union};
+ throw Error("Atlas could not preserve this silhouette's fine coastline, islands and polar continuity within the detailed tracing budget. The original image has not been approved. Try tracing a simpler silhouette or adjust the pole and land/sea settings.");
 }

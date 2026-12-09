@@ -1,7 +1,7 @@
 import type {Pt} from "./geometry";
 import {sphericalMask,traceSphericalMask,simplifySphericalRing,sphericalComponents} from "./spherical-crust";
 import {plannedLandMask} from "./world-geography";
-import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL} from "./approved-coastlines";
+import {approvedCoastlinesSchema,PROCEDURAL_COASTLINE_VERTICES,PROCEDURAL_COASTLINE_TOTAL} from "./approved-coastlines";
 import {assertApprovedCoastlines,coastlineStats} from "./coastline-study";
 import {loreBoundary} from "./lore-drafts";
 import type {ProceduralCoastlineSettings} from "./procedural-coastlines";
@@ -37,14 +37,14 @@ function candidate(settings:ProceduralCoastlineSettings,requestedSeed:number){
    let accepted:Pt[]|undefined;
    for(let e=base;e<=.024;e*=1.25){
     const r=simplifySphericalRing(ring,e);
-    if(r.length>MAX_APPROVED_COASTLINE_VERTICES)continue;
-    accepted=loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES);
+    if(r.length>PROCEDURAL_COASTLINE_VERTICES)continue;
+    accepted=loreBoundary("region",r,PROCEDURAL_COASTLINE_VERTICES);
     if(accepted)break;
    }
    if(!accepted)break;
    rings.push(accepted);
   }
-  if(rings.length!==raw.length||rings.reduce((a,b)=>a+b.length,0)>MAX_APPROVED_COASTLINE_TOTAL)continue;
+  if(rings.length!==raw.length||rings.reduce((a,b)=>a+b.length,0)>PROCEDURAL_COASTLINE_TOTAL)continue;
   const parsed=approvedCoastlinesSchema.safeParse({version:1,rings,poles:settings.poles,proceduralSeed:requestedSeed});
   if(!parsed.success)continue;
   try{assertApprovedCoastlines(parsed.data,settings.balance);}catch{continue;}

@@ -7,6 +7,7 @@ import {prepareWorldTerrain,terrainPlanningDirection} from "@/lib/ek/terrain-det
 import {landBalanceDirection,assertWorldLandBalance,worldLandBalanceTarget} from "@/lib/ek/world-land-balance";
 import {fitProposedWorldLayout} from "@/lib/ek/world-layout";
 import {assertApprovedCoastlines} from "@/lib/ek/coastline-study";
+import {coastlinePromptRings} from "@/lib/ek/coastline-prompt-summary";
 import {polarDirection} from "@/lib/ek/polar-settings";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
@@ -50,7 +51,7 @@ export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:Worl
         "Preserve authored names, traits and geographic constraints; do not rename existing lore or invent political ownership. Proposed names remain drafts. " +
         "If a sketch is attached, keep its coastline, ridges, rivers and stamps in their exact positions; infer heights rather than rearranging it. notes: short climate/watershed rationale and uncertainties. " + biomeRequestPrompt(data.requestedBiomes) + loreBiomePrompt(loreBiomes) + (variation&&!data.approvedCoastlines ? geographyVariationPrompt(variation) : "");
     const text=`${project.name}: ${project.description ?? ""}\n${planetPrompt(lat, data.spanKm, false)}\nBrief: ${data.brief}\nSelected map subject (primary authored constraints; other worlds are not this world): ${JSON.stringify(selectedLore)}\nExisting lore: ${JSON.stringify(lore ?? [])}\nNatural kinds: ${NATURAL_BIOMES.map((b) => b.id).join(", ")}\nFantasy kinds: ${FANTASY_BIOMES.map((b) => b.id).join(", ")}`;
-    const fixed=data.approvedCoastlines?`\nAPPROVED COASTLINE — the following polygons are immutable. Do not generate new landmasses or change their shapes, positions or sizes. Place terrestrial terrain and named biome features inside approved land. Rivers may end on the shore. ${polarDirection(data.approvedCoastlines.poles)} Return terrain, rivers, lakes and biomes only, not coastlines. Approved normalized rings: ${JSON.stringify(data.approvedCoastlines.rings)}`:"";
+    const fixed=data.approvedCoastlines?`\nAPPROVED COASTLINE — the following polygons are immutable. Do not generate new landmasses or change their shapes, positions or sizes. Place terrestrial terrain and named biome features inside approved land. Rivers may end on the shore. ${polarDirection(data.approvedCoastlines.poles)} Return terrain, rivers, lakes and biomes only, not coastlines. Approximate normalized placement guide rings: ${JSON.stringify(coastlinePromptRings(data.approvedCoastlines.rings))}`:"";
     const payload:PreparedWorldPlanning={version:1,data,instructions:instructions+fixed,text,loreBiomes,variation,project:{name:project.name,description:project.description}};
     return {ok:true as const,payload};
 }

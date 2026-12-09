@@ -3,6 +3,7 @@ import { polygonArea, splitPolygon } from "./landmass";
 import type { WorldPlan } from "./world-plan";
 import { physicalGrid } from "./world-geography";
 import {loreBoundary} from "./lore-drafts";
+import {MAX_APPROVED_COASTLINE_VERTICES} from "./approved-coastlines";
 import { classifyBiome } from "./climate";
 import {drainageModel} from "./geography-planning";
 import {extendNaturalBoundary,splitAlongPolyline,watershedSamples,watershedFragmentation,type BasinSample} from "./region-partition";
@@ -47,7 +48,7 @@ function naturalCuts(plan:WorldPlan):Cut[]{
 }
 function split(p:Pt[],preferred:Cut[],samples:readonly BasinSample[]){
   const bounds=bbox(p),area=polygonArea(p);
-  const cuts:Cut[]=[...preferred];
+  const cuts:Cut[]=p.length>400?preferred.slice(0,24):[...preferred];
   // Prefer viable shared river/ridge paths; keep straight cuts as a fallback.
   const w=bounds.x1-bounds.x0,h=bounds.y1-bounds.y0;
   for(const t of [.38,.5,.62]){
@@ -62,7 +63,7 @@ function split(p:Pt[],preferred:Cut[],samples:readonly BasinSample[]){
   const local=samples.filter(s=>pointInPolygon(s.point,p));
   let best:{parts:[Pt[],Pt[]];score:number;natural:boolean;curved:boolean}|null=null;
   for(const c of cuts){
-    const parts=c.path?splitAlongPolyline(p,c.path):splitPolygon(p,c.a,c.b);if(!parts||!parts.every(r=>simple(r)&&!!loreBoundary("region",r,400)&&within(r,p)))continue;
+    const parts=c.path?splitAlongPolyline(p,c.path):splitPolygon(p,c.a,c.b);if(!parts||!parts.every(r=>simple(r)&&!!loreBoundary("region",r,MAX_APPROVED_COASTLINE_VERTICES)&&within(r,p)))continue;
     const areas=parts.map(polygonArea),small=Math.min(...areas);
     if(small<area*.24||Math.abs(areas[0]+areas[1]-area)>1e-7)continue;
     const score=small/area+(c.natural?(c.path?.length ? .18 : .09):c.organic ? .055 : 0)-.32*watershedFragmentation(local,parts[0]);

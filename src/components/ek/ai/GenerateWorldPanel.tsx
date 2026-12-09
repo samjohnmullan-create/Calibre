@@ -185,6 +185,25 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not generate original continental geography.");
     }finally{if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);}
   }
+  async function importSilhouette(file:File){
+    if(busy||guidedBusy||pending||!useAI||generatingStudy.current===scope)return;
+    if(file.size>10*1024*1024){setErr("Use a silhouette image under 10 MB.");return;}
+    generatingStudy.current=scope;setBusy(true);setStage("Tracing the existing image · free");setErr(null);setAcceptedStudy("");
+    const url=URL.createObjectURL(file);
+    try{
+      const image=await loadImage(url),scale=Math.min(1,1536/image.naturalWidth,1536/image.naturalHeight),canvas=document.createElement("canvas");
+      canvas.width=Math.round(image.naturalWidth*scale);canvas.height=Math.round(image.naturalHeight*scale);
+      const ctx=canvas.getContext("2d");if(!ctx)throw Error("Could not inspect the silhouette image.");
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const {cropSilhouetteFrame,traceOriginalSilhouette}=await import("@/lib/ek/atlas-ai-silhouette");
+      const crop=cropSilhouetteFrame(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+      canvas.width=crop.width;canvas.height=crop.height;
+      const data=ctx.createImageData(crop.width,crop.height);data.data.set(crop.rgba);ctx.putImageData(data,0,0);
+      const source=canvas.toDataURL("image/png"),result=traceOriginalSilhouette(crop.rgba,crop.width,crop.height,poles,land);
+      if(scopeRef.current===scope)setStudy({key:studyKey,source,result});
+    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not trace the image.");}
+    finally{URL.revokeObjectURL(url);if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);}
+  }
   async function go() {
     if(busy||guidedBusy||pending||requiresCoastline&&!approvedCoastlines)return;
     setTracked(null);opened.current=null;
@@ -417,16 +436,17 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           <h3 className="font-medium">1 · Generate and review silhouette</h3>
           <p className="text-xs text-muted-foreground">{useAI?"GPT Image draws an original black-and-white image from your world and continent lore. Atlas rejects recognizable Earth geography and invalid traces before you can save it.":"Generate an original seeded layout locally. Black is permanent land; white is ocean."} Polar ice is separate. The approved outlines are locked before other layers.</p>
           {useAI?<SparkButton type="button" actions={mapCoinActions("1536x1024")} className="w-full min-h-11 whitespace-normal" disabled={busy||guidedBusy||pending} onClick={()=>void generateStudy()}>{currentStudy?"Regenerate silhouette · GPT Image":"Generate silhouette with AI · GPT Image"}</SparkButton>:<Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy||guidedBusy||pending} onClick={()=>void generateStudy()}>{seedInput.trim()?"Generate from seed · free":currentStudy?"Reroll original coastline · free":"Generate original coastline · free"}</Button>}
+          {useAI&&<label className="block rounded border p-2 text-xs"><span className="font-medium">Trace an existing silhouette · free</span><span className="block text-muted-foreground">Reuse the original black-and-white map image without another AI generation.</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy||guidedBusy||pending} className="mt-2 block max-w-full text-xs" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void importSilhouette(file);}}/></label>}
           {study&&!currentStudy&&<p className="text-xs text-muted-foreground">Geography settings changed; generate a fresh study before continuing.</p>}
           {currentStudy&&<div className="space-y-2">
-            {currentStudy.source&&<><p className="text-xs font-medium">GPT Image · generated silhouette</p><img src={currentStudy.source} alt="AI-generated black and white continent silhouette" className="block w-full rounded border"/></>}
+            {currentStudy.source&&<><p className="text-xs font-medium">Original silhouette image</p><img src={currentStudy.source} alt="Original black and white continent silhouette" className="block w-full rounded border"/><Button asChild variant="ghost" size="sm"><a href={currentStudy.source} download="atlas-silhouette.png">Save original silhouette image</a></Button></>}
             {currentStudy.error&&<div role="alert" className="rounded border border-destructive/40 p-2 text-xs text-destructive">{currentStudy.error} No coastline was accepted. The standard failed-generation refund path applies; check coin history if needed.</div>}
             {currentStudy.result&&<>{currentStudy.source&&<p className="text-xs font-medium">Validated editable coastline trace</p>}<div className="overflow-hidden rounded border"><svg viewBox="0 0 1000 500" role="img" aria-label="Approved-preview land, oceans and polar caps" className="block w-full">
              <rect width={1000} height={500} fill="white"/>
              {currentStudy.result.approved.rings.map((r,i)=><polygon key={i} points={r.map(([x,y])=>x*1000+","+y*500).join(" ")} fill="black"/>)}
             </svg></div>
             <p className="text-sm font-medium">{Math.round(currentStudy.result.coverage*100)}% land · {"majorCount" in currentStudy.result?(useNatural?"About ":"")+currentStudy.result.majorCount+" major continents + "+currentStudy.result.secondaryCount+" minor islands":currentStudy.result.landmasses+" landmasses"}</p>
-            <p className="text-xs text-muted-foreground">Largest landmass: {Math.round(currentStudy.result.largestShare*100)}% of planned land. {"overlap" in currentStudy.result?"Trace alignment: "+Math.round(currentStudy.result.overlap*100)+"%. ":""}{currentStudy.result.approved.proceduralSeed!==undefined?"Seed: "+currentStudy.result.approved.proceduralSeed+". ":""} Coverage is measured on the rectangular map, not spherical surface area.</p>
+            <p className="text-xs text-muted-foreground">Largest landmass: {Math.round(currentStudy.result.largestShare*100)}% of planned land. {"overlap" in currentStudy.result?"Land alignment: "+(currentStudy.result.overlap*100).toFixed(1)+"%. ":""}{"edgeAlignment" in currentStudy.result?"Coastline alignment: "+(currentStudy.result.edgeAlignment*100).toFixed(1)+"%. "+currentStudy.result.vertices+" boundary points. ":""}{currentStudy.result.approved.proceduralSeed!==undefined?"Seed: "+currentStudy.result.approved.proceduralSeed+". ":""} Coverage is measured on the rectangular map, not spherical surface area.</p>
             {"method" in currentStudy.result&&currentStudy.result.method==="dense"&&<p className="text-xs text-muted-foreground">Dense layout uses irregular ocean corridors; secondary island creation is omitted when space is limited.</p>}
             {currentStudy.result.largestShare<.25&&land!=="mostly ocean with islands"&&<p className="text-xs text-destructive">Land is relatively fragmented. Review whether this is the continental layout you want.</p>}
             <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={acceptedStudy===studyKey} disabled={busy||guidedBusy||pending} onChange={e=>setAcceptedStudy(e.target.checked?studyKey:"")}/><span>Approve these exact coastlines for the optional legacy quick-world action.</span></label>

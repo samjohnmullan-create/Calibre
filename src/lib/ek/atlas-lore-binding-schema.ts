@@ -1,5 +1,6 @@
 import {z} from "zod";
 import {loreBoundary} from "./lore-drafts";
+import {MAX_APPROVED_COASTLINE_VERTICES} from "./approved-coastlines";
 import type {Pt} from "./geometry";
 export const loreOverlayKinds=["continent","region","political","culture","settlement","resource","route"] as const;
 export type LoreOverlayKind=typeof loreOverlayKinds[number];
@@ -23,8 +24,8 @@ export const loreBindingsSchema=z.object({realmId:z.string().uuid(),items:z.arra
  .refine(b=>new Set(b.items.map(i=>i.id)).size===b.items.length,"Duplicate binding IDs.");
 export type LoreBindings=z.infer<typeof loreBindingsSchema>;
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
-export const lorePlacementSchema=z.object({id:z.string().uuid(),kind:loreOverlayKindSchema,anchor:index,entryId:z.string().uuid(),from:year,to:year,geometry:z.array(point).min(1).max(500)})
- .superRefine((p,c)=>{const shape=loreOverlayDefinitions[p.kind].shape;if((shape==="area"&&(!loreBoundary("region",p.geometry,400)))||(shape==="marker"&&p.geometry.length!==1)||(shape==="line"&&p.geometry.length<2)||(p.from!==null&&p.to!==null&&p.from>p.to))c.addIssue({code:"custom",message:"Invalid linked map geometry or dates."});});
+export const lorePlacementSchema=z.object({id:z.string().uuid(),kind:loreOverlayKindSchema,anchor:index,entryId:z.string().uuid(),from:year,to:year,geometry:z.array(point).min(1).max(MAX_APPROVED_COASTLINE_VERTICES)})
+ .superRefine((p,c)=>{const shape=loreOverlayDefinitions[p.kind].shape;if((shape==="area"&&(!loreBoundary("region",p.geometry,MAX_APPROVED_COASTLINE_VERTICES)))||(shape==="marker"&&p.geometry.length!==1)||(shape==="line"&&(p.geometry.length<2||p.geometry.length>500))||(p.from!==null&&p.to!==null&&p.from>p.to))c.addIssue({code:"custom",message:"Invalid linked map geometry or dates."});});
 export type LorePlacement=z.infer<typeof lorePlacementSchema>;
 export const lorePlacementSetSchema=z.object({realmId:z.string().uuid(),items:z.array(lorePlacementSchema).max(40)})
  .refine(b=>b.items.reduce((n,p)=>n+p.geometry.length,0)<=7500&&new Set(b.items.map(p=>p.id)).size===b.items.length,"Too many linked map points or duplicate IDs.");
