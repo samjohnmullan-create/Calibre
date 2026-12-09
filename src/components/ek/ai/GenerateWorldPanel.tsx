@@ -367,10 +367,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const named=latest.current.draft.namedGeography?.approved?materializeNamedGeography(latest.current.draft.namedGeography,request.approvedCoastlines,await readNamedCatalog(supabase,projectId,request.focusEntryId,request.approvedCoastlines)):undefined;
       if(scopeRef.current!==scope)return;
       if(named&&placements&&placements.realmId!==named.realmId)throw Error("Optional lore placements must use the same world as named geography.");
-      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:(request.regionDensity==="off"||named)?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
-      const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);
+      const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:named?[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);
       const form=new FormData();form.set("project_id",projectId);form.set("kind","world");form.set("style_ref",request.styleRef);form.set("size",request.size);form.set("brief",request.brief);form.set("context",request.context);form.set("world_plan",JSON.stringify(approved));form.set("lat_north","90");form.set("lat_south","-90");form.set("span_km",String(request.spanKm));form.set("region_name",request.label);form.set("region_density",request.regionDensity);
       if(request.focusEntryId)form.set("focus_entry_id",request.focusEntryId);
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);

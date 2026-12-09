@@ -59,7 +59,7 @@ export const guidedDraftSchema=z.object({
     (draft.generated!==undefined&&(draft.generated.some((v,i)=>v!==guidedPhysicalLayers[i])||draft.generated.length<draft.approved.length||(!draft.physical&&draft.generated.length>0)||(!!draft.physical&&!draft.generated.length)))||
     (draft.regions!==undefined&&draft.approved.length!==4)||
     (draft.regionsApproved===true&&(!draft.regions||draft.approved.length!==4))||
-    (draft.development!==undefined&&(draft.approved.length!==4||(draft.request.regionDensity!=="off"&&!draft.regionsApproved)))||
+    (draft.development!==undefined&&(draft.approved.length!==4||(draft.request.regionDensity!=="off"&&!draft.regionsApproved&&!draft.namedGeography?.approved)))||
     (draft.loreBindings!==undefined&&draft.approved.length!==4)||
     (draft.physical&&!matchesGuidedCoast(draft.request,draft.physical))){
    ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid guided layer approvals or physical geography."});
@@ -271,7 +271,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    next={...current,regionsApproved:false,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])};break;
   }
   case "generateDevelopment":case "approveDevelopment":case "reopenDevelopment":{
-   if(!current.physical||current.approved.length!==4||(current.request.regionDensity!=="off"&&!current.regionsApproved))throw Error("Approve the physical and natural region layers first.");
+   if(!current.physical||current.approved.length!==4||(current.request.regionDensity!=="off"&&!current.regionsApproved&&!current.namedGeography?.approved))throw Error("Approve the physical geography and named or natural region layers first.");
    const d:import("./atlas-overlay-proposals").GuidedDevelopment=current.development??{approved:[]},index=developmentLayers.indexOf(action.layer);
    if(action.kind==="reopenDevelopment"){
     if(!d.approved.includes(action.layer))throw Error("That layer has not been approved.");
@@ -340,7 +340,7 @@ export function finishGuidedLayerPlanning(current:GuidedDraft,id:string,physical
  return physical?setGuidedPhysicalLayer(clean,current.planning.stage,physical):clean;
 }
 export function canRenderGuided(draft:GuidedDraft|null|undefined):draft is GuidedDraft&{physical:WorldPlan}{
- return !!draft?.coastlineLocked&&!!draft.physical&&!draft.planning&&draft.approved.length===guidedPhysicalLayers.length&&(draft.request.regionDensity==="off"||draft.regionsApproved===true||(draft.generated===undefined&&draft.regions===undefined))&&matchesGuidedCoast(draft.request,draft.physical);
+ return !!draft?.coastlineLocked&&!!draft.physical&&!draft.planning&&draft.approved.length===guidedPhysicalLayers.length&&(draft.request.regionDensity==="off"||draft.regionsApproved===true||draft.namedGeography?.approved===true||(draft.generated===undefined&&draft.regions===undefined))&&matchesGuidedCoast(draft.request,draft.physical);
 }
 
 export function startGuidedRegionPlanning(current:GuidedDraft,id:string,now=Date.now()){
