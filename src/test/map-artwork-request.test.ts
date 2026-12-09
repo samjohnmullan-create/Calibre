@@ -167,3 +167,15 @@ it("rejects unsupported background requests without charging or calling the imag
  expect((await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}))).status).toBe(400);
  expect(reserve).not.toHaveBeenCalled();expect(provider).not.toHaveBeenCalled();
 });
+
+
+it("retires unconstrained AI silhouette generation before charging or calling a provider", async () => {
+  const provider=vi.fn();
+  vi.stubGlobal("fetch",provider);
+  const response=await handleMapArtworkRequest(request("coastline-study","2048x1024"));
+  expect(response.status).toBe(410);
+  expect(await response.text()).toContain("free original coastline generator");
+  expect(reserve).not.toHaveBeenCalled();
+  expect(refund).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});
