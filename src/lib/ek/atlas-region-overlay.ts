@@ -99,7 +99,7 @@ export function regionOverlaySummary(overlay:RegionOverlay){
  * Disconnected components receive their own selectable polygons. */
 export function vectorizeRegionOverlay(overlay:RegionOverlay,coast:ApprovedCoastlines){
  const clean=validateRegionOverlay(overlay,coast),cells=decodeRegionCells(clean),regions:ProposedRegion[]=[];
- let covered=0,vertices=0,marked=0,omitted=0;
+ let covered=0,vertices=0,marked=0,omitted=0;const represented=new Set<number>();
  for(const v of cells)if(v)marked++;
  for(const label of clean.labels){
   let part=0;
@@ -107,11 +107,11 @@ export function vectorizeRegionOverlay(overlay:RegionOverlay,coast:ApprovedCoast
    if(component.size<8){omitted++;continue;}
    const candidate=componentPolygon(component.indices,REGION_WIDTH,REGION_HEIGHT,coast.rings,400);
    if(!candidate||regions.length>=60||vertices+candidate.geometry.length>10000){omitted++;continue;}
-   part++;vertices+=candidate.geometry.length;covered+=candidate.inside;
+   part++;represented.add(label.id);vertices+=candidate.geometry.length;covered+=candidate.inside;
    regions.push({label:(label.name+(part>1?" · "+part:"")).slice(0,120),geometry:candidate.geometry,note:"Traced from the approved GPT Image region mask. Boundary is a conservative vector approximation; review before import. No political ownership assigned."});
   }
  }
  const coverage=covered/Math.max(1,marked);
- if(!regions.length||coverage<.70||clean.labels.some(l=>!regions.some(r=>r.label===l.name||r.label.startsWith(l.name+" · "))))throw Error("The coloured regions could not be traced faithfully enough. Review a new region overlay or explicitly use natural geographic regions instead.");
+ if(!regions.length||coverage<.70||clean.labels.some(l=>!represented.has(l.id)))throw Error("The coloured regions could not be traced faithfully enough. Review a new region overlay or explicitly use natural geographic regions instead.");
  return {regions:proposedNaturalRegionsSchema.parse(regions),coverage,omitted};
 }

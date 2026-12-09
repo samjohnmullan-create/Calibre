@@ -1,4 +1,8 @@
-import {useState,useMemo} from "react";
+import {useState,useMemo,useRef,useEffect,type KeyboardEvent} from "react";
+import {useServerFn} from "@tanstack/react-start";
+import {SparkButton} from "@/components/ek/SparkButton";
+import {suggestAtlasLoreAreas} from "@/lib/ek/ai/atlas-lore-area-suggestions.functions";
+import {isSuggestibleArea} from "@/lib/ek/atlas-lore-area-suggestions";
 import {useLoreIndex,useRealms,useRelationships} from "@/lib/ek/api";
 import {useProjectChronology} from "@/lib/ek/use-project-chronology";
 import {calendarForRealm} from "@/lib/ek/chronology";
@@ -12,7 +16,7 @@ import {Input} from "@/components/ui/input";
 import type {Pt} from "@/lib/ek/geometry";
 const points=(pts:Pt[])=>pts.map(([x,y])=>x*1000+","+y*500).join(" ");
 const field="w-full min-w-0 rounded-md border bg-background px-2 py-2 text-sm";
-export function AtlasLorePlacementPanel({draft,projectId,disabled,onChange}:{draft:GuidedDraft;projectId:string;disabled:boolean;onChange:(action:GuidedChange)=>void}){
+export function AtlasLorePlacementPanel({draft,revision,projectId,disabled,onChange}:{draft:GuidedDraft;revision?:number;projectId:string;disabled:boolean;onChange:(action:GuidedChange)=>void}){
  const lore=useLoreIndex(projectId),realms=useRealms(projectId),relationships=useRelationships(projectId),chronology=useProjectChronology(projectId);
  const bindings=draft.loreBindings,realmId=bindings?.realmId??"";
  const calendar=calendarForRealm(chronology.data?.calendars??[],realmId||null);
@@ -23,6 +27,20 @@ export function AtlasLorePlacementPanel({draft,projectId,disabled,onChange}:{dra
  const selectedEntry=entries.find(e=>e.id===entryId);
  const selectedAnchor=anchors.find(a=>String(a.index)===anchor);
  const years=validFeatureYears(from,to,calendar);
+ const suggest=useServerFn(suggestAtlasLoreAreas),[suggesting,setSuggesting]=useState(false),[suggestions,setSuggestions]=useState<{anchor:number;reason:string}[]>([]),[suggestionNote,setSuggestionNote]=useState("");
+ const suggestionScope=JSON.stringify([projectId,revision,realmId,kind,entryId,from,to,yearText]),scopeRef=useRef(suggestionScope);scopeRef.current=suggestionScope;
+ const suggestionBusy=useRef(false);
+ useEffect(()=>{setSuggestions([]);setSuggestionNote("");},[suggestionScope]);
+ async function askForAreas(){
+  if(suggestionBusy.current||disabled||!revision||!years||!entryId||yearInvalid||!isSuggestibleArea(kind))return;
+  suggestionBusy.current=true;setSuggesting(true);setSuggestions([]);setSuggestionNote("");
+  try{const result=await suggest({data:{projectId,expected:revision,entryId,kind,from:years.valid_from,to:years.valid_to,year}});
+   if(scopeRef.current!==suggestionScope)return;
+   if(!result.ok)throw Error(result.error);
+   setSuggestions(result.suggestions);setSuggestionNote(result.suggestions.length?"Review the proposed areas, select one, then save the placement.":"No eligible matching areas were suggested.");
+  }catch(e){if(scopeRef.current===suggestionScope)setSuggestionNote(e instanceof Error?e.message:"Could not suggest areas.");}
+  finally{suggestionBusy.current=false;setSuggesting(false);}
+ }
  const ready=!!realmId&&!!chronology.data&&!chronology.isError&&!lore.isError&&!realms.isError&&!!lore.data;
  const editable=ready&&!disabled&&!bindings?.approved;
  const current=useMemo(()=>{try{return materializeLoreBindings(draft,true);}catch{return undefined;}},[draft]);
@@ -41,10 +59,10 @@ export function AtlasLorePlacementPanel({draft,projectId,disabled,onChange}:{dra
  {!ready?<p role="status" className="text-xs">World lore or calendar is unavailable. Refresh before editing.</p>:<>
  <div className="space-y-1"><Label htmlFor="atlas-binding-view-year">Preview year (optional)</Label><Input id="atlas-binding-view-year" value={yearText} onChange={e=>setYearText(e.target.value)} placeholder="Blank = all eras"/>{yearInvalid&&<p className="text-xs text-destructive">Enter a valid whole local year.</p>}</div>
  <div className="overflow-hidden rounded border bg-[#31536c]" style={{aspectRatio:"2 / 1"}}>
-  <svg viewBox="0 0 1000 500" className="h-full w-full" role="img" aria-label="Approved geographic anchors and linked lore at selected year">
+  <svg viewBox="0 0 1000 500" className="h-full w-full" role="group" aria-label="Select approved geographic anchors and linked lore at selected year">
    {(draft.physical?.landmasses??[]).map((r,i)=><polygon key={i} points={points(r)} fill="#c6c2a6" stroke="#746f5c" strokeWidth=".7"/>)}
    {visible.map(b=>{const def=loreOverlayDefinitions[b.kind],p=b.geometry[0];return def.shape==="area"?<polygon key={b.id} points={points(b.geometry)} fill={def.color} fillOpacity=".35" stroke={def.color} strokeWidth="2" strokeDasharray={b.kind==="culture"?"5 3":undefined}/>:def.shape==="line"?<polyline key={b.id} points={points(b.geometry)} stroke={def.color} strokeWidth="3" fill="none"/>:<circle key={b.id} cx={p[0]*1000} cy={p[1]*500} r="5" fill={def.color} stroke="white"/>;})}
-   {editable&&anchors.map(a=>{const shape=loreOverlayDefinitions[kind].shape,chosen=a.index===selectedAnchor?.index,stroke=chosen?"#ffdc82":"#f5f1df";return shape==="area"?<polygon key={a.index} points={points(a.geometry)} fill={chosen?"#ffdc8244":"transparent"} stroke={stroke} strokeWidth={chosen?3:.9}/>:shape==="line"?<polyline key={a.index} points={points(a.geometry)} stroke={stroke} strokeWidth={chosen?4:1.5} fill="none"/>:<circle key={a.index} cx={a.geometry[0][0]*1000} cy={a.geometry[0][1]*500} r={chosen?7:4} fill={stroke} stroke="#292724"/>;})}
+   {editable&&anchors.map(a=>{const shape=loreOverlayDefinitions[kind].shape,chosen=a.index===selectedAnchor?.index,stroke=chosen?"#ffdc82":"#f5f1df";const select=()=>setAnchor(String(a.index)),accessible={role:"button",tabIndex:0,"aria-label":"Select "+a.label,"aria-pressed":chosen,onClick:select,onKeyDown:(e:KeyboardEvent<SVGElement>)=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}}};return shape==="area"?<polygon key={a.index} {...accessible} points={points(a.geometry)} fill={chosen?"#ffdc8244":"transparent"} stroke={stroke} strokeWidth={chosen?3:.9} className="cursor-pointer"/>:shape==="line"?<polyline key={a.index} {...accessible} points={points(a.geometry)} stroke={stroke} strokeWidth={chosen?4:1.5} fill="none" className="cursor-pointer"/>:<circle key={a.index} {...accessible} cx={a.geometry[0][0]*1000} cy={a.geometry[0][1]*500} r={chosen?7:4} fill={stroke} stroke="#292724" className="cursor-pointer"/>;})}
   </svg>
  </div>
  <p className="text-xs text-muted-foreground">{visible.length} visible of {bindings?.items.length??0} linked placements {year===null?"across all eras":"at "+formatYear(year,calendar)}. Highlighted outline = selected anchor.</p>
@@ -53,6 +71,7 @@ export function AtlasLorePlacementPanel({draft,projectId,disabled,onChange}:{dra
   <Label htmlFor="atlas-binding-entry">Existing lore entry</Label><select id="atlas-binding-entry" className={field} value={entryId} onChange={e=>setEntryId(e.target.value)}><option value="">Choose lore</option>{entries.map(e=><option key={e.id} value={e.id}>{e.name} · {e.type}</option>)}</select>
   {!entries.length&&<p className="text-xs text-muted-foreground">No matching canonical entries in this world.</p>}
   <Label htmlFor="atlas-binding-anchor">Approved geographic anchor</Label><select id="atlas-binding-anchor" className={field} value={anchor} onChange={e=>setAnchor(e.target.value)}><option value="">Choose a location</option>{anchors.map(a=><option key={a.index} value={String(a.index)}>{a.label}{hint.includes(a.index)?" · related location":""}</option>)}</select>
+  {revision&&isSuggestibleArea(kind)&&<div className="space-y-2 rounded border p-2"><SparkButton type="button" actions={["write"]} variant="outline" className="w-full" disabled={suggesting||disabled||!entryId||!anchors.length||!years||yearInvalid} onClick={()=>void askForAreas()}>{suggesting?"Spark is reading the map…":"Suggest areas from map & lore"}</SparkButton>{suggestionNote&&<p role="status" className="text-xs text-muted-foreground">{suggestionNote}</p>}{suggestions.map(s=><Button key={s.anchor} type="button" variant={anchor===String(s.anchor)?"secondary":"outline"} className="h-auto w-full whitespace-normal text-left justify-start" onClick={()=>setAnchor(String(s.anchor))}><span><b>{anchors.find(a=>a.index===s.anchor)?.label??"Area "+(s.anchor+1)}</b><br/><span className="font-normal text-xs">{s.reason}</span></span></Button>)}</div>}
   {hint.length>0&&<p className="text-xs text-muted-foreground">{hint.length} anchor(s) match a currently recorded location, capital or habitat relationship to an already linked area. Review rather than assuming the position is established canon.</p>}
   {!anchors.length&&<p className="text-xs text-muted-foreground">Generate and approve the matching natural regions or development sites first.</p>}
   {selectedEntry&&(selectedEntry.start_year!==null||selectedEntry.end_year!==null)&&<p className="text-xs text-muted-foreground">Lore lifetime: {period({from:selectedEntry.start_year,to:selectedEntry.end_year})}. Placement visibility also follows these dates.</p>}
