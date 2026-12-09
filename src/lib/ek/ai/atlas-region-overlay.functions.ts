@@ -1,9 +1,10 @@
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
-import {startGuidedRegionPlanning,finishGuidedRegionPlanning,startGuidedImagePlanning,finishGuidedImagePlanning,type GuidedRevision} from "../atlas-guided-draft";
-import {regionLoreScope,regionOverlayPrompt} from "../atlas-region-overlay";
-import {terrainLoreScope,terrainOverlayPrompt} from "../atlas-terrain-overlay";
+import {startGuidedRegionPlanning,finishGuidedRegionPlanning,startGuidedImagePlanning,finishGuidedImagePlanning,changeGuidedDraft,type GuidedRevision} from "../atlas-guided-draft";
+import {regionLoreScope,regionOverlayPrompt,traceRegionOverlay,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
+import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlayPixels} from "../atlas-terrain-overlay";
+import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
 export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional()}))
  .handler(async({data,context})=>{
@@ -16,7 +17,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(!row||row.revision!==data.expected)throw Error("Saved world changed. Refresh before generating.");
    const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw Error("GPT Image is not configured.");
    const request=row.draft.request,stage=data.stage??"regions";
-   const {atlasLayerReferences,finalAtlasImagePrompt}=await import("./atlas-layer-image.server");
+   const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
    if(stage==="final"){
     let rules:StyleRules|null=builtinStyle(request.styleRef)?.rules??null;
@@ -36,18 +37,39 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    const {charged}=await import("./coins.server");
    const result=await charged(context.userId,"map",async()=>{
     const {generateOpenRouterArtwork}=await import("./openrouter-artwork.server");
-    // The existing GPT adapter supports a native 3:2 image, not a
-    // guaranteed 2:1 output. Crop the fixed centred map frame on the client.
-    const response=await generateOpenRouterArtwork(key,prompt,"1536x1024",stage!=="final",references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true,requirePngAlpha:stage!=="final"});
-    if(!response.ok)throw Error("GPT Image could not generate the transparent region overlay.");
+    // Categorical image generation does not depend on provider alpha. Atlas
+    // validates and clips the colour map, then saves inside the charge scope.
+    const response=await generateOpenRouterArtwork(key,prompt,"1536x1024",false,references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
+    if(!response.ok)throw Error("GPT Image could not generate this Atlas layer.");
     const bytes=new Uint8Array(await response.arrayBuffer());
-    if(!bytes.length||bytes.length>6*1024*1024)throw Error("Region overlay exceeds the preview size limit.");
+    if(!bytes.length||bytes.length>6*1024*1024)throw Error("Atlas layer exceeds the preview size limit.");
     const {imageSize}=await import("image-size"),info=imageSize(bytes);
-    if(info.type!=="png"||!info.width||!info.height||info.width>4096||info.height>4096||Math.abs(info.width/info.height-1.5)>.025)throw Error("GPT Image did not return the expected transparent 3:2 frame.");
+    if(info.type!=="png"||!info.width||!info.height||info.width>4096||info.height>4096||(Math.abs(info.width/info.height-1.5)>.025&&(stage==="final"||Math.abs(info.width/info.height-2)>.025)))throw Error("GPT Image did not return a supported map frame.");
     const check=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
     if(check.error||check.data!==true)throw Error("Project access changed.");
-    const current=await store.appendGuidedRevision(scope,running.revision,stage==="regions"?finishGuidedRegionPlanning(running.draft,id,null):finishGuidedImagePlanning(running.draft,id,null));
-    return {ok:true as const,current,source:"data:image/png;base64,"+Buffer.from(bytes).toString("base64")};
+    let finished=stage==="regions"?finishGuidedRegionPlanning(running.draft,id,null):finishGuidedImagePlanning(running.draft,id,null);
+    let source:string;
+    if(stage==="final")source="data:image/png;base64,"+Buffer.from(bytes).toString("base64");
+    else{
+     const {decodeAtlasMaskPng}=await import("./atlas-png-decode.server");
+     const {encodeAtlasPng}=await import("./atlas-geography-png.server");
+     const decoded=decodeAtlasMaskPng(bytes),rgba=cropCategoricalLayer(decoded.rgba,decoded.width,decoded.height,REGION_WIDTH,REGION_HEIGHT);
+     let pixels:Uint8ClampedArray;
+     if(stage==="regions"){
+      const overlay=traceRegionOverlay(rgba,request.approvedCoastlines);
+      finished=changeGuidedDraft(finished,{kind:"setRegionOverlay",overlay});
+      pixels=regionOverlayPixels(overlay);
+     }else{
+      const overlay=traceTerrainOverlay(rgba,request.approvedCoastlines);
+      finished=changeGuidedDraft(finished,{kind:"setTerrainOverlay",overlay,seed:crypto.getRandomValues(new Uint32Array(1))[0]});
+      pixels=terrainOverlayPixels(overlay);
+     }
+     // Return a clean, registered transparent raster, never provider matte.
+     const frame=padAtlasRaster(pixels,REGION_WIDTH,REGION_HEIGHT);
+     source="data:image/png;base64,"+encodeAtlasPng(frame.width,frame.height,frame.rgba).toString("base64");
+    }
+    const current=await store.appendGuidedRevision(scope,running.revision,finished);
+    return {ok:true as const,current,source};
    });
    if(!result.ok)throw Error(result.error);
    return result;

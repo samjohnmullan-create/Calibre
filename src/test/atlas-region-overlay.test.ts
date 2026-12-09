@@ -17,16 +17,20 @@ describe("GPT region proposal",()=>{
   for(let i=0;i<land.length;i++)expect(out[i*4+3]).toBe(land[i]?255:0);
   expect(()=>validateRegionOverlay({...overlay,cells:"1"+overlay.cells.slice(1)},coast)).toThrow(/outside/);
  });
- it("rejects opaque ocean or missing areas",()=>{
-  const {land,rgba}=fixture();
-  for(let i=0;i<land.length;i++)if(!land[i])rgba.set([0,0,0,255],i*4);
-  expect(()=>traceRegionOverlay(rgba,coast)).toThrow(/transparent/);
+ it("clips opaque neutral background and minor colour spill but rejects displaced or missing areas",()=>{
+  const {land,rgba}=fixture(),expected=traceRegionOverlay(rgba,coast);
+  for(let i=0;i<land.length;i++)if(!land[i])rgba.set([255,255,255,255],i*4);
+  expect(traceRegionOverlay(rgba,coast)).toEqual(expected);
+  for(let i=0;i<land.length;i++)if(!land[i]&&i%13===0)rgba.set([229,57,53,255],i*4);
+  expect(traceRegionOverlay(rgba,coast)).toEqual(expected);
+  for(let i=0;i<land.length;i++)if(!land[i])rgba.set([229,57,53,255],i*4);
+  expect(()=>traceRegionOverlay(rgba,coast)).toThrow(/locked land/);
   expect(()=>traceRegionOverlay(new Uint8ClampedArray(rgba.length),coast)).toThrow();
  });
  it("constructs a fixed padded 3:2 reference and isolates region lore",()=>{
   const p=paddedRegionReference(coast);expect(p.width/p.height).toBe(1.5);expect(p.rgba[0]).toBe(224);
   const entries=[{id:"w",type:"world",name:"A",realm_id:"a"},{id:"r",type:"region",name:"Northern reaches",realm_id:"a"},{id:"other",type:"region",name:"Other world",realm_id:"b"},{id:"secret",type:"region",name:"Secret",realm_id:"a",is_secret:true},{id:"k",type:"kingdom",name:"Kingdom",realm_id:"a"}];
   const lore=regionLoreScope(entries,"w");expect(lore.map(e=>e.id)).toEqual(["r"]);
-  const prompt=regionOverlayPrompt(lore,"","moderate");expect(prompt).toContain("Northern reaches");expect(prompt).not.toContain("Other world");expect(prompt).toContain("Transparent alpha");
+  const prompt=regionOverlayPrompt(lore,"","moderate");expect(prompt).toContain("Northern reaches");expect(prompt).not.toContain("Other world");expect(prompt).toContain("Transparent alpha is optional");
  });
 });

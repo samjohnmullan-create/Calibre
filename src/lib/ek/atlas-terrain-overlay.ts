@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {categoricalPixel} from "./atlas-overlay-mask";
 import type {Pt} from "./geometry";
 import type {ApprovedCoastlines} from "./approved-coastlines";
 import type {GuidedRequest} from "./atlas-guided-draft";
@@ -28,16 +29,16 @@ export function validateTerrainOverlay(value:TerrainOverlay,coast:ApprovedCoastl
 export function traceTerrainOverlay(rgba:Uint8ClampedArray,coast:ApprovedCoastlines){
  if(rgba.length!==W*H*4)throw Error("Unexpected terrain overlay dimensions.");
  const land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H),cells=new Uint8Array(W*H);
- let ocean=0,off=0,opaque=0,unknown=0;
+ let marks=0,off=0,unknown=0,wetOff=0;
  for(let i=0;i<land.length;i++){
-  if(!land[i]){ocean++;if(rgba[i*4+3]>=128)off++;continue;}
-  if(rgba[i*4+3]<128)continue;
-  opaque++;
-  const rgb=[rgba[i*4],rgba[i*4+1],rgba[i*4+2]];
-  const d=TERRAIN_COLORS.map(c=>c.reduce((sum,v,j)=>sum+(v-rgb[j])**2,0));
-  if(Math.min(...d)<=80**2)cells[i]=d[0]<d[1]?1:2;else unknown++;
+  const category=categoricalPixel(rgba,i,TERRAIN_COLORS,80);
+  if(category<0){unknown++;continue;}
+  if(!category)continue;
+  if(!land[i]){off++;if(category===2)wetOff++;continue;}
+  marks++;cells[i]=category;
  }
- if(ocean&&off/ocean>.035||opaque&&unknown/opaque>.20)throw Error("Terrain image is opaque, misaligned or contains unsupported colours.");
+ // Do not clip a substantial offshore blue mark into an invented lake.
+ if(off/Math.max(1,marks+off)>.15||wetOff>Math.max(2,marks*.01)||unknown/Math.max(1,marks+off+unknown)>.20)throw Error("Terrain marks are misaligned with the locked land or contain unsupported colours.");
  for(const value of [1,2])for(const c of maskComponents(cells,value,W,H))if(c.size<4)for(const i of c.indices)cells[i]=0;
  return validateTerrainOverlay({version:1,cells:Array.from(cells).join("")},coast);
 }
@@ -55,12 +56,12 @@ export function terrainLoreScope(entries:readonly CoastlineLoreEntry[],focus:str
 }
 export function terrainOverlayPrompt(entries:readonly CoastlineLoreEntry[],direction:string,hasRegions:boolean){
  return [
- "Generate ONE transparent terrain-marking overlay for the supplied fictional coastline. All references use the same 3:2 frame with a centred 2:1 map occupying the middle 75% of the height. Preserve positions and scale. The black-and-white silhouette is immutable; never draw or change coastlines.",
+ "Generate ONE two-colour terrain-marking map for the supplied fictional coastline. All references use the same 3:2 frame with a centred 2:1 map occupying the middle 75% of the height. Preserve positions and scale. The black-and-white silhouette is immutable; never draw or change coastlines.",
  hasRegions?"The second reference contains approved region colours for placement context only. Do not copy those colours into this image.":"",
- "Use only flat #D33726 (red) for narrow connected major mountain belts and #1970E1 (blue) for compact enclosed inland lake shapes. Place marks entirely on permanent land, with blue lakes separated from the coast and red mountain areas. All remaining pixels, including land not marked, ocean and padding, must be transparent alpha. No labels, gradients, shading, text, borders, rivers, forests or finished artwork.",
+ "Use only flat #D33726 (red) for narrow connected major mountain belts and #1970E1 (blue) for compact enclosed inland lake shapes. Place marks entirely on permanent land, with blue lakes separated from the coast and red mountain areas. Use pure white for all remaining pixels and neutral grey padding (transparent alpha is also acceptable). Atlas removes neutral background and enforces the locked land mask itself. No labels, gradients, shading, text, borders, rivers, forests or finished artwork.",
  "Terrain lore only: "+entries.map(e=>e.name.slice(0,100)+": "+(e.summary??"").slice(0,230)).join("; ").slice(0,3600),
  direction?"This terrain pass only: "+direction.slice(0,500):"",
- "Return only the two-colour transparent overlay, not the reference image."
+ "Return only the two-colour markings on a neutral background, not the reference image."
  ].filter(Boolean).join("\n");
 }
 const point=(i:number):Pt=>[(i%W+.5)/W,(Math.floor(i/W)+.5)/H];

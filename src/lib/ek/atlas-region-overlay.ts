@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {categoricalPixel,fillNearbyLand} from "./atlas-overlay-mask";
 import type {ApprovedCoastlines} from "./approved-coastlines";
 import {plannedLandMask} from "./world-geography";
 import type {CoastlineLoreEntry} from "./atlas-silhouette-lore";
@@ -30,25 +31,26 @@ export function validateRegionOverlay(v:RegionOverlay,coast:ApprovedCoastlines){
  if(!total||marked/total<.75||ids.length<2||ids.some(i=>counts[i]<8)||overlay.labels.length!==ids.length||new Set(overlay.labels.map(l=>l.id)).size!==ids.length||overlay.labels.some(l=>!ids.includes(l.id)))throw Error("The region proposal is incomplete or has invalid area labels. Review or generate a new proposal.");
  return overlay;
 }
-/** Provider raster is never the coastline authority. Reject misaligned or
- * opaque oceans, quantise recognized colours, and preserve exact land
- * eligibility. Unrecognized pixels remain visibly unassigned. */
+/** The provider proposes colours, not coastlines or alpha. Discard
+ * neutral matte and modest coastal overspill; reject genuinely displaced
+ * or incomplete regions before saving any new draft. */
 export function traceRegionOverlay(rgba:Uint8ClampedArray,coast:ApprovedCoastlines):RegionOverlay{
  if(rgba.length!==REGION_WIDTH*REGION_HEIGHT*4)throw Error("Invalid region preview dimensions.");
  const land=plannedLandMask({landmasses:coast.rings,lakes:[]},REGION_WIDTH,REGION_HEIGHT),cells=new Uint8Array(land.length),counts=new Uint32Array(REGION_PALETTE.length+1);
- let ocean=0,opaqueOcean=0;
+ let totalLand=0,inside=0,outside=0,unknown=0;
  for(let i=0;i<land.length;i++){
-  const alpha=rgba[i*4+3];
-  if(!land[i]){ocean++;if(alpha>=128)opaqueOcean++;continue;}
-  if(alpha<128)continue;
-  const r=rgba[i*4],g=rgba[i*4+1],b=rgba[i*4+2];
-  let best=-1,distance=Infinity;
-  for(let p=0;p<colors.length;p++){const c=colors[p],d=(r-c[0])**2+(g-c[1])**2+(b-c[2])**2;if(d<distance){distance=d;best=p;}}
-  if(best>=0&&distance<=70**2){cells[i]=best+1;counts[best+1]++;}
+  totalLand+=land[i];
+  const category=categoricalPixel(rgba,i,colors,70);
+  if(category<0){unknown++;continue;}
+  if(!category)continue;
+  if(!land[i]){outside++;continue;}
+  cells[i]=category;counts[category]++;inside++;
  }
- if(ocean&&opaqueOcean/ocean>.08)throw Error("The generated overlay is not transparent over the ocean or is misaligned with the silhouette.");
+ if(!totalLand||inside/totalLand<.70||outside/Math.max(1,inside+outside)>.20||unknown/Math.max(1,inside+outside+unknown)>.20)
+  throw Error("The proposed region colours do not match enough of the locked land. The coastline is unchanged. Try broader solid regions.");
  for(let i=0;i<cells.length;i++)if(counts[cells[i]]<8)cells[i]=0;
  const ids=[...new Set(cells)].filter(Boolean).sort((a,b)=>a-b);
+ fillNearbyLand(cells,land,REGION_WIDTH,REGION_HEIGHT,2);
  return validateRegionOverlay({version:1,cells:Array.from(cells,c=>c.toString(16)).join(""),labels:ids.map(id=>({id,name:"Region "+String(id).padStart(2,"0")}))},coast);
 }
 export function regionOverlayPixels(overlay:RegionOverlay,selected?:number|null){
@@ -78,11 +80,11 @@ export function regionLoreScope(entries:readonly CoastlineLoreEntry[],focus:stri
 }
 export function regionOverlayPrompt(lore:readonly CoastlineLoreEntry[],direction:string,density:string){
  return [
- "Generate ONE transparent categorical region overlay for the supplied fictional coastline silhouette. The attached image is a 3:2 frame containing a 2:1 map exactly centred vertically, from 12.5% to 87.5% of its height. Preserve that exact frame and every coastline; never substitute Earth.",
- "Fill land with broad, connected, distinct geographic planning areas. Use solid flat colours only from this palette: "+REGION_PALETTE.join(", ")+". Use roughly "+(density==="sparse"?"3–5":density==="dense"?"9–12":"5–8")+" colours where practical. No outlines, gradients, text, symbols, textures, rivers, lakes, mountains, territories or artwork. Transparent alpha everywhere outside the land, including both padding bands and oceans. Do not move or resize the map.",
+ "Generate ONE flat categorical colour map for the supplied fictional coastline silhouette. The attached image is a 3:2 frame containing a 2:1 map exactly centred vertically, from 12.5% to 87.5% of its height. Preserve that exact frame and every coastline; never substitute Earth.",
+ "Fill land with broad, connected, distinct geographic planning areas. Use solid flat colours only from this palette: "+REGION_PALETTE.join(", ")+". Use roughly "+(density==="sparse"?"3–5":density==="dense"?"9–12":"5–8")+" colours where practical. No outlines, gradients, text, symbols, textures, rivers, lakes, mountains, territories or artwork. Use pure white ocean and leave both padding bands neutral grey, just like the input. Transparent alpha is optional; Atlas will clip the colours to the exact locked coastline and create the transparent overlay itself. Do not colour the ocean, move or resize the map.",
  "Regional lore (geographic context only; no ownership claims): "+lore.map(e=>e.name.slice(0,100)+": "+(e.summary??"").slice(0,200)).join("; ").slice(0,3000),
  direction?"This layer's direction: "+direction.slice(0,500):"",
- "Return only the region overlay image. Do not print region names; the author will assign the names to selectable colours separately."
+ "Return only the region colour map. Do not print region names; the author will assign the names to selectable colours separately."
  ].filter(Boolean).join("\n");
 }
 export function regionOverlaySummary(overlay:RegionOverlay){
