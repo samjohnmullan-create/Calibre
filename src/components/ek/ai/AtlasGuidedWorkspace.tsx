@@ -226,7 +226,7 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
       })}
       <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing-lore placement step below or edit the political and influence layers after import rather than treating geographic suitability as ownership.</p>
      </details>}
-     {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} projectId={projectId} disabled={blocked} onChange={edit}/>}
+     {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} revision={row.revision} projectId={projectId} disabled={blocked} onChange={edit}/>}
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
       <p className="text-xs font-medium">Approved geography ready. No further terrain planning charge is needed.</p>
       <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked} onClick={()=>void onRender(row,true)}>Preview layered geography · free</Button>

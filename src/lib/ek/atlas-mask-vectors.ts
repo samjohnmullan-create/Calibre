@@ -9,7 +9,9 @@ import {sphericalComponents,traceSphericalMask,simplifySphericalRing} from "./sp
 export function maskComponents(cells:Uint8Array,value:number,w:number,h:number){
  const mask=Uint8Array.from(cells,v=>Number(v===value));
  const {labels,parts}=sphericalComponents(mask,w,h,false);
- return parts.sort((a,b)=>b.n-a.n).map(p=>({size:p.n,indices:Array.from(labels).flatMap((v,i)=>v===p.id?[i]:[])}));
+ const groups=parts.map(()=>[] as number[]);
+ for(let i=0;i<labels.length;i++)if(labels[i]>=0)groups[labels[i]].push(i);
+ return parts.sort((a,b)=>b.n-a.n).map(p=>({size:p.n,indices:groups[p.id]}));
 }
 export function componentPolygon(indices:readonly number[],w:number,h:number,coasts:Pt[][],maxVertices:number){
  let mask=new Uint8Array(w*h);for(const i of indices)mask[i]=1;
