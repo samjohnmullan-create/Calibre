@@ -1,0 +1,111 @@
+import {z} from "zod";
+import type {Pt} from "./geometry";
+import type {ApprovedCoastlines} from "./approved-coastlines";
+import type {GuidedRequest} from "./atlas-guided-draft";
+import {initialStagedWorld} from "./atlas-staged-geography";
+import {plannedLandMask,physicalGrid} from "./world-geography";
+import {maskComponents,componentPolygon} from "./atlas-mask-vectors";
+import {drainageModel} from "./geography-planning";
+import {prepareWorldTerrain} from "./terrain-detail";
+import {worldPlanInputSchema,type WorldPlan} from "./world-plan";
+import {assertWorldLandBalance} from "./world-land-balance";
+import {coastlineLoreScope,type CoastlineLoreEntry} from "./atlas-silhouette-lore";
+import {REGION_WIDTH as W,REGION_HEIGHT as H} from "./atlas-region-overlay";
+import {validateElevationLand} from "./elevation";
+import {isCanonical} from "./canon-status";
+
+export const TERRAIN_COLORS=[[211,55,38],[25,112,225]] as const;
+export const terrainOverlaySchema=z.object({version:z.literal(1),cells:z.string().length(W*H).regex(/^[012]+$/)});
+export type TerrainOverlay=z.infer<typeof terrainOverlaySchema>;
+export const decodeTerrain=(overlay:TerrainOverlay)=>Uint8Array.from(overlay.cells,c=>Number(c));
+export function validateTerrainOverlay(value:TerrainOverlay,coast:ApprovedCoastlines){
+ const overlay=terrainOverlaySchema.parse(value),cells=decodeTerrain(overlay),land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H);
+ let n=0,marks=0;
+ for(let i=0;i<land.length;i++){n+=land[i];if(cells[i]){if(!land[i])throw Error("Terrain marks must remain on the approved land.");marks++;}}
+ if(marks<8||marks>n*.45)throw Error("The terrain overlay is empty or covers too much land. Use sparse mountain belts and inland lakes.");
+ return overlay;
+}
+export function traceTerrainOverlay(rgba:Uint8ClampedArray,coast:ApprovedCoastlines){
+ if(rgba.length!==W*H*4)throw Error("Unexpected terrain overlay dimensions.");
+ const land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H),cells=new Uint8Array(W*H);
+ let ocean=0,off=0,opaque=0,unknown=0;
+ for(let i=0;i<land.length;i++){
+  if(!land[i]){ocean++;if(rgba[i*4+3]>=128)off++;continue;}
+  if(rgba[i*4+3]<128)continue;
+  opaque++;
+  const rgb=[rgba[i*4],rgba[i*4+1],rgba[i*4+2]];
+  const d=TERRAIN_COLORS.map(c=>c.reduce((sum,v,j)=>sum+(v-rgb[j])**2,0));
+  if(Math.min(...d)<=80**2)cells[i]=d[0]<d[1]?1:2;else unknown++;
+ }
+ if(ocean&&off/ocean>.035||opaque&&unknown/opaque>.20)throw Error("Terrain image is opaque, misaligned or contains unsupported colours.");
+ for(const value of [1,2])for(const c of maskComponents(cells,value,W,H))if(c.size<4)for(const i of c.indices)cells[i]=0;
+ return validateTerrainOverlay({version:1,cells:Array.from(cells).join("")},coast);
+}
+export function terrainOverlayPixels(overlay:TerrainOverlay){
+ const cells=decodeTerrain(overlay),rgba=new Uint8ClampedArray(cells.length*4);
+ for(let i=0;i<cells.length;i++)if(cells[i])rgba.set([...TERRAIN_COLORS[cells[i]-1],255],i*4);
+ return rgba;
+}
+export function terrainLoreScope(entries:readonly CoastlineLoreEntry[],focus:string|null){
+ const scope=coastlineLoreScope(entries,focus);
+ if(!scope.length||new Set(scope.map(e=>e.realm_id)).size!==1)return [];
+ const realm=scope[0].realm_id;
+ const terrain=/mountain|ridge|range|summit|volcan|plateau|lake|inland sea|highland|valley|glacier/i;
+ return entries.filter(e=>!e.is_secret&&e.realm_id===realm&&isCanonical(e.properties)&&["world","continent","region","landmark"].includes(e.type)&&terrain.test(e.name+" "+(e.summary??""))).slice(0,18);
+}
+export function terrainOverlayPrompt(entries:readonly CoastlineLoreEntry[],direction:string,hasRegions:boolean){
+ return [
+ "Generate ONE transparent terrain-marking overlay for the supplied fictional coastline. All references use the same 3:2 frame with a centred 2:1 map occupying the middle 75% of the height. Preserve positions and scale. The black-and-white silhouette is immutable; never draw or change coastlines.",
+ hasRegions?"The second reference contains approved region colours for placement context only. Do not copy those colours into this image.":"",
+ "Use only flat #D33726 (red) for narrow connected major mountain belts and #1970E1 (blue) for compact enclosed inland lake shapes. Place marks entirely on permanent land, with blue lakes separated from the coast and red mountain areas. All remaining pixels, including land not marked, ocean and padding, must be transparent alpha. No labels, gradients, shading, text, borders, rivers, forests or finished artwork.",
+ "Terrain lore only: "+entries.map(e=>e.name.slice(0,100)+": "+(e.summary??"").slice(0,230)).join("; ").slice(0,3600),
+ direction?"This terrain pass only: "+direction.slice(0,500):"",
+ "Return only the two-colour transparent overlay, not the reference image."
+ ].filter(Boolean).join("\n");
+}
+const point=(i:number):Pt=>[(i%W+.5)/W,(Math.floor(i/W)+.5)/H];
+/** Four-connected in-mask path; no straight shortcut across water. */
+function componentPath(indices:number[]){
+ const allowed=new Uint8Array(W*H);for(const i of indices)allowed[i]=1;
+ function walk(start:number){
+  const prev=new Int32Array(W*H).fill(-1),dist=new Int32Array(W*H).fill(-1),q=[start];dist[start]=0;
+  for(let k=0;k<q.length;k++){const i=q[k],x=i%W,y=Math.floor(i/W);
+   for(const j of [x?i-1:-1,x<W-1?i+1:-1,y?i-W:-1,y<H-1?i+W:-1])if(j>=0&&allowed[j]&&dist[j]<0){dist[j]=dist[i]+1;prev[j]=i;q.push(j);}
+  }
+  return {last:q[q.length-1],prev};
+ }
+ const a=walk(indices[0]).last,b=walk(a),path:number[]=[];
+ for(let i=b.last;i!==-1;i=b.prev[i])path.push(i);
+ const reduced=path.filter((i,k)=>k===0||k===path.length-1||i-path[k-1]!==path[k+1]-i);
+ return {path,points:reduced.length<=40?reduced.map(point):null};
+}
+/** Convert a visual proposal to a physical candidate. Elevations are
+ * explicitly heuristic, not quantities read out of an image. Lakes must
+ * be enclosed, traceable and clear of coast; rivers are modelled downhill.
+ * Reject substantial unconvertible components instead of hiding changes. */
+export function physicalFromTerrainOverlay(request:GuidedRequest,overlay:TerrainOverlay,seed:number):WorldPlan{
+ const coast=request.approvedCoastlines,cells=decodeTerrain(validateTerrainOverlay(overlay,coast));
+ const base=initialStagedWorld(request,seed),land=plannedLandMask(base,W,H);
+ const mountains=maskComponents(cells,1,W,H).filter(c=>c.size>=4),wet=maskComponents(cells,2,W,H).filter(c=>c.size>=4);
+ if(mountains.length>32||wet.length>20)throw Error("Too many terrain fragments. Use a simpler overlay.");
+ const peaks:WorldPlan["elevation"]["peaks"]=[],ridges:WorldPlan["elevation"]["ridges"]=[],lakes:WorldPlan["lakes"]=[];
+ for(const m of mountains){
+  const {path,points}=componentPath(m.indices),center=point(path[Math.floor(path.length/2)]),height=1800+Math.min(2800,Math.round(Math.sqrt(m.size)*140)),width=Math.min(.035,Math.max(.008,m.size/Math.max(path.length,1)/H*.55));
+  if(points&&points.length>=2)ridges.push({pts:points,m:height,w:width});
+  const samples=points?[center]:[point(path[Math.floor(path.length*.2)]),center,point(path[Math.floor(path.length*.8)])];
+  for(const p of samples)if(peaks.length<80)peaks.push({x:p[0],y:p[1],m:Math.min(7800,height+450),r:width,name:"Proposed summit "+(peaks.length+1)});
+ }
+ for(const c of wet){
+  if(c.indices.some(i=>{const x=i%W,y=Math.floor(i/W);return x===0||x===W-1||y===0||y===H-1||!land[i-1]||!land[i+1]||!land[i-W]||!land[i+W];}))throw Error("A proposed lake touches the sea or map seam. Regenerate with enclosed inland lakes.");
+  const poly=componentPolygon(c.indices,W,H,coast.rings,40);
+  if(!poly)throw Error("A lake outline could not be traced faithfully. Simplify the terrain overlay.");
+  lakes.push({name:"Proposed lake "+(lakes.length+1),pts:poly.geometry});
+ }
+ if(!peaks.length&&!lakes.length)throw Error("No usable mountains or lakes were found.");
+ const checked=validateElevationLand({...base.elevation,lowlandM:100,peaks,ridges,plateaus:[],notes:"GPT Image terrain marks converted to estimated elevation anchors and inland lake outlines. Review geological consistency."},land,W,H);
+ if(checked.peaks.length!==peaks.length||checked.ridges.length!==ridges.length)throw Error("A mountain belt crosses the approved coast.");
+ const wetPlan={...base,elevation:checked,lakes,rivers:[],biomes:[]};
+ assertWorldLandBalance(wetPlan,request.landBalance);
+ const rivers=drainageModel(physicalGrid(wetPlan,2,true,160),{routeFlats:true}).streams;
+ return worldPlanInputSchema.parse(prepareWorldTerrain({...wetPlan,rivers},request.reliefDetail,seed,2,true));
+}

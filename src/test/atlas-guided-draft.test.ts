@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
+import {startGuidedImagePlanning,finishGuidedImagePlanning} from "@/lib/ek/atlas-guided-draft";
 import {canRenderGuided,changeGuidedDraft,finishGuidedPlanning,guidedDraftSchema,guidedPhysicalLayers,guidedPlanningInput,guidedPresentationSchema,guidedRequestSchema,GUIDED_PLANNING_LEASE_MS,matchesGuidedCoast,startGuidedPlanning} from "@/lib/ek/atlas-guided-draft";
 import {makeWorldPlan,worldPlanInputSchema,type WorldPlan} from "@/lib/ek/world-plan";
 import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
@@ -138,5 +139,18 @@ describe("new simple layered world region gate",()=>{
   const skipped=changeGuidedDraft(lockedNew,{kind:"skipRegionOverlay"});
   expect(skipped.regionStage).toBe("skipped");expect(startGuidedPlanning(skipped,id).planning).toBeTruthy();
   expect(changeGuidedDraft(lockedNew,{kind:"unlock"}).regionStage).toBeUndefined();
+ });
+});
+
+describe("simplified terrain and environment stages",()=>{
+ it("reserves image passes only on the correct open stage",()=>{
+  const d=changeGuidedDraft(null,{kind:"captureAndLock",request});
+  expect(()=>startGuidedImagePlanning(d,id,"terrainOverlay")).toThrow();
+  const ready=changeGuidedDraft(d,{kind:"skipRegionOverlay"});
+  const running=startGuidedImagePlanning(ready,id,"terrainOverlay",100);
+  expect(running.planning?.stage).toBe("terrainOverlay");
+  expect(()=>startGuidedImagePlanning(running,id,"terrainOverlay")).toThrow();
+  expect(finishGuidedImagePlanning(running,id,null).planning).toBeNull();
+  expect(()=>startGuidedImagePlanning(ready,id,"finalArtwork")).toThrow();
  });
 });

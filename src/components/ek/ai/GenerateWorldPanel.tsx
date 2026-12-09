@@ -7,6 +7,8 @@ import {planAtlasSilhouetteSettings} from "@/lib/ek/ai/atlas-silhouette-lore.fun
 import {coastlineLoreScope, type CoastlineLoreEntry} from "@/lib/ek/atlas-silhouette-lore";
 import {canRenderGuided,guidedRequestSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
 import {getGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
+import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
+import {cropAtlasLayer} from "./AtlasTerrainOverlayPanel";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
@@ -104,7 +106,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [guidedBusy,setGuidedBusy]=useState(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const planFn = useServerFn(planWorld);
-  const getGuided=useServerFn(getGuidedAtlasDraft);
+  const getGuided=useServerFn(getGuidedAtlasDraft),generateLayerImage=useServerFn(generateAtlasRegionOverlay);
   const [plan, setPlan] = useState<WorldPlan | null>(null);
   const [reviewed,setReviewed]=useState(false);
   const [generatedSize,setGeneratedSize]=useState("");
@@ -262,7 +264,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     else if(activeJob.status==="failed"||activeJob.status==="expired"){setErr(activeJob.error??"Map generation could not finish.");setQueueNotice("");setTracked(null);}
   },[activeId,activeJob,busy]);
   useEffect(()=>{if(img&&final&&plan&&scrollToReview.current){scrollToReview.current=false;reviewRef.current?.scrollIntoView({block:"start",behavior:"smooth"});}},[generation,img,final,plan]);
-  async function renderGuided(revision:GuidedRevision,local:boolean){
+  async function renderGuided(revision:GuidedRevision,local:boolean|"gpt"){
     if(busy||guidedBusy||pending||!canRenderGuided(revision.draft)||revision.draft.request.projectId!==projectId)return;
     setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
     try{
@@ -285,8 +287,22 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const form=new FormData();form.set("project_id",projectId);form.set("kind","world");form.set("style_ref",request.styleRef);form.set("size",request.size);form.set("brief",request.brief);form.set("context",request.context);form.set("world_plan",JSON.stringify(approved));form.set("lat_north","90");form.set("lat_south","-90");form.set("span_km",String(request.spanKm));form.set("region_name",request.label);form.set("region_density",request.regionDensity);
       if(request.focusEntryId)form.set("focus_entry_id",request.focusEntryId);
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);
-      setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local?layeredStyleRef(request.styleRef):request.styleRef,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
-      if(local){
+      setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local===true||local==="gpt"?layeredStyleRef(request.styleRef):request.styleRef,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
+      if(local==="gpt"){
+        setStage("GPT Image · styling approved reference layers…");
+        let generated;
+        try{generated=await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:"",stage:"final"}});}
+        finally{void qc.invalidateQueries({queryKey:["atlas-guided-workspace",owner,projectId]});}
+        if(!generated.ok)throw Error(generated.error);
+        if(scopeRef.current!==scope)return;
+        const cropped=await cropAtlasLayer(generated.source,1536,768,true),raw=cropped.toDataURL("image/png");
+        const texture=await loadImage(raw);
+        setStage("Compositing locked geography with the GPT texture…");
+        const result=await renderLayeredMap(approved,w,h,request.styleRef,texture);
+        if(scopeRef.current!==scope)return;
+        setOriginalArtwork(raw);setPhysical(true);setImg(result.toDataURL("image/png"));setFinal(true);scrollToReview.current=true;return;
+      }
+      if(local===true){
         setStage("Rendering approved geography…");
         await new Promise<void>(resolve=>setTimeout(resolve,0));
         const src=(await renderLayeredMap(approved,w,h,request.styleRef)).toDataURL("image/png");
