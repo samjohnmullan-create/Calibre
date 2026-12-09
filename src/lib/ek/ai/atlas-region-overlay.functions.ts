@@ -6,7 +6,20 @@ import {regionLoreScope,regionOverlayPrompt,traceRegionOverlay,regionOverlayPixe
 import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlayPixels} from "../atlas-terrain-overlay";
 import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
-export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional()}))
+import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
+import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
+import {canRenderGuided} from "../atlas-guided-draft";
+async function finalBucket(){return (await import("@/integrations/supabase/client.server")).supabaseAdmin.storage.from("calibre-spark-atlas");}
+async function signFinal(userId:string,art:AtlasFinalArtwork){const {data,error}=await (await finalBucket()).createSignedUrl(atlasFinalPath(userId,art),300);if(error||!data)throw Error("The saved original artwork is unavailable. Reopen it from Atlas rather than generating again.");return data.signedUrl;}
+export const getAtlasFinalArtwork=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive()})).handler(async({data,context})=>{
+ try{
+  const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(role.error||role.data!==true)throw Error("Only current world owners and editors may review saved final artwork.");
+  const row=await (await import("./atlas-guided-draft.server")).readGuidedRevision({projectId:data.projectId,userId:context.userId});
+  if(!row||row.revision!==data.expected||!canRenderGuided(row.draft)||!row.draft.finalArtwork)throw Error("No original artwork is saved for this approved revision.");
+  return {ok:true as const,source:await signFinal(context.userId,row.draft.finalArtwork)};
+ }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not reopen saved artwork."};}
+});
+export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional()}))
  .handler(async({data,context})=>{
   const scope={projectId:data.projectId,userId:context.userId},store=await import("./atlas-guided-draft.server");
   let reserved:GuidedRevision|null=null;
@@ -16,14 +29,14 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    const row=await store.readGuidedRevision(scope);
    if(!row||row.revision!==data.expected)throw Error("Saved world changed. Refresh before generating.");
    const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw Error("GPT Image is not configured.");
-   const request=row.draft.request,stage=data.stage??"regions";
+   const request=row.draft.request,stage=data.stage??"regions",artist=data.artist??"gpt";
    const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
    if(stage==="final"){
     let rules:StyleRules|null=builtinStyle(request.styleRef)?.rules??null;
     if(!rules){const s=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",request.styleRef).maybeSingle();if(!s.error&&s.data&&isStyleRules(s.data.rules))rules=s.data.rules;}
     if(!rules)throw Error("Choose an available final map style.");
-    prompt=finalAtlasImagePrompt(rules,data.direction);
+    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
    }else{
     const read=await context.supabase.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",stage==="regions"?["world","continent","region"]:["world","continent","region","landmark"]).order("name").limit(250);
     if(read.error)throw Error("Could not read layer-specific geographic lore.");
@@ -35,22 +48,33 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    reserved=await store.appendGuidedRevision(scope,row.revision,next);
    const running=reserved;
    const {charged}=await import("./coins.server");
-   const result=await charged(context.userId,"map",async()=>{
+   const result=await charged(context.userId,stage==="final"?"map_hd":"map",async()=>{
     const {generateOpenRouterArtwork}=await import("./openrouter-artwork.server");
     // Categorical image generation does not depend on provider alpha. Atlas
     // validates and clips the colour map, then saves inside the charge scope.
-    const response=await generateOpenRouterArtwork(key,prompt,"1536x1024",false,references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
+    const response=stage==="final"?await generateOpenRouterArtwork(key,prompt,atlasFinalSize(artist),false,references,undefined,artist==="tencent"?TENCENT_IMAGE_MODEL:undefined,artist==="tencent"?{map:true,binary:true,cloudResolution:"4K",tencent:{aspectRatio:"2:1"}}:{legacyModel:atlasFinalModel(artist),map:true,binary:true,nativeAtlasFinal:true}):await generateOpenRouterArtwork(key,prompt,"1536x1024",false,references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
     if(!response.ok)throw Error("GPT Image could not generate this Atlas layer.");
     const bytes=new Uint8Array(await response.arrayBuffer());
-    if(!bytes.length||bytes.length>6*1024*1024)throw Error("Atlas layer exceeds the preview size limit.");
+    if(!bytes.length||bytes.length>(stage==="final"?ATLAS_FINAL_MAX_BYTES:6*1024*1024))throw Error("Atlas layer exceeds its storage size limit.");
     const {imageSize}=await import("image-size"),info=imageSize(bytes);
-    if(info.type!=="png"||!info.width||!info.height||info.width>4096||info.height>4096||(Math.abs(info.width/info.height-1.5)>.025&&(stage==="final"||Math.abs(info.width/info.height-2)>.025)))throw Error("GPT Image did not return a supported map frame.");
+    if(!info.width||!info.height||info.width>4096||info.height>4096)throw Error("The provider returned unsupported image dimensions.");
+    if(stage!=="final"&&(info.type!=="png"||(Math.abs(info.width/info.height-1.5)>.025&&Math.abs(info.width/info.height-2)>.025)))throw Error("GPT Image did not return a supported categorical map frame.");
     const check=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
     if(check.error||check.data!==true)throw Error("Project access changed.");
     let finished=stage==="regions"?finishGuidedRegionPlanning(running.draft,id,null):finishGuidedImagePlanning(running.draft,id,null);
     let source:string;
-    if(stage==="final")source="data:image/png;base64,"+Buffer.from(bytes).toString("base64");
-    else{
+    if(stage==="final"){
+     const mime=info.type==="png"?"image/png":info.type==="webp"?"image/webp":info.type==="jpg"?"image/jpeg":undefined;
+     const art=atlasFinalArtworkSchema.parse({id,artist,width:info.width,height:info.height,mime,bytes:bytes.length});
+     const path=atlasFinalPath(context.userId,art),bucket=await finalBucket();
+     const uploaded=await bucket.upload(path,new Blob([bytes],{type:art.mime}),{contentType:art.mime,upsert:false,cacheControl:"0"});
+     if(uploaded.error)throw Error("Could not store the native-resolution artwork. Your approved geography is unchanged.");
+     try{
+      source=await signFinal(context.userId,art);
+      const current=await store.appendGuidedRevision(scope,running.revision,{...finished,finalArtwork:art});
+      return {ok:true as const,current,source};
+     }catch(e){await bucket.remove([path]).catch(()=>{});throw e;}
+    }else{
      const {decodeAtlasMaskPng}=await import("./atlas-png-decode.server");
      const {encodeAtlasPng}=await import("./atlas-geography-png.server");
      const decoded=decodeAtlasMaskPng(bytes),rgba=cropCategoricalLayer(decoded.rgba,decoded.width,decoded.height,REGION_WIDTH,REGION_HEIGHT);

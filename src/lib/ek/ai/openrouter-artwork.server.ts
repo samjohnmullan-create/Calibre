@@ -7,6 +7,7 @@ import { compileModelPrompt } from "./model-prompt";
 import { parentalReferenceDirection } from "@/lib/ek/parental-references";
 import { getCloudArtworkModel, GROK_IMAGE_MODEL, MUSE_IMAGE_MODEL, TENCENT_IMAGE_MODEL, supportsTencentResolution, type TencentResolution, type TencentAspectRatio, type TencentReferenceMode } from "./cloud-artwork-models";
 import {atlasMapTestModel,atlasBenchmarkSettings} from "./atlas-map-benchmark";
+import {ATLAS_FINAL_GPT,ATLAS_FINAL_GPT_SIZE,ATLAS_FINAL_MAX_BYTES} from "../atlas-final-artwork";
 import { referenceDirection, tencentReferenceDirection } from "@/lib/ek/artwork-reference";
 import type { LoadedReference } from "./artwork-reference.server";
 
@@ -24,7 +25,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
-type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high" | "max"; nativeAtlasFinal?: boolean; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
 export function prepareOpenRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): PreparedImagePrompt {
   if (options?.map) return budgetArtworkPrompt(prompt,prompt,model);
@@ -97,8 +98,10 @@ export async function generateOpenRouterArtwork(
   const cloud = getCloudArtworkModel(model) ?? (benchmark ? atlasMapTestModel(model) : undefined);
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
-  const highRes=model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
-  const maxBase64=(highRes?24:16)*1024*1024;
+  const nativeFinal=options?.nativeAtlasFinal===true;
+  if(nativeFinal&&(!options?.map||model!==ATLAS_FINAL_GPT||size!==ATLAS_FINAL_GPT_SIZE||transparent))throw new ArtworkProviderError("Invalid native Atlas final artwork settings.",400);
+  const highRes=nativeFinal||model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
+  const maxBase64=nativeFinal?Math.ceil(ATLAS_FINAL_MAX_BYTES/3)*4:(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
   if (riverflow && refs.reduce((n, ref) => n + ref.image.size, 0) > 3_000_000) throw new ArtworkProviderError("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.", 400);
   if (selectedModel && !cloud) throw new ArtworkProviderError("Unknown selected artwork model.", 400);
@@ -119,12 +122,12 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prepared.prompt,
-      ...(riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      ...(nativeFinal ? { size, quality: "max", background: "opaque", output_format: "webp", output_compression: 100 } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(highRes?180000:120000)]) : AbortSignal.timeout(highRes?180000:120000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(nativeFinal?300000:highRes?180000:120000)]) : AbortSignal.timeout(nativeFinal?300000:highRes?180000:120000),
   });
   if (!response.ok) {
     const status = response.status;
@@ -159,7 +162,7 @@ export async function generateOpenRouterArtwork(
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";
-  if ((!png && !jpeg && !((cloud || riverflow) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
+  if ((!png && !jpeg && !((cloud || riverflow || nativeFinal) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
   if (riverflow && (!webp || (transparent && !webpHasAlpha(bytes)))) throw new ArtworkProviderError("Riverflow did not return a WebP with an alpha channel. Try another generation.");
   if (options?.requirePngAlpha && (!png || !pngHasAlpha(bytes))) throw new ArtworkProviderError("The map token came back without transparency. Try another generation.");
   if (options?.binary) {

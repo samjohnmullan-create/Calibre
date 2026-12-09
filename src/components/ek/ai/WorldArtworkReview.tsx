@@ -7,15 +7,15 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type Layer = "terrain" | "water" | "biomes" | "coastlines" | "regions";
-export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain }: {
-  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void;
+export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal }: {
+  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string};strictGeography?:boolean;onOriginal?:()=>void;
 }) {
   const [snapshot,setResult]=useState<{src:string;plan:WorldPlan;report:ArtworkPlanReview}|null>(null);
   const result=snapshot?.src===src&&snapshot.plan===plan?snapshot.report:null;
-  const mismatch=!physical&&blocksPlannedArtwork(result);
+  const mismatch=!physical&&blocksPlannedArtwork(result,strictGeography);
   const planReady=physical||!!result&&!mismatch;
   const [error,setError]=useState("");
-  const [layers,setLayers]=useState<Layer[]>(regions.length?["regions"]:["terrain","water","coastlines"]);
+  const [layers,setLayers]=useState<Layer[]>([]);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -32,9 +32,11 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
   return <section className="min-w-0 space-y-3 p-3">
     <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image. On acceptance, Atlas records the physical layer dependencies separately from the image. Natural regions remain editable proposals; political borders, settlements and trade routes are separate overlays.</p></div>
-    {mismatch&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork does not match this world</strong><p>The detected coastline overlap is too low to safely attach these regions, rivers or terrain. Keep the plan and replace the artwork, or import the image without its world data.</p></div>}
+    {mismatch&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork does not match this world</strong><p>The detected coastline overlap is too low to safely attach these regions, rivers or terrain. The approved geographical data has not been changed. Keep the plan and replace the artwork, or import the image without its world data.</p></div>}
+    {nativeArtwork&&<p className="text-xs text-muted-foreground">Original AI artwork · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels{nativeArtwork.requested!==nativeArtwork.width+"x"+nativeArtwork.height?" (provider returned a different native size; requested "+nativeArtwork.requested.replace("x"," × ")+")":""}. No procedural repaint or resolution enlargement.</p>}
+    {onOriginal&&<Button type="button" variant="outline" className="w-full min-h-11" disabled={busy} onClick={onOriginal}>Return to original AI artwork · free</Button>}
     {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked terrain selected":"Render geography-locked layered map · free"}</Button>}
-    {onConstrain&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant="outline" disabled={busy} onClick={onConstrain}>Apply AI texture within locked geography · free</Button>}
+    {onConstrain&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant="outline" disabled={busy} onClick={onConstrain}>Procedural geography with AI texture · free</Button>}
     {physical&&<p className="text-xs text-muted-foreground">Rendered directly from the saved geographical plan. Exact land, lakes and river paths are composited from data. Optional AI texture contributes limited local contrast only; it cannot move the land mask. Review the underlying plan for geological consistency.</p>}
     <div className="flex flex-wrap gap-2">
       {(["regions","terrain","water","biomes","coastlines"] as const).filter(layer=>layer==="regions"?regions.length>0:layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":layer==="regions"?("Regions ("+regions.length+")"):"Biomes"}</Button>)}
