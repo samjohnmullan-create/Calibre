@@ -1,7 +1,9 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
 import {canRenderGuided,changeGuidedDraft,finishGuidedPlanning,guidedDraftSchema,guidedPhysicalLayers,guidedPlanningInput,guidedPresentationSchema,guidedRequestSchema,GUIDED_PLANNING_LEASE_MS,matchesGuidedCoast,startGuidedPlanning} from "@/lib/ek/atlas-guided-draft";
-import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
+import {makeWorldPlan,worldPlanInputSchema,type WorldPlan} from "@/lib/ek/world-plan";
+import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
+import {setGuidedPhysicalLayer} from "@/lib/ek/atlas-guided-draft";
 const projectId="00000000-0000-4000-8000-000000000001";
 const request=guidedRequestSchema.parse({
  projectId,size:"2048x1024",styleRef:"builtin:topographic",label:"Original world",brief:"A fictional world",context:"",regionDensity:"moderate",
@@ -63,3 +65,35 @@ describe("saved guided Atlas revisions",()=>{
   expect(guidedPresentationSchema.safeParse({size:"4096x2048",styleRef:"builtin:topographic",artworkModel:"bytedance-seed/seedream-5-5",regionDensity:"dense"}).success).toBe(false);
  });
 });
+
+ describe("saved seasonal settings",()=>{
+  it("requires open generated climate, preserves accepted elevation and water and survives the plan schema",()=>{
+   const d=approved(),settings={version:1 as const,axialTilt:31};
+   expect(()=>changeGuidedDraft(d,{kind:"setSeasonalClimate",settings})).toThrow();
+   const reopened=changeGuidedDraft(d,{kind:"reopen",layer:"climate"});
+   const next=changeGuidedDraft(reopened,{kind:"setSeasonalClimate",settings});
+   expect(next.approved).toEqual(["elevation","hydrology"]);
+   expect(next.generated).toEqual(["elevation","hydrology","climate"]);
+   expect(next.physical?.seasonalClimate).toEqual(settings);
+   expect(next.physical?.elevation).toEqual(d.physical?.elevation);
+   expect(next.physical?.rivers).toEqual(d.physical?.rivers);
+   expect(next.physical?.lakes).toEqual(d.physical?.lakes);
+   expect(next.physical?.landmasses).toEqual(d.physical?.landmasses);
+   expect(next.physical?.biomes).toEqual([]);
+   expect(canRenderGuided(next)).toBe(false);
+   expect(guidedDraftSchema.parse(JSON.parse(JSON.stringify(next))).physical?.seasonalClimate).toEqual(settings);
+   expect(worldPlanInputSchema.parse(next.physical).seasonalClimate).toEqual(settings);
+   expect(d.physical?.seasonalClimate).toBeUndefined();
+   expect(()=>changeGuidedDraft(reopened,{kind:"setSeasonalClimate",settings:{version:1,axialTilt:46}})).toThrow();
+   const climateApproved=changeGuidedDraft(next,{kind:"approve",layer:"climate"});
+   expect(()=>setGuidedPhysicalLayer(climateApproved,"biomes",{...climateApproved.physical!,seasonalClimate:{version:1,axialTilt:0}})).toThrow(/orbital settings/);
+   const biomeCandidate=changeGuidedDraft(climateApproved,{kind:"generateLayer",layer:"biomes",seed:42});
+   expect(biomeCandidate.physical?.seasonalClimate).toEqual(settings);
+  });
+  it("records seasonal settings in climate provenance without changing upstream layer revisions",()=>{
+   const before=acceptedPhysicalBasis(physical,2,"example.png");
+   const after=acceptedPhysicalBasis({...physical,seasonalClimate:{version:1,axialTilt:30}},2,"example.png");
+   expect(after.records.slice(0,4)).toEqual(before.records.slice(0,4));
+   expect(after.records.find(r=>r.layer==="climate")?.revision).not.toEqual(before.records.find(r=>r.layer==="climate")?.revision);
+  });
+ });

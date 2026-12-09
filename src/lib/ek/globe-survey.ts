@@ -1,6 +1,7 @@
 import type {Pt} from "./geometry";
 import type {GlobeView} from "./globe";
 import {classifyBiome,latAt,simulate,type Latitudes} from "./climate";
+import {seasonalClimate,SEASON_PHASES,type SeasonalField} from "./atlas-seasonal-climate";
 import {heightfield,elevColor,type ElevationRamp,type ElevationModel} from "./elevation";
 export type GlobeSurface="artwork"|"elevation"|"temperature"|"rainfall"|"biomes";
 export const GLOBE_SURFACES=[{id:"artwork",label:"Artwork"},{id:"elevation",label:"Elevation"},{id:"temperature",label:"Temperature"},{id:"rainfall",label:"Rainfall"},{id:"biomes",label:"Modelled biomes"}] as const;
@@ -38,11 +39,20 @@ export function sampleGlobeSurvey(g:GlobeSurvey,p:Pt){
  return {land,latitude:latAt(g.latitudes,p[1]),elevation:land&&g.hasElevation?g.heights[i]:null,temperature:land?g.temperature[i]:null,rainfall:land?g.rain[i]:null,biome:land?classifyBiome(g.temperature[i],g.rain[i],g.heights[i]).label:null};
 }
 export const SURFACE_RAMPS:Record<"elevation"|"temperature"|"rainfall",ElevationRamp>={elevation:[[0,[63,112,66]],[250,[130,160,88]],[1000,[185,154,99]],[2500,[143,108,93]],[5000,[240,238,226]]],temperature:[[-25,[70,90,170]],[-5,[120,170,220]],[5,[150,210,190]],[15,[230,220,120]],[22,[240,150,60]],[30,[200,50,40]]],rainfall:[[0,[197,153,83]],[250,[225,207,124]],[750,[118,177,151]],[1500,[65,131,173]],[3000,[42,72,139]]]};
-export function globeSurfacePixels(g:GlobeSurvey,surface:Exclude<GlobeSurface,"artwork">){
+/** The existing annual survey remains immutable; derive an orbital step on demand. */
+export function seasonalGlobeField(g:GlobeSurvey,spanKm:number,wrap:boolean,phase:number,tilt:number){
+ return seasonalClimate({width:g.width,height:g.height,land:g.land,heightM:g.heights,temperature:g.temperature,rain:g.rain,latitudes:g.latitudes,spanKm,world:wrap},phase,tilt);
+}
+export function sampleSeasonalGlobe(g:GlobeSurvey,field:SeasonalField,p:Pt){
+ if(!validMapPoint(p))return null;
+ const i=Math.min(g.height-1,Math.floor(p[1]*g.height))*g.width+Math.min(g.width-1,Math.floor(p[0]*g.width));
+ return g.land[i]?{temperature:field.temperature[i],precipitation:field.precipitation[i],snowWaterEquivalent:field.snowWaterEquivalent[i]}:null;
+}
+export function globeSurfacePixels(g:GlobeSurvey,surface:Exclude<GlobeSurface,"artwork">,seasonal?:SeasonalField){
  const out=new Uint8Array(g.width*g.height*4);
  for(let i=0;i<g.land.length;i++){
   if(!g.land[i])continue;
-  const rgb=surface==="biomes"?[1,3,5].map(o=>parseInt(classifyBiome(g.temperature[i],g.rain[i],g.heights[i]).color.slice(o,o+2),16)):elevColor(surface==="elevation"?g.heights[i]:surface==="temperature"?g.temperature[i]:g.rain[i],SURFACE_RAMPS[surface]);
+  const rgb=surface==="biomes"?[1,3,5].map(o=>parseInt(classifyBiome(g.temperature[i],g.rain[i],g.heights[i]).color.slice(o,o+2),16)):elevColor(surface==="elevation"?g.heights[i]:surface==="temperature"?(seasonal?.temperature[i]??g.temperature[i]):seasonal?seasonal.precipitation[i]*SEASON_PHASES:g.rain[i],SURFACE_RAMPS[surface]);
   out.set([rgb[0],rgb[1],rgb[2],255],i*4);
  }return out;
 }

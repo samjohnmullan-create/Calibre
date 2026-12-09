@@ -11,6 +11,7 @@ import {worldPlanningInputSchema} from "./world-planning-input";
 import {atlasWorldArtworkModelSchema} from "./atlas-map-queue";
 import {generateLocalPhysicalLayer} from "./atlas-staged-geography";
 import {proposeWorldRegions} from "./world-regions";
+import {seasonalClimateSettingsSchema} from "./atlas-seasonal-climate";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
 export type GuidedPhysicalLayer=typeof guidedPhysicalLayers[number];
 export const guidedPresentationSchema=z.object({size:z.enum(["2048x1024","4096x2048"]),styleRef:z.string().min(1).max(128),artworkModel:atlasWorldArtworkModelSchema.nullable(),regionDensity:z.enum(["off","sparse","moderate","dense"])}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
@@ -55,6 +56,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("reopen"),layer}),
  z.object({kind:z.literal("discardPhysical")}),
  z.object({kind:z.literal("generateLayer"),layer,seed:z.number().int().min(0).max(4294967295)}),
+ z.object({kind:z.literal("setSeasonalClimate"),settings:seasonalClimateSettingsSchema}),
  z.object({kind:z.literal("generateRegions")}),
  z.object({kind:z.literal("approveRegions")}),
  z.object({kind:z.literal("reopenRegions")}),
@@ -83,6 +85,7 @@ export function setGuidedPhysicalLayer(draft:GuidedDraft,layer:GuidedPhysicalLay
  if(!matchesGuidedCoast(draft.request,physical))throw Error("A layer cannot change the approved coastline or planet settings.");
  // Prevent a generator result from modifying an already accepted upstream layer.
  const old=draft.physical;
+ if(layer!=="elevation"&&old&&JSON.stringify(old.seasonalClimate)!==JSON.stringify(physical.seasonalClimate))throw Error("A layer generator cannot change the saved orbital settings.");
  if(layer!=="elevation"&&old&&JSON.stringify(old.elevation)!==JSON.stringify(physical.elevation))throw Error("A downstream layer cannot change approved elevation.");
  if((layer==="climate"||layer==="biomes")&&old&&(JSON.stringify(old.rivers)!==JSON.stringify(physical.rivers)||JSON.stringify(old.lakes)!==JSON.stringify(physical.lakes)))throw Error("A downstream layer cannot change approved water.");
  return guidedDraftSchema.parse({...draft,physical,generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null});
@@ -125,6 +128,14 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   case "presentation":{
    const settings=guidedPresentationSchema.parse(action.settings);
    next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])}:{})};break;
+  }
+  case "setSeasonalClimate":{
+   requireOpenLayer(current,"climate");
+   if(!generatedGuidedLayers(current).includes("climate"))throw Error("Generate and review the climate layer before saving orbital settings.");
+   const settings=seasonalClimateSettingsSchema.parse(action.settings);
+   // Existing annual fields and accepted water remain unchanged. The author
+   // explicitly reviews climate and dependent layers before another import.
+   next={...current,physical:{...current.physical!,seasonalClimate:settings,biomes:[],customBiomes:undefined},generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "generateLayer":{
    requireOpenLayer(current,action.layer);

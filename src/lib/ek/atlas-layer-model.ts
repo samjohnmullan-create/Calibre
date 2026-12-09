@@ -83,7 +83,7 @@ export function physicalLayerValues(input:PhysicalLayerInputs):Values{
   coastlines:plan.landmasses?.length?{rings:plan.landmasses,poles:plan.polarSettings??null}:undefined,
   elevation:elevation?terrainValue(elevation):undefined,
   hydrology:water?waterValue(water):undefined,
-  climate:{model:"earth-like-annual-v1"},
+  climate:{model:"earth-like-annual-v1",...(plan.seasonalClimate?{seasonal:plan.seasonalClimate}:{})},
   biomes:{model:"natural-classification-v1",zones:plan.biomes,custom:plan.customBiomes??[]},
   artwork:imagePath?{imagePath}:undefined,
  };
