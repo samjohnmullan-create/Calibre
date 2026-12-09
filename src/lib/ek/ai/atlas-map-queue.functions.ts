@@ -2,6 +2,7 @@ import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import type {AtlasMapQueue} from "../atlas-map-queue";
+import {atlasGenerationRemovalSchema} from "../atlas-generation-history";
 import {fullAtlasWorldInputSchema} from "../atlas-full-world";
 import {worldPlanningInputSchema} from "../world-planning-input";
 import {isGlobeMapSize} from "../globe-map-format";
@@ -18,6 +19,18 @@ export const listAtlasMapJobs=createServerFn({method:"POST"}).middleware([requir
   if(role.error)throw Error("Atlas queue access could not be checked.");
   if(!role.data)return {enabled:false,jobs:[]};
   return {enabled:true,fullWorldEnabled:durableAtlasFullWorldEnabled(),jobs:await listDurableAtlasMaps(context.userId,data.projectId)};
+ });
+export const discardAtlasMapJobs=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project.extend({target:atlasGenerationRemovalSchema}))
+ .handler(async({data,context})=>{
+  try{
+   const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
+   if(role.error||role.data!==true)throw Error("Only current world owners and editors may delete their generation history.");
+   const {durableAtlasMapEnabled,discardDurableAtlasMaps}=await import("./durable-atlas-map.server");
+   if(!durableAtlasMapEnabled())throw Error("Atlas generation history is unavailable.");
+   const ids=await discardDurableAtlasMaps({userId:context.userId,projectId:data.projectId},data.target);
+   if(data.target.kind==="one"&&!ids.length)throw Error("This generation is unavailable, still active or waiting for its coin settlement. Refresh before retrying.");
+   return {ok:true as const,ids};
+  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not delete generation history."};}
  });
 export const getAtlasMapJob=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project.extend({id:z.string().uuid()}))
  .handler(async({data,context})=>{

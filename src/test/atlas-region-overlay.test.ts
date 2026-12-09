@@ -1,0 +1,32 @@
+// @vitest-environment node
+import {describe,it,expect} from "vitest";
+import {REGION_WIDTH,REGION_HEIGHT,REGION_PALETTE,traceRegionOverlay,validateRegionOverlay,regionOverlayPixels,paddedRegionReference,regionOverlayPrompt,regionLoreScope} from "@/lib/ek/atlas-region-overlay";
+import {plannedLandMask} from "@/lib/ek/world-geography";
+import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
+const coast=approvedCoastlinesSchema.parse({version:1,rings:[[[.12,.2],[.82,.2],[.82,.6],[.12,.6]],[[0,.9],[1,.9],[1,1],[0,1]]],poles:{north:"ice",south:"land"}});
+function fixture(){
+ const land=plannedLandMask({landmasses:coast.rings,lakes:[]},REGION_WIDTH,REGION_HEIGHT),rgba=new Uint8ClampedArray(land.length*4);
+ for(let i=0;i<land.length;i++)if(land[i]){const color=REGION_PALETTE[i%REGION_WIDTH<REGION_WIDTH/2?0:1];rgba.set([1,3,5].map(p=>parseInt(color.slice(p,p+2),16)).concat(255),i*4);}
+ return {land,rgba};
+}
+describe("GPT region proposal",()=>{
+ it("quantises selectable colours with transparent oceans and validates the saved mask",()=>{
+  const {land,rgba}=fixture(),overlay=traceRegionOverlay(rgba,coast);
+  expect(overlay.labels).toHaveLength(2);expect(validateRegionOverlay(overlay,coast)).toEqual(overlay);
+  const out=regionOverlayPixels(overlay);
+  for(let i=0;i<land.length;i++)expect(out[i*4+3]).toBe(land[i]?255:0);
+  expect(()=>validateRegionOverlay({...overlay,cells:"1"+overlay.cells.slice(1)},coast)).toThrow(/outside/);
+ });
+ it("rejects opaque ocean or missing areas",()=>{
+  const {land,rgba}=fixture();
+  for(let i=0;i<land.length;i++)if(!land[i])rgba.set([0,0,0,255],i*4);
+  expect(()=>traceRegionOverlay(rgba,coast)).toThrow(/transparent/);
+  expect(()=>traceRegionOverlay(new Uint8ClampedArray(rgba.length),coast)).toThrow();
+ });
+ it("constructs a fixed padded 3:2 reference and isolates region lore",()=>{
+  const p=paddedRegionReference(coast);expect(p.width/p.height).toBe(1.5);expect(p.rgba[0]).toBe(224);
+  const entries=[{id:"w",type:"world",name:"A",realm_id:"a"},{id:"r",type:"region",name:"Northern reaches",realm_id:"a"},{id:"other",type:"region",name:"Other world",realm_id:"b"},{id:"secret",type:"region",name:"Secret",realm_id:"a",is_secret:true},{id:"k",type:"kingdom",name:"Kingdom",realm_id:"a"}];
+  const lore=regionLoreScope(entries,"w");expect(lore.map(e=>e.id)).toEqual(["r"]);
+  const prompt=regionOverlayPrompt(lore,"","moderate");expect(prompt).toContain("Northern reaches");expect(prompt).not.toContain("Other world");expect(prompt).toContain("Transparent alpha");
+ });
+});

@@ -1,4 +1,6 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
+import {AtlasRegionOverlayPanel,readRegionProposal} from "./AtlasRegionOverlayPanel";
+import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {AtlasSeasonalWaterPanel} from "@/components/ek/atlas/AtlasSeasonalWaterPanel";
 import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
@@ -95,7 +97,7 @@ function LayerPreview({draft,view,blocked,onSaveClimate,onFeedback}:{draft:Guide
  </div>;
 }
 export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
- const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft);
+ const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft),regionImage=useServerFn(generateAtlasRegionOverlay);
  const key=["atlas-guided-workspace",owner,projectId] as const;
  const scope=JSON.stringify([owner,projectId]),scopeRef=useRef(scope);scopeRef.current=scope;
  const query=useQuery({queryKey:key,enabled:!!owner,queryFn:()=>get({data:{projectId}}),retry:false,refetchOnWindowFocus:true,refetchInterval:q=>q.state.data?.current?.draft.planning?5000:false});
@@ -120,7 +122,20 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
    const r=await change({data:{projectId,expected:row?.revision??0,action}});
    if(!r.ok)throw Error(r.error);
    accept(r.current);
-   if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
+   if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="captureAndLock"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
+  });
+ }
+ function runRegionImage(direction:string){
+  if(!row||!draft||draft.regionStage!=="open"||draft.planning||draft.physical)return;
+  void work(async()=>{
+   const r=await regionImage({data:{projectId,expected:row.revision,direction}});
+   if(!r.ok)throw Error(r.error);
+   accept(r.current);
+   if(scopeRef.current!==scope)return;
+   const overlay=await readRegionProposal(r.source,r.current.draft.request.approvedCoastlines);
+   const saved=await change({data:{projectId,expected:r.current.revision,action:{kind:"setRegionOverlay",overlay}}});
+   if(!saved.ok)throw Error(saved.error);
+   accept(saved.current);if(scopeRef.current===scope)setNotice("Region overlay saved. Select and name areas before approving.");
   });
  }
  function runPlan(stage?:"elevation"|"biomes"){
@@ -138,17 +153,17 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
  const warnings=useMemo(()=>draft?.physical?worldPlanWarnings(draft.physical,2):[],[draft?.physical]);
  if(!owner)return null;
  return <section id="atlas-guided-world" className="scroll-mt-20 space-y-3 rounded-lg border p-3" aria-label="Saved guided world generation">
-  <div><h3 className="font-display text-lg">Guided world · saved layers</h3><p className="text-xs text-muted-foreground">One personal cloud workspace per project. Save and lock the coastline, generate or regenerate individual layers, and approve each before continuing. Reopen saved revisions on another device. Paid Spark layer calls need this screen open.</p></div>
+  <div><h3 className="font-display text-lg">2 · Build the saved world layers</h3><p className="text-xs text-muted-foreground">Save an approved silhouette, then work through one layer at a time. Your saved revisions are retained across devices.</p></div>
   {query.isPending?<p role="status" className="text-xs">Reading saved workspace…</p>:query.isError?<p role="alert" className="text-sm text-destructive">Could not read the saved workspace. It has not been replaced.</p>:<>
    {row&&draft?<>
     <div className="space-y-1 rounded border p-2 text-xs">
      <p className="font-medium">{draft.request.label} · revision {row.revision}</p>
      <p>{draft.request.size} · {draft.request.spanKm.toLocaleString()} km across · {draft.request.continentCount} requested major continents</p>
      <p>North: {draft.request.approvedCoastlines.poles.north} · south: {draft.request.approvedCoastlines.poles.south}</p>
-     <p className="text-muted-foreground">Uses saved geography settings, not the current form below. Updated {new Date(row.createdAt).toLocaleString()}.</p>
+     <p className="text-muted-foreground">Uses saved geography settings, not the current setup above. Updated {new Date(row.createdAt).toLocaleString()}.</p>
      <p>Artwork: {draft.request.artworkModel??"Tencent HY Image 3.5"} · style {draft.request.styleRef.startsWith("builtin:")?draft.request.styleRef.slice(8):"custom"} · natural regions {draft.request.regionDensity}</p>
      <Button type="button" variant="outline" size="sm" disabled={blocked||!!draft.planning||!presentation||(presentation.size===draft.request.size&&presentation.styleRef===draft.request.styleRef&&(presentation.artworkModel??undefined)===draft.request.artworkModel&&presentation.regionDensity===draft.request.regionDensity)} onClick={()=>{if(presentation)edit({kind:"presentation",settings:presentation});}}>Use current artwork &amp; region settings</Button>
-     <p className="text-muted-foreground">Change style, model, globe resolution or proposed-region density in the form below, then save those presentation settings here. Existing physical approvals remain locked.</p>
+     <p className="text-muted-foreground">Change style, model, globe resolution or proposed-region density in Advanced geography &amp; artwork settings above, then apply them here. Existing physical approvals remain locked.</p>
     </div>
     <div className="flex flex-wrap gap-1.5">
      {(["coastlines",...generated,...(generated.includes("climate")?["rainfall","circulation","seasonalWater"]:[]),...(draft.regions?["regions"]:[]),...developmentLayers.filter(id=>draft.development?.[id]!==undefined)] as Preview[]).map(id=><Button key={id} type="button" size="sm" variant={view===id?"secondary":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{id==="rainfall"?"Rainfall":id==="circulation"?"Circulation":id==="seasonalWater"?"Water & ice":id==="regions"?"Natural regions":atlasLayers[id].label}</Button>)}
@@ -158,10 +173,11 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}
     </div>
+    {draft.coastlineLocked&&!draft.planning&&(!draft.physical||draft.regionOverlay)&&<AtlasRegionOverlayPanel key={scope+":"+JSON.stringify(draft.request.approvedCoastlines)} coast={draft.request.approvedCoastlines} overlay={draft.regionOverlay} stage={draft.regionStage} blocked={blocked} editable={!draft.physical} onGenerate={runRegionImage} onChange={overlay=>edit({kind:"setRegionOverlay",overlay})} onApprove={()=>edit({kind:"approveRegionOverlay"})} onSkip={()=>edit({kind:"skipRegionOverlay"})} onOpen={()=>edit({kind:"openRegionOverlay"})}/>}
     {draft.planning?<div role="status" className="space-y-2 rounded border p-2 text-xs">
-     <p>{draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
+     <p>{draft.planning.stage==="regionOverlay"?"Region overlay":draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
      {Date.now()-draft.planning.startedAt>=GUIDED_PLANNING_LEASE_MS&&<Button type="button" size="sm" variant="outline" disabled={blocked} onClick={()=>{if(window.confirm("The recorded request is old. Check your coin history first. Recover the workspace without automatically retrying the paid request?"))edit({kind:"recover"});}}>Recover interrupted planning</Button>}
-    </div>:draft.coastlineLocked&&<>
+    </div>:draft.coastlineLocked&&draft.regionStage!=="open"&&<>
      {next&&<div className="space-y-2 rounded-lg border p-3">
       <h4 className="font-medium text-sm">Next · {atlasLayers[next].label}</h4>
       <p className="text-xs text-muted-foreground">{next==="elevation"?"Build connected mountain belts and relief from the approved land, or let Spark plan just the named elevation features from your lore.":next==="hydrology"?"Calculate downhill rivers and plausible inland lakes from approved elevation and preliminary rainfall. No elevation changes.":next==="climate"?"Calculate the annual temperature and rainfall fields from accepted terrain and water.": "Classify natural environments from climate, or ask Spark to propose lore-aware and fantasy biome zones."}</p>
@@ -204,8 +220,8 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
     </>}
     {draft.error&&<p role="alert" className="text-xs text-destructive">{draft.error}</p>}
     <details className="rounded border p-2 text-xs"><summary className="cursor-pointer font-medium">Recent saved revisions</summary><div className="mt-2 space-y-1.5">{(query.data?.history??[]).map(h=><div key={h.revision} className="flex flex-wrap items-center justify-between gap-1"><span>#{h.revision} · {h.planning?"Planning":h.physical?h.approved+"/4 physical layers":h.coastlineLocked?"Locked coastline":"Coastline draft"}</span>{h.revision!==row.revision&&!h.planning&&<Button type="button" size="sm" variant="ghost" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Restore revision "+h.revision+" as a new current revision? All later revisions are retained."))edit({kind:"restore",revision:h.revision});}}>Restore</Button>}</div>)}</div></details>
-   </>:<p className="text-xs text-muted-foreground">Generate a valid coastline in the controls below to start a saved workspace.</p>}
-   <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked||!candidate||!!draft?.coastlineLocked||!!draft?.planning} onClick={()=>{if(candidate&&(!draft||window.confirm("Save the current coastline and settings as a new draft revision? Earlier revisions remain available.")))edit({kind:"capture",request:candidate});}}>{draft?"Save current coastline as new draft":"Save current coastline draft"}</Button>
+   </>:<p className="text-xs text-muted-foreground">Generate a silhouette above, then save and lock it to start building the world.</p>}
+   <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={blocked||!candidate||!!draft?.coastlineLocked||!!draft?.planning} onClick={()=>{if(candidate&&(!draft||window.confirm("Save the current coastline and settings as a new draft revision? Earlier revisions remain available.")))edit({kind:"captureAndLock",request:candidate});}}>{draft?"Save & lock new silhouette":"Save & lock silhouette"}</Button>
    {draft?.coastlineLocked&&<p className="text-xs text-muted-foreground">Unlock the saved coastline before replacing it with a new preview.</p>}
   </>}
   <Button type="button" variant="ghost" size="sm" disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>Refresh saved workspace</Button>

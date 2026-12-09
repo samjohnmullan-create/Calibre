@@ -4,13 +4,15 @@ import {atlasWorldDraftSchema} from "../world-plan";
 import {sparkStagedElevation,sparkStagedBiomes} from "../atlas-staged-geography";
 import {effortFor,modelFor,type SparkMode} from "../spark-modes";
 import {terrainPlanningDirection} from "../terrain-detail";
+import {regionOverlaySummary} from "../atlas-region-overlay";
 export async function executeStagedSpark(prepared:PreparedWorldPlanning,draft:GuidedDraft,stage:"elevation"|"biomes",mode:SparkMode){
  const {runStructured}=await import("./seed.server"),request=draft.request,coast=request.approvedCoastlines;
  const seed=crypto.getRandomValues(new Uint32Array(1))[0],schema=atlasWorldDraftSchema(request.continentCount);
  // Pass the full approved rings, but round only the prompt's copy to
  // reduce token cost. The persisted outlines are never rounded again.
  const rings=coast.rings.map(r=>r.map(p=>p.map(v=>Math.round(v*10000)/10000)));
- const instruction="You are planning ONE layer of an original fantasy world. Coordinates are normalized [0,1], north at top, 2:1 equirectangular projection. Never change the approved land outlines. Honor authored names and geographical facts; do not invent political borders. Return only the specified structured layer. Approved land rings: "+JSON.stringify(rings);
+ const regionContext=draft.regionStage==="approved"&&draft.regionOverlay?"\nApproved planning areas (approximate bounding boxes, not political or natural boundaries): "+JSON.stringify(regionOverlaySummary(draft.regionOverlay)):"";
+ const instruction="You are planning ONE layer of an original fantasy world. Coordinates are normalized [0,1], north at top, 2:1 equirectangular projection. Never change the approved land outlines. Honor authored names and geographical facts; do not invent political borders. Return only the specified structured layer. Approved land rings: "+JSON.stringify(rings)+regionContext;
  try{
   if(stage==="elevation"){
    const result=await runStructured(schema.pick({lowlandM:true,peaks:true,ridges:true,plateaus:true,notes:true}),instruction+"\nELEVATION ONLY. "+terrainPlanningDirection(request.reliefDetail)+" Plan connected mountain belts, inland ridges, plateaus and plausible heights. No rivers, lakes, biomes or artwork.",prepared.text,null,modelFor("write",mode),effortFor(mode),{label:"atlas elevation layer",maxTokens:12000});
