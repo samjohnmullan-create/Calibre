@@ -127,3 +127,16 @@ describe("accepted annual circulation model",()=>{
   expect(b.records.find(r=>r.layer==="climate")?.revision).not.toEqual(a.records.find(r=>r.layer==="climate")?.revision);
  });
 });
+
+describe("new simple layered world region gate",()=>{
+ it("saves and locks a silhouette and requires an explicit region decision before terrain",()=>{
+  const lockedNew=changeGuidedDraft(null,{kind:"captureAndLock",request});
+  expect(lockedNew.coastlineLocked).toBe(true);expect(lockedNew.regionStage).toBe("open");
+  expect(()=>changeGuidedDraft(lockedNew,{kind:"generateLayer",layer:"elevation",seed:1})).toThrow(/region overlay/);
+  expect(()=>startGuidedPlanning(lockedNew,id)).toThrow(/region overlay/);
+  expect(()=>changeGuidedDraft(lockedNew,{kind:"approveRegionOverlay"})).toThrow();
+  const skipped=changeGuidedDraft(lockedNew,{kind:"skipRegionOverlay"});
+  expect(skipped.regionStage).toBe("skipped");expect(startGuidedPlanning(skipped,id).planning).toBeTruthy();
+  expect(changeGuidedDraft(lockedNew,{kind:"unlock"}).regionStage).toBeUndefined();
+ });
+});

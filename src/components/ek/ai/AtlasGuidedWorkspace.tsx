@@ -1,4 +1,6 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
+import {AtlasRegionOverlayPanel,readRegionProposal} from "./AtlasRegionOverlayPanel";
+import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {AtlasSeasonalWaterPanel} from "@/components/ek/atlas/AtlasSeasonalWaterPanel";
 import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
@@ -95,7 +97,7 @@ function LayerPreview({draft,view,blocked,onSaveClimate,onFeedback}:{draft:Guide
  </div>;
 }
 export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
- const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft);
+ const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft),regionImage=useServerFn(generateAtlasRegionOverlay);
  const key=["atlas-guided-workspace",owner,projectId] as const;
  const scope=JSON.stringify([owner,projectId]),scopeRef=useRef(scope);scopeRef.current=scope;
  const query=useQuery({queryKey:key,enabled:!!owner,queryFn:()=>get({data:{projectId}}),retry:false,refetchOnWindowFocus:true,refetchInterval:q=>q.state.data?.current?.draft.planning?5000:false});
@@ -121,6 +123,19 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
    if(!r.ok)throw Error(r.error);
    accept(r.current);
    if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="captureAndLock"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
+  });
+ }
+ function runRegionImage(direction:string){
+  if(!row||!draft||draft.regionStage!=="open"||draft.planning||draft.physical)return;
+  void work(async()=>{
+   const r=await regionImage({data:{projectId,expected:row.revision,direction}});
+   if(!r.ok)throw Error(r.error);
+   accept(r.current);
+   if(scopeRef.current!==scope)return;
+   const overlay=await readRegionProposal(r.source,r.current.draft.request.approvedCoastlines);
+   const saved=await change({data:{projectId,expected:r.current.revision,action:{kind:"setRegionOverlay",overlay}}});
+   if(!saved.ok)throw Error(saved.error);
+   accept(saved.current);if(scopeRef.current===scope)setNotice("Region overlay saved. Select and name areas before approving.");
   });
  }
  function runPlan(stage?:"elevation"|"biomes"){
@@ -158,10 +173,11 @@ export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,dis
      <p className="font-medium">Land & oceans · {draft.coastlineLocked?"Approved and locked":"Draft"}</p>
      {draft.coastlineLocked?<Button type="button" size="sm" variant="outline" disabled={blocked||!!draft.planning} onClick={()=>{if(window.confirm("Unlock the coastline? The current physical draft and downstream approvals will be cleared from the active revision. Earlier revisions stay in history."))edit({kind:"unlock"});}}>Unlock coastline</Button>:<Button type="button" size="sm" disabled={blocked||view!=="coastlines"} onClick={()=>edit({kind:"lock"})}>Approve & lock coastline</Button>}
     </div>
+    {draft.coastlineLocked&&!draft.planning&&(!draft.physical||draft.regionOverlay)&&<AtlasRegionOverlayPanel key={scope+":"+JSON.stringify(draft.request.approvedCoastlines)} coast={draft.request.approvedCoastlines} overlay={draft.regionOverlay} stage={draft.regionStage} blocked={blocked} editable={!draft.physical} onGenerate={runRegionImage} onChange={overlay=>edit({kind:"setRegionOverlay",overlay})} onApprove={()=>edit({kind:"approveRegionOverlay"})} onSkip={()=>edit({kind:"skipRegionOverlay"})} onOpen={()=>edit({kind:"openRegionOverlay"})}/>}
     {draft.planning?<div role="status" className="space-y-2 rounded border p-2 text-xs">
-     <p>{draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
+     <p>{draft.planning.stage==="regionOverlay"?"Region overlay":draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
      {Date.now()-draft.planning.startedAt>=GUIDED_PLANNING_LEASE_MS&&<Button type="button" size="sm" variant="outline" disabled={blocked} onClick={()=>{if(window.confirm("The recorded request is old. Check your coin history first. Recover the workspace without automatically retrying the paid request?"))edit({kind:"recover"});}}>Recover interrupted planning</Button>}
-    </div>:draft.coastlineLocked&&<>
+    </div>:draft.coastlineLocked&&draft.regionStage!=="open"&&<>
      {next&&<div className="space-y-2 rounded-lg border p-3">
       <h4 className="font-medium text-sm">Next · {atlasLayers[next].label}</h4>
       <p className="text-xs text-muted-foreground">{next==="elevation"?"Build connected mountain belts and relief from the approved land, or let Spark plan just the named elevation features from your lore.":next==="hydrology"?"Calculate downhill rivers and plausible inland lakes from approved elevation and preliminary rainfall. No elevation changes.":next==="climate"?"Calculate the annual temperature and rainfall fields from accepted terrain and water.": "Classify natural environments from climate, or ask Spark to propose lore-aware and fantasy biome zones."}</p>
