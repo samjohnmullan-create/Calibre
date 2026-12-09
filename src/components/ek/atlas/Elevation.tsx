@@ -1,5 +1,5 @@
 import {acceptedPhysicalBasis,physicalLayerValues,reviewAtlasLayers} from "@/lib/ek/atlas-layer-model";
-import {currentPhysicalGeography,geographyLandMask} from "@/lib/ek/world-geography";
+import {currentPhysicalGeography,geographyLandMask,simulateAtlasClimate,climateFeedbackAvailable} from "@/lib/ek/world-geography";
 import {hydrologyPath} from "@/lib/ek/hydrology";
 import { useGeographyPlanning } from "./GeographyPlanning";
 import { planningGridFromRaster,type PlannedRoute } from "@/lib/ek/geography-planning";
@@ -23,7 +23,7 @@ import { downscale, loadImage, annotateMap } from "@/lib/ek/ai/map-gen-client";
 import { cleanModel, matchesMapArtwork, validateElevationLand, terrainGridSize, automaticContourInterval, contourPaths, elevColor as elevColorAny, elevationPath, fmtAlt, heightAt, heightfield, reliefImage, type ElevationModel, type ElevationRamp } from "@/lib/ek/elevation";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import type { Pt } from "@/lib/ek/geometry";
-import { blurField, greennessOf, markFertile, childLatitudes, LAT_PRESETS, NATURAL_BIOMES, classifyBiome, cleanLatitudes, climatePath, equatorY, latAt, simulate, windAt, type Latitudes } from "@/lib/ek/climate";
+import { blurField, greennessOf, markFertile, childLatitudes, LAT_PRESETS, NATURAL_BIOMES, classifyBiome, cleanLatitudes, climatePath, equatorY, latAt, windAt, type Latitudes } from "@/lib/ek/climate";
 import { mapGrid } from "@/lib/ek/map-grid";
 import { transformOf } from "@/lib/ek/maps";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -190,7 +190,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
   const cellKm = (spanKm ?? 3000) / gw;
   const fertileField = useMemo(() => markFertile(mask?.green, fertile, gw, gh), [mask, gw, gh, JSON.stringify(fertile)]); // eslint-disable-line react-hooks/exhaustive-deps
   const wrapLongitude = map.scale === "world" && Math.abs(W / H - 2) < 0.05 && lat.north === 90 && lat.south === -90;
-  const climate = useMemo(() => (active && (view === "temperature" || view === "biomes" || view === "planning"&&planningAllowed) && (latKnown||view==="planning") && !terrainLoading && !terrainReadError && hf && mask ? simulate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError,planningAllowed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const climate = useMemo(() => (active && (view === "temperature" || view === "biomes" || view === "planning"&&planningAllowed) && (latKnown||view==="planning") && !terrainLoading && !terrainReadError && hf && mask ? simulateAtlasClimate(hf, mask, gw, gh, lat, cellKm, fertileField, wrapLongitude,{geography,climateFeedback:worldPlan?.climateFeedback,seasonalClimate:worldPlan?.seasonalClimate}) : null), [active, view, hf, mask, gw, gh, lat.north, lat.south, lat.wind, cellKm, fertileField, wrapLongitude, latKnown, terrainLoading, terrainReadError,planningAllowed,geography,worldPlan?.climateFeedback,worldPlan?.seasonalClimate]); // eslint-disable-line react-hooks/exhaustive-deps
   const planningGrid=useMemo(()=>active&&view==="planning"&&planningAllowed&&!terrainReadError&&!terrainLoading&&mask&&hf&&climate?planningGridFromRaster({width:gw,height:gh,land:mask,heights:hf,temp:climate.temp,rain:climate.rain,latitudes:lat,spanKm:spanKm??3000,world:wrapLongitude}):null,[active,view,planningAllowed,terrainReadError,terrainLoading,mask,hf,climate,gw,gh,lat.north,lat.south,lat.wind,spanKm,wrapLongitude]);
   const planning=useGeographyPlanning({active:active&&view==="planning"&&planningAllowed,interactive,grid:planningGrid,keyId:map.id+":"+map.image_path,canEdit,hasScale:!!spanKm,hasElevation:!!model,hasLatitudes:latKnown,anchors:planningAnchors,resources:planningResources,onRivers:r=>{water.proposeRivers(r);setView("water");},waterReady:water.readyForProposal,onRoute:onPlanRoute??(async()=>{throw Error("Route editing unavailable.");}),onSite:onPlanSite??(async()=>{throw Error("Site editing unavailable.");}),onFocus:onPlanFocus??(()=>{})});
   const biomeAt = (k: number) => plannedBiomeAt(worldPlan, [((k % gw) + 0.5) / gw, (Math.floor(k / gw) + 0.5) / gh], (fertileField?.[k] ?? 0) > 0.12) ?? classifyBiome(climate?.temp[k] ?? 0, climate?.rain[k] ?? 0, hf?.[k] ?? 0);
@@ -346,6 +346,7 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
       {layerReview&&layerReview.rows.some(r=>r.status==="review")&&<p role="status" className="mb-2 rounded border p-2 text-xs">Some physical layers have changed since the original approval. Review their dependencies in Map setup &amp; readiness. No existing features have been removed.</p>}
       {view==="planning"?(planningAllowed?planning.panel:<p className="text-xs">Geography Planning is available to world editors.</p>):view === "water" ? water.panel : view !== "elevation" ? <div className="space-y-2 text-xs">
         {worldPlan && <p className="text-muted-foreground">Natural zones from the accepted world plan · temperatures are estimates.</p>}
+        {worldPlan?.climateFeedback&&<p className="text-muted-foreground">{climateFeedbackAvailable({geography,climateFeedback:worldPlan.climateFeedback},lat,wrapLongitude)?"Saved circulation-feedback climate model.":"Circulation feedback requires accepted pole-to-pole world geometry; showing the standard estimate."}</p>}
         <p className="font-medium">{latitudeSource}</p>
         {!latKnown && <p className="text-muted-foreground">Set a latitude band for this regional map to see climate estimates.</p>}
         <p className="text-muted-foreground">Map spans <b className="text-foreground">{fmtLat(lat.north)}</b> to <b className="text-foreground">{fmtLat(lat.south)}</b>{eq !== null ? " · equator in gold" : " · no equator on this map"}.</p>
@@ -404,6 +405,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, view, setView, openRoutePlanning:()=>{setView("planning");planning.selectTab("routes");}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, seasonalClimate:worldPlan?.seasonalClimate, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, openRoutePlanning:()=>{setView("planning");planning.selectTab("routes");}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, seasonalClimate:worldPlan?.seasonalClimate, climateFeedback:worldPlan?.climateFeedback, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

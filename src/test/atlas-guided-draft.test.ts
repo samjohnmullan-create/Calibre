@@ -97,3 +97,33 @@ describe("saved guided Atlas revisions",()=>{
    expect(after.records.find(r=>r.layer==="climate")?.revision).not.toEqual(before.records.find(r=>r.layer==="climate")?.revision);
   });
  });
+
+describe("accepted annual circulation model",()=>{
+ it("requires explicit climate reopening, preserves upstream geography and prevents generator changes",()=>{
+  const d=approved();
+  expect(()=>changeGuidedDraft(d,{kind:"setClimateFeedback",enabled:true})).toThrow();
+  const open=changeGuidedDraft(d,{kind:"reopen",layer:"climate"});
+  const next=changeGuidedDraft(open,{kind:"setClimateFeedback",enabled:true});
+  expect(next.approved).toEqual(["elevation","hydrology"]);
+  expect(next.generated).toEqual(["elevation","hydrology","climate"]);
+  expect(next.physical?.climateFeedback).toBe("circulation-v1");
+  expect(next.physical?.elevation).toEqual(d.physical?.elevation);
+  expect(next.physical?.lakes).toEqual(d.physical?.lakes);
+  expect(next.physical?.rivers).toEqual(d.physical?.rivers);
+  expect(next.physical?.landmasses).toEqual(d.physical?.landmasses);
+  expect(canRenderGuided(next)).toBe(false);
+  expect(worldPlanInputSchema.parse(JSON.parse(JSON.stringify(next.physical))).climateFeedback).toBe("circulation-v1");
+  expect(guidedDraftSchema.parse(JSON.parse(JSON.stringify(next))).physical?.climateFeedback).toBe("circulation-v1");
+  const after=changeGuidedDraft(next,{kind:"approve",layer:"climate"});
+  expect(()=>setGuidedPhysicalLayer(after,"biomes",{...after.physical!,climateFeedback:undefined})).toThrow(/annual climate model/);
+  expect(changeGuidedDraft(after,{kind:"generateLayer",layer:"biomes",seed:42}).physical?.climateFeedback).toBe("circulation-v1");
+  const standard=changeGuidedDraft(next,{kind:"setClimateFeedback",enabled:false});
+  expect(standard.physical?.climateFeedback).toBeUndefined();
+  expect(d.physical?.climateFeedback).toBeUndefined();
+ });
+ it("records the chosen model in climate provenance only",()=>{
+  const a=acceptedPhysicalBasis(physical,2,"example.png"),b=acceptedPhysicalBasis({...physical,climateFeedback:"circulation-v1"},2,"example.png");
+  expect(b.records.slice(0,4)).toEqual(a.records.slice(0,4));
+  expect(b.records.find(r=>r.layer==="climate")?.revision).not.toEqual(a.records.find(r=>r.layer==="climate")?.revision);
+ });
+});

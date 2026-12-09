@@ -1,6 +1,7 @@
 import {generationOverlaysSchema,type GenerationOverlays} from "./atlas-overlay-proposals";
 import {atlasLayerBasisSchema} from "./atlas-layer-model";
 import {seasonalClimateSettingsSchema,type SeasonalClimateSettings} from "./atlas-seasonal-climate";
+import type {ClimateFeedbackModel} from "./atlas-climate-feedback";
 import { z } from "zod";
 import { cleanLatitudes, latAt, temperatureC, NATURAL_BIOMES, FANTASY_BIOMES, LORE_BIOME_ID, isHexColor, type BiomeDef, type Latitudes, type LoreBiome } from "./climate";
 import { cleanModel, heightAt, type ElevationModel } from "./elevation";
@@ -110,6 +111,8 @@ export type WorldPlan = {
   layerBasis?:import("./atlas-layer-model").AtlasLayerBasis;
   /** Authored orbital settings; absent on legacy plans. */
   seasonalClimate?:SeasonalClimateSettings;
+  /** Explicitly accepted optional annual circulation correction. */
+  climateFeedback?:ClimateFeedbackModel;
   /** Temporary reviewed import proposals, separate from canonical geography. */
   generationOverlays?:GenerationOverlays;
   sourceImagePath?: string;
@@ -129,7 +132,7 @@ export type WorldPlan = {
 };
 const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const worldPlanInputSchema = z.object({
-  layerBasis:atlasLayerBasisSchema.optional(),generationOverlays:generationOverlaysSchema.optional(),seasonalClimate:seasonalClimateSettingsSchema.optional(),
+  layerBasis:atlasLayerBasisSchema.optional(),generationOverlays:generationOverlaysSchema.optional(),seasonalClimate:seasonalClimateSettingsSchema.optional(),climateFeedback:z.literal("circulation-v1").optional(),
   sourceImagePath: z.string().optional(),
   landmasses: z.array(landRing).min(1).max(100).optional(),
   requestedBiomes: requestedBiomesSchema.optional(),

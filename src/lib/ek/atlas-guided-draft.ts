@@ -57,6 +57,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("discardPhysical")}),
  z.object({kind:z.literal("generateLayer"),layer,seed:z.number().int().min(0).max(4294967295)}),
  z.object({kind:z.literal("setSeasonalClimate"),settings:seasonalClimateSettingsSchema}),
+ z.object({kind:z.literal("setClimateFeedback"),enabled:z.boolean()}),
  z.object({kind:z.literal("generateRegions")}),
  z.object({kind:z.literal("approveRegions")}),
  z.object({kind:z.literal("reopenRegions")}),
@@ -86,6 +87,7 @@ export function setGuidedPhysicalLayer(draft:GuidedDraft,layer:GuidedPhysicalLay
  // Prevent a generator result from modifying an already accepted upstream layer.
  const old=draft.physical;
  if(layer!=="elevation"&&old&&JSON.stringify(old.seasonalClimate)!==JSON.stringify(physical.seasonalClimate))throw Error("A layer generator cannot change the saved orbital settings.");
+ if(layer!=="elevation"&&old&&old.climateFeedback!==physical.climateFeedback)throw Error("A layer generator cannot change the saved annual climate model.");
  if(layer!=="elevation"&&old&&JSON.stringify(old.elevation)!==JSON.stringify(physical.elevation))throw Error("A downstream layer cannot change approved elevation.");
  if((layer==="climate"||layer==="biomes")&&old&&(JSON.stringify(old.rivers)!==JSON.stringify(physical.rivers)||JSON.stringify(old.lakes)!==JSON.stringify(physical.lakes)))throw Error("A downstream layer cannot change approved water.");
  return guidedDraftSchema.parse({...draft,physical,generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null});
@@ -133,9 +135,16 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    requireOpenLayer(current,"climate");
    if(!generatedGuidedLayers(current).includes("climate"))throw Error("Generate and review the climate layer before saving orbital settings.");
    const settings=seasonalClimateSettingsSchema.parse(action.settings);
-   // Existing annual fields and accepted water remain unchanged. The author
-   // explicitly reviews climate and dependent layers before another import.
+   // When circulation feedback is active, the new tilt also changes the annual
+   // estimate. Accepted water is never rewritten. Downstream review is required.
    next={...current,physical:{...current.physical!,seasonalClimate:settings,biomes:[],customBiomes:undefined},generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
+  }
+  case "setClimateFeedback":{
+   requireOpenLayer(current,"climate");
+   if(!generatedGuidedLayers(current).includes("climate"))throw Error("Generate and review the climate layer before selecting its model.");
+   const old=current.physical!;
+   const physical={...old,climateFeedback:action.enabled?"circulation-v1" as const:undefined,biomes:[],customBiomes:undefined};
+   next={...current,physical,generated:guidedPhysicalLayers.slice(0,3),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "generateLayer":{
    requireOpenLayer(current,action.layer);

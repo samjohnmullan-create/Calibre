@@ -1,7 +1,9 @@
 import type { WorldPlan } from "./world-plan";
 import { pointInPolygon, bbox, type Pt } from "./geometry";
 import { heightfield } from "./elevation";
-import { simulate } from "./climate";
+import type { Latitudes } from "./climate";
+import {simulateWithClimateFeedback,FEEDBACK_WIDTH,FEEDBACK_HEIGHT,type ClimateFeedbackModel} from "./atlas-climate-feedback";
+import type {SeasonalClimateSettings} from "./atlas-seasonal-climate";
 import { drainageModel, type PlanningGrid } from "./geography-planning";
 
 /** Planned land, independent of image colours. Lakes are holes in this physical land mask. */
@@ -21,6 +23,15 @@ export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, widt
   paint(plan.lakes.map(l=>l.pts),0);
   return mask;
 }
+/** Shared annual simulation for accepted plans, flat maps and globes. */
+export type AtlasClimateConfig={geography?:Pick<WorldPlan,"landmasses"|"lakes">|null;climateFeedback?:ClimateFeedbackModel;seasonalClimate?:SeasonalClimateSettings};
+export function climateFeedbackAvailable(config:AtlasClimateConfig,latitudes:Latitudes,world:boolean){
+ return config.climateFeedback==="circulation-v1"&&world&&latitudes.north===90&&latitudes.south===-90&&!!config.geography?.landmasses?.length;
+}
+export function simulateAtlasClimate(hf:Float32Array,land:Uint8Array,width:number,height:number,latitudes:Latitudes,cellKm:number,green:Float32Array|null|undefined,world:boolean,config:AtlasClimateConfig={}){
+ const permanent=climateFeedbackAvailable(config,latitudes,world)?plannedLandMask({...config.geography!,lakes:[]},FEEDBACK_WIDTH,FEEDBACK_HEIGHT):null;
+ return simulateWithClimateFeedback(hf,land,width,height,latitudes,cellKm,green,world,permanent,config.seasonalClimate);
+}
 export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean,longest=128):PlanningGrid {
   if(!Number.isFinite(aspect)||aspect<.25||aspect>4)throw Error("Invalid map proportions.");
   const resolution=Math.min(256,Math.max(16,Math.round(Number.isFinite(longest)?longest:128)));
@@ -29,7 +40,7 @@ export function physicalGrid(plan:WorldPlan,aspect:number,world:boolean,longest=
   const heightM=heightfield(plan.elevation,land,width,height,aspect);
   // This default is for visualization only; generated rivers require an explicit scale.
   const spanKm=plan.spanKm??40000;
-  const {temp:temperature,rain}=simulate(heightM,land,width,height,plan.latitudes,spanKm/width,null,world);
+  const {temp:temperature,rain}=simulateAtlasClimate(heightM,land,width,height,plan.latitudes,spanKm/width,null,world,{geography:plan,climateFeedback:plan.climateFeedback,seasonalClimate:plan.seasonalClimate});
   return {width,height,land,heightM,temperature,rain,latitudes:plan.latitudes,spanKm,world};
 }
 /** Preserve authored/planned water. Derive a first drainage network only when none was supplied. */

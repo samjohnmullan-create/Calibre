@@ -1,8 +1,10 @@
 import type {Pt} from "./geometry";
 import type {GlobeView} from "./globe";
-import {classifyBiome,latAt,simulate,type Latitudes} from "./climate";
+import {classifyBiome,latAt,type Latitudes} from "./climate";
+import {simulateAtlasClimate} from "./world-geography";
+import type {GlobeTerrain} from "./globe-weather";
 import {seasonalClimate,SEASON_PHASES,type SeasonalField} from "./atlas-seasonal-climate";
-import {heightfield,elevColor,type ElevationRamp,type ElevationModel} from "./elevation";
+import {heightfield,elevColor,type ElevationRamp} from "./elevation";
 export type GlobeSurface="artwork"|"elevation"|"temperature"|"rainfall"|"biomes";
 export const GLOBE_SURFACES=[{id:"artwork",label:"Artwork"},{id:"elevation",label:"Elevation"},{id:"temperature",label:"Temperature"},{id:"rainfall",label:"Rainfall"},{id:"biomes",label:"Modelled biomes"}] as const;
 export function validMapPoint(p:Pt){return p.every(v=>Number.isFinite(v)&&v>=0&&v<=1);}
@@ -27,10 +29,10 @@ export function globeDistanceKm(a:Pt,b:Pt,fit:Pt,spanKm:number|null){
  return greatCircleAngle(a,b,fit)*spanKm/(2*Math.PI);
 }
 export type GlobeSurvey={width:number;height:number;land:Uint8Array;heights:Float32Array;temperature:Float32Array;rain:Float32Array;latitudes:Latitudes;hasElevation:boolean};
-export function makeGlobeSurvey(mask:Uint8Array,width:number,height:number,terrain:{elevation:ElevationModel|null;latitudes:Latitudes;spanKm:number},wrap:boolean):GlobeSurvey{
+export function makeGlobeSurvey(mask:Uint8Array,width:number,height:number,terrain:GlobeTerrain,wrap:boolean):GlobeSurvey{
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>65536||mask.length!==width*height)throw Error("Invalid globe survey grid.");
  const heights=terrain.elevation?heightfield(terrain.elevation,mask,width,height):new Float32Array(width*height);
- const climate=simulate(heights,mask,width,height,terrain.latitudes,terrain.spanKm/width,undefined,wrap);
+ const climate=simulateAtlasClimate(heights,mask,width,height,terrain.latitudes,terrain.spanKm/width,undefined,wrap,terrain);
  return {width,height,land:mask,heights,temperature:climate.temp,rain:climate.rain,latitudes:terrain.latitudes,hasElevation:!!terrain.elevation};
 }
 export function sampleGlobeSurvey(g:GlobeSurvey,p:Pt){

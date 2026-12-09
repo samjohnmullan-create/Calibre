@@ -1,8 +1,8 @@
-import { bandMoisture, latAt, simulate, type Latitudes } from "./climate";
-import type {SeasonalClimateSettings} from "./atlas-seasonal-climate";
+import { bandMoisture, latAt, type Latitudes } from "./climate";
+import {simulateAtlasClimate,type AtlasClimateConfig} from "./world-geography";
 import { heightfield, type ElevationModel } from "./elevation";
 
-export type GlobeTerrain = { elevation: ElevationModel | null; latitudes: Latitudes; spanKm: number; seasonalClimate?:SeasonalClimateSettings; geography?:Pick<import("./world-plan").WorldPlan,"landmasses"|"lakes">|null };
+export type GlobeTerrain = AtlasClimateConfig & { elevation: ElevationModel | null; latitudes: Latitudes; spanKm: number };
 
 const byte = (amount: number) => Math.round(255 * Math.max(0, Math.min(1, amount)));
 
@@ -10,7 +10,7 @@ const byte = (amount: number) => Math.round(255 * Math.max(0, Math.min(1, amount
 export function globeWeatherGrid(mask: Uint8Array, width: number, height: number, terrain: GlobeTerrain, wrapLongitude: boolean) {
   const { latitudes, spanKm, elevation } = terrain;
   const heights = elevation ? heightfield(elevation, mask, width, height) : new Float32Array(width * height);
-  const climate = simulate(heights, mask, width, height, latitudes, spanKm / width, undefined, wrapLongitude);
+  const climate = simulateAtlasClimate(heights, mask, width, height, latitudes, spanKm / width, undefined, wrapLongitude,terrain);
   const pixels = new Uint8Array(width * height * 4);
 
   for (let y = 0; y < height; y++) {
