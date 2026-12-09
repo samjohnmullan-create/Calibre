@@ -10,7 +10,6 @@ import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-mo
 import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
 import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema,atlasQueueMetadataFits} from "../atlas-map-queue";
-import {coastlineStudyPrompt,coastlineStudyRequestSchema} from "../coastline-study";
 import {z} from "zod";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
@@ -43,9 +42,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
   const stream = str("stream") !== "false";
   const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job"),artworkModel=str("artwork_model");
-  const worldMap = kind === "world" || kind === "sketch" || kind === "coastline-study";
+  // Old clients must not pay for the retired, unconstrained silhouette mode.
+  if(kind==="coastline-study")return new Response("AI silhouette generation has been retired because it could reproduce Earth. Refresh Atlas and choose the free original coastline generator.",{status:410});
+  const worldMap = kind === "world" || kind === "sketch";
   const globeMap = worldMap && isGlobeMapSize(size);
-  if (!["world", "sketch", "region", "settlement","coastline-study"].includes(kind) || (!globeMap && !SIZES.has(size))) {
+  if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
     return new Response("Invalid request.", { status: 400 });
   }
 
@@ -57,28 +58,6 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { data: project } = await supabase.from("projects").select("id, name, description").eq("id", projectId).maybeSingle();
   if (!project) return new Response("Project not found.", { status: 403 });
 
-  // A silhouette is an independent paid map image; never submit it as an accepted world.
-  if(kind==="coastline-study"){
-    if(size!=="2048x1024"||backgroundJob||benchmarkModel||artworkModel||!stream)return new Response("A coastline study requires the standard 2:1 preview.",{status:400});
-    let study:z.infer<typeof coastlineStudyRequestSchema>;
-    try{const value=form.get("study");if(typeof value!=="string"||value.length>8000)throw Error("Invalid study");study=coastlineStudyRequestSchema.parse(JSON.parse(value));}
-    catch{return new Response("Invalid coastline study settings.",{status:400});}
-    const {reserveCoins,refundCoins,sparkModeOf}=await import("./coins.server");
-    const mode=await sparkModeOf(caller.userId),coin=await reserveCoins(caller.userId,"map",mode);
-    if(coin==="limited")return new Response(RATE_LIMITED,{status:429});
-    if(!coin)return new Response(NOT_ENOUGH_COINS,{status:402});
-    try{
-      const {generateOpenRouterArtwork}=await import("./openrouter-artwork.server");
-      const prompt=coastlineStudyPrompt({...study,context:(project.name+": "+(project.description??"")+" "+study.context).slice(0,1000)});
-      const result=await generateOpenRouterArtwork(apiKey,prompt,size,false,[],request.signal,"bytedance-seed/seedream-5-5",{map:true,binary:true,mapBenchmark:true});
-      if(!result.ok)throw Error("Silhouette generation failed.");
-      const bytes=Buffer.from(await result.arrayBuffer()),info=imageSize(bytes);
-      if(!info.width||!info.height||Math.abs(info.width/info.height-2)>.04)throw Error("The silhouette did not have the required 2:1 projection. The result was rejected.");
-      const format=info.type==="jpg"?"jpeg":info.type==="webp"?"webp":info.type==="png"?"png":null;
-      if(!format)throw Error("Unsupported coastline image.");
-      return new Response("event: image_generation.completed\ndata: "+JSON.stringify({type:"image_generation.completed",b64_json:bytes.toString("base64")})+"\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache, no-transform","X-Image-Format":format,"X-Image-Replay":"disabled"}});
-    }catch(e){await refundCoins(coin);const {ArtworkProviderError}=await import("./openrouter-artwork.server");return new Response(e instanceof ArtworkProviderError?e.message:e instanceof Error&&e.message.startsWith("The silhouette did not")?e.message:"The coastline study could not be generated.",{status:e instanceof ArtworkProviderError?e.status:502});}
-  }
 
   let rules: StyleRules | null = builtinStyle(styleRef)?.rules ?? null;
   if (!rules && styleRef) {
