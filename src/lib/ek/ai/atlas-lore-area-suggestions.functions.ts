@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
@@ -15,9 +16,7 @@ export const suggestAtlasLoreAreas=createServerFn({method:"POST"}).middleware([r
    const row=await store.readGuidedRevision(scope);
    if(!row||row.revision!==data.expected||row.draft.planning||!row.draft.physical||!row.draft.loreBindings||row.draft.loreBindings.approved)throw Error("Open the current saved lore placements first.");
    const draft=row.draft,realm=draft.loreBindings!.realmId,ids=[...new Set([data.entryId,...draft.loreBindings!.items.map(b=>b.entryId)])];
-   const query=await context.supabase.from("lore_entries").select("id,realm_id,type,name,summary,is_secret,properties,start_year,end_year").eq("project_id",data.projectId).eq("realm_id",realm).in("id",ids);
-   if(query.error)throw Error("Could not read the selected world lore.");
-   const entries=query.data??[],target=entries.find(e=>e.id===data.entryId&&bindableLore(e,realm,data.kind));
+   const entries=(await readResolvedAtlasLore(context.supabase,data.projectId,true)).filter(e=>e.realm_id===realm&&ids.includes(e.id)),target=entries.find(e=>e.id===data.entryId&&bindableLore(e,realm,data.kind));
    if(!target)throw Error("Choose a public canonical entry in this world.");
    const eligible=eligibleLoreAreas(draft,data.entryId,data.kind,data.from,data.to,entries,data.year);
    if(!eligible.length)return {ok:true as const,suggestions:[],revision:row.revision};

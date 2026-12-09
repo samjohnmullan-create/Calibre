@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {loreOverlayDefinitions,loreOverlayKinds,validateLorePlacements,bindableLore,type BindableLore} from "@/lib/ek/atlas-lore-bindings";
 import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
@@ -116,9 +117,7 @@ function ImportWizard() {
       if(placements?.items.length){
         if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
         const ids=[...new Set([...placements.items.map(i=>i.entryId),...(loreId?[loreId]:[])])];
-        const read=await supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",projectId).in("id",ids);
-        if(read.error)throw Error("Could not verify the linked lore. No map has been created.");
-        placementEntries=read.data??[];
+        placementEntries=(await readResolvedAtlasLore(supabase,projectId,true)).filter(e=>ids.includes(e.id));
         validateLorePlacements(placements,placementEntries,gen?.worldPlan);
         if(loreId&&!placementEntries.some(e=>e.id===loreId&&e.type==="world"&&bindableLore(e,placements.realmId)))throw Error("Select an existing canonical world in this calendar, or remove the world identity link.");
       }

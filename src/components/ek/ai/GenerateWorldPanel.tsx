@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,unboundDevelopment,validateLorePlacements} from "@/lib/ek/atlas-lore-bindings";
 import {supabase} from "@/integrations/supabase/client";
 import { mapCoinActions } from "@/lib/ek/coins";
@@ -357,9 +358,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const {request,physical}=latest.current.draft;
       const placements=materializeLoreBindings(latest.current.draft);
       if(placements?.items.length){
-        const entries=await supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",projectId).in("id",[...new Set(placements.items.map(i=>i.entryId))]);
-        if(entries.error)throw Error("Could not recheck approved lore placements before rendering.");
-        validateLorePlacements(placements,entries.data??[],physical);
+        const ids=new Set(placements.items.map(i=>i.entryId));
+        const entries=(await readResolvedAtlasLore(supabase,projectId,true)).filter(e=>ids.has(e.id));
+        validateLorePlacements(placements,entries,physical);
       }
       if(scopeRef.current!==scope)return;
       const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:request.regionDensity==="off"?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(placements?.items.length?{lorePlacements:placements}:{})}};
