@@ -1,3 +1,6 @@
+import {Label} from "@/components/ui/label";
+import {featureHistoryVersions,newHistoricalFeature,assertFeatureHistoryPeriod,freezeHistoricalBoundary} from "@/lib/ek/atlas-feature-history";
+import {formatYear as historyFormatYear} from "@/lib/ek/calendar";
 import type {YearFormat} from "@/lib/ek/calendar";
 import {validFeatureYears} from "@/lib/ek/atlas-display";
 import {supportsSoundForge} from "@/lib/ek/sound-forge";
@@ -47,6 +50,27 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
   const layer = layers.find((l) => l.id === feature.layer_id);
   const [tracing, setTracing] = useState(false),[tab,setTab]=useState<"lore"|"geometry">("lore"),[fromYear,setFromYear]=useState(String(feature.valid_from??"")),[toYear,setToYear]=useState(String(feature.valid_to??""));
   const years=validFeatureYears(fromYear,toYear,calendar);
+  const allFeatures=useFeatures(map.id);
+  const [versionFrom,setVersionFrom]=useState(""),[versionTo,setVersionTo]=useState(""),[versionBusy,setVersionBusy]=useState(false);
+  const versionPeriod=validFeatureYears(versionFrom,versionTo,calendar);
+  const versions=featureHistoryVersions(feature,allFeatures.data??[]);
+  const canVersion=calendarReady&&!readOnly&&!layer?.locked&&!allFeatures.isError&&!!allFeatures.data&&(!feature.lore_entry_id||!!entry&&((entry.start_year==null&&entry.end_year==null)||!!map.realm_id&&entry.realm_id===map.realm_id));
+  let versionError="";
+  if(canVersion&&versionPeriod&&versionPeriod.valid_from!==null){try{
+   newHistoricalFeature(feature,allFeatures.data!,versionPeriod,"preview","");
+   if(entry&&(entry.start_year!=null&&(versionPeriod.valid_to??Infinity)<entry.start_year||entry.end_year!=null&&versionPeriod.valid_from>entry.end_year))throw Error("This version falls outside the linked entry’s lifetime.");
+  }catch(e){versionError=e instanceof Error?e.message:"Invalid historical version.";}}
+  async function addHistoricalVersion(){
+   if(!canVersion||versionBusy||versionError||!versionPeriod||versionPeriod.valid_from===null)return;
+   setVersionBusy(true);
+   try{
+    const latest=await allFeatures.refetch();if(latest.isError||!latest.data)throw Error("Could not verify current map versions.");
+    const fresh=latest.data.find(f=>f.id===feature.id);if(!fresh)throw Error("This feature was removed.");
+    if(fresh.layer_id!==feature.layer_id||fresh.lore_entry_id!==feature.lore_entry_id||fresh.valid_from!==feature.valid_from||fresh.valid_to!==feature.valid_to)throw Error("This feature has changed. Reopen its inspector before versioning.");
+    const copy=newHistoricalFeature(fresh,latest.data,versionPeriod,crypto.randomUUID(),new Date().toISOString());
+    await run({t:"create",f:copy});toast.success("Historical version created. Choose its year on the Atlas timeline to edit its shape.");setVersionFrom("");setVersionTo("");
+   }catch(e){toast.error(e instanceof Error?e.message:"Could not create historical version.");}finally{setVersionBusy(false);}
+  }
   const shown = browse.length ? browse[browse.length - 1] : entry?.id;
 
   const update = async (after: Partial<Feature>) => {
@@ -55,6 +79,12 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
     await run({ t: "update", id: feature.id, before, after });
   };
   const upd = (after: Partial<Feature>) => { void update(after).catch((e) => toast.error(e.message)); };
+  async function saveHistoricalDates(){
+   if(!calendarReady||!years||versionBusy||readOnly||layer?.locked)return;
+   setVersionBusy(true);
+   try{const fresh=await allFeatures.refetch();if(fresh.isError||!fresh.data)throw Error("Could not verify feature history.");const old=fresh.data.find(f=>f.id===feature.id);if(!old||old.valid_from!==feature.valid_from||old.valid_to!==feature.valid_to||old.layer_id!==feature.layer_id)throw Error("This feature changed. Reopen the inspector before saving dates.");assertFeatureHistoryPeriod(old,fresh.data,years);await update(years);}
+   catch(e){toast.error(e instanceof Error?e.message:"Could not save dates.");}finally{setVersionBusy(false);}
+  }
 
   async function linkEntry(id: string) {
     const linked = lore.find((e) => e.id === id) ?? await supabase.from("lore_entries").select("*").eq("id", id).eq("project_id", projectId).single().then(({ data, error }) => { if (error) throw error; return data; });
@@ -155,8 +185,18 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
                 <Input disabled={!calendarReady} aria-label="Exists from year" placeholder="Always" value={fromYear} onChange={e=>setFromYear(e.target.value)} />
                 <Input disabled={!calendarReady} aria-label="Exists until year" placeholder="Still" value={toYear} onChange={e=>setToYear(e.target.value)} />
               </div>
-              {!years&&<p className="text-xs text-destructive mt-1">Use whole years; start must not follow end.</p>}<Button size="sm" variant="outline" className="mt-2" disabled={!calendarReady||!years||years.valid_from===feature.valid_from&&years.valid_to===feature.valid_to} onClick={()=>{if(years)upd(years);}}>Save dates</Button>
+              {!years&&<p className="text-xs text-destructive mt-1">Use whole years; start must not follow end.</p>}<Button size="sm" variant="outline" className="mt-2" disabled={!calendarReady||versionBusy||!years||years.valid_from===feature.valid_from&&years.valid_to===feature.valid_to} onClick={()=>void saveHistoricalDates()}>Save dates</Button>
             </div>
+            <details className="rounded border p-2 text-xs space-y-2"><summary className="cursor-pointer font-medium">Historical versions ({versions.length||1})</summary>
+              <p className="text-muted-foreground">Keep old borders and locations. Set the old feature’s end year, then copy it into a later, non-overlapping period. Edit the new shape at its own year. This does not alter lore dates or ownership relationships.</p>
+              {versions.map(v=><p key={v.id}>{v.id===feature.id?"Current inspector: ":""}{v.valid_from==null?"Open start":historyFormatYear(v.valid_from,calendar)} – {v.valid_to==null?"Open end":historyFormatYear(v.valid_to,calendar)}</p>)}
+              {feature.style.region_feature_id&&canVersion&&<Button size="sm" variant="outline" disabled={versionBusy} onClick={()=>{if(window.confirm("Freeze this feature’s current shared boundary? Future edits of the source region will no longer reshape this historical feature.")){void update(freezeHistoricalBoundary(feature,allFeatures.data!)).then(()=>toast.success("Boundary frozen"),e=>toast.error(e.message));}}}>Freeze shared boundary for history</Button>}
+              {!canVersion?<p className="text-muted-foreground">Current feature data and a compatible map calendar are required. Dated cross-world lore needs its own aligned placement.</p>:<>
+                <div className="grid grid-cols-2 gap-2"><div><Label htmlFor="atlas-version-from">New from year</Label><Input id="atlas-version-from" value={versionFrom} onChange={e=>setVersionFrom(e.target.value)} placeholder="Required"/></div><div><Label htmlFor="atlas-version-to">New until year</Label><Input id="atlas-version-to" value={versionTo} onChange={e=>setVersionTo(e.target.value)} placeholder="Open"/></div></div>
+                {versionError&&<p role="alert" className="text-destructive">{versionError}</p>}
+                <Button size="sm" variant="outline" disabled={versionBusy||!versionPeriod||versionPeriod.valid_from===null||!!versionError} onClick={()=>void addHistoricalVersion()}>Create historical version</Button>
+              </>}
+            </details>
             <div className="flex flex-wrap gap-2">
               {feature.kind === "area" && layer?.category === "landmass" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Add state / region</Button>}
               {feature.kind === "area" && onSplitRegions && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={splitting} onClick={onSplitRegions}><Sparkles className="mr-1.5 h-3.5 w-3.5" />{splitting ? "Spark is drawing…" : "Split into states with Spark"}</SparkButton>}

@@ -1,3 +1,4 @@
+import {loreOverlayDefinitions,loreOverlayKinds,validateLorePlacements,bindableLore,type BindableLore} from "@/lib/ek/atlas-lore-bindings";
 import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
 import { elevationPath } from "@/lib/ek/elevation";
@@ -99,6 +100,8 @@ function ImportWizard() {
       setDims(d); setFile(f); setPreview(URL.createObjectURL(f)); setGen(meta ?? null);
       if (meta?.loreEntryId) useExistingLore(meta.loreEntryId);
       else if (!name) setName(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "));
+      const linked=meta?.worldPlan?.generationOverlays?.lorePlacements;
+      if(linked?.items.length){setRealmId(linked.realmId);setScale("world");setParentId("none");const existing=lore.find(e=>e.id===meta?.loreEntryId&&e.type==="world"&&bindableLore(e,linked.realmId));if(!existing){setLoreId(null);setCreateLore(false);}}
       if (!editId || !editing?.image_path) setStep(1);
     } catch (e) { toast.error((e as Error).message); }
   }
@@ -108,6 +111,17 @@ function ImportWizard() {
     setBusy(true);
     try {
       let realm = realmId || null;
+      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements;
+      let placementEntries:BindableLore[]=[];
+      if(placements?.items.length){
+        if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
+        const ids=[...new Set([...placements.items.map(i=>i.entryId),...(loreId?[loreId]:[])])];
+        const read=await supabase.from("lore_entries").select("id,realm_id,type,name,is_secret,properties,start_year,end_year").eq("project_id",projectId).in("id",ids);
+        if(read.error)throw Error("Could not verify the linked lore. No map has been created.");
+        placementEntries=read.data??[];
+        validateLorePlacements(placements,placementEntries,gen?.worldPlan);
+        if(loreId&&!placementEntries.some(e=>e.id===loreId&&e.type==="world"&&bindableLore(e,placements.realmId)))throw Error("Select an existing canonical world in this calendar, or remove the world identity link.");
+      }
       if (!realm && newRealm.trim()) {
         const { data, error } = await supabase.from("realms").insert({ project_id: projectId, name: newRealm.trim(), kind: "world" }).select("id").single();
         if (error) throw error; realm = data.id; qc.invalidateQueries({ queryKey: qk.realms(projectId) });
@@ -183,6 +197,22 @@ function ImportWizard() {
             if(failed)toast.warning("Map saved, but "+def.name.toLowerCase()+" could not be imported. The guided draft retains the proposals.");
           }
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
+        }
+        if(placements?.items.length&&!editId&&!missingTerrain.includes("world plan")){
+          let failedCount=0;
+          for(const kind of loreOverlayKinds){
+            const def=loreOverlayDefinitions[kind],items=placements.items.filter(i=>i.kind===kind);if(!items.length)continue;
+            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category",def.category).eq("name",def.name).limit(1).maybeSingle();
+            let layer=existing.data,failed=!!existing.error;
+            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:def.category,color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
+            if(layer&&!layer.locked&&!failed){
+              const rows=items.map((item,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:item.entryId,kind:def.shape,geometry:item.geometry as never,label:null,note:"Reviewed guided Atlas lore placement. Dates use the map's local world calendar.",valid_from:item.from,valid_to:item.to,style:(def.shape==="area"?{fill:.16,border:kind==="culture"?"dashed":"solid"}:def.shape==="line"?{route:"road"}:{}) as never,sort:i}));
+              const saved=await supabase.from("map_features").insert(rows);failed=!!saved.error;
+            }else failed=true;
+            if(failed)failedCount+=items.length;
+          }
+          if(failedCount)toast.warning(failedCount+" linked lore placements could not be imported. Check locked layers; saved guided revisions retain them.");
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
         }
         if (gen?.landmasses?.length && !editId) {
           let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
@@ -287,7 +317,8 @@ function ImportWizard() {
           <div className="max-w-lg space-y-2 text-sm">
             <p><b>{name}</b> · {MAP_SCALES.find((s) => s.key === scale)?.label}</p>
             <div>{parent ? <>Inside <b>{parent.name}</b> · <Badge variant="outline">{fit.status}</Badge></> : "Top-level map"}</div>
-            {gen?.worldPlan && <p>Includes Spark’s planned elevation and climate settings.</p>}
+            {gen?.worldPlan && <p>Includes planned elevation and climate settings.</p>}
+            {!!gen?.worldPlan?.generationOverlays?.lorePlacements?.items.length&&<p>{gen.worldPlan.generationOverlays.lorePlacements.items.length} linked lore placements with historical validity will be imported. Their selected world calendar must match this map.</p>}
             <p>{loreId ? `Linked to ${lore.find((e) => e.id === loreId)?.name}` : createLore ? "A new lore entry will be created" : "No lore link"}</p>
           </div>
         )}

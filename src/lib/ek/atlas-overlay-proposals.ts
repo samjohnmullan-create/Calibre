@@ -1,3 +1,4 @@
+import {lorePlacementSetSchema} from "./atlas-lore-binding-schema";
 import {z} from "zod";
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 export const proposedNaturalRegionsSchema=z.array(z.object({label:z.string().max(120),geometry:z.array(point).min(3).max(400),note:z.string().max(3000)})).max(60).refine(regions=>regions.reduce((n,r)=>n+r.geometry.length,0)<=10000,"Use a lower natural region density.");
@@ -9,7 +10,7 @@ export const proposedDevelopmentFeatureSchema=z.object({layer:developmentLayerSc
 });
 export type ProposedDevelopmentFeature=z.infer<typeof proposedDevelopmentFeatureSchema>;
 const proposals=z.array(proposedDevelopmentFeatureSchema).max(40).refine(items=>items.reduce((n,f)=>n+f.geometry.length,0)<=3200,"Too many route vertices.");
-export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional()});
+export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional(),lorePlacements:lorePlacementSetSchema.optional()});
 export type GenerationOverlays=z.infer<typeof generationOverlaysSchema>;
 export const guidedDevelopmentSchema=z.object({
  resources:proposals.optional(),settlements:proposals.optional(),infrastructure:proposals.optional(),approved:z.array(developmentLayerSchema).max(3)

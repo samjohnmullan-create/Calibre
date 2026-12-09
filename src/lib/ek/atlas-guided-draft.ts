@@ -1,3 +1,5 @@
+import {loreBindingsSchema,loreBindingSchema} from "./atlas-lore-binding-schema";
+import {materializeLoreBindings,retainLoreBindings} from "./atlas-lore-bindings";
 import {developmentLayers,developmentLayerSchema,guidedDevelopmentSchema,proposedNaturalRegionsSchema,type DevelopmentLayer} from "./atlas-overlay-proposals";
 import {proposeDevelopment} from "./atlas-development-proposals";
 import {z} from "zod";
@@ -24,7 +26,7 @@ export const guidedDraftSchema=z.object({
  version:z.literal(1),request:guidedRequestSchema,coastlineLocked:z.boolean(),
  physical:worldPlanInputSchema.nullable(),approved:z.array(layer).max(4),
  // Legacy combined plans have no generated prefix and remain readable.
- generated:z.array(layer).max(4).optional(),regions:proposedNaturalRegionsSchema.optional(),regionsApproved:z.boolean().optional(),development:guidedDevelopmentSchema.optional(),
+ generated:z.array(layer).max(4).optional(),regions:proposedNaturalRegionsSchema.optional(),regionsApproved:z.boolean().optional(),development:guidedDevelopmentSchema.optional(),loreBindings:loreBindingsSchema.optional(),
  planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes"]).optional()}).nullable(),
  error:z.string().max(1000).nullable(),
 }).superRefine((draft,ctx)=>{
@@ -37,9 +39,10 @@ export const guidedDraftSchema=z.object({
     (draft.regions!==undefined&&draft.approved.length!==4)||
     (draft.regionsApproved===true&&(!draft.regions||draft.approved.length!==4))||
     (draft.development!==undefined&&(draft.approved.length!==4||(draft.request.regionDensity!=="off"&&!draft.regionsApproved)))||
+    (draft.loreBindings!==undefined&&draft.approved.length!==4)||
     (draft.physical&&!matchesGuidedCoast(draft.request,draft.physical))){
    ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid guided layer approvals or physical geography."});
- }
+ }else if(draft.loreBindings){try{materializeLoreBindings(draft,true);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid or unavailable lore binding anchors."});}}
 });
 export type GuidedDraft=z.infer<typeof guidedDraftSchema>;
 export type GuidedRevision={revision:number;createdAt:string;draft:GuidedDraft};
@@ -59,6 +62,11 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("approveDevelopment"),layer:developmentLayerSchema}),
  z.object({kind:z.literal("reopenDevelopment"),layer:developmentLayerSchema}),
  z.object({kind:z.literal("presentation"),settings:guidedPresentationSchema}),
+ z.object({kind:z.literal("setBindingRealm"),realmId:z.string().uuid()}),
+ z.object({kind:z.literal("addLoreBinding"),binding:loreBindingSchema}),
+ z.object({kind:z.literal("removeLoreBinding"),id:z.string().uuid()}),
+ z.object({kind:z.literal("approveLoreBindings")}),
+ z.object({kind:z.literal("reopenLoreBindings")}),
  z.object({kind:z.literal("recover")}),
  z.object({kind:z.literal("restore"),revision:z.number().int().positive()}),
 ]);
@@ -77,7 +85,7 @@ export function setGuidedPhysicalLayer(draft:GuidedDraft,layer:GuidedPhysicalLay
  const old=draft.physical;
  if(layer!=="elevation"&&old&&JSON.stringify(old.elevation)!==JSON.stringify(physical.elevation))throw Error("A downstream layer cannot change approved elevation.");
  if((layer==="climate"||layer==="biomes")&&old&&(JSON.stringify(old.rivers)!==JSON.stringify(physical.rivers)||JSON.stringify(old.lakes)!==JSON.stringify(physical.lakes)))throw Error("A downstream layer cannot change approved water.");
- return guidedDraftSchema.parse({...draft,physical,generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionsApproved:undefined,development:undefined,error:null});
+ return guidedDraftSchema.parse({...draft,physical,generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null});
 }
 export function matchesGuidedCoast(request:GuidedRequest,plan:WorldPlan){
  const coast=request.approvedCoastlines;
@@ -105,18 +113,18 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  let next:GuidedDraft;
  switch(action.kind){
   case "lock":next={...current,coastlineLocked:true,error:null};break;
-  case "unlock":next={...current,coastlineLocked:false,physical:null,approved:[],generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,error:null};break;
+  case "unlock":next={...current,coastlineLocked:false,physical:null,approved:[],generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   case "approve":{
    if(!current.physical||!generatedGuidedLayers(current).includes(action.layer)||guidedPhysicalLayers[current.approved.length]!==action.layer)throw Error("Review and approve the preceding physical layers first.");
    next={...current,approved:[...current.approved,action.layer]};break;
   }
   case "reopen":{
    const index=current.approved.indexOf(action.layer);if(index<0)throw Error("That layer has not been approved.");
-   next={...current,approved:current.approved.slice(0,index),regions:undefined,regionsApproved:undefined,development:undefined};break;
+   next={...current,approved:current.approved.slice(0,index),regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined};break;
   }
   case "presentation":{
    const settings=guidedPresentationSchema.parse(action.settings);
-   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined}:{})};break;
+   next={...current,request:{...current.request,...settings,artworkModel:settings.artworkModel??undefined},...(settings.regionDensity!==current.request.regionDensity?{regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])}:{})};break;
   }
   case "generateLayer":{
    requireOpenLayer(current,action.layer);
@@ -125,7 +133,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "generateRegions":{
    if(!current.physical||current.approved.length!==4||current.regionsApproved)throw Error("Approve all physical layers and reopen natural regions before generating.");
-   next={...current,regions:proposeWorldRegions(current.physical,current.request.regionDensity,2,true),regionsApproved:false,development:undefined};break;
+   next={...current,regions:proposeWorldRegions(current.physical,current.request.regionDensity,2,true),regionsApproved:false,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])};break;
   }
   case "approveRegions":{
    if(!current.regions||current.approved.length!==4)throw Error("Generate and review natural regions first.");
@@ -133,7 +141,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "reopenRegions":{
    if(!current.regionsApproved)throw Error("Natural regions are not approved.");
-   next={...current,regionsApproved:false,development:undefined};break;
+   next={...current,regionsApproved:false,development:undefined,loreBindings:retainLoreBindings(current.loreBindings,["region","political","culture","resource","settlement","route"])};break;
   }
   case "generateDevelopment":case "approveDevelopment":case "reopenDevelopment":{
    if(!current.physical||current.approved.length!==4||(current.request.regionDensity!=="off"&&!current.regionsApproved))throw Error("Approve the physical and natural region layers first.");
@@ -142,20 +150,37 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
     if(!d.approved.includes(action.layer))throw Error("That layer has not been approved.");
     const development={...d,approved:d.approved.slice(0,index)};
     for(const id of developmentLayers.slice(index+1))delete development[id];
-    next={...current,development};break;
+    next={...current,development,loreBindings:retainLoreBindings(current.loreBindings,action.layer==="resources"?["resource","settlement","route"]:action.layer==="settlements"?["settlement","route"]:["route"])};break;
    }
    if(developmentLayers[d.approved.length]!==action.layer)throw Error("Approve the preceding development layers first.");
    if(action.kind==="generateDevelopment"){
     const development={...d,[action.layer]:proposeDevelopment(current.physical,action.layer,d)};
     for(const id of developmentLayers.slice(index+1))delete development[id];
-    next={...current,development};break;
+    next={...current,development,loreBindings:retainLoreBindings(current.loreBindings,action.layer==="resources"?["resource","settlement","route"]:action.layer==="settlements"?["settlement","route"]:["route"])};break;
    }
    if(d[action.layer]===undefined)throw Error("Generate and review the proposals first.");
    next={...current,development:{...d,approved:[...d.approved,action.layer]}};break;
   }
+  case "setBindingRealm":{
+   if(current.approved.length!==4||!current.physical)throw Error("Approve the physical layers first.");
+   if(current.loreBindings?.approved&&current.loreBindings.realmId!==action.realmId)throw Error("Reopen the lore placements before changing worlds.");
+   if(current.loreBindings?.items.length&&current.loreBindings.realmId!==action.realmId)throw Error("Remove existing lore bindings before changing worlds.");
+   next={...current,loreBindings:current.loreBindings??{realmId:action.realmId,items:[],approved:false}};
+   if(next.loreBindings?.realmId!==action.realmId)next={...next,loreBindings:{realmId:action.realmId,items:[],approved:false}};break;
+  }
+  case "addLoreBinding":case "removeLoreBinding":case "approveLoreBindings":case "reopenLoreBindings":{
+   const bindings=current.loreBindings;
+   if(!current.physical||current.approved.length!==4||!bindings)throw Error("Choose a world and approve the physical layers first.");
+   if(action.kind==="reopenLoreBindings"){next={...current,loreBindings:{...bindings,approved:false}};break;}
+   if(bindings.approved)throw Error("Reopen the lore bindings before changing them.");
+   if(action.kind==="addLoreBinding")next={...current,loreBindings:{...bindings,items:[...bindings.items,action.binding]}};
+   else if(action.kind==="removeLoreBinding")next={...current,loreBindings:{...bindings,items:bindings.items.filter(b=>b.id!==action.id)}};
+   else next={...current,loreBindings:{...bindings,approved:true}};
+   break;
+  }
   case "discardPhysical":
    if(current.approved.length)throw Error("Reopen elevation before replacing the physical plan.");
-   next={...current,physical:null,generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,error:null};break;
+   next={...current,physical:null,generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   default:throw Error("Unsupported draft change.");
  }
  return guidedDraftSchema.parse(next);
