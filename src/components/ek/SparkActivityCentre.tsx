@@ -18,6 +18,7 @@ import { backgroundAudioAvailable, listBackgroundAudio, getBackgroundAudioLink }
 import { listSparkImageActivity } from "@/lib/ek/ai/spark-activity.functions";
 import {listAtlasMapJobs} from "@/lib/ek/ai/atlas-map-queue.functions";
 import {atlasMapJobsKey} from "@/lib/ek/atlas-map-queue";
+import {useAtlasGenerationDeletion} from "@/components/ek/atlas/useAtlasGenerationDeletion";
 import { getCloudArtworkModel, TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { getPortraitModel } from "@/lib/ek/ai/portrait-models";
 import {
@@ -90,6 +91,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
   const listImages = useServerFn(listSparkImageActivity);
   const owner = reviews.owner;
   const listAtlas=useServerFn(listAtlasMapJobs);
+  const atlasDeletion=useAtlasGenerationDeletion(projectId,owner);
   const atlas=useQuery({queryKey:atlasMapJobsKey(owner,projectId),enabled:!!owner,queryFn:()=>listAtlas({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running"),open),retry:false});
   const atlasItems=useMemo(()=>(atlas.data?.jobs??[]).map(atlasMapActivityItem),[atlas.data]);
   const checkAudio=useServerFn(backgroundAudioAvailable),listAudio=useServerFn(listBackgroundAudio);
@@ -192,6 +194,10 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
     void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(),atlas.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
   }
 
+  async function removeAtlasHistory(target:import("@/lib/ek/atlas-generation-history").AtlasGenerationRemoval){
+    try{const ids=await atlasDeletion.remove(target);if(ids!==null)toast.success(ids.length?ids.length+" Atlas generation(s) deleted. Imported maps are unchanged.":"No settled failed generations to clear.");}
+    catch(e){toast.error(e instanceof Error?e.message:"Could not delete Atlas generation history.");}
+  }
   async function removeJob(job: ActivityItem) {
     if (removing || !owner || job.group === "Active") return;
     if (job.group === "Ready" && !window.confirm("Discard this unapplied " + (job.kind === "review" ? "review" : "character draft") + "?")) return;
@@ -257,6 +263,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
         {!visible.length && (loading ? <p role="status" className="text-sm text-muted-foreground">Loading activity…</p>
           : <p className="text-sm text-muted-foreground">{!owner ? "Sign in to view activity." : unavailable ? "No matching jobs from the available sources." : search.trim() || filter !== "All" ? "No jobs match this filter." : "No background Spark jobs in this world yet."}</p>)}
         {filter==="All"&&!search.trim()&&audioEnabled&&<BackgroundSceneCollection key={scope} projectId={projectId} jobs={audio.data??[]}/>}
+        {(atlas.data?.jobs??[]).some(j=>j.status==="failed")&&(filter==="All"||filter==="Failed")&&<Button type="button" size="sm" variant="outline" disabled={!!atlasDeletion.removing} onClick={()=>void removeAtlasHistory({kind:"failed"})}>{atlasDeletion.removing==="failed"?"Clearing…":"Clear failed Atlas generations"}</Button>}
         {visible.map(job => {
           const Icon = job.kind === "audio" ? AudioLines : job.kind === "review" || job.kind === "character-draft" ? ScrollText : ImageIcon;
           const validTime = Number.isFinite(job.time) && job.time > 0;
@@ -282,6 +289,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
               </Button> : <Button variant="outline" size="sm" className="min-h-10" onClick={() => {
                 setOpen(false); setNewCharacterDraft(job.id);
               }}>{actionLabel(job)}</Button>}
+              {job.kind==="map"&&job.group!=="Active"&&<Button type="button" size="sm" variant="ghost" className="min-h-10 text-destructive" disabled={!!atlasDeletion.removing} onClick={()=>void removeAtlasHistory({kind:"one",id:job.id})}>{atlasDeletion.removing===job.id?"Deleting…":"Delete generation"}</Button>}
               {(job.kind === "character-draft" || job.kind === "review") && job.group !== "Active" &&
                 <Button variant="ghost" size="sm" className="min-h-10" disabled={!!removing} onClick={() => void removeJob(job)}>
                   {removing === activityKey(job) ? "Discarding…" : "Discard"}

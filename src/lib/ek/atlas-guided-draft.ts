@@ -50,6 +50,7 @@ export type GuidedRevision={revision:number;createdAt:string;draft:GuidedDraft};
 export type GuidedHistory={revision:number;createdAt:string;coastlineLocked:boolean;physical:boolean;approved:number;planning:boolean};
 export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("capture"),request:guidedRequestSchema}),
+ z.object({kind:z.literal("captureAndLock"),request:guidedRequestSchema}),
  z.object({kind:z.literal("lock")}),
  z.object({kind:z.literal("unlock")}),
  z.object({kind:z.literal("approve"),layer}),
@@ -109,10 +110,10 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    throw Error("A terrain planning request is still recorded. Refresh before making another change.");
   return guidedDraftSchema.parse({...current,planning:null,error:"The previous planning request could not be confirmed. Review Spark Activity and coin history before choosing to retry."});
  }
- if(action.kind==="capture"){
+ if(action.kind==="capture"||action.kind==="captureAndLock"){
   if(current?.coastlineLocked)throw Error("Unlock the saved coastline before replacing it. Previous revisions are retained.");
   assertApprovedCoastlines(action.request.approvedCoastlines,action.request.landBalance);
-  return guidedDraftSchema.parse({version:1,request:action.request,coastlineLocked:false,physical:null,approved:[],planning:null,error:null});
+  return guidedDraftSchema.parse({version:1,request:action.request,coastlineLocked:action.kind==="captureAndLock",physical:null,approved:[],planning:null,error:null});
  }
  if(!current)throw Error("Save a coastline first.");
  let next:GuidedDraft;

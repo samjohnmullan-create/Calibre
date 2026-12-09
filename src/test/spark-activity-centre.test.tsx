@@ -30,7 +30,7 @@ vi.mock("@/lib/ek/ai/character-draft-queue.functions", () => ({
 vi.mock("@/tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/lib/ek/ai/narration.functions",()=>({backgroundAudioAvailable:async()=>({enabled:false}),listBackgroundAudio:async()=>[],getBackgroundAudio:vi.fn()}));
 vi.mock("@/lib/ek/ai/spark-activity.functions", () => ({ listSparkImageActivity: list }));
-vi.mock("@/lib/ek/ai/atlas-map-queue.functions",()=>({listAtlasMapJobs:async()=>({enabled:false,jobs:[]})}));
+vi.mock("@/lib/ek/ai/atlas-map-queue.functions",()=>({listAtlasMapJobs:async()=>({enabled:false,jobs:[]}),discardAtlasMapJobs:vi.fn()}));
 vi.mock("@/components/ek/ReviewQueue", () => ({
   useReviewQueue: () => ({
     owner: "sam",

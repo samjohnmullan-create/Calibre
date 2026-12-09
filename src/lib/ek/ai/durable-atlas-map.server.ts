@@ -3,6 +3,7 @@ import {z} from "zod";
 import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,atlasWorldArtworkModelSchema,type AtlasMapJob,type AtlasMapQueueMeta,type AtlasMapBaseMeta} from "../atlas-map-queue";
 import {isHdSize,NOT_ENOUGH_COINS,RATE_LIMITED} from "../coins";
 import type {SparkMode} from "../spark-modes";
+import {removableAtlasStatuses,type AtlasGenerationRemoval} from "../atlas-generation-history";
 import {TENCENT_IMAGE_MODEL,TENCENT_ASPECT_RATIOS,TENCENT_RESOLUTIONS} from "./cloud-artwork-models";
 import {ArtworkProviderError,generateOpenRouterArtwork} from "./openrouter-artwork.server";
 import {refundCoins} from "./coins.server";
@@ -53,6 +54,26 @@ export async function listDurableAtlasMaps(userId:string,projectId:string){
  const jobs=await rpc("list",{userId,projectId}) as AtlasMapJob[];
  await reconcile(userId,defaults()).catch(()=>{});
  return jobs;
+}
+/** Caller already checked current project edit access. Atomic predicates
+ * preserve active jobs and any unresolved billing ledger, even on a race.
+ * This table contains temporary jobs only, not imported Atlas maps. */
+export async function expireAtlasGenerationRows(db:SupabaseClient,scope:Omit<Scope,"id">,target:AtlasGenerationRemoval){
+ let q=db.from("calibre_spark_atlas_jobs").update({status:"expired"})
+  .eq("user_id",scope.userId).eq("project_id",scope.projectId)
+  .in("status",removableAtlasStatuses(target)).is("ledger",null).is("planning_ledger",null);
+ if(target.kind==="one")q=q.eq("id",target.id);
+ const {data,error}=await q.select("id");
+ if(error)throw Error("Could not delete Atlas generation history.");
+ return (data??[]).map(row=>String(row.id));
+}
+export async function discardDurableAtlasMaps(scope:Omit<Scope,"id">,target:AtlasGenerationRemoval){
+ await reconcile(scope.userId,defaults()).catch(()=>{});
+ const ids=await expireAtlasGenerationRows(await admin(),scope,target);
+ // Existing cleanup respects the late-worker grace period and marks storage
+ // removal only after a successful private-bucket deletion.
+ await reconcile(scope.userId,defaults()).catch(()=>{});
+ return ids;
 }
 export async function readyDurableAtlasMap(scope:Scope){
  const result=await rpc("preview",scope) as {path:string;mime:string;meta:AtlasMapQueueMeta}|null;
