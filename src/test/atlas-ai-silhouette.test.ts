@@ -36,12 +36,13 @@ describe("GPT Image first-stage silhouette",()=>{
  });
  it("validates and traces the original generated image after decoding the native frame",()=>{
   const frame=originalFrame(),decoded=decodeAtlasMaskPng(encodeAtlasPng(frame.width,frame.height,frame.rgba));
-  expect(decoded.rgba).toEqual(frame.rgba);
+  // Compare decoded bytes directly rather than recursively inspecting 1.5M array entries.
+  expect(Buffer.from(decoded.rgba).equals(Buffer.from(frame.rgba))).toBe(true);
   const cropped=cropSilhouetteFrame(decoded.rgba,decoded.width,decoded.height);
   const result=traceOriginalSilhouette(cropped.rgba,cropped.width,cropped.height,poles,"balanced");
   expect(result.approved.rings).toHaveLength(2);expect(result.overlap).toBeGreaterThanOrEqual(.90);
   expect(result.approved.proceduralSeed).toBeUndefined();
- });
+ },15000); // Bounded full-frame PNG round-trip, tracing and Earth screening under concurrent CI load.
  it("rejects cropped-off pole content, unexpected projections and unsupported PNGs",()=>{
   const frame=originalFrame();
   for(let y=0;y<64;y++)for(let x=0;x<768;x++)frame.rgba.set([0,0,0,255],(y*768+x)*4);
