@@ -1,3 +1,5 @@
+import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
+import {isWater} from "@/lib/ek/landmass";
 import { describe,expect,it } from "vitest";
 import { makeWorldPlan,type WorldPlanDraft } from "@/lib/ek/world-plan";
 import { reviewWorldArtwork,riverClimb,blocksPlannedArtwork } from "@/lib/ek/world-artwork-review";
@@ -71,4 +73,18 @@ it("blocks severe land mismatch, allows matching maps and distinguishes an incon
  expect(blocksPlannedArtwork(matching)).toBe(false);
  const unknown=reviewWorldArtwork(plan,new Uint8Array(width*height).fill(1),width,height);
  expect(unknown.landOverlap).toBeNull();expect(blocksPlannedArtwork(unknown)).toBe(false);
+});
+
+
+it("does not mistake olive-green vegetation for ocean on a blue-water world",()=>{
+ const w=100,h=50,plan=makeWorldPlan({...base,landmasses:[[{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:.8},{x:.2,y:.8}]]},{},40000),rgba=new Uint8ClampedArray(w*h*4);
+ const expected=mask((x,y)=>x>.2&&x<.8&&y>.2&&y<.8);
+ expect(isWater(113,137,106)).toBe(true);
+ for(let i=0;i<expected.length;i++)rgba.set(expected[i]?[113,137,106,255]:[60,112,155,255],i*4);
+ const actual=artworkLandMask(rgba,w,h);
+ expect(actual).toEqual(expected);
+ expect(reviewWorldArtwork(plan,actual,w,h,true).landOverlap).toBe(1);
+ // A monochrome parchment palette still uses the old neutral-sea rule.
+ for(let i=0;i<expected.length;i++)rgba.set(expected[i]?[196,161,119,255]:[173,183,161,255],i*4);
+ expect(artworkLandMask(rgba,w,h)).toEqual(expected);
 });

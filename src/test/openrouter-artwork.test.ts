@@ -232,3 +232,21 @@ it("requests true maximum native 2:1 GPT Sunburst map size and maximum quality w
  await expect(generateOpenRouterArtwork("key","Atlas","4096x2048",false,[],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-sunburst",map:true,nativeAtlasFinal:true})).rejects.toThrow(/Invalid native Atlas/);
  expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+
+describe("Seedream native Atlas artists",()=>{
+ it.each([["bytedance-seed/seedream-5-5","2048x1024","2K"],["bytedance-seed/seedream-4.5","4096x2048","4K"]] as const)("routes %s at its native tier",async(model,size,tier)=>{
+  const jpeg=Buffer.from([255,216,255,217]).toString("base64"),fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({data:[{b64_json:jpeg}]})));
+  vi.stubGlobal("fetch",fetcher);
+  await generateOpenRouterArtwork("key","Fantasy atlas",size,false,[],undefined,undefined,{legacyModel:model,map:true,binary:true,seedreamAtlasFinal:tier});
+  const body=JSON.parse(fetcher.mock.calls[0][1].body);
+  expect(body).toMatchObject({model,resolution:tier,aspect_ratio:"2:1",output_format:"jpeg",n:1});
+  expect(body.quality).toBeUndefined();expect(body.size).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+ it("rejects an unsupported Seedream 5.5 4K request rather than silently falling back",async()=>{
+  const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+  await expect(generateOpenRouterArtwork("key","Atlas","4096x2048",false,[],undefined,undefined,{legacyModel:"bytedance-seed/seedream-5-5",map:true,seedreamAtlasFinal:"4K"})).rejects.toThrow(/Invalid Seedream Atlas/);
+  expect(fetcher).not.toHaveBeenCalled();
+ });
+});

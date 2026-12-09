@@ -11,7 +11,7 @@ import {canRenderGuided,guidedRequestSchema,guidedSilhouetteSetupSchema,guidedPr
 import {getGuidedAtlasDraft,changeGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {getAtlasFinalArtwork} from "@/lib/ek/ai/atlas-region-overlay.functions";
-import {atlasFinalSize} from "@/lib/ek/atlas-final-artwork";
+import {atlasFinalLabel,atlasFinalRequestLabel,type AtlasFinalArtist} from "@/lib/ek/atlas-final-artwork";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
@@ -100,7 +100,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const requestedBiomes: string[] = [];
   const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
   const [originalArtwork,setOriginalArtwork]=useState<string|null>(null);
-  const [nativeArtwork,setNativeArtwork]=useState<{width:number;height:number;requested:string}|null>(null);
+  const [nativeArtwork,setNativeArtwork]=useState<{width:number;height:number;requested:string;artist:string}|null>(null);
   useEffect(()=>()=>{if(originalArtwork?.startsWith("blob:"))URL.revokeObjectURL(originalArtwork);},[originalArtwork]);
   const comparisonForm=useRef<FormData|null>(null);
   const [physical,setPhysical]=useState(false);
@@ -343,7 +343,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     else if(activeJob.status==="failed"||activeJob.status==="expired"){setErr(activeJob.error??"Map generation could not finish.");setQueueNotice("");setTracked(null);}
   },[activeId,activeJob,busy]);
   useEffect(()=>{if(img&&final&&plan&&scrollToReview.current){scrollToReview.current=false;reviewRef.current?.scrollIntoView({block:"start",behavior:"smooth"});}},[generation,img,final,plan]);
-  async function renderGuided(revision:GuidedRevision,local:boolean|"gpt"|"tencent"|"saved"){
+  async function renderGuided(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"){
     if(busy||guidedBusy||pending||!canRenderGuided(revision.draft)||revision.draft.request.projectId!==projectId)return;
     setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
     try{
@@ -367,8 +367,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(request.focusEntryId)form.set("focus_entry_id",request.focusEntryId);
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);
       setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local===true?layeredStyleRef(request.styleRef):request.styleRef,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
-      if(local==="gpt"||local==="tencent"||local==="saved"){
-        setStage(local==="saved"?"Opening saved original artwork…":local==="gpt"?"GPT Image Sunburst · native high-resolution artwork…":"Tencent · native 4K artwork…");
+      if(typeof local==="string"){
+        setStage(local==="saved"?"Opening saved original artwork…":atlasFinalLabel(local)+" · native high-resolution artwork…");
         let generated;
         try{generated=local==="saved"?await getFinalArtwork({data:{projectId,expected:latest.current.revision}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:"",stage:"final",artist:local}});}
         finally{void qc.invalidateQueries({queryKey:[ "atlas-guided-workspace",owner,projectId]});}
@@ -383,7 +383,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           const image=await loadImage(raw);
           if(scopeRef.current!==scope){URL.revokeObjectURL(raw);return;}
           const artist=local==="saved"?latest.current.draft.finalArtwork?.artist??"gpt":local;
-          setNativeArtwork({width:image.naturalWidth,height:image.naturalHeight,requested:atlasFinalSize(artist)});
+          setNativeArtwork({width:image.naturalWidth,height:image.naturalHeight,requested:atlasFinalRequestLabel(artist),artist:atlasFinalLabel(artist)});
           // Preserve the complete native RGB artwork. Geographic overlays
           // and import review remain independent of the image.
           setOriginalArtwork(raw);setPhysical(false);setImg(raw);setFinal(true);scrollToReview.current=true;return;

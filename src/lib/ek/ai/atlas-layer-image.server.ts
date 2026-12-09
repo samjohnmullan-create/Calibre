@@ -5,6 +5,7 @@ import type {LoadedReference} from "./artwork-reference.server";
 import {rulesToPrompt,type StyleRules} from "../map-styles";
 import {plannedLandMask} from "../world-geography";
 import {bbox} from "../geometry";
+import {polarDirection} from "../polar-settings";
 import type {WorldPlan} from "../world-plan";
 /** Native GPT 3:2 frame with the 2:1 map in its central 75%. Exact
  * frame shared by silhouette, categorical overlays and rendered terrain. */
@@ -45,6 +46,7 @@ export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:Wo
  return [
  "Create the actual finished high-detail fictional atlas artwork, not a coloured diagram, GIS preview, terrain-analysis image, or height-map render. Both references are registered full-width 2:1 equirectangular maps. Fill the entire image edge to edge at exactly 2:1; no padding, border or cropping. Reference one fixes the precise land and water silhouettes; reference two indicates the established terrain, climate, mountain belts and river/lake positions. Preserve their scale, orientation, seam and coastlines, including small islands.",
  "Paint new detailed artwork across the whole world. Use the physical guide for location only, never copy its flat colour patches, pixel edges, simple mountain blobs or grid boundaries. Forests, deserts, grasslands and tundra must transition naturally through irregular ecotones, valleys, rain shadows, rock textures and vegetation. Show fine varied continuous ridgelines with foothills and river valleys, not isolated uniform white mounds. Keep ocean continuous and organic. No region colour blocks, polygonal biome borders, labels, political borders, markers, symbols, legend, or substitute real-world continents. Preserve existing mountains, lake shapes and river courses; do not introduce major new land or water bodies.",
+ plan?.polarSettings?polarDirection(plan.polarSettings)+" Sea ice must read as floating ice over water; never extend permanent coastlines.":"",
  zones?"Authored habitat locations (approximate normalized x/y bounds, not polygon edges to trace): "+zones:"",
  rulesToPrompt(rules),direction?"Styling direction only: "+direction.slice(0,500):"",
  "Output one opaque, polished cartographic illustration with fine geographic detail at native output resolution."

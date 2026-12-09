@@ -6,7 +6,7 @@ import {regionLoreScope,regionOverlayPrompt,traceRegionOverlay,regionOverlayPixe
 import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlayPixels} from "../atlas-terrain-overlay";
 import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
-import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
+import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,atlasFinalSeedreamTier,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
 import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
 import {canRenderGuided} from "../atlas-guided-draft";
 async function finalBucket(){return (await import("@/integrations/supabase/client.server")).supabaseAdmin.storage.from("calibre-spark-atlas");}
@@ -28,15 +28,15 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(role.error||role.data!==true)throw Error("Only world owners and editors may generate Atlas layers.");
    const row=await store.readGuidedRevision(scope);
    if(!row||row.revision!==data.expected)throw Error("Saved world changed. Refresh before generating.");
-   const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw Error("GPT Image is not configured.");
-   const request=row.draft.request,stage=data.stage??"regions",artist=data.artist??"gpt";
+   const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw Error("OpenRouter image generation is not configured.");
+   const request=row.draft.request,stage=data.stage??"regions",artist=data.artist??"gpt",seedreamTier=atlasFinalSeedreamTier(artist);
    const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
    if(stage==="final"){
     let rules:StyleRules|null=builtinStyle(request.styleRef)?.rules??null;
     if(!rules){const s=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",request.styleRef).maybeSingle();if(!s.error&&s.data&&isStyleRules(s.data.rules))rules=s.data.rules;}
     if(!rules)throw Error("Choose an available final map style.");
-    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
+    prompt=seedreamTier?(await import("./atlas-map-benchmark")).atlasBenchmarkPrompt(rules,request.brief,true,row.draft.physical??undefined)+"\nUse the first reference as the physical placement guide, not a flat colour palette. The second reference fixes the land and inland-water silhouette. Render natural habitat transitions, continuous detailed ridges, and no polygon-shaped fills.":finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
    }else{
     const read=await context.supabase.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",stage==="regions"?["world","continent","region"]:["world","continent","region","landmark"]).order("name").limit(250);
     if(read.error)throw Error("Could not read layer-specific geographic lore.");
@@ -45,6 +45,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    }
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
    const references=atlasLayerReferences(row.draft,stage);
+   if(stage==="final"&&seedreamTier)references.reverse();
    reserved=await store.appendGuidedRevision(scope,row.revision,next);
    const running=reserved;
    const {charged}=await import("./coins.server");
@@ -52,12 +53,12 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     const {generateOpenRouterArtwork}=await import("./openrouter-artwork.server");
     // Categorical image generation does not depend on provider alpha. Atlas
     // validates and clips the colour map, then saves inside the charge scope.
-    const response=stage==="final"?await generateOpenRouterArtwork(key,prompt,atlasFinalSize(artist),false,references,undefined,artist==="tencent"?TENCENT_IMAGE_MODEL:undefined,artist==="tencent"?{map:true,binary:true,cloudResolution:"4K",tencent:{aspectRatio:"2:1"}}:{legacyModel:atlasFinalModel(artist),map:true,binary:true,nativeAtlasFinal:true}):await generateOpenRouterArtwork(key,prompt,"1536x1024",false,references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
+    const response=stage==="final"?await generateOpenRouterArtwork(key,prompt,atlasFinalSize(artist),false,references,undefined,artist==="tencent"?TENCENT_IMAGE_MODEL:undefined,artist==="tencent"?{map:true,binary:true,cloudResolution:"4K",tencent:{aspectRatio:"2:1"}}:{legacyModel:atlasFinalModel(artist),map:true,binary:true,...(seedreamTier?{seedreamAtlasFinal:seedreamTier}:{nativeAtlasFinal:true})}):await generateOpenRouterArtwork(key,prompt,"1536x1024",false,references,undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
     if(!response.ok)throw Error("GPT Image could not generate this Atlas layer.");
     const bytes=new Uint8Array(await response.arrayBuffer());
     if(!bytes.length||bytes.length>(stage==="final"?ATLAS_FINAL_MAX_BYTES:6*1024*1024))throw Error("Atlas layer exceeds its storage size limit.");
     const {imageSize}=await import("image-size"),info=imageSize(bytes);
-    if(!info.width||!info.height||info.width>4096||info.height>4096)throw Error("The provider returned unsupported image dimensions.");
+    if(!info.width||!info.height||info.width>(stage==="final"&&seedreamTier?8192:4096)||info.height>4096)throw Error("The provider returned unsupported image dimensions.");
     if(stage!=="final"&&(info.type!=="png"||(Math.abs(info.width/info.height-1.5)>.025&&Math.abs(info.width/info.height-2)>.025)))throw Error("GPT Image did not return a supported categorical map frame.");
     const check=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
     if(check.error||check.data!==true)throw Error("Project access changed.");
