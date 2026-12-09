@@ -6,7 +6,7 @@ import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type Layer = "terrain" | "water" | "biomes" | "coastlines" | "regions";
+type Layer = "terrain" | "water" | "biomes" | "coastlines" | "regions" | "named";
 export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal }: {
   src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;
 }) {
@@ -39,11 +39,13 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {onConstrain&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant="outline" disabled={busy} onClick={onConstrain}>Procedural geography with AI texture · free</Button>}
     {physical&&<p className="text-xs text-muted-foreground">Rendered directly from the saved geographical plan. Exact land, lakes and river paths are composited from data. Optional AI texture contributes limited local contrast only; it cannot move the land mask. Review the underlying plan for geological consistency.</p>}
     <div className="flex flex-wrap gap-2">
-      {(["regions","terrain","water","biomes","coastlines"] as const).filter(layer=>layer==="regions"?regions.length>0:layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":layer==="regions"?("Regions ("+regions.length+")"):"Biomes"}</Button>)}
+      {(["named","regions","terrain","water","biomes","coastlines"] as const).filter(layer=>layer==="named"?!!plan.generationOverlays?.namedGeography:layer==="regions"?regions.length>0:layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="named"?"Named lore":layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":layer==="regions"?("Regions ("+regions.length+")"):"Biomes"}</Button>)}
     </div>
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {layers.includes("named")&&plan.generationOverlays?.namedGeography?.continents.map(c=><polygon key={"nc"+c.anchor} points={points(c.geometry)} fill="none" stroke="#ffe9b0" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("named")&&plan.generationOverlays?.namedGeography?.areas.map(a=><polygon key={a.entryId} points={points(a.geometry)} fill="none" stroke={a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a"} strokeWidth={1.5} strokeDasharray={a.kind==="subsurface"?"4 3":undefined} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("regions")&&regions.map(r=><polygon key={r.label} points={points(r.geometry)} fill="#fff5d50d" stroke="#fff5d5" strokeDasharray="7 5" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("coastlines")&&plan.landmasses?.map((ring,i)=><polygon key={i} points={points(ring)} fill="none" stroke="#f8fafc" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("biomes")&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill={issue("biome",i)?"#ef444444":"#22c55e33"} stroke={issue("biome",i)?"#ef4444":"#4ade80"} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
@@ -54,6 +56,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
         {layers.includes("terrain")&&plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r={5} fill={issue("peak",i)?"#ef4444":"#facc15"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
       </svg>
     </div>
+    {plan.generationOverlays?.namedGeography&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.namedGeography.continents.length} reviewed continent outlines and {plan.generationOverlays.namedGeography.areas.length} named geographic regions will import as separate lore-linked features, including marine and subsurface regions. They are not painted into the base artwork.</p>}
     {!!plan.generationOverlays?.lorePlacements?.items.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.lorePlacements.items.length} approved existing-lore placements, including local-year validity, will be saved independently of the artwork.</p>}
     {!!plan.generationOverlays?.development?.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.development.length} approved resource, settlement and route proposals will import as separate editable layers, not new lore entries.</p>}
     {regions.length>0&&<p className="text-xs text-muted-foreground">{regions.length} proposed geographic regions will be saved as editable dashed areas when you accept the map and world data. They are not political borders.</p>}

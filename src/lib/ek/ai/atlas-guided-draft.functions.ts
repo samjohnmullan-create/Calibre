@@ -1,3 +1,5 @@
+import {readNamedCatalog} from "../atlas-named-geography-data";
+import {validateNamedLore,missingNamedContinents,missingNamedRegions,namedGeographyContext} from "../atlas-named-geography";
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,validateLorePlacements} from "../atlas-lore-bindings";
 import {createServerFn} from "@tanstack/react-start";
@@ -35,6 +37,12 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
     if(!old||old.draft.planning)throw Error("Choose a completed, saved revision.");
     next=old.draft;
    }else next=changeGuidedDraft(current?.draft??null,data.action);
+   if(next.namedGeography&&["setNamedContinents","approveNamedContinents","approveNamedRegions","restore"].includes(data.action.kind)){
+    const catalog=await readNamedCatalog(context.supabase,data.projectId,next.request.focusEntryId,next.request.approvedCoastlines);
+    validateNamedLore(next.namedGeography,catalog,next.request.approvedCoastlines);
+    if(data.action.kind==="approveNamedContinents"&&!data.action.allowMissing&&missingNamedContinents(next.namedGeography,catalog!).length)throw Error("Some continent identities are missing. Review and explicitly approve the partial mapping.");
+    if(data.action.kind==="approveNamedRegions"&&!data.action.allowMissing&&missingNamedRegions(next.namedGeography,catalog!).length)throw Error("Some named regions are missing. Review and explicitly approve the partial geography.");
+   }
    if(next.loreBindings){
     const realm=await context.supabase.from("realms").select("id").eq("project_id",data.projectId).eq("id",next.loreBindings.realmId).maybeSingle();
     if(realm.error||!realm.data)throw Error("The selected world is unavailable.");
@@ -68,6 +76,7 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
    const {prepareWorldPlanning,executeWorldPlanning}=await import("./world-plan-prepared.server");
    const prepared=await prepareWorldPlanning(context.supabase,guidedPlanningInput(next.request),data.stage==="biomes");
    if(!prepared.ok)throw Error(prepared.error);
+   if(next.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,next.request.focusEntryId,next.request.approvedCoastlines);validateNamedLore(next.namedGeography,catalog,next.request.approvedCoastlines);prepared.payload.text+=namedGeographyContext(next.namedGeography,next.request.approvedCoastlines,new Map(catalog!.continents.map(e=>[e.id,e.name])));}
    reserved=await store.appendGuidedRevision(scope,data.expected,next);
    const running=reserved;
    const {charged}=await import("./coins.server");
