@@ -22,5 +22,5 @@ export const namedGeographyExportSchema=z.object({
  areas:regions
 }).refine(g=>new Set(g.continents.map(c=>c.anchor)).size===g.continents.length&&g.continents.reduce((n,c)=>n+c.geometry.length,0)<=6000,"Invalid named continent geometry.");
 export type NamedGeographyExport=z.infer<typeof namedGeographyExportSchema>;
-export const namedRegionProposalSchema=z.object({areas:z.array(z.object({entryId:id,geometry:z.array(point).min(3).max(40),reason:z.string().max(300)})).max(30)});
+export const namedRegionProposalSchema=z.object({areas:z.array(z.object({entryId:id,geometry:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(3).max(40),reason:z.string().max(300)})).max(30)});
 export const namedContinentSuggestionSchema=z.object({assignments:namedContinentAssignmentsSchema});
