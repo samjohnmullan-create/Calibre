@@ -25,9 +25,11 @@ export const guidedRequestSchema=fullAtlasWorldInputSchema.omit({id:true}).exten
  coastlineDetail:z.literal("exact"),
 }).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
 export type GuidedRequest=z.infer<typeof guidedRequestSchema>;
+export const guidedSilhouetteSetupSchema=z.object(guidedRequestSchema.shape).omit({approvedCoastlines:true}).refine(p=>p.artworkModel!=="bytedance-seed/seedream-5-5"||p.size==="2048x1024","Seedream requires standard globe resolution.");
 const layer=z.enum(guidedPhysicalLayers);
 export const guidedDraftSchema=z.object({
  version:z.literal(1),request:guidedRequestSchema,coastlineLocked:z.boolean(),
+ silhouetteReview:z.literal(true).optional(),
  physical:worldPlanInputSchema.nullable(),approved:z.array(layer).max(4),
  regionStage:z.enum(["open","approved","skipped"]).optional(),regionOverlay:regionOverlaySchema.optional(),terrainOverlay:terrainOverlaySchema.optional(),
  // Legacy combined plans have no generated prefix and remain readable.
@@ -35,7 +37,7 @@ export const guidedDraftSchema=z.object({
  planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes","regionOverlay","terrainOverlay","finalArtwork"]).optional()}).nullable(),
  error:z.string().max(1000).nullable(),
 }).superRefine((draft,ctx)=>{
- if(draft.approved.some((value,i)=>value!==guidedPhysicalLayers[i])||
+ if((draft.silhouetteReview&&draft.coastlineLocked)||draft.approved.some((value,i)=>value!==guidedPhysicalLayers[i])||
     (!draft.coastlineLocked&&(!!draft.physical||!!draft.planning||draft.approved.length>0))||
     (!draft.physical&&draft.approved.length>0)||
     (!!draft.planning&&!draft.planning.stage&&(!!draft.physical||draft.approved.length>0))||
@@ -66,6 +68,7 @@ export type GuidedHistory={revision:number;createdAt:string;coastlineLocked:bool
 export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("capture"),request:guidedRequestSchema}),
  z.object({kind:z.literal("captureAndLock"),request:guidedRequestSchema}),
+ z.object({kind:z.literal("replaceSilhouette"),request:guidedRequestSchema}),
  z.object({kind:z.literal("openRegionOverlay")}),
  z.object({kind:z.literal("setRegionOverlay"),overlay:regionOverlaySchema}),
  z.object({kind:z.literal("approveRegionOverlay")}),
@@ -134,6 +137,13 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    throw Error("A terrain planning request is still recorded. Refresh before making another change.");
   return guidedDraftSchema.parse({...current,planning:null,error:"The previous planning request could not be confirmed. Review Spark Activity and coin history before choosing to retry."});
  }
+ if(action.kind==="replaceSilhouette"){
+  // A new immutable revision deliberately replaces the active draft only.
+  // The store's expected revision prevents a concurrent overwrite.
+  assertApprovedCoastlines(action.request.approvedCoastlines,action.request.landBalance);
+  assertOriginalImageCoastline(action.request.approvedCoastlines);
+  return guidedDraftSchema.parse({version:1,request:action.request,coastlineLocked:false,silhouetteReview:true,physical:null,approved:[],planning:null,error:null});
+ }
  if(action.kind==="capture"||action.kind==="captureAndLock"){
   if(current?.coastlineLocked)throw Error("Unlock the saved coastline before replacing it. Previous revisions are retained.");
   assertApprovedCoastlines(action.request.approvedCoastlines,action.request.landBalance);
@@ -144,8 +154,8 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  if(!current)throw Error("Save a coastline first.");
  let next:GuidedDraft;
  switch(action.kind){
-  case "lock":next={...current,coastlineLocked:true,error:null};break;
-  case "unlock":next={...current,coastlineLocked:false,regionStage:undefined,regionOverlay:undefined,terrainOverlay:undefined,physical:null,approved:[],generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
+  case "lock":next={...current,coastlineLocked:true,...(current.silhouetteReview?{silhouetteReview:undefined,regionStage:"open" as const}:{}),error:null};break;
+  case "unlock":next={...current,coastlineLocked:false,silhouetteReview:current.regionStage!==undefined?true:current.silhouetteReview,regionStage:undefined,regionOverlay:undefined,terrainOverlay:undefined,physical:null,approved:[],generated:undefined,regions:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   case "openRegionOverlay":case "setRegionOverlay":case "approveRegionOverlay":case "skipRegionOverlay":{
    if(!current.coastlineLocked||current.physical)throw Error("Region layout can be edited before terrain is generated. The saved terrain must be discarded explicitly first.");
    if(action.kind==="openRegionOverlay"){next={...current,regionStage:"open",error:null};break;}
