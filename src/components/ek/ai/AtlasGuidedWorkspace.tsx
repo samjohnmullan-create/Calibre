@@ -11,6 +11,7 @@ import {canRenderGuided,guidedPhysicalLayers,generatedGuidedLayers,nextGuidedLay
 import {changeGuidedAtlasDraft,getGuidedAtlasDraft,planGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {physicalGrid} from "@/lib/ek/world-geography";
 import {classifyBiome} from "@/lib/ek/climate";
+import {DEFAULT_AXIAL_TILT,SEASON_PHASES,seasonalClimate,seasonalPhaseLabel,waterDistanceCells} from "@/lib/ek/atlas-seasonal-climate";
 import {elevColor} from "@/lib/ek/elevation";
 import {SURFACE_RAMPS} from "@/lib/ek/globe-survey";
 import {polarIceDepth,POLAR_ICE_RGB} from "@/lib/ek/polar-settings";
@@ -23,6 +24,13 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
  const plan=draft.physical,coast=draft.request.approvedCoastlines;
  const elevationOnly=view==="elevation";
  const grid=useMemo(()=>plan?physicalGrid(elevationOnly?{...plan,lakes:[]}:plan,2,true,192):null,[plan,elevationOnly]);
+ const [seasonal,setSeasonal]=useState(false);
+ const [phase,setPhase]=useState(0);
+ const [tilt,setTilt]=useState(DEFAULT_AXIAL_TILT);
+ const [snow,setSnow]=useState(false);
+ const climateView=view==="climate"||view==="rainfall";
+ const waterDistance=useMemo(()=>grid&&climateView&&seasonal?waterDistanceCells(grid):undefined,[grid,climateView,seasonal]);
+ const season=useMemo(()=>grid&&climateView&&seasonal?seasonalClimate(grid,phase,tilt,waterDistance):null,[grid,climateView,seasonal,phase,tilt,waterDistance]);
  const canvas=useRef<HTMLCanvasElement>(null);
  const raster=!!grid&&["elevation","climate","rainfall","biomes"].includes(view);
  const regions=draft.regions??[];
@@ -35,12 +43,24 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
    if(!grid.land[i])continue;
    const rgb=view==="biomes"?[1,3,5].map(n=>parseInt((plannedBiomeAt(plan,[(i%grid.width+.5)/grid.width,(Math.floor(i/grid.width)+.5)/grid.height],false)??classifyBiome(grid.temperature[i],grid.rain[i],grid.heightM[i])).color.slice(n,n+2),16)):
     view==="elevation"?elevColor(grid.heightM[i],SURFACE_RAMPS.elevation):
-    view==="rainfall"?elevColor(grid.rain[i],SURFACE_RAMPS.rainfall):elevColor(grid.temperature[i],SURFACE_RAMPS.temperature);
+    season&&snow?elevColor(season.snowWaterEquivalent[i],[[0,[65,83,102]],[20,[155,181,203]],[80,[218,231,239]],[250,[255,255,255]]]):
+    view==="rainfall"?elevColor(season?season.precipitation[i]*SEASON_PHASES:grid.rain[i],SURFACE_RAMPS.rainfall):elevColor(season?season.temperature[i]:grid.temperature[i],SURFACE_RAMPS.temperature);
    image.data.set([...rgb,255],i*4);
   }
   ctx.putImageData(image,0,0);
- },[grid,view,raster,plan]);
+ },[grid,view,raster,plan,season,snow]);
  return <div className="space-y-2">
+  {climateView&&grid&&<details className="space-y-2 rounded border p-2 text-xs" open={seasonal||undefined}>
+   <summary className="cursor-pointer font-medium">Seasonal climate preview</summary>
+   <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={seasonal} onChange={e=>setSeasonal(e.target.checked)}/> Explore the orbit instead of the annual average</label>
+   {seasonal&&<div className="space-y-2">
+    <label className="block">Orbit · {seasonalPhaseLabel(phase)} ({phase+1}/{SEASON_PHASES})<input className="block min-h-10 w-full" type="range" min={0} max={SEASON_PHASES-1} step={1} value={phase} onChange={e=>setPhase(Number(e.target.value))}/></label>
+    <label className="block">Axial tilt · {tilt.toFixed(1)}°<input className="block min-h-10 w-full" type="range" min={0} max={45} step={0.01} value={tilt} onChange={e=>setTilt(Number(e.target.value))}/></label>
+    <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={snow} onChange={e=>setSnow(e.target.checked)}/> Show potential snowfall instead</label>
+    <Button type="button" size="sm" variant="ghost" onClick={()=>{setPhase(0);setTilt(DEFAULT_AXIAL_TILT);setSnow(false);}}>Reset preview</Button>
+    <p className="text-muted-foreground">Equal orbital steps, not calendar months. Approximate Earth-like seasonal circulation; preview only. Approved annual climate, water, biomes and lore are unchanged.</p>
+   </div>}
+  </details>}
   <div className="relative overflow-hidden rounded border bg-white" style={{aspectRatio:"2 / 1"}}>
    <svg viewBox="0 0 1000 500" role="img" aria-label="Saved world coastline and selected geographic layer" className="absolute inset-0 h-full w-full">
     <rect width="1000" height="500" fill={view==="coastlines"?"white":"#31536c"}/>
@@ -51,7 +71,7 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
     {coast.rings.map((r,i)=><polygon key={i} points={points(r)} fill={view==="coastlines"?"#101010":"#c0bc99"}/>)}
     {plan&&view!=="coastlines"&&view!=="elevation"&&plan.lakes.map((l,i)=><polygon key={i} points={points(l.pts)} fill="#31536c"/>)}
    </svg>
-   {raster&&<canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-label={view+" modelled raster"}/>}
+   {raster&&<canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-label={season?(snow?"Potential seasonal snowfall":view==="rainfall"?"Seasonal precipitation intensity":"Seasonal temperature"):view+" modelled raster"}/>}
    {plan&&view!=="coastlines"&&<svg viewBox="0 0 1000 500" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
     {view==="elevation"&&<>{plan.elevation.ridges.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke="#4b3f31" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}{plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*500} r="4" fill="#fff7df" stroke="#392e22" strokeWidth="1.5"/>)}</>}
     {view==="hydrology"&&<>{plan.lakes.map((l,i)=><polygon key={i} points={points(l.pts)} fill="#45a8de" stroke="#12476b" strokeWidth="1"/>)}{plan.rivers.map((r,i)=><polyline key={i} points={points(r.pts)} stroke="#156d9e" strokeWidth="1.8" fill="none" vectorEffect="non-scaling-stroke"/>)}</>}
@@ -60,7 +80,7 @@ function LayerPreview({draft,view}:{draft:GuidedDraft;view:Preview}){
     {view==="regions"&&regions.map((r,i)=><polygon key={i} points={points(r.geometry)} fill="#f5dba522" stroke="#fff5d5" strokeDasharray="4 3" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>)}
    </svg>}
   </div>
-  <p className="text-xs text-muted-foreground">{view==="coastlines"?"Black permanent land · white ocean. Polar sea ice is water, not land.":view==="elevation"?"Green lowland · brown highland · pale summits. Modelled relief, not a survey.":view==="hydrology"?"Blue rivers and lakes; review outlets and terrain warnings.":view==="climate"?"Cool blue to warm orange/red. Estimated annual temperature.":view==="rainfall"?"Dry ochre to wet blue. Estimated annual rainfall.":view==="biomes"?"Modelled natural biomes; dashed outlines are proposed zones (purple for fantasy).":developmentLayers.includes(view as DevelopmentLayer)?development.length+" optional geographic proposals, not established lore.":regions.length+" proposed natural regions, calculated from this physical geography. Not political borders."}</p>
+  <p className="text-xs text-muted-foreground">{view==="coastlines"?"Black permanent land · white ocean. Polar sea ice is water, not land.":view==="elevation"?"Green lowland · brown highland · pale summits. Modelled relief, not a survey.":view==="hydrology"?"Blue rivers and lakes; review outlets and terrain warnings.":season&&snow?"Dark slate to white. Estimated potential snowfall in this orbital step (liquid water equivalent, not snow depth or accumulated cover).":view==="climate"?(season?"Cool blue to warm orange/red. Estimated seasonal temperature (°C).":"Cool blue to warm orange/red. Estimated annual temperature."):view==="rainfall"?(season?"Dry ochre to wet blue. Estimated precipitation intensity, shown on the same annualised colour scale (step rainfall × 12).":"Dry ochre to wet blue. Estimated annual rainfall."):view==="biomes"?"Modelled natural biomes; dashed outlines are proposed zones (purple for fantasy).":developmentLayers.includes(view as DevelopmentLayer)?development.length+" optional geographic proposals, not established lore.":regions.length+" proposed natural regions, calculated from this physical geography. Not political borders."}</p>
  </div>;
 }
 export function AtlasGuidedWorkspace({projectId,owner,candidate,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;candidate:GuidedRequest|null;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean)=>Promise<void>;onBusy:(busy:boolean)=>void}){
