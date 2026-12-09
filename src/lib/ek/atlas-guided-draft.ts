@@ -290,6 +290,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "setBindingRealm":{
    if(current.approved.length!==4||!current.physical)throw Error("Approve the physical layers first.");
+   if(current.namedGeography?.approved&&current.namedGeography.realmId!==action.realmId)throw Error("Use the world already reviewed in named geography.");
    if(current.loreBindings?.approved&&current.loreBindings.realmId!==action.realmId)throw Error("Reopen the lore placements before changing worlds.");
    if(current.loreBindings?.items.length&&current.loreBindings.realmId!==action.realmId)throw Error("Remove existing lore bindings before changing worlds.");
    next={...current,loreBindings:current.loreBindings??{realmId:action.realmId,items:[],approved:false}};
@@ -300,7 +301,11 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    if(!current.physical||current.approved.length!==4||!bindings)throw Error("Choose a world and approve the physical layers first.");
    if(action.kind==="reopenLoreBindings"){next={...current,loreBindings:{...bindings,approved:false}};break;}
    if(bindings.approved)throw Error("Reopen the lore bindings before changing them.");
-   if(action.kind==="addLoreBinding")next={...current,loreBindings:{...bindings,items:[...bindings.items,action.binding]}};
+   if(action.kind==="addLoreBinding"){
+    const b=action.binding,g=current.namedGeography;
+    if(g?.approved&&b.from===null&&b.to===null&&((b.kind==="continent"&&g.assignments.some(a=>a.anchor===b.anchor&&a.entryId===b.entryId))||(b.kind==="region"&&g.areas.some(a=>a.entryId===b.entryId))))throw Error("This lore entry already has a reviewed named outline. Use a dated placement only if it represents a different historical extent.");
+    next={...current,loreBindings:{...bindings,items:[...bindings.items,b]}};
+   }
    else if(action.kind==="removeLoreBinding")next={...current,loreBindings:{...bindings,items:bindings.items.filter(b=>b.id!==action.id)}};
    else next={...current,loreBindings:{...bindings,approved:true}};
    break;

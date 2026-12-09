@@ -38,7 +38,8 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
     {selectedRegion&&<polygon points={points(selectedRegion.geometry)} fill="#f5ca6955" stroke="#ffefaf" strokeWidth="3" className="pointer-events-none"/>}
    </svg>
   </div>
-  {!g?.continentsApproved&&editable&&<>
+  {!g&&editable&&draft.regionStage!=="open"&&<Button type="button" className="w-full" disabled={blocked} onClick={()=>onChange({kind:"setNamedContinents",realmId:catalog.world.realm_id!,assignments:[]})}>Start named geography on this coastline</Button>}
+  {!g?.continentsApproved&&editable&&draft.regionStage==="open"&&<>
    <SparkButton type="button" actions={["write"]} className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked} onClick={()=>{if(window.confirm("Suggest continent identities from the existing lore and numbered coastlines? One Spark write charge applies. Review the matches before approval."))onPlan("continents",[]);}}>Spark · match existing continents</SparkButton>
    <label className="block text-xs">Landmass outline<select className={field} value={anchor} disabled={blocked} onChange={e=>{const n=Number(e.target.value);setAnchor(n);setContinent(assignments.find(a=>a.anchor===n)?.entryId??"");}}>{order.map(({index,area})=><option key={index} value={index}>#{index+1} · {(area*100).toFixed(2)}% map area{assignments.find(a=>a.anchor===index)?" · "+names.get(assignments.find(a=>a.anchor===index)!.entryId):""}</option>)}</select></label>
    <label className="block text-xs">Continent identity<select className={field} value={continent} disabled={blocked} onChange={e=>setContinent(e.target.value)}><option value="">Unassigned</option>{catalog.continents.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>

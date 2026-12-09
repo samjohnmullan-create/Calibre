@@ -1,0 +1,69 @@
+// @vitest-environment node
+import {describe,it,expect} from "vitest";
+import type {Pt} from "@/lib/ek/geometry";
+import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
+import {namedGeographySchema} from "@/lib/ek/atlas-named-geography-schema";
+import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly} from "@/lib/ek/atlas-named-geography";
+import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
+import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
+const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const world=uid(1),realm=uid(2),main=uid(3),other=uid(4),project=uid(5);
+const square=(x:number,y:number,w:number,h=w):Pt[]=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+const coast=approvedCoastlinesSchema.parse({version:1,rings:[square(.08,.15,.50,.53),square(.7,.2,.22,.3)],poles:{north:"ice",south:"ice"}});
+const make=(id:string,type:string,name:string,summary="",realm_id:string|null=realm)=>({id,type,name,summary,realm_id,is_secret:false});
+const link=(source_id:string,target_id:string)=>({source_id,target_id,rel_type:"located_within",valid_from:null,valid_to:null});
+const lands=Array.from({length:23},(_,i)=>make(uid(20+i),"region","Region "+i,"An inland region"));
+const gulf=make(uid(60),"region","Great Gulf","The Great Gulf — a bite in the main continent's coast.");
+const underground=make(uid(61),"region","Under-road belt","The Under-Road Belt — subsurface.");
+const seas=Array.from({length:5},(_,i)=>make(uid(70+i),"region","Water "+i,"The Inner Sea — between continents."));
+const entries=[make(world,"world","Annwn"),make(main,"continent","Mainland"),make(other,"continent","Other"),...lands,gulf,underground,...seas,make(uid(90),"region","Earth region","",uid(91))];
+const edges=[link(main,world),link(other,world),...lands.map(e=>link(e.id,main)),link(gulf.id,main),link(underground.id,main),...seas.map(e=>link(e.id,world))];
+const catalog=namedCatalog(entries,edges,world,coast)!;
+const g=namedGeographySchema.parse({worldEntryId:world,realmId:realm,assignments:[{entryId:main,anchor:0},{entryId:other,anchor:1}],continentsApproved:true,areas:[],issues:[],approved:false});
+describe("lore-first geography",()=>{
+ it("loads all 30 region records, distinguishes marine and subsurface, and preserves the parent links",()=>{
+  expect(catalog.regions).toHaveLength(30);
+  expect(catalog.regions.filter(r=>r.parentEntryId===main)).toHaveLength(25);
+  expect(catalog.regions.filter(r=>r.group===main)).toHaveLength(24);
+  expect(catalog.regions.filter(r=>r.group==="marine")).toHaveLength(6);
+  expect(namedRegionKind(underground)).toBe("subsurface");
+  expect(namedRegionKind(make(uid(99),"region","Coastal hills","The Coastal Hills — above the sea"))).toBe("land");
+ });
+ it("clips land to the correct continent, allows intentional overlap, rejects wrong-parent and invalid proposals",()=>{
+  const a=catalog.regions.find(r=>r.entry.id===lands[0].id)!,b=catalog.regions.find(r=>r.entry.id===lands[1].id)!;
+  expect(recoverNamedRegion(a,square(.73,.25,.08),"Wrong continent",g,coast)).toBeNull();
+  const merged=mergeNamedRegionBatch(g,[a,b],[{entryId:a.entry.id,geometry:square(.45,.32,.17),reason:"Eastern region"},{entryId:b.entry.id,geometry:square(.44,.33,.12),reason:"Overlapping habitat"}],coast,120000);
+  expect(merged.recovered).toBe(2);
+  expect(merged.next.areas.every(r=>regionBoundaryWithin(r.geometry,coast.rings[0]))).toBe(true);
+  expect(missingNamedRegions(merged.next,catalog)).toHaveLength(28);
+  const retry=mergeNamedRegionBatch(merged.next,[a],[],coast,120000);
+  expect(retry.next.areas).toEqual(merged.next.areas);expect(retry.next.issues).toHaveLength(1);
+ });
+ it("keeps marine regions in water and revalidates parent identities on export",()=>{
+  const sea=catalog.regions.find(r=>r.entry.id===seas[0].id)!;
+  const a=recoverNamedRegion(sea,square(.54,.26,.13,.16),"Sea between landmasses",g,coast);
+  expect(a).not.toBeNull();expect(waterOnly(a!.geometry,coast)).toBe(true);
+  const approved={...g,areas:[a!],approved:true};
+  const exported=materializeNamedGeography(approved,coast,catalog)!;
+  expect(exported.continents[0].geometry).toEqual(coast.rings[0]);
+  expect(validateNamedExport(exported,coast,catalog)).toEqual(exported);
+  expect(()=>validateNamedExport({...exported,continents:[{...exported.continents[0],geometry:coast.rings[1]}]},coast,catalog)).toThrow(/match/);
+  const target=catalog.regions.find(r=>r.entry.id===lands[0].id)!;
+  const land=recoverNamedRegion(target,square(.2,.3,.1),"Land",g,coast)!;
+  const changed=namedCatalog(entries,[...edges.filter(e=>e.source_id!==land.entryId),link(land.entryId,other)],world,coast);
+  expect(()=>validateNamedLore({...g,areas:[land]},changed,coast)).toThrow(/parent continent/);
+ });
+ it("adds the early named stage without replacing the saved coastline or altering old drafts",()=>{
+  const request=guidedRequestSchema.parse({projectId:project,brief:"Original",context:"",north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:world,requestedBiomes:[],coastlineDetail:"exact",islandDensity:"lore",reliefDetail:"smooth",landBalance:"balanced",approvedCoastlines:coast,size:"2048x1024",styleRef:"builtin:painted",regionDensity:"moderate",label:"World"});
+  const old=guidedDraftSchema.parse({version:1,request,coastlineLocked:true,physical:null,approved:[],planning:null,error:null,regionStage:"open"});
+  let d=changeGuidedDraft(old,{kind:"setNamedContinents",realmId:realm,assignments:g.assignments});
+  d=changeGuidedDraft(d,{kind:"approveNamedContinents",allowMissing:false});
+  expect(d.regionStage).toBe("open");
+  d=changeGuidedDraft(d,{kind:"approveNamedRegions",allowMissing:true});
+  expect(d.namedGeography?.approved).toBe(true);expect(d.regionStage).toBe("skipped");
+  expect(d.request.approvedCoastlines).toEqual(old.request.approvedCoastlines);
+  expect(old.namedGeography).toBeUndefined();
+  expect(changeGuidedDraft(d,{kind:"reopenNamedRegions"}).regionStage).toBe("open");
+  expect(changeGuidedDraft(d,{kind:"unlock"}).namedGeography).toBeUndefined();
+ });
+});

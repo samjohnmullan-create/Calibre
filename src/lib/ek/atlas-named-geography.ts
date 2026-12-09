@@ -76,6 +76,7 @@ export function validateNamedLore(g:NamedGeography,catalog:NamedCatalog|null,coa
  if(!catalog||catalog.world.id!==g.worldEntryId||catalog.world.realm_id!==g.realmId)throw Error("The selected world or its lore has changed.");
  const continents=new Set(catalog.continents.map(e=>e.id)),regions=new Map(catalog.regions.map(r=>[r.entry.id,r]));
  if(g.assignments.some(a=>!continents.has(a.entryId)))throw Error("A continent identity is no longer eligible in this world.");
+ for(const a of g.assignments){const entry=catalog.continents.find(e=>e.id===a.entryId)!,role=landmassRole(entry),ring=coast.rings[a.anchor];if(!ring)throw Error("A named continent has no approved landmass.");if(role==="northPole"&&!ring.some(p=>p[1]===0)||role==="southPole"&&!ring.some(p=>p[1]===1))throw Error("A permanent polar continent must match an outline touching its selected pole.");}
  for(const r of g.areas){
   const target=regions.get(r.entryId);
   if(!target||!target.group||r.kind!==target.kind||r.parentEntryId!==target.parentEntryId)throw Error("A named region's lore or parent continent has changed. Review the region placement again.");
