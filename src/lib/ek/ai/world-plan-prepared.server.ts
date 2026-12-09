@@ -9,7 +9,8 @@ import {fitProposedWorldLayout} from "@/lib/ek/world-layout";
 import {assertApprovedCoastlines} from "@/lib/ek/coastline-study";
 import {coastlinePromptRings} from "@/lib/ek/coastline-prompt-summary";
 import {polarDirection} from "@/lib/ek/polar-settings";
-import {biomeStageLoreScope} from "../atlas-biome-zones";
+import {readResolvedAtlasLore} from "../geographic-realm-data";
+import {atlasGeographicScope} from "../geographic-realm";
 import { cleanLatitudes, planetPrompt, loreBiome, NATURAL_BIOMES, FANTASY_BIOMES } from "@/lib/ek/climate";
 import { biomeRequestPrompt, loreBiomePrompt, makeGeographyVariation, geographyVariationPrompt, makeWorldPlan, worldPlanSchema, atlasWorldDraftSchema,worldPlanInputSchema } from "@/lib/ek/world-plan";
 
@@ -25,25 +26,18 @@ export type PreparedWorldPlanning={version:1;data:WorldPlanningInput;instruction
 export async function prepareWorldPlanning(db:SupabaseClient<Database>,data:WorldPlanningInput,biomesOnly=false){
     const { data: project } = await db.from("projects").select("id, name, description").eq("id", data.projectId).maybeSingle();
     if (!project) return { ok: false as const, error: "Project not found." };
-    const { data: lore, error } = await db.from("lore_entries").select("id, name, type, summary, properties").eq("project_id", data.projectId).in("type", ["world", "continent", "region", "biome", "settlement", "landmark", "kingdom", "territory"]).limit(60);
-    if (error) return { ok: false as const, error: "Couldn't read your world lore." };
-    let selectedLore = null;
-    if (data.focusEntryId) {
-      const result = await db.from("lore_entries").select("id, name, type, summary, properties, body_text").eq("project_id", data.projectId).eq("id", data.focusEntryId).maybeSingle();
-      if (result.error || !result.data) return { ok: false as const, error: "The selected lore entry could not be read." };
-      selectedLore = result.data;
+    let allLore:Awaited<ReturnType<typeof readResolvedAtlasLore>>;
+    try{allLore=await readResolvedAtlasLore(db,data.projectId);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not read geographic lore."};}
+    const scoped=atlasGeographicScope(allLore,data.focusEntryId),lore=scoped.slice(0,60);
+    let selectedLore=null;
+    if(data.focusEntryId){
+      if(!scoped.some(e=>e.id===data.focusEntryId))return {ok:false as const,error:"The selected geographic entry is unavailable or has conflicting world links."};
+      const read=await db.from("lore_entries").select("id,name,type,summary,properties,body_text").eq("project_id",data.projectId).eq("is_secret",false).eq("id",data.focusEntryId).maybeSingle();
+      if(read.error||!read.data)return {ok:false as const,error:"The selected lore entry could not be read."};
+      selectedLore=read.data;
     }
-    // Biomes the author wrote are planned from their own lore, whether or not the catalog knows the kind.
-    const { data: biomeLore } = await db.from("lore_entries").select("id, name, summary, properties").eq("project_id", data.projectId).eq("type", "biome").eq("is_secret", false).limit(12);
-    let loreBiomes = (biomeLore ?? []).map(loreBiome);
-    let scopedBiomeText:string|undefined;
-    if(biomesOnly){
-      const read=await db.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",["world","continent","region","biome"]).order("name").limit(250);
-      if(read.error)return {ok:false as const,error:"Could not read biome lore."};
-      const scoped=biomeStageLoreScope(read.data??[],data.focusEntryId);
-      loreBiomes=scoped.filter(e=>e.type==="biome").slice(0,20).map(loreBiome);
-      scopedBiomeText=JSON.stringify(scoped.map(e=>({id:e.id,type:e.type,name:e.name,summary:e.summary?.slice(0,900),properties:e.properties}))).slice(0,16000);
-    }
+    const loreBiomes=scoped.filter(e=>e.type==="biome").slice(0,20).map(loreBiome);
+    const scopedBiomeText=JSON.stringify(scoped.filter(e=>["world","continent","region","biome"].includes(e.type)).map(e=>({id:e.id,type:e.type,name:e.name,summary:e.summary?.slice(0,900),properties:e.properties}))).slice(0,16000);
 
     if(data.approvedCoastlines){try{if(!data.globeTexture||data.imageDataUrl)throw Error("A coastline study requires a full globe.");assertApprovedCoastlines(data.approvedCoastlines,data.landBalance);}catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Invalid approved coastlines."};}}
     const lat=cleanLatitudes({north:data.north,south:data.south});

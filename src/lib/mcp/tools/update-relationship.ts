@@ -1,3 +1,4 @@
+import {syncGeographicLocation} from "@/lib/ek/geographic-realm-data";
 import { z } from "zod";
 import { defineAppTool, openOwnedWorld } from "../access";
 import { worldIdArg, reply, fail } from "../common";
@@ -18,6 +19,7 @@ export default defineAppTool({
     for (const key of ["rel_type", "notes", "valid_from", "valid_to"] as const) { const value = expected[key]; q = value === null ? q.is(key, null) : q.eq(key, value); }
     const { data, error } = await q.select("id,source_id,target_id,rel_type,notes,valid_from,valid_to").maybeSingle();
     if (error || !data) fail("Relationship changed or could not be saved.");
-    return reply({ relationship: data });
+    const realmSync=await syncGeographicLocation(db,project_id,data);
+    return reply({ relationship: data, realm_sync: realmSync });
   },
 });

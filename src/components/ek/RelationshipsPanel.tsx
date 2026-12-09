@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Pencil } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createRelationship, qk, useLoreIndex, useRelationships } from "@/lib/ek/api";
+import {syncGeographicLocation} from "@/lib/ek/geographic-realm-data";
+import {resolveGeographicRealms} from "@/lib/ek/geographic-realm";
 import { relLabel } from "@/lib/ek/lore-types";
 import { equivalentRelationship,relativeRelationshipChoices,relativeRelationshipDraft,relationshipInScope,relationshipYears,relationshipTargetTypes,type RelationshipScope } from "@/lib/ek/relationship-editor";
 import { LoreTokenBadge } from "./LoreToken";
@@ -18,6 +20,7 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
   const { data: lore = [] } = useLoreIndex(projectId);
   const qc = useQueryClient();
   const name = (id: string) => lore.find((e) => e.id === id)?.name ?? "Unavailable entry";
+  const locationStatus=linksReady?resolveGeographicRealms(lore,rels).get(entryId):undefined;
   const mine = rels.filter((r) => relationshipInScope(r.rel_type,scope)&&(r.source_id === entryId || r.target_id === entryId));
   const subjectType=lore.find(e=>e.id===entryId&&e.project_id===projectId)?.type;
   const choices=relativeRelationshipChoices(scope).filter(c=>relationshipTargetTypes(c,subjectType)?.length!==0);
@@ -57,7 +60,7 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
       if(equivalentRelationship(current,draft))throw new Error("This relationship already exists. Edit its dates if needed.");
       const result=await createRelationship({project_id:projectId,source_id:draft.source_id,target_id:draft.target_id,rel_type:draft.rel_type,valid_from:draft.valid_from,valid_to:draft.valid_to});
       if(!result.length)throw new Error("This relationship already exists.");
-      await qc.invalidateQueries({queryKey:qk.rels(projectId)});
+      await Promise.all([qc.invalidateQueries({queryKey:qk.rels(projectId)}),qc.invalidateQueries({queryKey:qk.lore(projectId)}),qc.invalidateQueries({queryKey:qk.entry(entryId)})]);
       setOpen(false);resetAdd();toast.success("Relationship linked on both entries.");
     } catch (e) { toast.error((e as Error).message); }
     finally{submitting.current=false;setBusy(false);}
@@ -70,7 +73,8 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
       const {data,error}=await supabase.from("entity_relationships").update(dates).eq("project_id",projectId).eq("id",id).select("id");
       if(error)throw error;
       if(!data?.length)throw new Error("Relationship unavailable.");
-      await qc.invalidateQueries({queryKey:qk.rels(projectId)});setEditing("");toast.success("Relationship dates updated.");
+      const edge=mine.find(r=>r.id===id);if(edge)await syncGeographicLocation(supabase,projectId,{...edge,...dates});
+      await Promise.all([qc.invalidateQueries({queryKey:qk.rels(projectId)}),qc.invalidateQueries({queryKey:qk.lore(projectId)})]);setEditing("");toast.success("Relationship dates updated.");
     }catch(e){toast.error((e as Error).message);}
     finally{submitting.current=false;setBusy(false);}
   }
@@ -83,6 +87,7 @@ export function RelationshipsPanel({ projectId, entryId, compact, onOpen, readOn
 
   return (
     <div className="min-w-0">
+      {locationStatus&&scope!=="family"&&["ambiguous","conflict","unassigned","inherited"].includes(locationStatus.status)&&<p role="status" className="mb-2 text-xs text-muted-foreground">{locationStatus.status==="inherited"?"World can be inferred from location links. Review or save its world assignment.":locationStatus.status==="conflict"?"World assignment conflicts with existing location links. Review the world and parent locations.":locationStatus.status==="ambiguous"?"Location links lead to multiple worlds. Choose or correct the intended world before mapping.":"No world is established by this entry’s location links."}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="eyebrow">{title}</p>
         {!readOnly && <Popover open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)resetAdd();}}}>

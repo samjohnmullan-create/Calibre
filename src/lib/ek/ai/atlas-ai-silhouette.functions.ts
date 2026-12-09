@@ -1,3 +1,4 @@
+import {readResolvedAtlasLore} from "../geographic-realm-data";
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
 import {guidedSilhouetteSetupSchema,guidedRequestSchema,changeGuidedDraft} from "../atlas-guided-draft";
@@ -20,9 +21,7 @@ export const generateAtlasSilhouetteImage=createServerFn({method:"POST"}).middle
     if((before?.revision??0)!==workspace.expected)throw Error("Saved draft changed. Refresh before generating.");
     if(before?.draft.planning)throw Error("Another layer is still generating. Finish or recover it before replacing the silhouette.");
    }
-   const read=await context.supabase.from("lore_entries").select("id,type,name,realm_id,summary,is_secret,properties").eq("project_id",data.projectId).eq("is_secret",false).in("type",["world","continent"]).order("name").limit(250);
-   if(read.error)throw Error("Could not read coastline lore.");
-   const entries=coastlineLoreScope(read.data??[],data.focusEntryId);
+   const entries=coastlineLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),data.focusEntryId);
    if(data.focusEntryId&&!entries.some(e=>e.id===data.focusEntryId))throw Error("The selected world is unavailable. Choose an accessible world or start without one.");
    const {charged}=await import("./coins.server");
    const {encodeAtlasPng}=await import("./atlas-geography-png.server");
