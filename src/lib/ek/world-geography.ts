@@ -1,5 +1,5 @@
 import type { WorldPlan } from "./world-plan";
-import { pointInPolygon, bbox, type Pt } from "./geometry";
+import { bbox, type Pt } from "./geometry";
 import { heightfield } from "./elevation";
 import type { Latitudes } from "./climate";
 import {simulateWithClimateFeedback,FEEDBACK_WIDTH,FEEDBACK_HEIGHT,type ClimateFeedbackModel} from "./atlas-climate-feedback";
@@ -14,9 +14,26 @@ export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, widt
     for(const ring of rings){
       if(ring.length<3)continue;
       const b=bbox(ring);
-      const x0=Math.max(0,Math.floor(b.x0*width)),x1=Math.min(width-1,Math.ceil(b.x1*width));
       const y0=Math.max(0,Math.floor(b.y0*height)),y1=Math.min(height-1,Math.ceil(b.y1*height));
-      for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(pointInPolygon([(x+.5)/width,(y+.5)/height],ring))mask[y*width+x]=value;
+      // Same half-open edge and pixel-centre rule as pointInPolygon.
+      const firstAtOrAfter=(x:number)=>{
+        let i=Math.min(width,Math.max(0,Math.ceil(x*width-.5)));
+        while(i>0&&(i-.5)/width>=x)i--;
+        while(i<width&&(i+.5)/width<x)i++;
+        return i;
+      };
+      for(let y=y0;y<=y1;y++){
+        const py=(y+.5)/height,cuts:number[]=[];
+        for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+          const [xi,yi]=ring[i],[xj,yj]=ring[j];
+          if((yi>py)!==(yj>py))cuts.push(((xj-xi)*(py-yi))/(yj-yi)+xi);
+        }
+        cuts.sort((a,b)=>a-b);
+        for(let i=0;i+1<cuts.length;i+=2){
+          const left=firstAtOrAfter(cuts[i]),right=firstAtOrAfter(cuts[i+1]);
+          if(right>left)mask.fill(value,y*width+left,y*width+right);
+        }
+      }
     }
   };
   paint(plan.landmasses??[],1);

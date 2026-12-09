@@ -10,6 +10,7 @@ import { polygonArea } from "./landmass";
 import {clipBiomeProposalToLand} from "./map-biome-clipping";
 import {polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {terrainDetailSchema} from "./terrain-detail";
+import {MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,PROCEDURAL_COASTLINE_VERTICES} from "./approved-coastlines";
 
 const point = z.object({ x: z.number(), y: z.number() });
 const geographyVariationSchema = z.object({ landShares: z.array(z.number().positive()).min(1).max(99), layoutSeed: z.number().int().nonnegative() });
@@ -89,7 +90,7 @@ export function atlasWorldDraftSchema(continentCount:number,compact=false){
 type GeographyDraft = WorldPlanDraft & { landmasses?: {x:number;y:number}[][] };
 // Persisted outlines may contain deterministic refinement vertices, while
 // the model's initial outline remains limited to 24 points per landmass.
-const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(160);
+const landRing = z.array(z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)])).min(3).max(MAX_APPROVED_COASTLINE_VERTICES);
 export const coastlineDetailSchema=z.enum(["exact","natural"]);
 export const islandDensitySchema=z.enum(["lore","sparse","archipelago"]);
 export const geologySchema=z.object({
@@ -134,7 +135,7 @@ const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
 export const worldPlanInputSchema = z.object({
   layerBasis:atlasLayerBasisSchema.optional(),generationOverlays:generationOverlaysSchema.optional(),seasonalClimate:seasonalClimateSettingsSchema.optional(),climateFeedback:z.literal("circulation-v1").optional(),
   sourceImagePath: z.string().optional(),
-  landmasses: z.array(landRing).min(1).max(100).optional(),
+  landmasses: z.array(landRing).min(1).max(100).refine(rings=>rings.every(r=>r.length<=PROCEDURAL_COASTLINE_VERTICES)||rings.reduce((n,r)=>n+r.length,0)<=MAX_APPROVED_COASTLINE_TOTAL,"Detailed coastline vertex budget exceeded.").optional(),
   requestedBiomes: requestedBiomesSchema.optional(),
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),
   geographyVariation: geographyVariationSchema.optional(),

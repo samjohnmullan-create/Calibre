@@ -1,7 +1,8 @@
 import {lorePlacementSetSchema} from "./atlas-lore-binding-schema";
+import {MAX_APPROVED_COASTLINE_VERTICES} from "./approved-coastlines";
 import {z} from "zod";
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
-export const proposedNaturalRegionsSchema=z.array(z.object({label:z.string().max(120),geometry:z.array(point).min(3).max(400),note:z.string().max(3000)})).max(60).refine(regions=>regions.reduce((n,r)=>n+r.geometry.length,0)<=10000,"Use a lower natural region density.");
+export const proposedNaturalRegionsSchema=z.array(z.object({label:z.string().max(120),geometry:z.array(point).min(3).max(MAX_APPROVED_COASTLINE_VERTICES),note:z.string().max(3000)})).max(60).refine(regions=>regions.reduce((n,r)=>n+r.geometry.length,0)<=10000,"Use a lower natural region density.");
 export const developmentLayers=["resources","settlements","infrastructure"] as const;
 export type DevelopmentLayer=typeof developmentLayers[number];
 export const developmentLayerSchema=z.enum(developmentLayers);

@@ -51,6 +51,8 @@ export function loreBoundary(type: string, points: Pt[], max = 60): Pt[] | undef
       if (i === 0 && j === ring.length - 1) continue;
       const c = ring[j], d = ring[(j + 1) % ring.length];
       if (!c || !d) return;
+      // Skip clearly disjoint edges before the exact segment checks.
+      if(Math.max(a[0],b[0])<Math.min(c[0],d[0])||Math.max(c[0],d[0])<Math.min(a[0],b[0])||Math.max(a[1],b[1])<Math.min(c[1],d[1])||Math.max(c[1],d[1])<Math.min(a[1],b[1]))continue;
       if ((cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0)
         || onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)) return;
     }
