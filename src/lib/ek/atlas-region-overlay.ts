@@ -5,6 +5,8 @@ import {plannedLandMask} from "./world-geography";
 import type {CoastlineLoreEntry} from "./atlas-silhouette-lore";
 import {coastlineLoreScope} from "./atlas-silhouette-lore";
 import {maskComponents,componentPolygon} from "./atlas-mask-vectors";
+import {exactRegionComponent,regionPayloadBytes} from "./atlas-region-vectors";
+import type {Pt} from "./geometry";
 import type {ProposedRegion} from "./world-regions";
 import {proposedNaturalRegionsSchema} from "./atlas-overlay-proposals";
 
@@ -96,24 +98,56 @@ export function regionOverlaySummary(overlay:RegionOverlay){
  });
 }
 
-/** Trace the approved colour groups into the same editable region format
- * used by existing Atlas imports and historical territory anchors.
- * Disconnected components receive their own selectable polygons. */
-export function vectorizeRegionOverlay(overlay:RegionOverlay,coast:ApprovedCoastlines){
+export const regionTraceReviewSchema=z.object({
+ coverage:z.number().min(0).max(1),marked:z.number().int().min(1).max(REGION_WIDTH*REGION_HEIGHT),covered:z.number().int().min(0).max(REGION_WIDTH*REGION_HEIGHT),
+ missingLabels:z.array(z.string().max(120)).max(REGION_PALETTE.length),
+});
+/** Convert saved colour pixels, not a new AI image. Exact intersection
+ * handles jagged coasts and enclosed holes; disconnected pieces become
+ * selectable polygons. Retain the main piece of each colour first, then
+ * the largest remaining pieces under the saved geometry/storage budgets. */
+export function vectorizeRegionOverlay(overlay:RegionOverlay,coast:ApprovedCoastlines,maxBytes=220000){
  const clean=validateRegionOverlay(overlay,coast),cells=decodeRegionCells(clean),regions:ProposedRegion[]=[];
- let covered=0,vertices=0,marked=0,omitted=0;const represented=new Set<number>();
+ const candidates:{id:number;name:string;geometry:Pt[];indices:number[]}[]=[];
+ let marked=0,vertices=0,bytes=2,omitted=0;
  for(const v of cells)if(v)marked++;
  for(const label of clean.labels){
-  let part=0;
   for(const component of maskComponents(cells,label.id,REGION_WIDTH,REGION_HEIGHT)){
-   if(component.size<8){omitted++;continue;}
-   const candidate=componentPolygon(component.indices,REGION_WIDTH,REGION_HEIGHT,coast.rings,400);
-   if(!candidate||regions.length>=60||vertices+candidate.geometry.length>10000){omitted++;continue;}
-   part++;represented.add(label.id);vertices+=candidate.geometry.length;covered+=candidate.inside;
-   regions.push({label:(label.name+(part>1?" · "+part:"")).slice(0,120),geometry:candidate.geometry,note:"Traced from the approved GPT Image region mask. Boundary is a conservative vector approximation; review before import. No political ownership assigned."});
+   let pieces:Pt[][]=[];
+   try{pieces=exactRegionComponent(component.indices,REGION_WIDTH,REGION_HEIGHT,coast.rings);}catch{/* Bounded conservative legacy fallback. */}
+   if(!pieces.length){
+    if(component.size>=8){const fallback=componentPolygon(component.indices,REGION_WIDTH,REGION_HEIGHT,coast.rings,400);if(fallback)pieces=[fallback.geometry];}
+   }
+   if(!pieces.length){omitted++;continue;}
+   for(const geometry of pieces){
+    const mask=plannedLandMask({landmasses:[geometry],lakes:[]},REGION_WIDTH,REGION_HEIGHT),indices:number[]=[];
+    let invalid=false;
+    for(let i=0;i<mask.length;i++)if(mask[i]){
+     if(cells[i]!==label.id){invalid=true;break;}
+     indices.push(i);
+    }
+    if(!invalid&&indices.length)candidates.push({id:label.id,name:label.name,geometry,indices});else omitted++;
+   }
   }
  }
- const coverage=covered/Math.max(1,marked);
- if(!regions.length||coverage<.70||clean.labels.some(l=>!represented.has(l.id)))throw Error("The coloured regions could not be traced faithfully enough. Review a new region overlay or explicitly use natural geographic regions instead.");
- return {regions:proposedNaturalRegionsSchema.parse(regions),coverage,omitted};
+ candidates.sort((a,b)=>b.indices.length-a.indices.length||a.id-b.id);
+ const first=new Set<number>(),priority:typeof candidates=[],remaining:typeof candidates=[];
+ for(const c of candidates){if(first.has(c.id))remaining.push(c);else{first.add(c.id);priority.push(c);}}
+ const counts=new Map<number,number>(),claimed=new Uint8Array(cells.length);
+ let covered=0;
+ for(const c of [...priority,...remaining]){
+  const part=(counts.get(c.id)??0)+1;
+  const suffix=part>1?" · "+part:"";
+  const r:ProposedRegion={label:c.name.slice(0,120-suffix.length)+suffix,geometry:c.geometry,note:"Clipped from approved GPT Image region colour "+c.id+". Review this selectable geographic outline; no political ownership assigned."};
+  const size=regionPayloadBytes(r)+2;
+  if(regions.length>=60||vertices+c.geometry.length>10000||bytes+size>maxBytes){omitted++;continue;}
+  if(!c.indices.some(i=>!claimed[i])){omitted++;continue;}
+  counts.set(c.id,part);vertices+=c.geometry.length;bytes+=size;
+  for(const i of c.indices)if(!claimed[i]){claimed[i]=1;covered++;}
+  regions.push(r);
+ }
+ if(!regions.length)throw Error("No editable region could be recovered from the saved colours within the geometry budget. The approved overlay remains intact; try the free natural-region alternative.");
+ const coverage=covered/Math.max(1,marked),missingLabels=clean.labels.filter(l=>!counts.has(l.id)).map(l=>l.name);
+ const review=regionTraceReviewSchema.parse({coverage,marked,covered,missingLabels});
+ return {regions:proposedNaturalRegionsSchema.parse(regions),coverage,omitted,review};
 }
