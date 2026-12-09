@@ -169,7 +169,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     if(busy||guidedBusy||pending||workspaceUnavailable||!savedRow||savedRow.draft.coastlineLocked||!savedPreview)return;
     setGuidedBusy(true);setErr(null);
     try{
-      const response=await changeGuided({data:{projectId,expected:savedRow.revision,action:{kind:"lock"}});
+      const response=await changeGuided({data:{projectId,expected:savedRow.revision,action:{kind:"lock"}}});
       if(!response.ok)throw Error(response.error);
       cacheGuidedRevision(response.current);
       if(scopeRef.current===scope){document.getElementById("atlas-guided-world")?.scrollIntoView({behavior:"smooth",block:"start"});}
