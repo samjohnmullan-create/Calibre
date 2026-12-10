@@ -5,8 +5,10 @@ export const namedContinentAssignmentSchema=z.object({entryId:id,anchor:z.number
 export const namedContinentAssignmentsSchema=z.array(namedContinentAssignmentSchema).max(60).refine(a=>new Set(a.map(x=>x.anchor)).size===a.length,"Each landmass can have only one continent identity.");
 export const namedRegionKindSchema=z.enum(["land","marine","subsurface"]);
 export type NamedRegionKind=z.infer<typeof namedRegionKindSchema>;
+export const namedAreaLayerSchema=z.enum(["unclassified","region","landform","coast","hydrology","corridor","frontier","marine","subsurface","state","political","administrative","disputed","historical"]);
+export type NamedAreaLayer=z.infer<typeof namedAreaLayerSchema>;
 export const namedRegionSchema=z.object({
- entryId:id,parentEntryId:id.nullable(),kind:namedRegionKindSchema,name:z.string().min(1).max(120),
+ entryId:id,parentEntryId:id.nullable(),kind:namedRegionKindSchema,layer:namedAreaLayerSchema.optional(),name:z.string().min(1).max(120),
  geometry:z.array(point).min(3).max(400),note:z.string().max(320)
 });
 export type NamedRegion=z.infer<typeof namedRegionSchema>;

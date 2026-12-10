@@ -129,9 +129,9 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
    if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="captureAndLock"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approveTerrainOverlay")setView("climate");if(action.kind==="approveEnvironment")setView("biomes");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="generateNaturalRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
   });
  }
- function runNamedPlan(kind:"continents"|"regions"|"authored",entryIds:string[]){
+ function runNamedPlan(kind:"continents"|"regions"|"authored"|"reconcile",entryIds:string[]){
   if(!row||!draft||draft.physical||draft.planning||draft.regionStage!=="open")return;
-  void work(async()=>{const r=await namedPlan({data:{projectId,expected:row.revision,kind,entryIds}});if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current===scope)setNotice(kind==="continents"?"Continent identity suggestions saved. Review the numbered outlines before approval.":kind==="authored"?"Authored coordinate proposals saved without an AI charge. Review the approximate outlines.":"Named region candidates saved. Review their parent-bound outlines and missing entries.");});
+  void work(async()=>{const r=await namedPlan({data:{projectId,expected:row.revision,kind,entryIds}});if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current===scope)setNotice(kind==="continents"?"Continent identity suggestions saved. Review the numbered outlines before approval.":kind==="authored"?"Authored coordinate proposals saved without an AI charge. Review the approximate outlines.":kind==="reconcile"?"Principal-region conflicts refined without an AI charge. Review the changed and unresolved outlines.":"Named area candidates saved. Review their layer, parent and missing entries.");});
  }
  function runRegionImage(direction:string){
   if(!row||!draft||draft.regionStage!=="open"||draft.planning||draft.physical)return;

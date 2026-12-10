@@ -3,7 +3,7 @@ import {describe,it,expect} from "vitest";
 import type {Pt} from "@/lib/ek/geometry";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
 import {namedGeographySchema} from "@/lib/ek/atlas-named-geography-schema";
-import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches} from "@/lib/ek/atlas-named-geography";
+import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions} from "@/lib/ek/atlas-named-geography";
 import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
 import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -85,5 +85,32 @@ describe("compact missing-continent matching",()=>{
   const plan=prepareContinentMatches(c,polarCoast,[{entryId:main,anchor:0}]);
   expect(plan.fixed).toContainEqual({entryId:polar.id,anchor:2});
   expect(plan.missing.map(m=>m.entry.id)).toEqual([other]);
+ });
+});
+
+describe("classified Atlas layers",()=>{
+ const classified=(id:string,type:string,name:string,layer:string)=>({...make(id,type,name),properties:[{key:"Atlas layer",value:layer}]});
+ it("distinguishes sovereign states, jurisdictions, physical features and legacy regions",()=>{
+  expect(namedAreaLayer(make(uid(101),"kingdom","State"))).toBe("state");
+  expect(namedAreaLayer(make(uid(102),"territory","Road compact"))).toBe("political");
+  expect(namedAreaLayer(make(uid(103),"region","Old region"))).toBe("unclassified");
+  expect(namedAreaLayer(classified(uid(104),"region","Crown Hills","landform"))).toBe("landform");
+ });
+ it("refines same-layer primary overlaps without trimming political or physical overlays",()=>{
+  const p=classified(uid(105),"region","Plain","region"),q=classified(uid(106),"region","Marches","region"),h=classified(uid(107),"region","Hills","landform"),s=classified(uid(108),"territory","Customs area","political");
+  const c=namedCatalog([...entries,p,q,h,s],[...edges,...[p,q,h,s].map(e=>link(e.id,main))],world,coast)!;
+  const outline=square(.16,.25,.20),over=square(.30,.25,.20);
+  const placed=[p,q,h,s].map((e,i)=>recoverNamedRegion(c.regions.find(t=>t.entry.id===e.id)!,i===1?over:outline,"Approximate",g,coast)!);
+  expect(placed.every(Boolean)).toBe(true);
+  const draft={...g,areas:placed};
+  expect(primaryRegionConflicts(draft,c)).toHaveLength(1);
+  expect(()=>validateNamedLore({...draft,approved:true},c,coast)).toThrow(/overlap/);
+  const result=reconcileNamedRegions(draft,c,coast,120000);
+  expect(primaryRegionConflicts(result.next,c)).toHaveLength(0);
+  expect(result.refined).toBe(1);
+  expect(result.next.areas.find(a=>a.entryId===h.id)?.geometry).toEqual(placed[2].geometry);
+  expect(result.next.areas.find(a=>a.entryId===s.id)?.geometry).toEqual(placed[3].geometry);
+  expect(()=>validateNamedLore({...result.next,approved:true},c,coast)).not.toThrow();
+  expect(draft.areas).toEqual(placed);
  });
 });

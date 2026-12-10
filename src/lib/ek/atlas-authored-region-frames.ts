@@ -2,7 +2,7 @@ import {bbox,type Pt} from "./geometry";
 import {polygonArea} from "./landmass";
 import {clipBiomeProposalToDryLand} from "./map-biome-clipping";
 import {regionBoundaryWithin,regionPayloadBytes} from "./atlas-region-vectors";
-import {eligibleNamedTarget,namedParentRings,validateNamedLore,type NamedCatalog} from "./atlas-named-geography";
+import {eligibleNamedTarget,namedAreaLayer,namedParentRings,validateNamedLore,type NamedCatalog} from "./atlas-named-geography";
 import {namedGeographySchema,type NamedGeography,type NamedRegion} from "./atlas-named-geography-schema";
 import type {ApprovedCoastlines} from "./approved-coastlines";
 export type AuthoredFrame={width:number;height:number};
@@ -66,6 +66,9 @@ export function proposeAuthoredRegions(g:NamedGeography,catalog:NamedCatalog,coa
  for(const target of catalog.regions){
   const id=target.entry.id,parent=target.parentEntryId;
   if(areas.some(a=>a.entryId===id)||target.kind==="marine"||!parent||!eligibleNamedTarget(g,target,coast))continue;
+  const layer=namedAreaLayer(target.entry);
+  // Explicit feature/corridor/jurisdiction extents are location hints, not polygons.
+  if(layer!=="region"&&layer!=="unclassified")continue;
   if(!frames.has(parent))frames.set(parent,readAuthoredFrame(bodies.get(parent)??""));
   const frame=frames.get(parent),rings=namedParentRings(g,parent,coast);
   if(!frame||rings.length!==1)continue;
@@ -75,7 +78,7 @@ export function proposeAuthoredRegions(g:NamedGeography,catalog:NamedCatalog,coa
   const placed=fitAuthoredExtent(frame,range,rings[0]);
   if(!placed){issues.set(id,"Authored coordinate extent does not fit a coherent outline on the current silhouette. Review its geography separately.");continue;}
   const [x0,x1,y0,y1]=range;
-  const area:NamedRegion={entryId:id,parentEntryId:parent,kind:target.kind,name:target.entry.name.slice(0,120),geometry:placed.geometry,note:("Authored body-text extent X"+x0+"–"+x1+" Y"+y0+"–"+y1+" in "+frame.width+" × "+frame.height+" km frame. "+placed.method+" to the accepted coastline; largest valid connected piece ("+Math.round(placed.fit*100)+"% of fitted area). Approximate boundary for review, not an exact survey.").slice(0,320)};
+  const area:NamedRegion={entryId:id,parentEntryId:parent,kind:target.kind,layer,name:target.entry.name.slice(0,120),geometry:placed.geometry,note:("Authored body-text extent X"+x0+"–"+x1+" Y"+y0+"–"+y1+" in "+frame.width+" × "+frame.height+" km frame. "+placed.method+" to the accepted coastline; largest valid connected piece ("+Math.round(placed.fit*100)+"% of fitted area). Approximate boundary for review, not an exact survey.").slice(0,320)};
   const next=[...areas,area];
   if(next.length>80||next.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(next)>maxBytes){issues.set(id,"Named geography geometry budget reached; review smaller outlines.");continue;}
   areas.push(area);issues.delete(id);recovered++;
