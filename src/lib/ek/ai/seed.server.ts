@@ -72,7 +72,7 @@ export async function runStructured<T extends z.ZodTypeAny>(schema:T,instruction
  }
  if(!response.ok){
   if(!response.bodyUsed)await response.body?.cancel().catch(()=>{});
-  console.warn("Spark OpenRouter status",{model:selected,status:response.status});
+  console.warn("Spark OpenRouter status",{model:selected,task:options?.label??"structured",status:response.status});
   throw statusError(response.status);
  }
  const data=await response.json().catch(()=>null),choice=data?.choices?.[0];
