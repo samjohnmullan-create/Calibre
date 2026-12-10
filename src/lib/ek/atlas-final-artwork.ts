@@ -9,6 +9,7 @@ export const atlasFinalArtworkSchema=z.object({
  id:z.string().uuid(),artist:atlasFinalArtistSchema,
  width:z.number().int().min(1024).max(8192),height:z.number().int().min(512).max(4096),
  mime:z.enum(["image/png","image/webp","image/jpeg"]),bytes:z.number().int().positive().max(ATLAS_FINAL_MAX_BYTES),
+ styleRef:z.string().min(1).max(128).optional(),
 }).refine(a=>a.artist==="seedream45"||a.artist==="seedream55"?Math.abs(a.width/a.height-2)<=.02&&a.width*a.height<=17000000:a.width===a.height*2&&a.width<=4096,"Final artwork must be a full 2:1 globe within the native pixel budget.");
 export type AtlasFinalArtwork=z.infer<typeof atlasFinalArtworkSchema>;
 // The size string for tier-based artists is a routing/billing class, not an asserted native dimension.

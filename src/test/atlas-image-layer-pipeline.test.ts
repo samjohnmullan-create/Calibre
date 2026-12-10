@@ -178,6 +178,7 @@ it("keeps native final art metadata bounded and does not pass flat planning colo
 it("accepts native Seedream 4K-tier rectangular dimensions above 4096px without enlarging the stored image",()=>{
  const art={id:"00000000-0000-4000-8000-000000000003",artist:"seedream45",width:5760,height:2880,mime:"image/jpeg",bytes:100000};
  expect(atlasFinalArtworkSchema.parse(art).width).toBe(5760);
+ expect(atlasFinalArtworkSchema.parse({...art,styleRef:"builtin:painted"}).styleRef).toBe("builtin:painted");
  expect(atlasFinalArtworkSchema.safeParse({...art,width:8192,height:4096}).success).toBe(false);
  expect(atlasFinalArtworkSchema.safeParse({...art,height:2160}).success).toBe(false);
  expect(atlasFinalArtworkSchema.safeParse({...art,artist:"gpt"}).success).toBe(false);

@@ -1,4 +1,4 @@
-import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
+import {artworkLandMask,correctFloatingPolarIce} from "@/lib/ek/map-artwork-mask";
 import {isWater} from "@/lib/ek/landmass";
 import {earthLandMask,EARTH_W,EARTH_H} from "@/lib/ek/atlas-earth-screen";
 import { describe,expect,it } from "vitest";
@@ -99,4 +99,31 @@ it("rejects a recognizable Earth substitution for an invented world without reje
  expect(blocksPlannedArtwork({...result,landOverlap:.85},true)).toBe(true);
  const expected=Uint8Array.from({length:EARTH_W*EARTH_H},(_,i)=>Number((i%EARTH_W+.5)/EARTH_W>.1&&(i%EARTH_W+.5)/EARTH_W<.35&&(Math.floor(i/EARTH_W)+.5)/EARTH_H>.18&&(Math.floor(i/EARTH_W)+.5)/EARTH_H<.58));
  expect(reviewWorldArtwork(plan,expected,EARTH_W,EARTH_H,true).earthSubstitution).toBeUndefined();
+});
+
+
+it("recovers connected muted seawater while preserving isolated green vegetation",()=>{
+ const w=20,h=10,rgba=new Uint8ClampedArray(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const color=x<6?[75,111,135]:x<10?[158,174,151]:x<12?[121,137,130]:[210,183,115];
+  rgba.set([...color,255],(y*w+x)*4);
+ }
+ // Strong blue grows through compatible muted grey-green-blue water.
+ // An olive forest band is a barrier: b-r is too negative.
+ const actual=artworkLandMask(rgba,w,h);
+ expect(actual[4*w+2]).toBe(0);expect(actual[4*w+8]).toBe(0);
+ expect(actual[4*w+12]).toBe(1);
+ for(let y=0;y<h;y++)for(let x=12;x<15;x++)rgba.set([113,137,106,255],(y*w+x)*4);
+ // Put a warm-toned barrier between the ocean and the olive forest.
+ for(let y=0;y<h;y++)rgba.set([210,183,115,255],(y*w+11)*4);
+ const next=artworkLandMask(rgba,w,h);
+ expect(next[4*w+13]).toBe(1);
+});
+it("recognises pale floating ice beyond the schematic ice edge but does not erase permanent land or tropical snow",()=>{
+ const w=20,h=100,rgba=new Uint8ClampedArray(w*h*4),land=new Uint8Array(w*h),mask=new Uint8Array(w*h).fill(1);
+ for(let i=0;i<mask.length;i++)rgba.set([230,230,225,255],i*4);
+ land[9*w+2]=1;
+ rgba.set([216,188,112,255],(9*w+3)*4);
+ correctFloatingPolarIce(mask,rgba,w,h,land,{north:"ice",south:"land"},(_,y)=>y<.075);
+ expect(mask[9*w+1]).toBe(0);expect(mask[9*w+2]).toBe(1);expect(mask[9*w+3]).toBe(1);expect(mask[25*w+1]).toBe(1);expect(mask[99*w+1]).toBe(1);
 });
