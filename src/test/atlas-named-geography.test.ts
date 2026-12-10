@@ -3,7 +3,7 @@ import {describe,it,expect} from "vitest";
 import type {Pt} from "@/lib/ek/geometry";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
 import {namedGeographySchema} from "@/lib/ek/atlas-named-geography-schema";
-import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly} from "@/lib/ek/atlas-named-geography";
+import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches} from "@/lib/ek/atlas-named-geography";
 import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
 import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -65,5 +65,25 @@ describe("lore-first geography",()=>{
   expect(old.namedGeography).toBeUndefined();
   expect(changeGuidedDraft(d,{kind:"reopenNamedRegions"}).regionStage).toBe("open");
   expect(changeGuidedDraft(d,{kind:"unlock"}).namedGeography).toBeUndefined();
+ });
+});
+
+describe("compact missing-continent matching",()=>{
+ it("never overwrites the existing manual mainland assignment and rejects reused anchors",()=>{
+  const fixed=[{entryId:main,anchor:0}],plan=prepareContinentMatches(catalog,coast,fixed);
+  const otherIndex=catalog.continents.findIndex(e=>e.id===other),mainIndex=catalog.continents.findIndex(e=>e.id===main);
+  expect(plan.missing.map(m=>m.entry.id)).toEqual([other]);
+  expect(plan.summary[0].fixedLore).toBe(mainIndex);
+  expect(plan.summary[0]).not.toHaveProperty("outline");
+  expect(mergeContinentMatches(catalog,coast,plan,[{lore:mainIndex,anchor:1},{lore:otherIndex,anchor:0},{lore:otherIndex,anchor:1}])).toEqual([...fixed,{entryId:other,anchor:1}]);
+  expect(fixed).toEqual([{entryId:main,anchor:0}]);
+ });
+ it("recognises a unique explicit polar outline without confusing its large rectangular area with a mainland",()=>{
+  const polar=make(uid(98),"continent","South pole","The South Pole of Annwn — permanent land.");
+  const polarCoast=approvedCoastlinesSchema.parse({...coast,rings:[...coast.rings,square(0,.85,1,.15)],poles:{north:"ice",south:"land"}});
+  const c=namedCatalog([...entries,polar],[...edges,link(polar.id,world)],world,polarCoast)!;
+  const plan=prepareContinentMatches(c,polarCoast,[{entryId:main,anchor:0}]);
+  expect(plan.fixed).toContainEqual({entryId:polar.id,anchor:2});
+  expect(plan.missing.map(m=>m.entry.id)).toEqual([other]);
  });
 });

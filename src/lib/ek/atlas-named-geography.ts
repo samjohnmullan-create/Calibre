@@ -130,3 +130,40 @@ export function namedGeographyContext(g:NamedGeography|undefined,coast:ApprovedC
  const bounds=(pts:Pt[])=>{const b=bbox(pts);return [b.x0,b.y0,b.x1,b.y1].map(v=>v.toFixed(3)).join(",");};
  return "\nReviewed named geography; global normalized bounding boxes [west,north,east,south], not political borders. Preserve the recorded placements. "+g.assignments.map(a=>(names.get(a.entryId)??a.entryId)+" landmass "+(a.anchor+1)+" ["+bounds(coast.rings[a.anchor])+"]").join("; ")+". Regions: "+g.areas.map(a=>a.name+" ("+a.kind+") ["+bounds(a.geometry)+"]").join("; ")+". Do not render region labels or boundaries into base artwork.";
 }
+
+// The user owns all saved identities. Clear deterministic polar proposals
+// can be added, but the AI only receives unmatched lore as writable targets.
+export function prepareContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastlines,existing:NamedGeography["assignments"]){
+ const fixed=[...existing],occupied=new Set(existing.map(a=>a.anchor)),assigned=new Set(existing.map(a=>a.entryId));
+ for(const pole of ["northPole","southPole"] as const){
+  const candidates=catalog.continents.filter(e=>landmassRole(e)===pole&&!assigned.has(e.id));
+  if(candidates.length!==1)continue;
+  const e=candidates[0],anchors=coast.rings.map((_,i)=>i).filter(i=>!occupied.has(i)&&validNamedContinentAnchor(e,i,coast));
+  if(anchors.length!==1)continue;
+  fixed.push({entryId:e.id,anchor:anchors[0]});occupied.add(anchors[0]);assigned.add(e.id);
+ }
+ const missing=catalog.continents.flatMap((entry,lore)=>assigned.has(entry.id)?[]:[{entry,lore}]);
+ const summary=coast.rings.map((ring,anchor)=>{
+  const b=bbox(ring),owner=fixed.find(a=>a.anchor===anchor),round=(n:number)=>Math.round(n*10000)/10000;
+  return {anchor,mapNumber:anchor+1,area:round(polygonArea(ring)),bounds:[b.x0,b.y0,b.x1,b.y1].map(round),northPole:ring.some(p=>p[1]===0),southPole:ring.some(p=>p[1]===1),fixedLore:owner?catalog.continents.findIndex(e=>e.id===owner.entryId):null};
+ });
+ return {fixed,missing,summary};
+}
+export function mergeContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastlines,plan:ReturnType<typeof prepareContinentMatches>,matches:readonly {lore:number;anchor:number}[]){
+ const fixed=[...plan.fixed],occupied=new Set(fixed.map(a=>a.anchor)),assigned=new Set(fixed.map(a=>a.entryId)),allowed=new Set(plan.missing.map(m=>m.lore));
+ const usedNew=new Set<number>();
+ for(const m of matches){
+  const e=catalog.continents[m.lore];
+  if(!allowed.has(m.lore)||!e||occupied.has(m.anchor)||!validNamedContinentAnchor(e,m.anchor,coast))continue;
+  const role=landmassRole(e);
+  // Only a named island chain may acquire multiple new outlines in one
+  // automated match. Existing manual multi-outline choices remain intact.
+  if(assigned.has(e.id)&&(role!=="islands"||!usedNew.has(m.lore)))continue;
+  // A distinct named permanent pole has priority over ordinary landmasses.
+  const ring=coast.rings[m.anchor];
+  if(role!=="northPole"&&catalog.continents.some(c=>landmassRole(c)==="northPole")&&ring.some(p=>p[1]===0))continue;
+  if(role!=="southPole"&&catalog.continents.some(c=>landmassRole(c)==="southPole")&&ring.some(p=>p[1]===1))continue;
+  fixed.push({entryId:e.id,anchor:m.anchor});occupied.add(m.anchor);assigned.add(e.id);usedNew.add(m.lore);
+ }
+ return fixed;
+}

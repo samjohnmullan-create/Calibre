@@ -47,6 +47,14 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   await runStructured(schema,"review","source",null,"openai/gpt-6-astra","medium",{maxTokens:24000,label:"lore review"});
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.provider.sort).toBe("throughput");expect(body.reasoning.effort).toBe("low");expect(body.max_tokens).toBe(24000);
  });
+ it("gives only named Atlas tasks explicit bounded reasoning and extra output room",async()=>{
+  const request=vi.fn().mockImplementation(async()=>reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);
+  await runStructured(schema,"match","compact","data:image/png;base64,AAAA",undefined,"medium",{label:"atlas continent identity review",maxTokens:12000,reasoningEffort:"minimal"});
+  let body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.reasoning).toEqual({effort:"minimal",exclude:true});expect(body.max_tokens).toBe(12000);
+  await runStructured(schema,"regions","compact","data:image/png;base64,AAAA",undefined,"medium",{label:"atlas named region batch",maxTokens:24000,reasoningEffort:"low"});
+  body=JSON.parse(request.mock.calls[1][1].body);expect(body.reasoning.effort).toBe("low");expect(body.max_tokens).toBe(24000);
+  await runStructured(schema,"other","source","data:image/png;base64,AAAA",undefined,"medium");expect(JSON.parse(request.mock.calls[2][1].body).reasoning).toBeUndefined();
+ });
  it("explains missing configuration without calling a provider",async()=>{vi.stubEnv("OPENROUTER_API_KEY","");const request=vi.fn();vi.stubGlobal("fetch",request);await expect(runStructured(schema,"review","text",null)).rejects.toThrow("OpenRouter API key");expect(request).not.toHaveBeenCalled();});
  it("falls back only for a pre-inference schema rejection",async()=>{const request=vi.fn().mockResolvedValueOnce(Response.json({error:{message:"json_schema not supported"}},{status:400})).mockResolvedValueOnce(reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);await expect(runStructured(schema,"review","source",null)).resolves.toEqual({summary:"OK"});expect(request).toHaveBeenCalledTimes(2);expect(JSON.parse(request.mock.calls[1][1].body).response_format.type).toBe("json_object");});
  it("does not retry credit failures or invalid/partial output",async()=>{const request=vi.fn().mockResolvedValueOnce(Response.json({error:{}},{status:402})).mockResolvedValueOnce(reply('{"summary":123}')).mockResolvedValueOnce(reply('{"summary":"unfinished"}',"length"));vi.stubGlobal("fetch",request);await expect(runStructured(schema,"review","source",null)).rejects.toThrow("credits");expect(request).toHaveBeenCalledTimes(1);await expect(runStructured(schema,"review","source",null)).rejects.toThrow("invalid answer");expect(request).toHaveBeenCalledTimes(2);await expect(runStructured(schema,"review","source",null)).rejects.toThrow("ran out of space");expect(request).toHaveBeenCalledTimes(3);});
