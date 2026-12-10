@@ -201,15 +201,15 @@ function ImportWizard() {
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
         }
         if(named&&!editId&&!missingTerrain.includes("world plan")){
-          const defs=[{kind:"continent",category:"landmass",name:"Lore continents",color:"#a08c5b"},{kind:"land",category:"natural",name:"Lore named regions",color:"#73956b"},{kind:"marine",category:"natural",name:"Lore seas & straits",color:"#368db9"},{kind:"subsurface",category:"natural",name:"Lore subsurface regions",color:"#9270ba"}] as const;
+          const defs=[{kind:"continent",category:"landmass",name:"Lore continents",color:"#a08c5b"},{kind:"unclassified",category:"natural",name:"Lore named regions",color:"#73956b"},{kind:"region",category:"natural",name:"Lore principal regions",color:"#73956b"},{kind:"landform",category:"natural",name:"Lore landforms",color:"#99734c"},{kind:"coast",category:"natural",name:"Lore coastal features",color:"#bfa273"},{kind:"hydrology",category:"natural",name:"Lore river basins",color:"#427c9c"},{kind:"corridor",category:"infrastructure",name:"Lore transport corridors",color:"#b07a3c"},{kind:"frontier",category:"influence",name:"Lore frontier areas",color:"#bd9552"},{kind:"marine",category:"natural",name:"Lore seas & straits",color:"#368db9"},{kind:"subsurface",category:"natural",name:"Lore subsurface regions",color:"#9270ba"},{kind:"state",category:"political",name:"Lore sovereign states",color:"#c0504d"},{kind:"political",category:"political",name:"Lore political jurisdictions",color:"#a65c65"},{kind:"administrative",category:"political",name:"Lore administrative territories",color:"#d58d55"},{kind:"disputed",category:"influence",name:"Lore disputed claims",color:"#a0566f"},{kind:"historical",category:"influence",name:"Lore historical borders",color:"#8b8480"}] as const;
           let failedCount=0;
           for(const def of defs){
-            const items=def.kind==="continent"?named.continents:named.areas.filter(a=>a.kind===def.kind);if(!items.length)continue;
+            const items=def.kind==="continent"?named.continents:named.areas.filter(a=>(a.layer??(a.kind==="land"?"unclassified":a.kind))===def.kind);if(!items.length)continue;
             const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category",def.category).eq("name",def.name).limit(1).maybeSingle();
             let layer=existing.data,failed=!!existing.error;
             if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:def.category,color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
             if(layer&&!layer.locked&&!failed){
-              const rows=items.map((a,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:a.entryId,kind:"area",geometry:a.geometry as never,label:null,note:"Reviewed named geographic outline; existing lore relationship retained.",style:{fill:def.kind==="continent" ? .04 : .12,border:def.kind==="subsurface"?"dashed":"solid"} as never,sort:i}));
+              const rows=items.map((a,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:a.entryId,kind:"area",geometry:a.geometry as never,label:null,note:"Reviewed named area; "+def.name+"; existing lore relationship retained.",style:{fill:def.kind==="continent" ? .04 : .12,border:["subsurface","disputed","frontier","historical","corridor"].includes(def.kind)?"dashed":"solid"} as never,sort:i}));
               const written=await supabase.from("map_features").insert(rows);failed=!!written.error;
             }else failed=true;
             if(failed)failedCount+=items.length;

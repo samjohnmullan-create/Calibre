@@ -7,7 +7,7 @@ import {clipBiomeProposalToDryLand} from "./map-biome-clipping";
 import {effectiveAtlasLore,atlasGeographicScope,resolveGeographicRealms,type GeographicEntry,type LocationEdge} from "./geographic-realm";
 import {landmassRole} from "./atlas-silhouette-lore";
 import type {ApprovedCoastlines} from "./approved-coastlines";
-import {namedGeographyExportSchema,namedGeographySchema,type NamedGeography,type NamedGeographyExport,type NamedRegion,type NamedRegionKind} from "./atlas-named-geography-schema";
+import {namedAreaLayerSchema,namedGeographyExportSchema,namedGeographySchema,type NamedAreaLayer,type NamedGeography,type NamedGeographyExport,type NamedRegion,type NamedRegionKind} from "./atlas-named-geography-schema";
 
 export type NamedRegionTarget={entry:GeographicEntry;kind:NamedRegionKind;parentEntryId:string|null;parentIds:string[];group:string|null};
 export type NamedCatalog={world:GeographicEntry;continents:GeographicEntry[];regions:NamedRegionTarget[]};
@@ -26,6 +26,22 @@ export function namedRegionKind(entry:GeographicEntry):NamedRegionKind{
  if(/\b(subsurface|underground|subterranean)\b/i.test(summary)||/\bunder[- ]road\b/i.test(heading))return "subsurface";
  return "land";
 }
+/** Purpose and physical environment are independent. Old entries stay
+ * unclassified rather than being silently promoted to exclusive regions. */
+export function namedAreaLayer(entry:GeographicEntry):NamedAreaLayer{
+ const props=Array.isArray(entry.properties)?entry.properties:[];
+ const explicit=namedAreaLayerSchema.safeParse(String(props.find(p=>p&&typeof p.key==="string"&&p.key.trim().toLowerCase()==="atlas layer")?.value??"").trim().toLowerCase());
+ if(explicit.success)return explicit.data;
+ if(entry.type==="kingdom")return "state";
+ if(entry.type==="territory")return "political";
+ const kind=namedRegionKind(entry);
+ return kind==="land"?"unclassified":kind;
+}
+export const namedAreaLayerLabels:Record<NamedAreaLayer,string>={unclassified:"Unclassified areas",region:"Principal surface regions",landform:"Landforms & mountains",coast:"Coastal features",hydrology:"River basins & watersheds",corridor:"Transport corridors",frontier:"Frontier areas",marine:"Seas & straits",subsurface:"Underground geography",state:"Sovereign states",political:"Political jurisdictions",administrative:"Administrative territories",disputed:"Disputed claims",historical:"Historical borders"};
+export function namedLayerForArea(a:NamedRegion,catalog?:NamedCatalog|null):NamedAreaLayer{
+ const target=catalog?.regions.find(t=>t.entry.id===a.entryId);
+ return target?namedAreaLayer(target.entry):a.layer??(a.kind==="land"?"unclassified":a.kind);
+}
 export function namedCatalog(entries:readonly GeographicEntry[],edges:readonly LocationEdge[],worldId:string|null,coast:ApprovedCoastlines):NamedCatalog|null{
  if(!worldId)return null;
  const scoped=atlasGeographicScope(effectiveAtlasLore(entries,edges),worldId),world=scoped.find(e=>e.id===worldId&&e.type==="world");
@@ -36,7 +52,7 @@ export function namedCatalog(entries:readonly GeographicEntry[],edges:readonly L
   return role==="northPole"?coast.poles.north==="land":role==="southPole"?coast.poles.south==="land":true;
  }).sort((a,b)=>a.name.localeCompare(b.name));
  const eligible=new Set(continents.map(e=>e.id)),resolved=resolveGeographicRealms(entries,edges);
- const regions=scoped.filter(e=>e.type==="region").sort((a,b)=>a.name.localeCompare(b.name)).map(entry=>{
+ const regions=scoped.filter(e=>["region","kingdom","territory"].includes(e.type)&&namedAreaLayer(e)!=="historical").sort((a,b)=>a.name.localeCompare(b.name)).map(entry=>{
   const kind=namedRegionKind(entry),parentIds=[...(resolved.get(entry.id)?.ancestors??[])].filter(id=>continentIds.has(id)).sort();
   const parentEntryId=parentIds.length===1?parentIds[0]:null;
   // Shared or absent terrestrial parents must be corrected in lore.
@@ -63,8 +79,8 @@ function nearParent(geometry:Pt[],parents:Pt[][]){
  const a=bbox(geometry);
  return parents.some(p=>{const b=bbox(p),margin=.025;return a.x0<=b.x1+margin&&a.x1>=b.x0-margin&&a.y0<=b.y1+margin&&a.y1>=b.y0-margin;});
 }
-/** This validation runs for saved drafts and final import. Overlap between
- * named region entries is intentional; the source is not a colour partition. */
+/** Physical containment applies to every outline. Legacy drafts and independent
+ * layers may overlap; explicit principal-region conflicts are reviewed separately. */
 export function validateNamedGeometry(g:NamedGeography,coast:ApprovedCoastlines){
  if(g.assignments.some(a=>!coast.rings[a.anchor]))throw Error("A named continent has no approved landmass.");
  for(const r of g.areas){
@@ -85,7 +101,45 @@ export function validateNamedLore(g:NamedGeography,catalog:NamedCatalog|null,coa
   const target=regions.get(r.entryId);
   if(!target||!target.group||r.kind!==target.kind||r.parentEntryId!==target.parentEntryId)throw Error("A named region's lore or parent continent has changed. Review the region placement again.");
  }
+ if(g.approved&&primaryRegionConflicts(g,catalog).length)throw Error("Principal surface regions overlap. Reopen the region review and refine their boundaries before approval.");
  return validateNamedGeometry(g,coast);
+}
+function overlapsPrincipal(a:NamedRegion,b:NamedRegion){
+ if(a.parentEntryId!==b.parentEntryId||a.kind!=="land"||b.kind!=="land")return false;
+ const x=bbox(a.geometry),y=bbox(b.geometry);
+ if(x.x0>=y.x1||x.x1<=y.x0||x.y0>=y.y1||x.y1<=y.y0)return false;
+ try{return area(polygonClipping.intersection([close(a.geometry)],[close(b.geometry)]))>Math.min(1e-10,Math.min(polygonArea(a.geometry),polygonArea(b.geometry))*1e-8);}catch{return true;}
+}
+export function primaryRegionConflicts(g:NamedGeography,catalog:NamedCatalog){
+ const primary=g.areas.filter(a=>namedLayerForArea(a,catalog)==="region");
+ return primary.flatMap((a,i)=>primary.slice(i+1).filter(b=>overlapsPrincipal(a,b)).map(b=>({a,b})));
+}
+/** Free review-only refinement. Protect smaller, more local candidates first,
+ * subtract only genuine same-layer intersections, never expand an outline or
+ * move a location. Unsupported fragments stay unresolved, with old revisions
+ * intact. Political/cultural/physical overlay geometry is never cut here. */
+export function reconcileNamedRegions(g:NamedGeography,catalog:NamedCatalog,coast:ApprovedCoastlines,maxBytes:number){
+ if(g.approved||!g.continentsApproved)throw Error("Open the named geography review first.");
+ validateNamedLore(g,catalog,coast);
+ const classified=g.areas.map(a=>({...a,layer:namedLayerForArea(a,catalog)})),primary=classified.filter(a=>a.layer==="region").sort((a,b)=>polygonArea(a.geometry)-polygonArea(b.geometry)||a.entryId.localeCompare(b.entryId));
+ const retained:NamedRegion[]=[],issues=new Map(g.issues.map(i=>[i.entryId,i.reason]));let refined=0,unresolved=0;
+ for(const a of primary){
+  const blockers=retained.filter(b=>overlapsPrincipal(a,b));
+  if(!blockers.length){retained.push(a);continue;}
+  const geometry=clipBiomeProposalToDryLand(a.geometry,[a.geometry],blockers.map(b=>b.geometry));
+  const candidate=geometry?{...a,geometry,note:(a.note.slice(0,185)+" Refined to avoid overlapping principal surface regions; approximate review outline.").slice(0,320)}:null;
+  if(!candidate||polygonArea(candidate.geometry)<polygonArea(a.geometry)*.35||!regionBoundaryWithin(candidate.geometry,a.geometry)||retained.some(b=>overlapsPrincipal(candidate,b))){
+   issues.set(a.entryId,"The old extent conflicts with neighbouring principal regions and has no substantial simple remainder. Refine this location separately.");unresolved++;continue;
+  }
+  retained.push(candidate);issues.delete(a.entryId);refined++;
+ }
+ const byId=new Map(retained.map(a=>[a.entryId,a]));
+ const areas=classified.flatMap(a=>a.layer==="region"?(byId.has(a.entryId)?[byId.get(a.entryId)!]:[]):[a]);
+ if(areas.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(areas)>maxBytes)throw Error("Refined outlines exceed the saved geometry budget. Review smaller candidates individually.");
+ const next=namedGeographySchema.parse({...g,areas,issues:[...issues].map(([entryId,reason])=>({entryId,reason})).slice(0,80),approved:false});
+ validateNamedLore(next,catalog,coast);
+ if(primaryRegionConflicts(next,catalog).length)throw Error("Some principal region intersections could not be resolved.");
+ return {next,refined,unresolved};
 }
 export function missingNamedContinents(g:NamedGeography,catalog:NamedCatalog){return catalog.continents.filter(e=>!g.assignments.some(a=>a.entryId===e.id));}
 export function missingNamedRegions(g:NamedGeography,catalog:NamedCatalog){return catalog.regions.filter(r=>!g.areas.some(a=>a.entryId===r.entry.id));}
@@ -97,7 +151,7 @@ export function recoverNamedRegion(target:NamedRegionTarget,geometry:Pt[],reason
  const parents=namedParentRings(g,target.parentEntryId,coast);
  const clipped=target.kind==="marine"?clipBiomeProposalToDryLand(geometry,[whole],coast.rings):clipBiomeProposalToDryLand(geometry,parents);
  if(!clipped||polygonArea(clipped)<Math.max(1e-6,polygonArea(geometry)*.35))return null;
- const region:NamedRegion={entryId:target.entry.id,name:target.entry.name.slice(0,120),parentEntryId:target.parentEntryId,kind:target.kind,geometry:clipped,note:(reason+(polygonArea(clipped)<polygonArea(geometry)*.999?" · Clipped to permitted geography.":"")).slice(0,320)};
+ const region:NamedRegion={entryId:target.entry.id,name:target.entry.name.slice(0,120),parentEntryId:target.parentEntryId,kind:target.kind,layer:namedAreaLayer(target.entry),geometry:clipped,note:(reason+(polygonArea(clipped)<polygonArea(geometry)*.999?" · Clipped to permitted geography.":"")).slice(0,320)};
  try{validateNamedGeometry({...g,areas:[region]},coast);return region;}catch{return null;}
 }
 /** Merge only the requested batch. Never erase successful other batches,
@@ -117,18 +171,19 @@ export function materializeNamedGeography(g:NamedGeography|undefined,coast:Appro
  if(!g?.approved)return undefined;
  validateNamedLore(g,catalog,coast);
  const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));
- return namedGeographyExportSchema.parse({worldEntryId:g.worldEntryId,realmId:g.realmId,continents:g.assignments.map(a=>({...a,name:names.get(a.entryId)!.slice(0,120),geometry:coast.rings[a.anchor]})),areas:g.areas});
+ return namedGeographyExportSchema.parse({worldEntryId:g.worldEntryId,realmId:g.realmId,continents:g.assignments.map(a=>({...a,name:names.get(a.entryId)!.slice(0,120),geometry:coast.rings[a.anchor]})),areas:g.areas.map(a=>({...a,layer:namedLayerForArea(a,catalog)}))});
 }
 export function validateNamedExport(value:NamedGeographyExport,coast:ApprovedCoastlines,catalog:NamedCatalog|null){
  const v=namedGeographyExportSchema.parse(value);
  if(v.continents.some(c=>JSON.stringify(c.geometry)!==JSON.stringify(coast.rings[c.anchor])))throw Error("Named continent outlines no longer match the world plan.");
+ if(v.areas.some(a=>a.layer!==undefined&&a.layer!==namedLayerForArea(a,catalog)))throw Error("A named area classification changed. Review its placement again.");
  validateNamedLore({worldEntryId:v.worldEntryId,realmId:v.realmId,assignments:v.continents.map(({entryId,anchor})=>({entryId,anchor})),continentsApproved:true,areas:v.areas,issues:[],approved:true},catalog,coast);
  return v;
 }
 export function namedGeographyContext(g:NamedGeography|undefined,coast:ApprovedCoastlines,names:ReadonlyMap<string,string>){
  if(!g?.approved)return "";
  const bounds=(pts:Pt[])=>{const b=bbox(pts);return [b.x0,b.y0,b.x1,b.y1].map(v=>v.toFixed(3)).join(",");};
- return "\nReviewed named geography; global normalized bounding boxes [west,north,east,south], not political borders. Preserve the recorded placements. "+g.assignments.map(a=>(names.get(a.entryId)??a.entryId)+" landmass "+(a.anchor+1)+" ["+bounds(coast.rings[a.anchor])+"]").join("; ")+". Regions: "+g.areas.map(a=>a.name+" ("+a.kind+") ["+bounds(a.geometry)+"]").join("; ")+". Do not render region labels or boundaries into base artwork.";
+ return "\nReviewed named geography; global normalized bounding boxes [west,north,east,south]. Layers distinguish landscape, physical features and political claims; a bounding box is not a surveyed border. Preserve the reviewed positions. "+g.assignments.map(a=>(names.get(a.entryId)??a.entryId)+" landmass "+(a.anchor+1)+" ["+bounds(coast.rings[a.anchor])+"]").join("; ")+". Regions: "+g.areas.map(a=>a.name+" ("+(a.layer??a.kind)+") ["+bounds(a.geometry)+"]").join("; ")+". Do not render region labels or boundaries into base artwork.";
 }
 
 // The user owns all saved identities. Clear deterministic polar proposals
