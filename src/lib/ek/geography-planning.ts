@@ -130,8 +130,8 @@ const SPEED:Record<PlanningTravel,number>={foot:30,horse:60,caravan:25,ship:160}
 export type PlannedRoute={points:Pt[];km:number;days:number;climbM:number;mode:PlanningTravel};
 /** Least-cost grid route with slope and climate penalties. No water crossing for land routes;
  * no land crossing for ships, no diagonal corner cutting, no automatic bridges. */
-export function planTerrainRoute(g:PlanningGrid,a:Pt,b:Pt,mode:PlanningTravel):PlannedRoute|null{
- if(!validGrid(g))return null;const start=pointCell(g,a),end=pointCell(g,b),sea=mode==="ship",pass=(i:number)=>i>=0&&(sea?!g.land[i]:!!g.land[i]);
+export function planTerrainRoute(g:PlanningGrid,a:Pt,b:Pt,mode:PlanningTravel,options?:{snowWater?:Float32Array}):PlannedRoute|null{
+ if(!validGrid(g)||options?.snowWater&&(options.snowWater.length!==g.land.length||options.snowWater.some(v=>!Number.isFinite(v)||v<0)))return null;const start=pointCell(g,a),end=pointCell(g,b),sea=mode==="ship",pass=(i:number)=>i>=0&&(sea?!g.land[i]:!!g.land[i]);
  if(start===end||!pass(start)||!pass(end))return null;
  const n=g.land.length,dist=new Float64Array(n).fill(Infinity),prev=new Int32Array(n).fill(-1),heap=new Heap();dist[start]=0;heap.push({id:start,cost:0});
  while(true){const next=heap.pop();if(!next)break;const {id,cost}=next;if(cost!==dist[id])continue;if(id===end)break;
@@ -141,7 +141,9 @@ export function planTerrainRoute(g:PlanningGrid,a:Pt,b:Pt,mode:PlanningTravel):P
    const km=Math.max(.001,kmBetween(g,id,o.id)),grade=sea?0:Math.abs(g.heightM[o.id]-g.heightM[id])/(km*1000);
    if(!sea&&grade>(mode==="foot"?.45:mode==="horse"?.30:.20))continue;
    const heat=sea?0:Math.max(0,Math.abs(g.temperature[o.id]-16)-15)/50,wet=sea?0:Math.max(0,g.rain[o.id]-1800)/6000;
-   const weight=km*(1+grade*(mode==="caravan"?12:mode==="horse"?9:6)+heat+wet)/SPEED[mode];
+   // Snow water-equivalent is a modelled precipitation index, not snow depth.
+   const snow=sea||!options?.snowWater?0:Math.min(2,options.snowWater[o.id]/180)*(mode==="caravan"?1.3:mode==="horse"?1:.7);
+   const weight=km*(1+grade*(mode==="caravan"?12:mode==="horse"?9:6)+heat+wet+snow)/SPEED[mode];
    if(cost+weight<dist[o.id]){dist[o.id]=cost+weight;prev[o.id]=id;heap.push({id:o.id,cost:dist[o.id]});}
   }
  }

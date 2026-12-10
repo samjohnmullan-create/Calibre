@@ -43,6 +43,7 @@ import { useFeatures, useLayers, useLoreIndex, useMaps, useMyRole, useRelationsh
 import { FieldGuideButton } from "@/components/ek/FieldGuide";
 import { projectIntoChild, projectIntoParent, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, type Pt, type Rect } from "@/lib/ek/geometry";
 import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
+import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "@/lib/ek/atlas-placement-history";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { DetailRegionPanel } from "@/components/ek/ai/DetailRegionPanel";
@@ -466,7 +467,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (!entry) return;
     if(year!==null||f.valid_from!=null||f.valid_to!=null||f.is_secret||!f.geometry.length)return; // Historical placements must not rewrite present-day undated relationships.
     const pt = anchorOf(f);
-    let chain = enclosingEntries(pt, features.filter((x) => x.id !== f.id&&!x.is_secret&&featureAtDate(x,false)), f.lore_entry_id);
+    let chain = enclosingEntries(pt, features.filter((x) => x.id !== f.id&&!x.is_secret&&x.valid_from==null&&x.valid_to==null&&featureAtDate(x,false)&&(!x.layer_id||layerById.get(x.layer_id)?.category!=="fog"&&layerById.get(x.layer_id)?.visible)), f.lore_entry_id);
     if (tf) chain = [...chain, ...enclosingEntries(projectIntoParent(tf, [{ kind: "marker", geometry: [pt] }], 0)[0]?.parentPt ?? pt, parentFeats.filter(x=>!x.is_secret&&x.valid_from==null&&x.valid_to==null), f.lore_entry_id)];
     if (map.lore_entry_id && map.lore_entry_id !== f.lore_entry_id) chain.push(map.lore_entry_id);
     const nearest = chain.find(id=>permittedLore.some(e=>e.id===id&&!e.is_secret&&isCanonical(e.properties)&&featureAtDate({lore_entry_id:id},false))) ?? null;
@@ -474,7 +475,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (!add && !remove.length) return;
     if(!MULTI_PLACE_TYPES.includes(entry.type)&&relationships.some(r=>r.rel_type==="located_within"&&r.source_id===entry.id&&r.notes!==AUTO_FOUND_NOTE&&r.target_id!==nearest)){toast.info("Placement saved. Existing authored location differs; review the lore relationship.");return;}
     const removed = relationships.filter((r) => remove.includes(r.id));
-    if (remove.length) await supabase.from("entity_relationships").delete().in("id", remove);
+    if(remove.length){toast.info("Mapped location differs from the previous automatic location link. Review Connections on the lore entry.");return;}
     let addedId: string | null = null;
     if (add) {
       const { data, error } = await supabase.from("entity_relationships").insert({ project_id: projectId, source_id: entry.id, target_id: add, rel_type: "located_within", notes: AUTO_FOUND_NOTE }).select("id").single();
@@ -717,9 +718,17 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (!markerLayers(layers, lens).some((l) => l.id === layerId)) { toast.error("The selected layer is hidden, locked or unavailable in this lens."); return; }
     placementBusy.current = true; setPlacing(true);
     try {
-      const feature = libraryMarker(libraryEntry, projectId, map.id, layerId, point, features.length);
+      const feature = {...libraryMarker(libraryEntry, projectId, map.id, layerId, point, features.length),...recordedPlacementPeriod(year)};
+      if(year!==null&&!chronologyReady)throw Error("Map calendar unavailable.");
+      if(!featureAtDate(feature))throw Error("This lore does not exist in the chosen map era.");
+      if(singleLocationType(libraryEntry.type)){
+        const latest=await supabase.from("map_features").select("*").eq("project_id",projectId).eq("map_id",map.id).eq("lore_entry_id",libraryEntry.id).eq("kind","marker");
+        if(latest.error)throw latest.error;
+        const conflict=placementOverlapIssue(libraryEntry.type,feature,latest.data as unknown as Feature[]);if(conflict)throw Error(conflict);
+      }
       await run({ t: "create", f: feature });
-      setPlacedCount((n) => n + 1); toast.success(`${libraryEntry.name} placed`);
+      setPlacedCount((n) => n + 1); toast.success(`${libraryEntry.name} placed${year!==null?" in "+formatYear(year,mapCal):""}`);
+      if(singleLocationType(libraryEntry.type)){endLibraryPlacement(false);setSelected(feature.id);setInspectorCollapsed(false);}
     } catch (error) { toast.error(`Marker was not saved: ${(error as Error).message}`); }
     finally { placementBusy.current = false; setPlacing(false); }
   }
@@ -1095,7 +1104,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         )}
 
         {libraryPlacing && <div role="region" aria-label="Marker placement" className="absolute inset-x-2 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-md border bg-popover p-2 shadow-panel md:bottom-20">
-          <span role="status" className="min-w-0 flex-1 break-words text-xs"><b>{libraryEntry.name}</b><span className="block text-muted-foreground">{placing ? "Saving…" : `Placement active · ${placedCount} saved`}</span></span>
+          <span role="status" className="min-w-0 flex-1 break-words text-xs"><b>{libraryEntry.name}</b><span className="block text-muted-foreground">{placing ? "Saving…" : `Placement active · ${year===null?"undated":"year "+formatYear(year,mapCal)} · ${placedCount} saved`}</span></span>
           <Button variant="ghost" size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(true)}><X className="h-4 w-4" />Cancel</Button>
           <Button size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(false)}><Check className="h-4 w-4" />Done</Button>
         </div>}

@@ -1,5 +1,5 @@
 import type {MapRow,Feature,Layer,LoreEntry} from "./api";
-import type {Pt} from "./geometry";
+import {bbox,centroid,pointInPolygon,type Pt} from "./geometry";
 import {atlasSurvey,mappedRoadLegs,recordedJourney} from "./atlas-survey";
 import {mapNetworkFrame,crossMapNetwork,MAX_NETWORK_MAPS} from "./atlas-network";
 import {lengthKm,TRAVEL} from "./distance";
@@ -13,7 +13,7 @@ export type SpatialMap=Pick<MapRow,"id"|"name"|"project_id"|"parent_map_id"|"rea
 export type SpatialLayer=Pick<Layer,"id"|"project_id"|"visible"|"category">;
 import type {LocalGeography} from "./atlas-detail-context";
 import type {TerrainEstimate} from "./atlas-terrain-context";
-export type SpatialRecord={kind:"location";mapId?:string;geography?:LocalGeography;id:string;name:string;map:string;featureId:string;point:Pt;within:string[];calibration:string|null}
+export type SpatialRecord={kind:"location";mapId?:string;geography?:LocalGeography;shape?:"marker"|"area";validFrom?:number|null;validTo?:number|null;id:string;name:string;map:string;featureId:string;point:Pt;within:string[];calibration:string|null}
  |{kind:"journey";mapId?:string;fromId?:string;toId?:string;origin?:Pt;destination?:Pt;terrain?:TerrainEstimate[];from:string;to:string;map:string;directKm:number|null;routeKm:number|null;routeNames:string[];travelDays:{method:string;days:number;kmPerDay:number}[];basis:string};
 const round=(v:number)=>Math.round(v*100)/100;
 const validPoint=(p:Pt)=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
@@ -75,10 +75,13 @@ export function spatialContext(input:{projectId:string;maps:readonly SpatialMap[
   results.push({kind:"journey",mapId:selected.map.id,fromId:a,toId:b,origin:selected.origin,destination:selected.destination,from:names(a),to:names(b),map:selected.map.name,directKm:selected.direct===null?null:round(selected.direct),routeKm:best?.journey?.km==null?null:round(best.journey.km),routeNames:best?.journey?.steps.map(s=>s.leg.name).slice(0,12)??[],travelDays:journeys.filter(v=>v.journey?.days!=null).map(v=>({method:v.method.label,days:round(v.journey!.days!),kmPerDay:v.method.kmPerDay})),basis:best?.journey?"Recorded connected routes; standard pace, no allowance for stops, weather or obstacles. Route distance shown for "+best.method.label+".":"Direct distance only; no verified connected route. Do not treat as journey length or time."});
   if(results.length>=8)break;
  }
- for(const id of ids){const choices=locations.get(id)??[];for(const choice of choices.slice(0,2)){
+ for(const id of ids){const choices=locations.get(id)??[];
+  // Area-only lore supplies a representative point, never a travel endpoint.
+  const areaChoices=features.filter(f=>f.lore_entry_id===id&&f.kind==="area"&&f.geometry.length>=3).slice(0,2).flatMap(f=>{const b=bbox(f.geometry),c=centroid(f.geometry);let p:Pt|null=pointInPolygon(c,f.geometry)?c:null;for(let y=0;!p&&y<12;y++)for(let x=0;!p&&x<12;x++){const q:Pt=[b.x0+(b.x1-b.x0)*(x+.5)/12,b.y0+(b.y1-b.y0)*(y+.5)/12];if(pointInPolygon(q,f.geometry))p=q;}return p?[{map:byMap.get(f.map_id)!,point:p,feature:f}]:[];});
+  for(const choice of (choices.length?choices:areaChoices).slice(0,2)){
   const f=choice.feature,m=choice.map;
   const within=enclosingEntries(choice.point,features.filter(x=>x.map_id===m.id),id).map(names).slice(0,8);
-  results.push({kind:"location",mapId:m.id,id,name:names(id),map:m.name,featureId:f.id,point:choice.point,within,calibration:m.calibration_status});
+  results.push({kind:"location",mapId:m.id,id,name:names(id),map:m.name,featureId:f.id,point:choice.point,within,calibration:m.calibration_status,shape:f.kind==="area"?"area":"marker",validFrom:f.valid_from,validTo:f.valid_to});
  }}
  return results.slice(0,24);
 }

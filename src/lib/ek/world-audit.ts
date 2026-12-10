@@ -2,6 +2,8 @@ import {canonState} from "./canon-status";
 import {readLivingChronology,journeySchedule,LIVING_CHRONOLOGY_KEY} from "./living-chronology";
 import {chronologyAxis,convertRealmYear,calendarForRealm,type StoredAnchor,type SharedEvent} from "./chronology";
 import {mapIntegrity} from "./atlas-integrity";
+import {locationConflicts} from "./atlas-placement-history";
+import {readJourneyPlans} from "./chapter-journeys";
 import {selectedSpeciesId,loreFact} from "./visual-lore";
 import {readRaces,selectedRaceId,groupTraitKeys,groupTraitIssue} from "./species-races";
 import {readPreparation,preparationSelections,PREPARATION_KEY} from "./natural-forge";
@@ -18,7 +20,7 @@ export type AuditData={
  relationships:Pick<Row<"entity_relationships">,"id"|"project_id"|"source_id"|"target_id"|"rel_type"|"valid_from"|"valid_to"|"notes">[];
  maps:Pick<Row<"maps">,"id"|"project_id"|"name"|"description"|"parent_map_id"|"realm_id"|"image_path"|"coverage"|"transform"|"calibration_status"|"span_km"|"width"|"height"|"lore_entry_id">[];
  features:Pick<Row<"map_features">,"id"|"project_id"|"map_id"|"lore_entry_id"|"kind"|"label"|"note"|"geometry"|"valid_from"|"valid_to"|"is_secret">[];
- chapters:(Pick<Row<"chapters">,"id"|"project_id"|"manuscript_id"|"title"|"summary"|"recap"|"content_text"|"year"|"location_id"|"pov_character_id"|"mentions"|"updated_at">&{year_realm_id?:string|null})[];
+ chapters:(Pick<Row<"chapters">,"id"|"project_id"|"manuscript_id"|"title"|"summary"|"recap"|"content_text"|"year"|"location_id"|"pov_character_id"|"mentions"|"updated_at">&{year_realm_id?:string|null;journey_plan?:unknown})[];
  books:Pick<Row<"manuscripts">,"id"|"project_id"|"title"|"synopsis"|"updated_at">[];
  realms:Pick<Row<"realms">,"id"|"project_id"|"name"|"description"|"parent_realm_id"|"kind">[];
  eras:(Pick<Row<"eras">,"id"|"project_id"|"name"|"description"|"start_year"|"end_year">&{calendar_id?:string|null})[];
@@ -144,6 +146,9 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
   if(!m||f.lore_entry_id&&!e)add("feature-link","Atlas","conflict","Unavailable map feature link","A feature points to a missing map or lore entry.","Repair the map feature.",refs,f.id);
   if(!validRange(f.valid_from,f.valid_to))add("feature-date","Chronology","conflict","Reversed map feature dates","The feature ends before it starts.","Correct the dates on the Atlas feature.",refs,f.id);
  }
+ for(const conflict of locationConflicts(d.features,d.maps,new Map(d.entries.filter(e=>canon(e)&&!e.is_secret).map(e=>[e.id,e.type])))){
+  const e=entries.get(conflict.a.lore_entry_id!),a=maps.get(conflict.a.map_id),b=maps.get(conflict.b.map_id);if(e&&a&&b)add("mapped-location-overlap","Atlas","review","Overlapping mapped locations",conflict.reason,"Inspect the two saved placements. Preserve historical versions and confirm which position is intended.",[loreRef(e),mapRef(a),mapRef(b)],conflict.a.id+":"+conflict.b.id);
+ }
  for(const e of d.eras)if(!validRange(e.start_year,e.end_year))add("era-date","Chronology","conflict","Reversed era dates",e.start_year+" → "+e.end_year,"Review the era in Timeline.",[{kind:"era",id:e.id,label:e.name}]);
  for(const c of d.chapters){
   const refs=[chapterRef(c)];
@@ -156,6 +161,10 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
     if(localYear===null)add("chapter-axis","Chronology","review","Chapter date needs a calendar","The chapter calendar and saved anchors do not establish a comparable date for this linked entry.","Review the chapter's calendar and temporal anchors before judging its active period.",[...refs,loreRef(e)],role);
     else if(outside(e.start_year,e.end_year,localYear))add("chapter-period","Writing","review",role+" outside recorded active period","The chapter year, interpreted in the selected or setting calendar, falls outside the linked entry's recorded active period.","Confirm the chapter calendar; flashbacks, ghosts and unusual world rules may be deliberate.",[...refs,loreRef(e)],role);
    }
+  }
+  for(const plan of readJourneyPlans(c.journey_plan)){
+   const actor=entries.get(plan.characterId),from=entries.get(plan.fromId),to=entries.get(plan.toId);
+   if(!actor||!from||!to)add("journey-reference","Writing","conflict","Unavailable journey plan reference","A saved chapter journey refers to missing character or place lore.","Review the chapter journey plan.",refs,plan.id);
   }
   for(const id of uniq(c.mentions??[]))if(!entries.has(id))add("chapter-mention","Writing","conflict","Unavailable chapter mention","A saved mention points to unavailable lore.","Repair or remove the obsolete mention.",refs,id);
  }
