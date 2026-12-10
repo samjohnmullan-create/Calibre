@@ -3,7 +3,7 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
 import {qk,useLoreIndex,useMaps} from "@/lib/ek/api";
 import {activeVisual,displayArtworkPath,visualHistory,MAX_VISUAL_REVISIONS} from "@/lib/ek/atlas-visual-revisions";
-import {saveVisualArtwork,restoreVisualArtwork} from "@/lib/ek/atlas-visual-revisions.client";
+import {saveVisualArtwork,restoreVisualArtwork} from "@/lib/ek/atlas-visual-storage";
 import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
 import {spanOf} from "@/lib/ek/distance";
 import {isCanonical} from "@/lib/ek/canon-status";
@@ -87,7 +87,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     p={...p,updated:result};
    }
    const review=await reviewDetailArtwork(p.updated,plan,aspect);
-   setPreview(p);setCheck(review);setMix(1);
+   const candidate=await loadImage(p.updated);setPreview(p);setCheck({...review,aspectMatches:review.aspectMatches&&Math.abs(Math.log((candidate.naturalWidth/candidate.naturalHeight)/aspect))<=.01&&(aspect!==2||candidate.naturalWidth===2*candidate.naturalHeight)});setMix(1);
   }catch(e){setError(e instanceof Error?e.message:"Artwork review failed.");}finally{setBusy(false);}
  }
  const safe=!!preview&&!!check?.aspectMatches&&(check.coastAgreement===null||check.coastAgreement>=80)&&calibrated&&basis===snapshot&&!physical.isError&&!physical.isPending&&(!current.scale.includes("world")||!!plan)&&approved&&(!current.visual_artwork||!!history)&&(history?.revisions.length??0)<MAX_VISUAL_REVISIONS;

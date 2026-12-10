@@ -13,7 +13,7 @@ export function visualHistory(m:VisualMap):VisualHistory|null{
  const p=visualHistorySchema.safeParse(m.visual_artwork);
  if(!p.success||p.data.basis!==m.image_path||!m.width||!m.height)return null;
  const prefix=m.project_id+"/maps/"+m.id+"/visual-";
- if(p.data.revisions.some(r=>![".webp",".png"].some(ext=>r.path===prefix+r.id+ext)||Math.abs(Math.log((r.width/r.height)/(m.width!/m.height!)))>.01))return null;
+ if(p.data.revisions.some(r=>![".webp",".png"].some(ext=>r.path===prefix+r.id+ext)||Math.abs(Math.log((r.width/r.height)/(m.width!/m.height!)))>.01||(m.width===m.height!*2&&r.width!==r.height*2)))return null;
  return p.data;
 }
 export function activeVisual(m:VisualMap){const h=visualHistory(m);return h?.revisions.find(r=>r.id===h.active)??null;}

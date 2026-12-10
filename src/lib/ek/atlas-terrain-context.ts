@@ -23,7 +23,7 @@ export function enrichSpatial(records:SpatialRecord[],physical:ReadonlyMap<strin
   const data=r.mapId?physical.get(r.mapId):null;if(!data)return r;
   try{
    if(r.kind==="location")return {...r,geography:localGeography(r.point,data)};
-   if(!r.routeKm&&r.origin&&r.destination&&budget>0){budget--;const terrain=terrainJourney(data,r.origin,r.destination,r.directKm);return terrain.length?{...r,terrain}:r;}
+   if(r.routeKm===null&&r.origin&&r.destination&&budget>0){budget--;const terrain=terrainJourney(data,r.origin,r.destination,r.directKm);return terrain.length?{...r,terrain}:r;}
   }catch{/* Missing or invalid physical data never becomes a guessed journey. */}
   return r;
  });

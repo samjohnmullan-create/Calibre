@@ -978,8 +978,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   if(layerCounts.has(ATLAS_UNLAYERED_OVERLAY))personalItems.push({id:ATLAS_UNLAYERED_OVERLAY,label:"Unlayered features",group:"Notes & other",count:layerCounts.get(ATLAS_UNLAYERED_OVERLAY)});
   if(kids.length&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_CHILD_OVERLAY,label:"Child map outlines & places",group:"Map references",count:kids.length});
   if(parent&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_PARENT_OVERLAY,label:"Inherited parent outlines",group:"Map references",count:inherited.length});
-  const displayUrl=!fogOn&&visualUrl?visualUrl:url;
-  const incorporatedChildren=new Set(!fogOn&&visualUrl?visual?.children??[]:[]);
+  const displayUrl=!fogOn&&visualUrl&&(globeOpen||lensId!=="physical")?visualUrl:url;
+  const incorporatedChildren=new Set(visualUrl&&displayUrl===visualUrl?visual?.children??[]:[]);
   const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
