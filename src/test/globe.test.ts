@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { globeMapFit, initialGlobeView, projectOnGlobe, turnGlobe } from "@/lib/ek/globe";
+import { globeMapFit, globeOpticalDetail, initialGlobeView, projectOnGlobe, turnGlobe } from "@/lib/ek/globe";
 
 describe("Atlas globe projection", () => {
   it("fits wide and narrow artwork without stretching or cropping", () => {
@@ -35,4 +35,16 @@ describe("Atlas globe projection", () => {
     expect(north.depth).toBeCloseTo(1);
     expect(projectOnGlobe([0.12, 1], view).depth).toBeCloseTo(-1);
   });
+});
+
+describe("Orbital rendering detail",()=>{
+ it("suppresses individual ocean detail at world scale and fades it in only at close projected radii",()=>{
+  expect(globeOpticalDetail(80)).toEqual([0,0]);
+  expect(globeOpticalDetail(320)[0]).toBe(0);
+  expect(globeOpticalDetail(500)[0]).toBeGreaterThan(0);
+  expect(globeOpticalDetail(500)[0]).toBeLessThan(.25);
+  expect(globeOpticalDetail(1000)).toEqual([1,1]);
+  const values=Array.from({length:30},(_,i)=>globeOpticalDetail(i*45));
+  expect(values.every((v,i)=>i===0||v.every((n,j)=>n>=values[i-1][j]&&n<=1))).toBe(true);
+ });
 });
