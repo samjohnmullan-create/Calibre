@@ -77,6 +77,55 @@ export const sparkCatalogue = createServerFn({ method: "GET" })
     };
   });
 
+
+/** Administrator-only, read-only dependency check. Never return secrets,
+ * private job IDs, provider response bodies or account balances. */
+export const sparkReadiness=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async({context})=>{
+ const access=await context.supabase.rpc("has_role",{_user_id:context.userId,_role:"admin"});
+ if(access.error||!access.data)throw Error("Administrator access required.");
+ const {sparkConfigChecks,sparkPriceCheck,SPARK_QUEUE_TABLES,SPARK_RESULT_BUCKETS}=await import("../spark-readiness");
+ const checks=sparkConfigChecks(process.env);
+ const prices=await context.supabase.rpc("list_coin_prices").then(r=>r.error?null:r.data).catch(()=>null);
+ checks.push(sparkPriceCheck(prices));
+ try{
+  const {supabaseAdmin}=await import("@/integrations/supabase/client.server");
+  // The durable tables are installed separately from the generated types.
+  const db=supabaseAdmin as unknown as import("@supabase/supabase-js").SupabaseClient;
+  const tables=await Promise.all(SPARK_QUEUE_TABLES.map(async name=>{
+   try{const r=await db.from(name).select("id",{head:true}).limit(1);return {name,ok:!r.error};}catch{return {name,ok:false};}
+  }));
+  const missing=tables.filter(t=>!t.ok).map(t=>t.name);
+  checks.push({id:"queue-storage",label:"Durable queue tables",state:missing.length?"warning":"pass",detail:missing.length?"Could not read: "+missing.join(", "):"All "+tables.length+" expected queue tables responded to read-only checks."});
+  const buckets=await db.storage.listBuckets();
+  const unsafe=SPARK_RESULT_BUCKETS.filter(id=>!buckets.data?.some(b=>b.id===id&&!b.public));
+  checks.push({id:"result-storage",label:"Private result storage",state:buckets.error?"unknown":unsafe.length?"warning":"pass",detail:buckets.error?"Storage availability could not be checked.":unsafe.length?"Missing or not private: "+unsafe.join(", "):"All expected result buckets exist and are private."});
+ }catch{
+  checks.push({id:"queue-storage",label:"Durable queue tables",state:"unknown",detail:"Service storage connection could not be checked."});
+ }
+ const runpodKey=process.env.RUNPOD_API_KEY?.trim();
+ const endpoints=[
+  ["SDXL studio","m7qp1e8j19141l"],
+  ["Character portraits",process.env.SPARK_RUNPOD_PORTRAIT_ENDPOINT??"qivsl84stixz8x"],
+  ["FLUX",process.env.SPARK_RUNPOD_FLUX_ENDPOINT??"h9kdaok8xww8x2"],
+  ["Qwen edit",process.env.SPARK_RUNPOD_QWEN_EDIT_ENDPOINT??"tel3vmevcexyrh"],
+ ] as const;
+ if(runpodKey)checks.push(...await Promise.all(endpoints.map(async([label,id])=>{
+  const result=(state:"pass"|"warning"|"unknown",detail:string)=>({id:"runpod:"+label,label:"Runpod · "+label,state,detail});
+  if(!/^[a-zA-Z0-9_-]+$/.test(id))return result("warning","Endpoint configuration is invalid.");
+  try{
+   const r=await fetch("https://api.runpod.ai/v2/"+id+"/health",{headers:{Authorization:"Bearer "+runpodKey},signal:AbortSignal.timeout(10000)});
+   if(!r.ok){await r.body?.cancel();return result("warning","Health request returned HTTP "+r.status+".");}
+   const data=await r.json() as {workers?:Record<string,number>;jobs?:Record<string,number>};
+   const w=data.workers;
+   if(!w||typeof w!=="object")return result("unknown","Worker status unavailable.");
+   const stalled=(w.throttled??0)+(w.unhealthy??0),ready=(w.ready??0)+(w.idle??0)+(w.running??0);
+   return result(stalled>0?"warning":ready>0?"pass":"unknown",stalled>0?"Worker throttled or unhealthy; an actual generation is not verified.":ready>0?"Endpoint responding with workers available; output not tested.":"Endpoint responding; no active workers. Cold-start capacity and output are unverified.");
+  }catch{return result("unknown","Health request could not be completed.");}
+ })));
+ const defaultImage=process.env.OPENROUTER_IMAGE_MODEL?.trim()||"openai/gpt-image-2.6-flare";
+ return {checks,defaultImage,checkedAt:new Date().toISOString()};
+});
+
 export const sparkImageTrial = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((v: unknown) => z.object({model:z.string().max(200).regex(/^[a-zA-Z0-9_.:/-]+$/),prompt:z.string().trim().min(1).max(3000),ratio:z.enum(["1:1","2:3","3:2"]),confirmed:z.literal(true)}).parse(v))

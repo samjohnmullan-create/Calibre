@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { sparkCatalogue, sparkImageTrial, sparkRunpodTrial, sparkModelLibrary, sparkModelLibraryAction } from "@/lib/ek/ai/spark-admin.functions";
+import { sparkCatalogue, sparkReadiness, sparkImageTrial, sparkRunpodTrial, sparkModelLibrary, sparkModelLibraryAction } from "@/lib/ek/ai/spark-admin.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import {sparkCatalogueChecks,type SparkDependencyCheck} from "@/lib/ek/spark-readiness";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   staticData: { sitemap: false },
@@ -123,7 +124,9 @@ function PriceRow({ label, coins, onSave }: { label: string; coins: number; onSa
 }
 
 function SparkControlCentre() {
-  const load = useServerFn(sparkCatalogue);
+  const load = useServerFn(sparkCatalogue),readinessFn=useServerFn(sparkReadiness);
+  const [diagnosticsOpen,setDiagnosticsOpen]=useState(false);
+  const readiness=useQuery({queryKey:["admin","spark-readiness"],enabled:diagnosticsOpen,queryFn:()=>readinessFn(),staleTime:60000,retry:false});
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
   const catalogue = useQuery({ queryKey: ["admin", "spark-catalogue"], queryFn: () => load(), staleTime: 60_000, retry: false });
@@ -134,6 +137,7 @@ function SparkControlCentre() {
     {catalogue.data?.connected && <p role="status" className="text-sm">OpenRouter connected · {catalogue.data.models.length} models found</p>}
     {catalogue.data?.error && catalogue.data.connected && <p role="status" className="text-sm text-muted-foreground">{catalogue.data.error}</p>}
     {catalogue.isError && <p role="alert" className="text-sm text-destructive">Connection check failed. Please retry.</p>}
+    <details className="rounded-lg border p-3 space-y-3" open={diagnosticsOpen} onToggle={e=>setDiagnosticsOpen(e.currentTarget.open)}><summary className="cursor-pointer font-medium">Spark system readiness · free diagnostics</summary><p className="text-xs text-muted-foreground">Checks configuration, database reads, private storage, model catalogue and worker health. This is not a paid end-to-end generation test and never changes models, prices or world data.</p>{diagnosticsOpen&&<>{readiness.isPending?<p className="text-sm">Checking Spark dependencies…</p>:readiness.isError?<p role="alert" className="text-sm text-destructive">System checks unavailable. Retry below.</p>:<><div className="space-y-1">{[...(readiness.data?.checks??[]),...sparkCatalogueChecks(catalogue.data,readiness.data?.defaultImage)].map((c:SparkDependencyCheck)=><div className="rounded border p-2 text-xs break-words" key={c.id}><div className="flex items-start justify-between gap-2"><b>{c.label}</b><span className={c.state==="warning"?"text-amber-600":c.state==="unknown"?"text-muted-foreground":"text-primary"}>{c.state==="pass"?"Check passed":c.state==="warning"?"Needs attention":"Unverified"}</span></div><p className="mt-1 text-muted-foreground">{c.detail}</p></div>)}</div>{readiness.data?.checkedAt&&<p className="text-xs text-muted-foreground">Checked {new Date(readiness.data.checkedAt).toLocaleString()}</p>}</>}<Button size="sm" variant="outline" disabled={readiness.isFetching||catalogue.isFetching} onClick={()=>void Promise.allSettled([readiness.refetch(),catalogue.refetch()])}>Refresh free diagnostics</Button></>}</details>
     <div className="flex flex-wrap gap-2"><Input className="min-w-40 flex-1" placeholder="Search models or providers" aria-label="Search models" value={search} onChange={e => setSearch(e.target.value)} /><select className="rounded-md border bg-background px-3 text-sm" aria-label="Model capability" value={kind} onChange={e => setKind(e.target.value)}><option value="all">All models</option><option value="text">Text</option><option value="vision">Vision input</option><option value="image">Image output</option></select></div>
     <p className="text-xs text-muted-foreground">Catalogue pricing in USD per million tokens, where available. Image and other fees may differ. Browsing models does not change active Spark settings.</p>
     <div className="max-h-96 divide-y overflow-auto">{models.slice(0, 100).map(m => <div key={m.id} className="space-y-1 py-3"><p className="break-words text-sm font-medium">{m.name}</p><p className="break-all font-mono text-xs text-muted-foreground">{m.id}</p><p className="text-xs">Input {price(m.prompt)} · Output {price(m.completion)} · {m.output.join(", ")}</p></div>)}</div>
