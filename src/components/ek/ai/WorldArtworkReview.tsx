@@ -5,8 +5,14 @@ import type { WorldPlan } from "@/lib/ek/world-plan";
 import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import {Layers} from "lucide-react";
+import {LayerVisibilityList} from "@/components/ek/atlas/LayerVisibilityList";
+import type {AtlasVisibilityItem} from "@/lib/ek/atlas-display";
+import {namedAreaLayerLabels,namedLayerForArea} from "@/lib/ek/atlas-named-geography";
+import type {NamedRegion} from "@/lib/ek/atlas-named-geography-schema";
 
-type Layer = "terrain" | "water" | "biomes" | "coastlines" | "regions" | "named";
+const namedKey=(a:NamedRegion)=>"named:"+namedLayerForArea(a);
+const politicalLayer=(a:NamedRegion)=>["state","political","administrative","disputed","historical"].includes(namedLayerForArea(a));
 export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal }: {
   src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;
 }) {
@@ -15,7 +21,16 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const mismatch=!physical&&blocksPlannedArtwork(result,strictGeography);
   const planReady=physical||!!result&&!mismatch;
   const [error,setError]=useState("");
-  const [layers,setLayers]=useState<Layer[]>([]);
+  const [layers,setLayers]=useState<string[]>([]);
+  const named=plan.generationOverlays?.namedGeography;
+  const items:AtlasVisibilityItem[]=[];
+  if(plan.landmasses?.length)items.push({id:"coastlines",label:"Coastlines",group:"Physical overlays",color:"#f8fafc"});
+  if(plan.elevation.peaks.length||plan.elevation.ridges.length||plan.elevation.plateaus.length)items.push({id:"terrain",label:"Mountains & elevation",group:"Physical overlays",color:"#fbbf24"});
+  if(plan.rivers.length||plan.lakes.length)items.push({id:"water",label:"Rivers & lakes",group:"Physical overlays",color:"#38bdf8"});
+  if(plan.biomes.length)items.push({id:"biomes",label:"Biomes",group:"Physical overlays",color:"#4ade80"});
+  if(regions.length)items.push({id:"regions",label:"Proposed natural regions",group:"Physical overlays",color:"#fff5d5",count:regions.length});
+  if(named?.continents.length)items.push({id:"named:continents",label:"Named continents",group:"Named geography",color:"#ffe9b0",count:named.continents.length});
+  for(const a of named?.areas??[]){const id=namedKey(a),existing=items.find(i=>i.id===id);if(existing){existing.count=(existing.count??0)+1;continue;}items.push({id,label:namedAreaLayerLabels[namedLayerForArea(a)],group:politicalLayer(a)?"Political & historical":"Named geography",color:politicalLayer(a)?"#fca5a5":a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a",count:1});}
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -38,14 +53,16 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked terrain selected":"Render geography-locked layered map · free"}</Button>}
     {onConstrain&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant="outline" disabled={busy} onClick={onConstrain}>Procedural geography with AI texture · free</Button>}
     {physical&&<p className="text-xs text-muted-foreground">Rendered directly from the saved geographical plan. Exact land, lakes and river paths are composited from data. Optional AI texture contributes limited local contrast only; it cannot move the land mask. Review the underlying plan for geological consistency.</p>}
-    <div className="flex flex-wrap gap-2">
-      {(["named","regions","terrain","water","biomes","coastlines"] as const).filter(layer=>layer==="named"?!!plan.generationOverlays?.namedGeography:layer==="regions"?regions.length>0:layer!=="coastlines"||!!plan.landmasses?.length).map(layer=><Button key={layer} type="button" size="sm" className="min-h-10" variant={layers.includes(layer)?"secondary":"outline"} aria-pressed={layers.includes(layer)} onClick={()=>setLayers(prev=>prev.includes(layer)?prev.filter(v=>v!==layer):[...prev,layer])}>{layer==="named"?"Named lore":layer==="terrain"?"Mountains":layer==="water"?"Rivers & lakes":layer==="coastlines"?"Coastlines":layer==="regions"?("Regions ("+regions.length+")"):"Biomes"}</Button>)}
+    <div className="flex items-center justify-between gap-2">
+      <p className="text-xs text-muted-foreground">Inspect individual layers over the original artwork.</p>
+      <Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button>
     </div>
+    <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2"><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
-        {layers.includes("named")&&plan.generationOverlays?.namedGeography?.continents.map(c=><polygon key={"nc"+c.anchor} points={points(c.geometry)} fill="none" stroke="#ffe9b0" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
-        {layers.includes("named")&&plan.generationOverlays?.namedGeography?.areas.map(a=><polygon key={a.entryId} points={points(a.geometry)} fill="none" stroke={a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a"} strokeWidth={1.5} strokeDasharray={a.kind==="subsurface"?"4 3":undefined} vectorEffect="non-scaling-stroke"/>)}
+        {layers.includes("named:continents")&&plan.generationOverlays?.namedGeography?.continents.map(c=><polygon key={"nc"+c.anchor} points={points(c.geometry)} fill="none" stroke="#ffe9b0" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
+        {plan.generationOverlays?.namedGeography?.areas.filter(a=>layers.includes(namedKey(a))).map(a=><polygon key={a.entryId} points={points(a.geometry)} fill="none" stroke={politicalLayer(a)?"#fca5a5":a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a"} strokeWidth={1.5} strokeDasharray={a.kind==="subsurface"?"4 3":undefined} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("regions")&&regions.map(r=><polygon key={r.label} points={points(r.geometry)} fill="#fff5d50d" stroke="#fff5d5" strokeDasharray="7 5" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("coastlines")&&plan.landmasses?.map((ring,i)=><polygon key={i} points={points(ring)} fill="none" stroke="#f8fafc" strokeDasharray="5 3" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("biomes")&&plan.biomes.map((b,i)=><polygon key={i} points={points(b.pts)} fill={issue("biome",i)?"#ef444444":"#22c55e33"} stroke={issue("biome",i)?"#ef4444":"#4ade80"} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}

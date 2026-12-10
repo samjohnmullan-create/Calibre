@@ -72,6 +72,8 @@ import { MarkerToolbar } from "@/components/ek/atlas/MarkerToolbar";
 import { canEditMarker, duplicateMarker, markerScale, movedMarker } from "@/lib/ek/marker-editing";
 import { FeaturePanel } from "@/components/ek/atlas/FeaturePanel";
 import { LayerPanel } from "@/components/ek/atlas/LayerPanel";
+import {usePersonalAtlasLayers} from "@/components/ek/atlas/usePersonalAtlasLayers";
+import {ATLAS_CHILD_OVERLAY,ATLAS_PARENT_OVERLAY,ATLAS_UNLAYERED_OVERLAY,displayLayerGroup,personalLayerVisible,orderedDisplayLayers,type AtlasVisibilityItem} from "@/lib/ek/atlas-display";
 import { AiSeedPanel } from "@/components/ek/atlas/AiSeedPanel";
 import { hitTest, hitTestAll, useFeatureStore, type Op } from "@/components/ek/atlas/features";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -239,7 +241,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function setYear(value:number|null){if(value!==null&&!chronologyReady)return;const checked=value===null?null:atlasYear(value);if(checked===undefined)return;setYearRaw(checked);}
   function shareYear(value:number|null){void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:map.id},search:prev=>({...prev,year:value??undefined}),replace:true});}
-  const [showChildren, setShowChildren] = useState(true);
+  const {hidden:personalHidden,select:selectPersonalLayers,reveal:revealPersonalLayer}=usePersonalAtlasLayers(map.id);
+  const hiddenLayers=useMemo(()=>new Set(personalHidden),[personalHidden]);
+  const showChildren=!hiddenLayers.has(ATLAS_CHILD_OVERLAY);
   const [view, setView] = useState<View | null>(null);
   const [childHint, setChildHint] = useState<MapRow | null>(null);
   const [past, setPast] = useState<Op[]>([]); const [future, setFuture] = useState<Op[]>([]);
@@ -317,7 +321,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
-  const [showInherited, setShowInherited] = useState(true);
+  const showInherited=!hiddenLayers.has(ATLAS_PARENT_OVERLAY);
+  const setShowInherited=(show:boolean)=>selectPersonalLayers([ATLAS_PARENT_OVERLAY],show?[ATLAS_PARENT_OVERLAY]:[]);
   const { data: parentFeats = [] } = useQuery({ queryKey: qk.features(parent?.id ?? "none"), enabled: !!parent,
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").eq("map_id", parent!.id); if (error) throw error; return data as unknown as Feature[]; } });
   const tf = transformOf(map);
@@ -371,7 +376,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const fogLayers = layers.filter((l) => l.category === "fog" && l.visible && inLens(lens, l.category));
   const reveals = features.filter((f) => f.kind === "area" && isFog(f) && fogLayers.some((l) => l.id === f.layer_id) && featureAtDate(f)).map((f) => f.geometry);
   const fogOn = fogLayers.length > 0;
-  const visible = features.filter((f) => {
+  const visibleBeforePersonal = features.filter((f) => {
     if(!featureAtDate(f))return false;
     const l = f.layer_id ? layerById.get(f.layer_id) : undefined;
     if (l && (!l.visible || !inLens(lens, l.category))) return false;
@@ -380,6 +385,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (fogOn && mode === "view") return !isFog(f) && f.geometry.length>0 && isRevealed(f.kind === "area" ? centroid(f.geometry) : f.geometry[0], reveals);
     return true;
   });
+  const personallyVisible=(f:Feature)=>personalLayerVisible(f.layer_id?layerById.get(f.layer_id):undefined,hiddenLayers);
+  const visible=visibleBeforePersonal.filter(personallyVisible);
   const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
   // Live sky: weather comes from each visible area's own lore (biome kind, climate) and saved latitudes.
   const skySpan = spanKm ?? spanForScale(map.scale);
@@ -396,6 +403,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const skySeed = useMemo(() => seedOf(map.id), [map.id]);
   const lensLayers = layers.filter((l) => inLens(lens, l.category));
   const activeLayer = layerById.get(layerId);
+  // Drawing or moving onto a personally hidden layer should never produce
+  // an invisible edit. Only the local filter is changed.
+  useEffect(()=>{if(mode==="edit"&&(isDraw(tool)||tool==="region")&&layerId&&hiddenLayers.has(layerId))revealPersonalLayer(layerId);},[mode,tool,layerId,hiddenLayers,revealPersonalLayer]);
   const activeArch = archetype(activeLayer?.category);
   /** Choosing a layer re-tools the toolbar: keep the tool if the layer allows it, else pick its first tool. */
   function chooseLayer(id: string) {
@@ -422,8 +432,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       const entry = permittedLore.find((e) => e.id === loreId);
       if (entry) op = { ...op, f: { ...op.f, ...markerLink(op.f, entry, layers) } };
     }
-    await store.apply(op); setPast((p) => [...p.slice(-49), op]); setFuture([]);
-  }, [store, permittedLore, layers]);
+    await store.apply(op);
+    if(op.t==="create")revealPersonalLayer(op.f.layer_id??ATLAS_UNLAYERED_OVERLAY);
+    if(op.t==="update"&&"layer_id" in op.after)revealPersonalLayer(op.after.layer_id??ATLAS_UNLAYERED_OVERLAY);
+    setPast((p) => [...p.slice(-49), op]); setFuture([]);
+  }, [store, permittedLore, layers,revealPersonalLayer]);
   /** Keep "Found in" current: the nearest enclosing place becomes a located_within link on the lore. */
   async function syncFoundIn(f: Feature) {
     if (!f.lore_entry_id || f.kind === "label") return;
@@ -862,7 +875,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     : null;
   const globeRegions: GlobeRegion[] = globeOpen&&!globeBlock?visible.filter(f=>{
     const layer=layerById.get(f.layer_id??"");
-    return f.kind==="area"&&f.geometry.length>=3&&f.geometry.length<=400&&!!layer?.visible&&layer.category==="natural"&&(f.style.region_proposal===true||layer.name==="Proposed regions")&&(!f.is_secret||canReadSecrets);
+    return f.kind==="area"&&f.geometry.length>=3&&f.geometry.length<=400&&!!layer?.visible&&["landmass","natural","biomes","political","influence","climate","magical","economy","custom"].includes(layer.category)&&(!f.is_secret||canReadSecrets);
   }).slice(0,100).map(f=>({
     id:f.id,name:nameOf(f)||"Geographical region",geometry:f.geometry,note:f.note,
     color:f.style.color??layerById.get(f.layer_id??"")?.color,dashed:f.style.border==="dashed",
@@ -893,6 +906,21 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     }
   }
 
+  // Count only permitted, era-appropriate features. Fog-restricted readers
+  // must not learn hidden feature counts by opening the layer manager.
+  const layerCounts=new Map<string,number>();
+  const countFeatures=(rows:readonly Feature[])=>{for(const f of rows){
+   if(!featureAtDate(f)||isFog(f))continue;
+   if(fogOn&&mode==="view"&&(!f.geometry.length||!isRevealed(f.kind==="area"?centroid(f.geometry):f.geometry[0],reveals)))continue;
+   const id=f.layer_id??ATLAS_UNLAYERED_OVERLAY;layerCounts.set(id,(layerCounts.get(id)??0)+1);
+  }};
+  countFeatures(features);
+  if(!(fogOn&&mode==="view")){countFeatures(inherited);countFeatures(fromChildren);}
+  const personalItems:AtlasVisibilityItem[]=orderedDisplayLayers(layers).filter(l=>l.category!=="fog").map(l=>({id:l.id,label:l.name,color:l.color,group:displayLayerGroup(l.category),count:layerCounts.get(l.id)??0,disabled:!l.visible,detail:!l.visible?"Hidden in shared settings":!inLens(lens,l.category)?"Outside current view":undefined}));
+  if(layerCounts.has(ATLAS_UNLAYERED_OVERLAY))personalItems.push({id:ATLAS_UNLAYERED_OVERLAY,label:"Unlayered features",group:"Notes & other",count:layerCounts.get(ATLAS_UNLAYERED_OVERLAY)});
+  if(kids.length&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_CHILD_OVERLAY,label:"Child map outlines & places",group:"Map references",count:kids.length});
+  if(parent&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_PARENT_OVERLAY,label:"Inherited parent outlines",group:"Map references",count:inherited.length});
+  const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
       <div className={cn("command-centre relative flex h-full flex-col", inspectorVisible && "command-inspecting")}>
@@ -917,7 +945,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <div className="pr-12">
                   <DialogTitle className="font-display text-xl">{map.name} · Globe</DialogTitle>
                   <DialogDescription className="mt-1">Explore the world, inspect its terrain, find places or estimate journeys. Drag to rotate; pinch to zoom.</DialogDescription>
-                  <GlobeViewShortcuts onOpen={switchAtlasView}/><div className="mt-2"><AtlasTaskMenu canEdit={false} world={false} onAction={openAtlasTask} disabled={taskBlocked}/></div>
+                  <GlobeViewShortcuts onOpen={switchAtlasView}/><div className="mt-2 flex flex-wrap gap-2"><AtlasTaskMenu canEdit={false} world={false} onAction={openAtlasTask} disabled={taskBlocked}/><Popover><PopoverTrigger asChild><Button type="button" variant="secondary" className="min-h-11 gap-2" aria-label="Globe layers"><Layers className="size-4"/>Layers</Button></PopoverTrigger><PopoverContent align="start" className="w-[min(360px,calc(100vw-1rem))] max-h-[min(72dvh,var(--radix-popover-content-available-height))] overflow-y-auto p-2"><LayerPanel {...layerPanelProps} globe/></PopoverContent></Popover></div>
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
@@ -943,8 +971,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </PopoverContent>
           </Popover>
           <Popover open={displayOpen} onOpenChange={setDisplayOpen}>
-            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Display settings" title="Display settings" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Layers":t==="personal"?"My view":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel projectId={projectId} layers={layers} showChildren={showChildren} setShowChildren={setShowChildren} canEdit={canReadSecrets&&mode==="edit"&&!taskBlocked}/>:displayTab==="personal"?<ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
+            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map layers and display" title="Layers & display" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Layers":t==="personal"?"My view":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel {...layerPanelProps} canEdit={canReadSecrets&&mode==="edit"}/>:displayTab==="personal"?<ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
           </Popover>
           <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="hidden h-11 w-11 shrink-0 shadow-panel sm:inline-flex" />
           <Popover>
@@ -992,7 +1020,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
 
@@ -1033,7 +1061,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
-          <Button variant="ghost" size="icon" aria-label="Grid, sky and display preferences" onClick={()=>{setDisplayTab("personal");setDisplayOpen(true);}} className="h-11 w-11"><Layers/></Button>
+          <Button variant="ghost" size="icon" aria-label="Open map layer controls" title="Layers" onClick={()=>{setDisplayTab("layers");setDisplayOpen(true);}} className="h-11 w-11"><Layers/></Button>
           {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
         </div>
         {(mode === "edit" || lensId === "physical" || commandsOpen&&group==="select") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>
