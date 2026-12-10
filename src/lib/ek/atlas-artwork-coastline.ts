@@ -3,6 +3,17 @@ import {polarIceAt,type PolarSettings} from "./polar-settings";
 import {sphericalComponents} from "./spherical-crust";
 import {traceOriginalSilhouette} from "./atlas-ai-silhouette";
 
+/** Bounded sampling for geometry/reference extraction. The original is never rewritten. */
+export function sampleWorldArtwork(rgba:Uint8ClampedArray,width:number,height:number,w=512,h=256){
+ if(width<32||height<16||rgba.length!==width*height*4||Math.abs(width/height-2)>.02||w!==h*2||w*h>1048576)throw Error("Use a full 2:1 world artwork.");
+ const out=new Uint8ClampedArray(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const sx=Math.min(width-1,Math.floor((x+.5)*width/w)),sy=Math.min(height-1,Math.floor((y+.5)*height/h)),i=(sy*width+sx)*4;
+  out.set(rgba.subarray(i,i+4),(y*w+x)*4);
+ }
+ return out;
+}
+
 /** Artwork-led candidate: detect permanent land independently of the old plan.
  * Inland water belongs to the hydrology stage, not continent exteriors.
  * Never rotate, resize the source, or force a mismatched seam/pole into place.
