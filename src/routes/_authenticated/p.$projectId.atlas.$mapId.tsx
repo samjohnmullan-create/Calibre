@@ -655,7 +655,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
   function openAtlasTask(action:AtlasTaskAction){
     if(workspaceBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
-    if(action.kind==="habitat"){if(!canReadSecrets||mode!=="edit"||!surveyReady)return;setGlobeOpen(false);setHabitatOpen(true);return;}
+    if(action.kind==="habitat"){if(!canReadSecrets||mode!=="edit"||!surveyReady)return;setGlobeOpen(false);setGlobePanel(null);setCommandsOpen(false);setHabitatOpen(true);return;}
     if(action.kind==="view"){setSetupOpen(false);switchAtlasView(action.view);return;}
     if(action.kind==="setup"){setCommandsOpen(false);setSetupOpen(true);return;}
     if(action.kind==="globe"){setSetupOpen(false);if(map.scale==="world"&&!globeOpen)toggleGlobe();return;}
@@ -1144,7 +1144,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
           {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length||workspaceBlocked} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length||workspaceBlocked} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
         </div>}
-        <AtlasWorkspaceDock group={group} expanded={commandsOpen} locked={workspaceBlocked} canEdit={canReadSecrets&&mode==="edit"} hidden={inspectorVisible||!!picker||!!claim||!!detail||sugg.drafts.length>0||libraryPlacing||!!editGeom||draft.length>0||!!globePanel} onCategory={chooseGroup} onCollapse={()=>setCommandsOpen(false)} onAction={()=>setCommandsOpen(false)}>
+        <AtlasWorkspaceDock group={group} expanded={commandsOpen} locked={workspaceBlocked} canEdit={canReadSecrets&&mode==="edit"} hidden={inspectorVisible||!!picker||!!claim||!!detail||sugg.drafts.length>0||libraryPlacing||!!editGeom||draft.length>0||(globeOpen&&!!globePanel)} onCategory={chooseGroup} onCollapse={()=>setCommandsOpen(false)} onAction={()=>setCommandsOpen(false)}>
             {!globeOpen&&canReadSecrets&&mode === "edit" && ["territory","route"].includes(group) && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
               <SelectTrigger aria-label="Drawing on layer" className="mb-3 h-11 w-full"><SelectValue placeholder="Pick a layer" /></SelectTrigger>
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
