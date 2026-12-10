@@ -7,7 +7,7 @@ import { EXTRA_ATLAS_VIEWS,PRIMARY_ATLAS_VIEWS,TERRAIN_VIEWS,isTerrainView,type 
 
 const labels={all:"All layers",political:"Political",elevation:"Elevation",temperature:"Climate",biomes:"Biomes",water:"Rivers",planning:"Planning",economy:"Economy",arcana:"Arcana",fog:"Fog of war"} satisfies Record<AtlasView,string>;
 const icons={all:Map,political:Crown,elevation:Mountain,temperature:Thermometer,biomes:Leaf,water:Waves,planning:Compass,economy:Coins,arcana:Sparkles,fog:ScrollText};
-export function AtlasViewBar({current,onChange,drafts,toolsOpen,onTools}:{current:AtlasView;onChange:(v:AtlasView)=>void;drafts:{elevation:boolean;water:boolean};toolsOpen:boolean;onTools:()=>void}){
+export function AtlasViewBar({current,onChange,drafts,toolsOpen,onTools,compact=false}:{current:AtlasView;onChange:(v:AtlasView)=>void;drafts:{elevation:boolean;water:boolean};toolsOpen:boolean;onTools:()=>void;compact?:boolean}){
  const scroll=useRef<HTMLDivElement>(null);
  const [moreOpen,setMoreOpen]=useState(false);
  const extra=(EXTRA_ATLAS_VIEWS as readonly AtlasView[]).includes(current);
@@ -23,9 +23,9 @@ export function AtlasViewBar({current,onChange,drafts,toolsOpen,onTools}:{curren
  const button=(v:AtlasView)=>{const Icon=icons[v],unsaved=v==="elevation"?drafts.elevation:v==="water"?drafts.water:false;
  return <Button key={v} type="button" variant="ghost" aria-pressed={current===v} aria-label={labels[v]+(unsaved?" (unsaved draft)":"")} onClick={()=>onChange(v)} className={cn("h-10 shrink-0 gap-1.5 px-2 text-xs",current===v?"bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground":"hover:bg-accent")}><Icon className="size-4"/>{labels[v]}{unsaved&&<span aria-hidden className="size-2 rounded-full bg-amber-400"/>}</Button>};
  return <div role="group" aria-label="Atlas views" className="flex min-w-0 max-w-full items-center gap-1 rounded-lg border bg-popover/95 p-1 shadow-panel backdrop-blur">
-   <div ref={scroll} className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain">{PRIMARY_ATLAS_VIEWS.map(button)}</div>
+   <div ref={scroll} className={cn("flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain",compact&&"hidden lg:flex")}>{PRIMARY_ATLAS_VIEWS.map(button)}</div>
    <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-    <PopoverTrigger asChild><Button type="button" variant={extra?"default":"ghost"} aria-label={extra?"All map views · "+labels[current]:"All map views"} className="h-10 shrink-0 gap-1 px-2 text-xs">{extra?labels[current]:"Views"}<ChevronDown className="size-3"/></Button></PopoverTrigger>
+    <PopoverTrigger asChild><Button type="button" variant={extra?"default":"ghost"} aria-label={extra?"All map views · "+labels[current]:"All map views"} className="h-10 shrink-0 gap-1 px-2 text-xs">{compact?labels[current]:extra?labels[current]:"Views"}<ChevronDown className="size-3"/></Button></PopoverTrigger>
     <PopoverContent align="end" className="max-h-[min(65dvh,var(--radix-popover-content-available-height))] w-52 max-w-[calc(100vw-1rem)] space-y-1 overflow-y-auto p-2">{[...PRIMARY_ATLAS_VIEWS,...EXTRA_ATLAS_VIEWS].map(v=>{const Icon=icons[v];return <Button key={v} type="button" variant={current===v?"secondary":"ghost"} className="h-11 w-full justify-start" onClick={()=>{onChange(v);setMoreOpen(false);}} aria-pressed={current===v}><Icon className="size-4"/>{labels[v]}{(v==="elevation"&&drafts.elevation||v==="water"&&drafts.water)&&<span className="ml-auto text-xs text-muted-foreground">Draft</span>}</Button>})}</PopoverContent>
    </Popover>
    {isTerrainView(current)&&<Button type="button" variant={toolsOpen?"secondary":"ghost"} aria-label={toolsOpen?"Minimise terrain tools":"Open terrain tools"} aria-expanded={toolsOpen} onClick={onTools} className="h-10 shrink-0 px-2"><SlidersHorizontal className="size-4"/><span className="hidden sm:inline">Tools</span></Button>}

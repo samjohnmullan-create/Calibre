@@ -50,6 +50,7 @@ import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid 
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
 import { GlobePreview, type GlobePlace, type GlobeRegion } from "@/components/ek/atlas/GlobePreview";
 import type {PlannedRoute} from "@/lib/ek/geography-planning";
+import {editableOutline,insertOutlinePoint,removeOutlinePoint,outlineError} from "@/lib/ek/atlas-outline-edit";
 import { AtlasViewBar, GlobeViewShortcuts } from "@/components/ek/atlas/AtlasViewBar";
 import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -107,10 +108,10 @@ type Group = "select" | "place" | "territory" | "route" | "terrain" | "spark";
 /** Tool groups: pick what you're doing, then only that task's smaller tools appear. */
 const GROUPS: { key: Group; label: string; icon: React.ComponentType<{ className?: string }>; tools: Tool[] }[] = [
   { key: "select", label: "Explore", icon: MousePointer2, tools: ["select", "edit"] },
-  { key: "place", label: "Place", icon: MapPin, tools: ["marker", "label"] },
-  { key: "territory", label: "Territory", icon: Hexagon, tools: ["area", "region", "edit", "slice"] },
+  { key: "place", label: "Lore", icon: MapPin, tools: ["marker", "label"] },
+  { key: "territory", label: "Borders", icon: Hexagon, tools: ["area", "region", "edit", "slice"] },
   { key: "route", label: "Roads & Routes", icon: RouteIcon, tools: ["line"] },
-  { key: "terrain", label: "Terrain", icon: Mountain, tools: [] },
+  { key: "terrain", label: "World", icon: Mountain, tools: [] },
   { key: "spark", label: "Spark", icon: Sparkles, tools: ["ai", "detail"] },
 ];
 const groupOfTool = (t: Tool, current: Group): Group => (GROUPS.find((g) => g.key === current)?.tools.includes(t) ? current : GROUPS.find((g) => g.tools.includes(t))?.key ?? "select");
@@ -250,6 +251,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [childHint, setChildHint] = useState<MapRow | null>(null);
   const [past, setPast] = useState<Op[]>([]); const [future, setFuture] = useState<Op[]>([]);
   const [editGeom, setEditGeom] = useState<Pt[] | null>(null);
+  const [editVertex,setEditVertex]=useState<number|null>(null);
+  const [showOriginalOutline,setShowOriginalOutline]=useState(false);
+  const [shapeSaving,setShapeSaving]=useState(false);
+  useEffect(()=>{setEditVertex(null);setShowOriginalOutline(false);},[selected,tool]);
   const [initialView] = useState(() => (focus ? null : loadView(map.id)));
   const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null } | null>(null);
   const [animating, setAnimating] = useState(false);
@@ -454,13 +459,15 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     const entry = lore.find((e) => e.id === f.lore_entry_id)
       ?? (await supabase.from("lore_entries").select("id, name, type").eq("id", f.lore_entry_id).maybeSingle()).data;
     if (!entry) return;
+    if(year!==null||f.valid_from!=null||f.valid_to!=null||f.is_secret||!f.geometry.length)return; // Historical placements must not rewrite present-day undated relationships.
     const pt = anchorOf(f);
-    let chain = enclosingEntries(pt, features.filter((x) => x.id !== f.id), f.lore_entry_id);
-    if (tf) chain = [...chain, ...enclosingEntries(projectIntoParent(tf, [{ kind: "marker", geometry: [pt] }], 0)[0]?.parentPt ?? pt, parentFeats, f.lore_entry_id)];
+    let chain = enclosingEntries(pt, features.filter((x) => x.id !== f.id&&!x.is_secret&&featureAtDate(x,false)), f.lore_entry_id);
+    if (tf) chain = [...chain, ...enclosingEntries(projectIntoParent(tf, [{ kind: "marker", geometry: [pt] }], 0)[0]?.parentPt ?? pt, parentFeats.filter(x=>!x.is_secret&&x.valid_from==null&&x.valid_to==null), f.lore_entry_id)];
     if (map.lore_entry_id && map.lore_entry_id !== f.lore_entry_id) chain.push(map.lore_entry_id);
-    const nearest = chain[0] ?? null;
+    const nearest = chain.find(id=>permittedLore.some(e=>e.id===id&&!e.is_secret&&isCanonical(e.properties)&&featureAtDate({lore_entry_id:id},false))) ?? null;
     const { add, remove } = foundInChanges(entry.id, nearest, relationships, MULTI_PLACE_TYPES.includes(entry.type));
     if (!add && !remove.length) return;
+    if(!MULTI_PLACE_TYPES.includes(entry.type)&&relationships.some(r=>r.rel_type==="located_within"&&r.source_id===entry.id&&r.notes!==AUTO_FOUND_NOTE&&r.target_id!==nearest)){toast.info("Placement saved. Existing authored location differs; review the lore relationship.");return;}
     const removed = relationships.filter((r) => remove.includes(r.id));
     if (remove.length) await supabase.from("entity_relationships").delete().in("id", remove);
     let addedId: string | null = null;
@@ -485,7 +492,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     let after: Feature | null = null;
     if (op.t === "create") after = op.f;
     else if (op.t === "update" && ("geometry" in op.after || "lore_entry_id" in op.after)) { const cur = features.find((x) => x.id === op.id); after = cur ? ({ ...cur, ...op.after } as Feature) : null; }
-    if (after) await syncFoundIn(after).catch(() => {});
+    if (after) await syncFoundIn(after).catch(()=>toast.info("Placement saved; location relationship could not be reconciled."));
   };
   function historyAllowed(op: Op) {
     if (!canReadSecrets || mode !== 'edit' || markerSaving.current || markerPreview) return false;
@@ -679,6 +686,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [stampId, setStampId] = useState("none");
   function chooseLibraryEntry(entry: NavigationEntry) {
     if (!canReadSecrets || mode !== "edit" || !permittedLore.some((e) => e.id === entry.id)) return;
+    if(taskBlocked){toast.info("Finish the current map edit or review first.");return;}
+    if(!featureAtDate({lore_entry_id:entry.id})){toast.info("This entry is not available in the selected map era.");return;}
+    if(mapRealm&&realmIds.length>1){const linked=permittedLore.find(e=>e.id===entry.id);if(linked?.realm_id&&linked.realm_id!==mapRealm){toast.info("This entry belongs to a different world.");return;}}
     const layer = libraryLayer(layers, lensOf("all"), entry, layerId);
     if (!layer) { toast.error(`Make the ${entry.type === "fauna" ? "Fauna" : entry.type === "flora" ? "Flora" : "marker"} layer visible and unlock it before placing.`); return; }
     if (!inLens(lens, layer.category)) setLensId("all");
@@ -762,7 +772,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function openDetail(r: Rect, entryId: string | null = null) {
     const a = sizeForAspect(((r.x1 - r.x0) * W) / Math.max(1e-6, (r.y1 - r.y0) * H)).aspect;
-    setDetail({ rect: rectToAspect(r, a, W, H), entryId }); setSelected(null);
+    if(!canReadSecrets||mode!=="edit"||!url||elev.drafts.elevation||elev.drafts.water){toast.info("Finish terrain drafts and switch to edit mode before generating detail.");return;}
+    setDetail({ rect: rectToAspect(r, a, W, H), entryId }); setSelected(null);setCommandsOpen(false);
   }
   function finishDraft() {
     if (tool === "detail") { if (draft.length >= 2) openDetail(bbox(draft)); else toast.message("Tap two opposite corners of the region"); setDraft([]); setTool("select"); return; }
@@ -811,7 +822,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     // Locked layers are click-through everywhere, so things inside them stay easy to pick.
     const hits = hitTestAll(tool === "select" ? visible : editable, p, W, H, k);
     const hit = hits[0] ?? null;
-    if (tool === "edit") { if (hit) { setSelected(hit.id); setEditGeom(hit.geometry); } return; }
+    if (tool === "edit") { if(editGeom)return; if (hit && (hit.kind==="area"||hit.kind==="line")) { setSelected(hit.id); setEditGeom(editableOutline(hit.geometry,hit.kind==="area")); } return; }
     if (hits.length > 1) { setPicker({ items: hits.slice(0, 8), at: p }); setSelected(null); setChildHint(null); return; }
     setPicker(null);
     setSelected(hit?.id ?? null); setNewId(null);
@@ -856,10 +867,33 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     });
   }, [maps, map.id, parent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const selectedChild=selectedF?.lore_entry_id&&!fogOn?kids.find(c=>c.lore_entry_id===selectedF.lore_entry_id):undefined;
+  const canEditSelected=!!selectedF&&canReadSecrets&&mode==="edit"&&!layerById.get(selectedF.layer_id??"")?.locked;
+  function focusSelected(){
+    if(!selectedF||!selectedF.geometry.length)return;
+    const b=bbox(selectedF.geometry),sz=api.current?.size();
+    if(!sz||selectedF.kind==="marker"||selectedF.kind==="label"){api.current?.focus(anchorOf(selectedF),3);return;}
+    const k=Math.max(api.current?.fitK()??1,Math.min(sz.w/Math.max(1,(b.x1-b.x0)*W),sz.h/Math.max(1,(b.y1-b.y0)*H))*.68);
+    api.current?.setView({k,x:sz.w/2-(b.x0+b.x1)*W*k/2,y:sz.h/2-(b.y0+b.y1)*H*k/2});
+  }
+  function detailSelected(){
+    if(!selectedF||!canEditSelected||!selectedF.geometry.length)return;
+    const g=selectedF.geometry,b=g.length>1?bbox(g):{x0:g[0][0]-.06,y0:g[0][1]-.06,x1:g[0][0]+.06,y1:g[0][1]+.06};
+    openDetail({x0:Math.max(0,b.x0),y0:Math.max(0,b.y0),x1:Math.min(1,b.x1),y1:Math.min(1,b.y1)},selectedF.lore_entry_id);
+  }
+  function beginOutline(){
+    if(!selectedF||!canEditSelected||!(selectedF.kind==="area"||selectedF.kind==="line"))return;
+    if(selectedF.style.region_feature_id&&!window.confirm("This shape follows another region. Editing it separately will detach its shared boundary. Continue?"))return;
+    setCommandsOpen(false);setTool("edit");setEditGeom(editableOutline(selectedF.geometry,selectedF.kind==="area"));setEditVertex(null);
+  }
+  const shapeProblem=editGeom&&selectedF?outlineError(editGeom,selectedF.kind==="area"):null;
   async function commitShape() {
-    if (!selectedF || !editGeom) return;
-    try { await run({ t: "update", id: selectedF.id, before: { geometry: selectedF.geometry, style: selectedF.style }, after: { geometry: editGeom, style: { ...selectedF.style, region_feature_id: undefined } } }); } catch (e) { toast.error((e as Error).message); }
-    setEditGeom(null); setTool("select");
+    if (!selectedF || !editGeom || shapeSaving || !canEditSelected) return;
+    const invalid=outlineError(editGeom,selectedF.kind==="area");if(invalid){toast.error(invalid);return;}
+    setShapeSaving(true);
+    try { await run({ t: "update", id: selectedF.id, before: { geometry: selectedF.geometry, style: selectedF.style }, after: { geometry: editGeom, style: { ...selectedF.style, region_feature_id: undefined } } });setEditGeom(null);setTool("select");setInspectorCollapsed(false); }
+    catch (e) { toast.error((e as Error).message); }
+    finally{setShapeSaving(false);}
   }
 
   // zoom-based invitations
@@ -1013,7 +1047,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <AtlasTaskMenu canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={taskBlocked}/><Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"?()=>{if(taskBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning();}:undefined} onGlobe={isWorldMap?()=>{if(taskBlocked)return;setSurveyOpen(false);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
           <Dialog open={habitatOpen} onOpenChange={setHabitatOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Place plants &amp; creatures by habitat</DialogTitle><DialogDescription>Review candidate locations before adding markers.</DialogDescription><HabitatPlacement entries={draftEntries.filter(e=>permittedLore.some(l=>l.id===e.id&&!l.is_secret&&isCanonical(l.properties)&&featureAtDate({lore_entry_id:l.id},false)))} areas={draftAreas.filter(a=>visible.some(f=>f.id===a.id&&!f.is_secret&&!!f.layer_id&&!isFog(f)&&(!f.lore_entry_id||permittedLore.some(l=>l.id===f.lore_entry_id&&!l.is_secret&&isCanonical(l.properties)))))} placed={placedIds} onReview={(es,as)=>{setHabitatOpen(false);setCommandsOpen(false);sugg.placeHabitats(es,as,placedIds);}}/></DialogContent></Dialog>
           <Dialog open={setupOpen} onOpenChange={setSetupOpen}><DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Map setup &amp; readiness</DialogTitle><DialogDescription>Check the foundations before generating or analysing geography.</DialogDescription><AtlasSetup status={atlasSetupStatus({scale:spanKm??null,latitudeKnown:elev.latKnown,terrainKnown:!!elev.model,loading:elev.terrainLoading,error:elev.terrainReadError,stale:elev.staleTerrain,drafts:elev.drafts,nested:!!parent,calibrated:map.calibration_status==="calibrated"})} canEdit={canReadSecrets&&mode==="edit"} onAction={openAtlasTask} onPosition={()=>{if((elev.drafts.elevation||elev.drafts.water)&&!window.confirm("Leave unsaved map drafts?"))return;setSetupOpen(false);void navigate({to:"/p/$projectId/atlas/import",params:{projectId},search:{mapId:map.id}});}} scaleEditor={<WorldSize projectId={projectId} map={map} maps={maps}/>}/>{canReadSecrets&&<AtlasLayerReadiness review={elev.layerReview} loading={elev.terrainLoading} error={elev.terrainReadError}/>}</DialogContent></Dialog>
-          <AtlasViewBar current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
+          <AtlasViewBar compact current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
         </div>
         {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
           <div className="absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1.5 text-xs shadow-panel">No fog layer yet — add a “Fog of war” layer from the Layers menu, then draw areas to reveal them.</span></div>
@@ -1031,7 +1065,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
 
@@ -1051,10 +1085,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {elev.editHint && !commandsOpen && <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3"><Button variant="secondary" size="sm" className="pointer-events-auto max-w-full whitespace-normal shadow-panel" onClick={()=>setCommandsOpen(true)}>{elev.editHint} · Open terrain tools</Button></div>}
         {/* drawing controls */}
         {((draft.length > 0 && tool !== "ai" && tool !== "slice") || (tool === "edit" && editGeom)) && (
-          <div className="absolute inset-x-0 bottom-24 z-30 flex justify-center gap-2 md:bottom-24">
-            <Button variant="secondary" className="h-11 shadow-panel" onClick={() => { setDraft([]); setEditGeom(null); }}><X className="mr-1 h-4 w-4" />Cancel</Button>
+          <div className="absolute inset-x-2 bottom-24 z-30 mx-auto max-w-lg space-y-1 rounded-lg bg-popover/95 p-2 shadow-panel md:bottom-24">
+            {editGeom&&selectedF&&<><p className="text-xs text-muted-foreground">Tap a boundary point, drag to move it, or add a point after it. {editGeom.length} points.</p><div className="flex flex-wrap gap-1"><Button size="sm" variant="outline" className="min-h-10" disabled={shapeSaving||editVertex===null} onClick={()=>{const next=insertOutlinePoint(editGeom,editVertex,selectedF.kind==="area");if(next){setEditGeom(next.points);setEditVertex(next.index);}}}><Plus className="size-4"/>Add point</Button><Button size="sm" variant="outline" className="min-h-10" disabled={shapeSaving||editVertex===null||editGeom.length<=(selectedF.kind==="area"?3:2)} onClick={()=>{const next=removeOutlinePoint(editGeom,editVertex,selectedF.kind==="area");if(next){setEditGeom(next);setEditVertex(null);}}}><Minus className="size-4"/>Remove point</Button><Button size="sm" variant="outline" className="min-h-10" aria-pressed={showOriginalOutline} onClick={()=>setShowOriginalOutline(v=>!v)}>Original</Button><Button size="sm" variant="outline" className="min-h-10" disabled={shapeSaving} onClick={()=>{setEditGeom(editableOutline(selectedF.geometry,selectedF.kind==="area"));setEditVertex(null);}}>Reset</Button></div>{shapeProblem&&<p role="alert" className="text-xs text-destructive">{shapeProblem}</p>}</>}
+            <div className="flex justify-end gap-2">
+            <Button variant="secondary" disabled={shapeSaving} className="h-11 shadow-panel" onClick={() => { setDraft([]); setEditGeom(null);setTool("select"); }}><X className="mr-1 h-4 w-4" />Cancel</Button>
             {draft.length > 0 && <Button variant="secondary" className="h-11 shadow-panel" onClick={() => setDraft(draft.slice(0, -1))}><Undo2 className="h-4 w-4" /></Button>}
-            <Button className="h-11 shadow-panel" onClick={() => (editGeom ? commitShape() : finishDraft())}><Check className="mr-1 h-4 w-4" />{editGeom ? "Save shape" : `Finish (${draft.length})`}</Button>
+            <Button disabled={shapeSaving||!!shapeProblem} className="h-11 shadow-panel" onClick={() => (editGeom ? commitShape() : finishDraft())}><Check className="mr-1 h-4 w-4" />{editGeom ? shapeSaving?"Saving…":"Save outline" : `Finish (${draft.length})`}</Button>
+            </div>
           </div>
         )}
 
@@ -1081,19 +1118,19 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
             </Select>}
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
-              {group === "select" && <><div className="flex w-full flex-wrap gap-1"><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Journey</Button></div><SubTool on={tool === "select"} onClick={() => setTool("select")}>Select object</SubTool>{showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}</>}
+              {group === "select" && <><div className="flex w-full flex-wrap gap-1"><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button size="sm" variant="outline" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Journey</Button></div><SubTool on={tool === "select"} onClick={() => setTool("select")}>Select object</SubTool>{showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { if(selectedF)beginOutline();else setTool("edit"); }}>Edit outline</SubTool>}</>}
               {group === "place" && <>
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 {PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}
                 {(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}
-                <ContentBrowser projectId={projectId} entries={lore} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
+                <ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!e.realm_id||e.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
                   to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: { spark: "token" },
                 }) : undefined} />
               </>}
               {group === "territory" && <>
                 <SubTool on={tool === "area"} onClick={() => { setTool("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); }}>Draw area</SubTool>
                 <SubTool on={tool === "region"} onClick={() => startNestedRegion(selectedF?.kind === "area" && selLayerCat === "landmass" ? selectedF : undefined)}>Add state / region</SubTool>
-                {showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { setTool("edit"); if (selectedF) setEditGeom(selectedF.geometry); }}>Edit shape</SubTool>}
+                {showTool("edit") && <SubTool on={tool === "edit"} onClick={() => { if(selectedF)beginOutline();else setTool("edit"); }}>Edit outline</SubTool>}
                 {showTool("slice") && <SubTool on={tool === "slice"} onClick={() => { setTool("slice"); setDraft([]); }}>Slice</SubTool>}
               </>}
               {group === "route" && <>
@@ -1171,7 +1208,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           onResize={scale => void saveMarker({ t: "update", id: selectedF.id, before: { style: selectedF.style }, after: { style: { ...selectedF.style, marker_scale: scale } } })}
           onDuplicate={() => void saveMarker({ t: "create", f: duplicateMarker(selectedF, W, H, api.current?.getView().k ?? 1, features.length) })}
           onLayer={id => void saveMarker({ t: "update", id: selectedF.id, before: { layer_id: selectedF.layer_id }, after: { layer_id: id } })}
-          onDelete={() => void saveMarker({ t: "delete", f: selectedF })} />}
+          onDelete={() => void saveMarker({ t: "delete", f: selectedF })} onFocus={focusSelected} onOpenChild={selectedChild?()=>enter(selectedChild):undefined} onDetail={canEditSelected&&url?detailSelected:undefined} />}
         {selectedF && selectedF.kind !== "marker" && tool === "select" && !picker && inspectorCollapsed && <Button variant="secondary" className="absolute right-3 top-32 z-30 max-w-48 truncate" onClick={() => setInspectorCollapsed(false)}>Inspect {nameOf(selectedF) || "object"}</Button>}
         {inspectorVisible && selectedF && (
           <FeaturePanel key={selectedF.id} projectId={projectId} map={map} calendar={mapCal} calendarReady={chronologyReady} year={year} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
@@ -1188,7 +1225,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             onConnectRoad={(to) => void connectRoad(selectedF, to)} readOnly={mode === "view" || !canReadSecrets || !!layerById.get(selectedF.layer_id ?? "")?.locked} spanKm={spanKm} aspect={H / W}
             onCollapse={() => setInspectorCollapsed(true)}
             onClose={() => { setSelected(null); setNewId(null); const context = previousContext.current; if (context) { setGroup(context.group); setPresetId(context.preset); setCommandsOpen(true); previousContext.current = null; } else setCommandsOpen(true); }} run={run}
-            onDetail={() => { const g = selectedF.geometry; const b = g.length > 1 ? bbox(g) : { x0: g[0][0] - 0.06, y0: g[0][1] - 0.06, x1: g[0][0] + 0.06, y1: g[0][1] + 0.06 }; openDetail({ x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(1, b.x1), y1: Math.min(1, b.y1) }, selectedF.lore_entry_id); }} onEditShape={() => { setCommandsOpen(false); setTool("edit"); setEditGeom(selectedF.geometry); }}
+            onFocus={focusSelected} onOpenChild={selectedChild?()=>enter(selectedChild):undefined} onDetail={canEditSelected&&url?detailSelected:undefined} onEditShape={beginOutline}
             onTrace={selectedF.kind === "line" ? async () => { try { await traceSelected(selectedF); } catch (e) { toast.error((e as Error).message); } } : undefined} />
         )}
         <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -1216,11 +1253,11 @@ function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; o
   );
 }
 
-function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
+function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, editVertex, onEditVertex, originalOutline, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
   inherited: (Feature & { childGeom: Pt[] })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[] })[]; parentName: string;
   resourcesFor: (f: Feature) => string[]; ghosts: { name: string; x: number; y: number; geometry?: Pt[] }[]; detailRect: Rect | null; fog: { reveals: Pt[][]; opaque: boolean } | null;
   features: Feature[]; layers: Map<string, { color: string; opacity: number; category: string }>; nameOf: (f: Feature) => string; selected: string | null;
-  kids: MapRow[]; fitK: number; draft: Pt[]; tool: Tool; editGeom: Pt[] | null; setEditGeom: (g: Pt[]) => void; editId: string | null;
+  kids: MapRow[]; fitK: number; draft: Pt[]; tool: Tool; editGeom: Pt[] | null; setEditGeom: (g: Pt[]) => void; editId: string | null; editVertex:number|null;onEditVertex:(i:number)=>void;originalOutline?:Pt[];
 }) {
   const { k, W, H } = useViewport();
   const s = 1 / k;
@@ -1339,7 +1376,8 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
       {placementPreview && <g aria-label="Marker preview" pointerEvents="none" transform={`translate(${placementPreview.point[0] * W} ${placementPreview.point[1] * H}) scale(${s})`} opacity={0.65}>
         {placementPreview.token||!placementPreview.path?<TokenArtworkSvg path={placementPreview.token?placementPreview.path:undefined} type={placementPreview.type??""} name={placementPreview.name}/>:<MapBanner path={placementPreview.path} name={placementPreview.name} x={-16} y={-16} size={32}/>}
       </g>}
-      {editGeom && editGeom.map((p, i) => <Handle key={i} p={p} onMove={(np) => setEditGeom(editGeom.map((q, j) => (j === i ? np : q)))} />)}
+      {originalOutline&&<polyline points={[...originalOutline,...(features.find(f=>f.id===editId)?.kind==="area"?originalOutline.slice(0,1):[])].map(p=>`${p[0]*W},${p[1]*H}`).join(" ")} fill="none" stroke="white" strokeDasharray="5 5" strokeWidth={2/Math.max(.0001,k)} pointerEvents="none"/>}
+      {editGeom && editGeom.map((p, i) => <Handle key={i} p={p} active={editVertex===i} onSelect={()=>onEditVertex(i)} onMove={(np) => setEditGeom(editGeom.map((q, j) => (j === i ? np : q)))} />)}
     </>
   );
 }
@@ -1376,14 +1414,14 @@ function MarkerArt({ type, token, banner, name, icon, color }: { type?: string; 
   return symbol ? <><circle r={10} fill={color} className="stroke-background" strokeWidth={2} /><symbol.icon x={-6} y={-6} width={12} height={12} className="stroke-background" strokeWidth={2.5} /></> : <><circle r={8} fill={color} className="stroke-background" strokeWidth={2} /><circle r={2.5} className="fill-background" /></>;
 }
 
-function Handle({ p, onMove }: { p: Pt; onMove: (p: Pt) => void }) {
+function Handle({ p, onMove,active,onSelect }: { p: Pt; onMove: (p: Pt) => void;active:boolean;onSelect:()=>void }) {
   const { k, W, H, toNorm } = useViewport();
   const drag = useRef(false);
   return (
-    <circle cx={p[0] * W} cy={p[1] * H} r={11 / k} className="fill-background stroke-primary" strokeWidth={2.5 / k} style={{ cursor: "move", touchAction: "none" }}
-      onPointerDown={(e) => { e.stopPropagation(); (e.target as Element).setPointerCapture(e.pointerId); drag.current = true; }}
+    <circle cx={p[0] * W} cy={p[1] * H} r={11 / k} className={active?"fill-primary stroke-background":"fill-background stroke-primary"} strokeWidth={2.5 / k} style={{ cursor: "move", touchAction: "none" }}
+      onPointerDown={(e) => { e.stopPropagation();onSelect(); (e.target as Element).setPointerCapture(e.pointerId); drag.current = true; }}
       onPointerMove={(e) => { if (drag.current) { e.stopPropagation(); const n = toNorm(e.clientX, e.clientY); onMove([Math.min(1, Math.max(0, n[0])), Math.min(1, Math.max(0, n[1]))]); } }}
-      onPointerUp={(e) => { e.stopPropagation(); drag.current = false; }} />
+      onPointerUp={(e) => { e.stopPropagation(); drag.current = false; }} onPointerCancel={()=>{drag.current=false;}} />
   );
 }
 
