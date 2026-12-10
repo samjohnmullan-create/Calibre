@@ -3,16 +3,23 @@ import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { X, RefreshCw, Check, Castle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useLayers, type Feature, type MapRow, type Property } from "@/lib/ek/api";
+import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useLayers, type Feature, type MapRow, type Property, useMaps } from "@/lib/ek/api";
 import { markerLink } from "@/lib/ek/marker-library";
 import { coverageFromAffine, rectToAffine, type Rect } from "@/lib/ek/geometry";
 import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
-import { parsePopulation, planSettlement } from "@/lib/ek/settlement";
+import {parsePopulation,planDetailedSettlement,ECONOMIES,WATER_SETTINGS,type SettlementPlanningInput} from "@/lib/ek/settlement";
+import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
+import {cropDetailPhysical,localGeography,detailContext,clippedDetailFeatures,type LocalGeography} from "@/lib/ek/atlas-detail-context";
+import {spanOf} from "@/lib/ek/distance";
+import {worldPlanPath} from "@/lib/ek/world-plan";
+import {hydrologyPath} from "@/lib/ek/hydrology";
+import {climatePath} from "@/lib/ek/climate";
+import {isCanonical} from "@/lib/ek/canon-status";
 import { MAP_SCALES } from "@/lib/ek/lore-types";
-import { carryOver, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles } from "@/lib/ek/ai/map-gen-client";
+import { carryOver, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
 import { cleanModel, elevationPath, matchesMapArtwork, resampleElevation } from "@/lib/ek/elevation";
 import { EntryPicker } from "../EntryPicker";
@@ -36,6 +43,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const { data: lore = [] } = useLoreIndex(projectId);
   const { data: layers = [] } = useLayers(projectId);
   const { data: styles = [] } = useStyles(projectId);
+  const {data:maps=[]}=useMaps(projectId);
+  const spanKm=spanOf(parent.id,maps);
+  const physical=useQuery({queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm],queryFn:()=>loadDetailPhysical(parent,spanKm),staleTime:0,retry:1});
   const [entryId, setEntryId] = useState<string | null>(presetEntryId ?? null);
   const entry = lore.find((e) => e.id === entryId);
   const [name, setName] = useState("");
@@ -45,6 +55,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [brief, setBrief] = useState("");
   const isTown = entry?.type === "settlement" || scale === "settlement";
   const [population, setPopulation] = useState("");
+  const [household,setHousehold]=useState(5),[householdsPerBuilding,setHouseholdsPerBuilding]=useState(1);
+  const [economy,setEconomy]=useState<SettlementPlanningInput["economy"]>("mixed"),[waterSetting,setWaterSetting]=useState<SettlementPlanningInput["water"]|"auto">("auto"),[defences,setDefences]=useState<SettlementPlanningInput["defences"]>("unknown");
+  const [highRes,setHighRes]=useState(false),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<{aspectMatches:boolean;coastAgreement:number|null}|null>(null);
   const [busy, setBusy] = useState(false);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [crop, setCrop] = useState<string | null>(null);
@@ -52,37 +65,49 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { if (entry) { setName(entry.name); if (entry.type === "settlement") { setScale("settlement"); setPopulation(String(parsePopulation(prop(entry.properties, "Population")) ?? "")); } } }, [entry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sz = sizeForAspect(((rect.x1 - rect.x0) * (parent.width ?? 1)) / ((rect.y1 - rect.y0) * (parent.height ?? 1)));
+  const standardSize = sizeForAspect(((rect.x1 - rect.x0) * (parent.width ?? 1)) / ((rect.y1 - rect.y0) * (parent.height ?? 1)));
+  const sz=highRes?(SIZE_OPTIONS.find(s=>s.aspect===standardSize.aspect&&s.label.includes("High res"))??standardSize):standardSize;
   const [outW, outH] = sz.size.split("x").map(Number);
   const pop = Number(population);
-  const plan = useMemo(() => (isTown && pop > 0 ? planSettlement({ population: pop, terrain: `${(prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))} ${entry?.summary ?? ""}`, type: (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier")) }) : null), [isTown, pop, entry]);
   const m = rectToAffine(rect);
-  const inside = useMemo(() => carryOver(features, m, "preview", null), [features, rect]); // eslint-disable-line react-hooks/exhaustive-deps
+  const safeFeatures=useMemo(()=>features.filter(f=>!f.is_secret&&(!f.lore_entry_id||lore.some(e=>e.id===f.lore_entry_id&&!e.is_secret&&isCanonical(e.properties)))),[features,lore]);
+  const clipped=useMemo(()=>{try{return {features:clippedDetailFeatures(safeFeatures,m),error:null};}catch(e){return {features:[],error:e instanceof Error?e.message:"Could not clip features"};}},[safeFeatures,rect]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inside=clipped.features;
+  const registered=useMemo(()=>{try{return physical.data?cropDetailPhysical(physical.data,rect):{plan:null,warning:"Accepted physical data not available."};}catch(e){return {plan:null,warning:e instanceof Error?e.message:"Could not register physical data."};}},[physical.data,rect]);
+  const emptyGeo:LocalGeography={setting:"unknown",elevationM:null,latitude:null,meanTemperatureC:null,coastKm:null,riverKm:null,lakeKm:null};
+  const subjectPoint=safeFeatures.find(f=>f.lore_entry_id===entryId&&f.kind==="marker"&&f.geometry[0]&&f.geometry[0][0]>=rect.x0&&f.geometry[0][0]<=rect.x1&&f.geometry[0][1]>=rect.y0&&f.geometry[0][1]<=rect.y1)?.geometry[0]??[(rect.x0+rect.x1)/2,(rect.y0+rect.y1)/2] as [number,number];
+  const geography=physical.data?localGeography(subjectPoint,physical.data):emptyGeo;
+  const plan=isTown&&Number.isInteger(pop)&&pop>0&&pop<=100000000?planDetailedSettlement({population:pop,peoplePerHousehold:household,householdsPerBuilding,economy,water:waterSetting==="auto"?geography.setting:waterSetting,defences}):null;
+  const context=detailContext(inside,lore,entry,geography,!!registered.plan);
+  const currentBasis=JSON.stringify({name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),physical:registered.plan});
+  const readyToGenerate=!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function generate() {
-    setBusy(true); setErr(null); setImg(null); setFinal(false);
+    if(!readyToGenerate)return;
+    setBusy(true); setErr(null); setImg(null); setFinal(false);setReviewed(false);setArtReview(null);setBasis(currentBasis);
     try {
-      const inR = (p: [number, number]) => p[0] >= rect.x0 && p[0] <= rect.x1 && p[1] >= rect.y0 && p[1] <= rect.y1;
-      const guides = features.filter((f) => (f.lore_entry_id || f.label) && f.geometry.some(inR)).map((f) => f.geometry);
-      const { file, preview } = await cropRegion(parentUrl, rect, outW, outH, guides);
-      setCrop(preview);
+      const {file,preview,guidePreview}=await cropRegion(parentUrl,rect,outW,outH,[],{plan:registered.plan,anchors:context.guides});
+      setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", plan ? "settlement" : "region"); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("brief", brief); form.set("place_name", name); form.set("place_summary", entry?.summary ?? "");
-      form.set("context", [parent.name, ...inside.map(nameOf)].filter(Boolean).join(", "));
-      if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? ""); }
+      form.set("context", parent.name);form.set("detail_context",JSON.stringify(context.context));
+      if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
-      await generateMap(form, (src, isFinal) => { setImg(src); setFinal(isFinal); });
+      let finalUrl:string|null=null;
+      await generateMap(form, (src, isFinal) => { setImg(src); setFinal(isFinal);if(isFinal)finalUrl=src; });
+      if(finalUrl)setArtReview(await reviewDetailArtwork(finalUrl,registered.plan,sz.aspect));
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
   async function accept() {
-    if (!img || !final || !name.trim()) return;
+    if (!img || !final || !name.trim()||!reviewed||basis!==currentBasis||!artReview?.aspectMatches||busy) return;
     setBusy(true);
     try {
       // Validate all carried markers before saving the new map or any related lore.
-      const carriedPreview = carryOver(features.filter((f) => f.lore_entry_id !== entryId), m, "preview", null).map((f) => {
+      const latest=await supabase.from("maps").select("image_path").eq("project_id",projectId).eq("id",parent.id).single();if(latest.error||latest.data?.image_path!==parent.image_path)throw Error("Parent artwork changed. Reopen this crop before accepting.");
+      const carriedPreview = carryOver(safeFeatures.filter((f) => f.lore_entry_id !== entryId), m, "preview", null).map((f) => {
         const linked = lore.find((e) => e.id === f.lore_entry_id);
         return f.kind === "marker" && linked ? { ...f, ...markerLink(f, linked, layers) } : f;
       });
@@ -102,7 +127,12 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       let childPath: string;
       try { childPath = (await uploadMapImage(projectId, row.id, await dataUrlToFile(img, `${name}.png`))).path; }
       catch (e) { await supabase.from("maps").delete().eq("id", row.id); throw e; }
-      await carryElevation(row.id, childPath);
+      if(registered.plan){
+        const p={...registered.plan,sourceImagePath:childPath,elevation:{...registered.plan.elevation,sourceImagePath:childPath}};
+        const saveJson=(path:string,value:unknown)=>supabase.storage.from("project-files").upload(path,new Blob([JSON.stringify(value)],{type:"application/json"}),{upsert:false,contentType:"application/json"});
+        const saved=await Promise.all([saveJson(worldPlanPath(projectId,row.id),p),saveJson(elevationPath(projectId,row.id),p.elevation),saveJson(hydrologyPath(projectId,row.id),{version:1,sourceImagePath:childPath,rivers:p.rivers,lakes:p.lakes}),saveJson(climatePath(projectId,row.id),p.latitudes)]);
+        if(saved.some(s=>s.error))toast.warning("Child map saved, but some inherited physical files could not be written. Check its terrain before using it.");
+      }else await carryElevation(row.id, childPath);
       const style = styles.find((s) => s.ref === styleRef);
       await supabase.from("map_generations").insert({ project_id: projectId, map_id: row.id, kind: plan ? "settlement" : "region", style_ref: styleRef, style_version: style?.version ?? 1, brief: brief || null, settlement_plan: (plan as never) ?? null });
       const carried = carriedPreview.filter((f) => f.lore_entry_id !== eid).map((f) => ({ ...f, map_id: row.id, geometry: f.geometry as never, style: f.style as never }));
@@ -131,7 +161,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     <div className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-2xl border bg-popover shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
       <div className="flex items-center gap-2 border-b px-4 py-3">
         <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Detail this region with Spark</span>
-        <button aria-label="Close" onClick={onClose} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
+        <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <div className="space-y-1.5"><Label>Name</Label>
@@ -142,14 +172,16 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5"><Label>Scale</Label><Select value={scale} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p></div>
+          <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={highRes} disabled={busy} onChange={e=>setHighRes(e.target.checked)}/>High resolution</label></div>
         </div>
         <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} parent={parent} parentUrl={parentUrl} /></div>
+        <section className="space-y-1 rounded border p-3 text-xs"><p className="font-medium">Registered geography &amp; locations</p>{physical.isPending?<p>Reading parent physical layers…</p>:physical.isError?<p role="alert">Parent data could not be read. <button className="underline" onClick={()=>void physical.refetch()}>Retry</button></p>:<><p>{registered.warning}</p><p>Setting: {geography.setting} · {geography.elevationM===null?"Elevation unknown":geography.elevationM+" m"}{geography.coastKm!==null?" · coast ~"+geography.coastKm+" km":""}{geography.riverKm!==null?" · river ~"+geography.riverKm+" km":""}</p><p>{context.context.anchors.length} registered artwork/context anchors{context.context.omitted?" · "+context.context.omitted+" omitted from bounded prompt":""}. Private or draft lore is not sent automatically.</p>{context.context.anchors.length>0&&<details><summary>Review placed lore</summary>{context.context.anchors.map(a=><p key={a.code}>{a.code} · {a.name} · {a.artwork?"Render once":"Context / overlay"}</p>)}</details>}</>}{clipped.error&&<p role="alert" className="text-destructive">{clipped.error}</p>}</section>
         {isTown && (
           <div className="space-y-2 rounded-lg border p-3">
             <p className="flex items-center gap-1.5 text-sm font-medium"><Castle className="h-4 w-4" />Settlement layout</p>
             <div className="flex items-center gap-2"><Label className="shrink-0 text-xs">Population</Label><Input inputMode="numeric" value={population} onChange={(e) => setPopulation(e.target.value.replace(/[^\d]/g, ""))} className="h-9" placeholder="e.g. 8400" /></div>
-            {plan ? <p className="text-xs text-muted-foreground"><span className="capitalize">{plan.tier}</span> · {plan.summary}<br />{plan.features.join(", ")}</p>
+            <div className="grid grid-cols-2 gap-2 text-xs"><label>People per household<Input type="number" min={1} max={30} value={household} onChange={e=>setHousehold(Math.max(1,Math.min(30,Number(e.target.value)||1)))}/></label><label>Households per building<Input type="number" min={1} max={100} value={householdsPerBuilding} onChange={e=>setHouseholdsPerBuilding(Math.max(1,Math.min(100,Number(e.target.value)||1)))}/></label><label>Economy<select className="block min-h-10 w-full rounded border bg-background" value={economy} onChange={e=>setEconomy(e.target.value as SettlementPlanningInput["economy"])}>{ECONOMIES.map(x=><option key={x}>{x}</option>)}</select></label><label>Water access<select className="block min-h-10 w-full rounded border bg-background" value={waterSetting} onChange={e=>setWaterSetting(e.target.value as typeof waterSetting)}><option value="auto">Atlas · {geography.setting}</option>{WATER_SETTINGS.map(x=><option key={x}>{x}</option>)}</select></label><label>Defences<select className="block min-h-10 w-full rounded border bg-background" value={defences} onChange={e=>setDefences(e.target.value as SettlementPlanningInput["defences"])}><option value="unknown">Not specified</option><option value="none">Unwalled</option><option value="fortified">Fortified</option></select></label></div>
+            {plan ? <div className="text-xs text-muted-foreground"><p><span className="capitalize">{plan.tier}</span> · {plan.households.toLocaleString()} households · {plan.summary}</p><p>{plan.features.join("; ")}</p><p className="mt-1">Editable planning estimates, not exact AI building counts. {plan.assumptions.water==="offshore"?"The pin is offshore. Confirm a suitable setting or move it before generating.":""}</p></div>
               : <p className="text-xs text-muted-foreground">Add a population so the town is drawn at a believable size.</p>}
           </div>
         )}
@@ -159,20 +191,20 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         {(img || busy) && (
           <div className="space-y-2">
             <div className="relative overflow-hidden rounded-lg border bg-canvas" style={{ aspectRatio: `${outW}/${outH}` }}>
-              {crop && <img src={crop} alt="Original region" className="absolute inset-0 h-full w-full object-cover" />}
+              {crop && <img src={showGuide&&guidePreview?guidePreview:crop} alt={showGuide?"Registered geography and anchors":"Original region"} className="absolute inset-0 h-full w-full object-cover" />}
               {img && <img src={img} alt="Generated map" style={{ opacity: final ? fade : 1 }} className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", final ? "blur-0" : "blur-2xl")} />}
               {!img && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
             </div>
-            {img && final && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>New</span></div>}
+            {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setFade(showGuide?1:0);}}>{showGuide?"Show generated image":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>New</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}</p>}{basis!==currentBasis&&<p className="text-xs text-destructive">Inputs changed since generation. Generate again before saving.</p>}<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the crop, anchor placement and geographic alignment.</label></>}
           </div>
         )}
         <div className="flex gap-2">
           {img && final ? <>
-            <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={busy} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
-            <Button className="h-11 flex-1" disabled={busy || !name.trim()} onClick={accept}><Check className="mr-1.5 h-4 w-4" />Use this map</Button>
-          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={busy || !name.trim() || (isTown && !plan)} onClick={generate}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : "Generate detailed map"}</SparkButton>}
+            <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
+            <Button className="h-11 flex-1" disabled={busy||!reviewed||basis!==currentBasis||!artReview?.aspectMatches} onClick={accept}><Check className="mr-1.5 h-4 w-4" />Use this map</Button>
+          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={generate}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : "Generate detailed map"}</SparkButton>}
         </div>
-        <p className="text-xs text-muted-foreground">Nothing is saved until you choose “Use this map”.</p>
+        <p className="text-xs text-muted-foreground">Nothing is saved until you choose “Use this map”. Generated art is approximate until calibrated; accepted physical geography is independent of the art.</p>
       </div>
     </div>
   );

@@ -43,6 +43,7 @@ import { useFeatures, useLayers, useLoreIndex, useMaps, useMyRole, useRelationsh
 import { FieldGuideButton } from "@/components/ek/FieldGuide";
 import { projectIntoChild, projectIntoParent, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, type Pt, type Rect } from "@/lib/ek/geometry";
 import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
+import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { DetailRegionPanel } from "@/components/ek/ai/DetailRegionPanel";
 import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from "@/components/ek/ai/PlaceSuggestions";
 import { newLandOutlines } from "@/lib/ek/lore-drafts";
@@ -94,7 +95,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/$mapId"
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false },
-  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean; terrain?: boolean; year?: number } => ({ year:atlasYear(s.year), ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}), ...(s.terrain === true || s.terrain === "true" ? { terrain: true } : {}) }),
+  validateSearch: (s: Record<string, unknown>): { focus?: string; seed?: boolean; terrain?: boolean; year?: number;placeLore?:string } => ({ year:atlasYear(s.year), ...(typeof s.placeLore==="string"&&/^[0-9a-f-]{36}$/i.test(s.placeLore)?{placeLore:s.placeLore}:{}), ...(typeof s.focus === "string" ? { focus: s.focus } : {}), ...(s.seed === true || s.seed === "true" ? { seed: true } : {}), ...(s.terrain === true || s.terrain === "true" ? { terrain: true } : {}) }),
   head: () => ({ meta: [{ title: "Map viewer — Forge & Ink Atlas" }, { name: "description", content: "Explore layered world maps, group banners, territories and connected lore." }, { property: "og:title", content: "Map viewer — Forge & Ink Atlas" }, { property: "og:description", content: "Explore your world's territories, heraldry and connected lore." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: MapPage,
 });
@@ -162,9 +163,10 @@ function loadView(id: string): View | null { try { const s = sessionStorage.getI
 
 function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; maps: MapRow[] }) {
   const navigate = useNavigate();
-  const { focus, seed, terrain,year:routeYear } = Route.useSearch();
+  const { focus, seed, terrain,year:routeYear,placeLore } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
-  const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain);
+  const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain && !placeLore);
+  const [parentReviewOpen,setParentReviewOpen]=useState(false);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<"journey"|null>(null);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
@@ -688,7 +690,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (!canReadSecrets || mode !== "edit" || !permittedLore.some((e) => e.id === entry.id)) return;
     if(taskBlocked){toast.info("Finish the current map edit or review first.");return;}
     if(!featureAtDate({lore_entry_id:entry.id})){toast.info("This entry is not available in the selected map era.");return;}
-    if(mapRealm&&realmIds.length>1){const linked=permittedLore.find(e=>e.id===entry.id);if(linked?.realm_id&&linked.realm_id!==mapRealm){toast.info("This entry belongs to a different world.");return;}}
+    if(mapRealm&&realmIds.length>1){const linked=lore.find(e=>e.id===entry.id);if(linked?.realm_id&&linked.realm_id!==mapRealm){toast.info("This entry belongs to a different world.");return;}}
     const layer = libraryLayer(layers, lensOf("all"), entry, layerId);
     if (!layer) { toast.error(`Make the ${entry.type === "fauna" ? "Fauna" : entry.type === "flora" ? "Flora" : "marker"} layer visible and unlock it before placing.`); return; }
     if (!inLens(lens, layer.category)) setLensId("all");
@@ -696,6 +698,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setSelected(null); setNewId(null); setPicker(null); setDraft([]); setEditGeom(null);
     setTool("marker"); setCommandsOpen(false); setPlacedCount(0); setHoverPoint(null);
   }
+  const consumedPlace=useRef<string|null>(null);
+  useEffect(()=>{
+    if(!placeLore||consumedPlace.current===placeLore||!myRole||loreLoading||layersLoading||featsLoading||!chronologyReady)return;
+    consumedPlace.current=placeLore;
+    const entry=permittedLore.find(e=>e.id===placeLore);
+    if(entry&&canReadSecrets&&mode==="edit"){setGlobeOpen(false);chooseLibraryEntry(entry);}else toast.info("This lore placement is unavailable.");
+    void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:map.id},search:prev=>({...prev,placeLore:undefined}),replace:true});
+  },[placeLore,myRole,loreLoading,layersLoading,featsLoading,chronologyReady,mode,permittedLore]); // eslint-disable-line react-hooks/exhaustive-deps
   function endLibraryPlacement(openBrowser: boolean) {
     setLibraryId(null); setHoverPoint(null); setToolRaw("select"); setGroup("place"); setCommandsOpen(openBrowser);
   }
@@ -981,6 +991,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               </span>
             ))}
             {parent && <Badge variant="outline" className="ml-2 shrink-0 text-[10px]">{map.calibration_status}</Badge>}
+            {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Button size="sm" variant="ghost" className="shrink-0" disabled={taskBlocked} onClick={()=>setParentReviewOpen(true)}>Parent artwork</Button>}
             {mapView.grid && parent && coverageRef && <Badge variant="outline" className="shrink-0 text-[10px]" aria-label={`Covers squares ${coverageRef} of ${parent.name}`}>{coverageRef} of {parent.name}</Badge>}
           </div>
           {isWorldMap && (
@@ -1123,7 +1134,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 {PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}
                 {(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}
-                <ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!e.realm_id||e.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
+                <ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!lore.find(l=>l.id===e.id)?.realm_id||lore.find(l=>l.id===e.id)?.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
                   to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: { spark: "token" },
                 }) : undefined} />
               </>}
@@ -1153,6 +1164,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </div>
         </CommandDock>}
 
+        {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Preview a blended child footprint without replacing the parent geography or artwork.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
         {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:destinationYear(parent) } })} />}
         {tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
           <div className="command-hint pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
@@ -1166,7 +1178,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
         ))}
         {detail && url && (
-          <DetailRegionPanel projectId={projectId} parent={map} parentUrl={url} rect={detail.rect} features={features} presetEntryId={detail.entryId} onClose={() => setDetail(null)} />
+          <DetailRegionPanel projectId={projectId} parent={map} parentUrl={url} rect={detail.rect} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onClose={() => setDetail(null)} />
         )}
         {sugg.drafts.length > 0 && !detail && (
           <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />

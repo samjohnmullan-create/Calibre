@@ -1,3 +1,4 @@
+import {z} from "zod";
 // Turns a settlement's lore into concrete, population-plausible layout rules for map generation.
 export type SettlementTier = "hamlet" | "village" | "town" | "city" | "metropolis";
 export interface SettlementPlan {
@@ -51,4 +52,55 @@ export function settlementPrompt(p: SettlementPlan): string {
     `${p.districts} recognisable district${p.districts > 1 ? "s" : ""}. ${p.walled ? `Enclosed by walls with ${p.gates} gates.` : "No city walls."}`,
     `Include: ${p.features.join("; ")}.`,
   ].join("\n");
+}
+
+/** Explicit, editable settlement assumptions. The legacy planner is retained
+ * for old requests. A settlement tier does not imply any particular defence,
+ * religion, technology, or access to navigable water. */
+export const WATER_SETTINGS=["unknown","inland","coastal","river","lake","offshore"] as const;
+export const ECONOMIES=["mixed","farming","fishing","trade","craft","industrial"] as const;
+export const settlementPlanningInputSchema=z.object({
+ population:z.number().int().min(1).max(100000000),
+ peoplePerHousehold:z.number().min(1).max(30),
+ householdsPerBuilding:z.number().min(1).max(100),
+ economy:z.enum(ECONOMIES),water:z.enum(WATER_SETTINGS),
+ defences:z.enum(["unknown","none","fortified"]),
+});
+export type SettlementPlanningInput=z.infer<typeof settlementPlanningInputSchema>;
+export type DetailedSettlementPlan=SettlementPlan&{version:2;assumptions:SettlementPlanningInput;households:number;residentialBuildings:number;commercialPremises:[number,number];waterFacilities:string[]};
+export function planDetailedSettlement(raw:SettlementPlanningInput):DetailedSettlementPlan{
+ const input=settlementPlanningInputSchema.parse(raw),{population,peoplePerHousehold,householdsPerBuilding,economy,water,defences}=input;
+ const tier=tierFor(population),households=Math.ceil(population/peoplePerHousehold);
+ const residentialBuildings=Math.ceil(households/householdsPerBuilding);
+ const factor={mixed:1,farming:.65,fishing:.8,trade:1.7,craft:1.25,industrial:1.45}[economy];
+ const commercialPremises:[number,number]=[Math.max(1,Math.round(population*factor/140)),Math.max(1,Math.round(population*factor/65))];
+ const buildings=residentialBuildings+Math.round((commercialPremises[0]+commercialPremises[1])/2)+Math.max(1,Math.ceil(population/600));
+ const districts={hamlet:1,village:1,town:3,city:6,metropolis:12}[tier];
+ const walled=defences==="fortified",gates=walled?Math.max(1,Math.min(8,Math.ceil(districts*.8))):0;
+ const features=["housing consistent with the approved household density","connected streets and access tracks","local storage and appropriate water supply","community gathering space"];
+ if(population>=500)features.push("market or trading area appropriate to local culture");
+ if(economy==="farming")features.push("fields, produce storage and agricultural access");
+ if(economy==="craft"||economy==="industrial")features.push("workshops and production facilities suited to the recorded technology");
+ if(economy==="trade")features.push("market premises, warehouses and transport access");
+ const waterFacilities:string[]=[];
+ if(water==="coastal"){
+  waterFacilities.push("shore access and slipways where the coast permits");
+  if(economy==="fishing"||economy==="trade")waterFacilities.push("small boats, appropriate jetties or docks, repair and storage facilities");
+  if(economy==="fishing")waterFacilities.push("fish landing, processing and market space");
+  if(economy==="trade"&&population>=5000)waterFacilities.push("harbour or sheltered cargo facilities if geography permits");
+ }else if(water==="river"||water==="lake"){
+  waterFacilities.push("water access and landing stages where navigable");
+  if(economy==="fishing")waterFacilities.push("small fishing boats, boat storage and fish landing");
+  if(water==="river")waterFacilities.push("crossings only where recorded or feasible; respect flooding");
+ }else if(water==="offshore")waterFacilities.push("offshore position requires author review before drawing terrestrial structures");
+ if(walled)features.push("fortifications and "+gates+" suggested access gates");
+ return {version:2,assumptions:input,population,tier,households,residentialBuildings,commercialPremises,buildings,districts,walled,gates,coverageShare:{hamlet:.2,village:.35,town:.55,city:.75,metropolis:.85}[tier],features:[...features,...waterFacilities],waterFacilities,summary:"~"+residentialBuildings.toLocaleString("en")+" residential buildings · "+commercialPremises.join("–")+" suggested commercial premises"};
+}
+export function detailedSettlementPrompt(p:DetailedSettlementPlan){
+ const a=p.assumptions;
+ return ["REVIEWED SETTLEMENT PLAN (approximate capacity, not a promise of exact building count).",
+  "Population "+p.population+"; "+p.households+" households at "+a.peoplePerHousehold+" people per household; approximately "+p.residentialBuildings+" residential buildings at "+a.householdsPerBuilding+" households per building.",
+  "Commercial premises estimate "+p.commercialPremises.join("–")+"; "+p.districts+" indicative districts. Economy: "+a.economy+". Water setting: "+a.water+".",
+  a.defences==="unknown"?"Defences are unspecified; do not invent city walls.":a.defences==="none"?"No enclosing defensive wall.":"Include reviewed fortifications, about "+p.gates+" access gates.",
+  "Features: "+p.features.join("; ")+". Do not introduce a religion, construction technology, species or political institution that contradicts supplied lore. Respect exact placed anchors and available land; if the footprint is insufficient, do not move the coastline or duplicate the settlement."].join("\n");
 }

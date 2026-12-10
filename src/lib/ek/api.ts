@@ -84,7 +84,7 @@ export function useFeatures(mapId: string) { return useQuery(featuresQuery(mapId
 export function useEntryFeatures(entryId: string) {
   return useQuery({
     queryKey: qk.entryFeatures(entryId),
-    queryFn: async () => unwrap(await supabase.from("map_features").select("id,map_id,kind,geometry").eq("lore_entry_id", entryId)) as unknown as Pick<Feature, "id" | "map_id" | "kind" | "geometry">[],
+    queryFn: async () => unwrap(await supabase.from("map_features").select("id,map_id,kind,geometry,valid_from,valid_to,is_secret").eq("lore_entry_id", entryId)) as unknown as Pick<Feature, "id" | "map_id" | "kind" | "geometry"|"valid_from"|"valid_to"|"is_secret">[],
   });
 }
 export function useBacklinks(entryId: string) {
