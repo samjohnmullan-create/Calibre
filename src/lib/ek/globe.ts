@@ -4,7 +4,7 @@ import type { Pt } from "@/lib/ek/geometry";
 import { landMask, smoothMask } from "@/lib/ek/landmass";
 import { makeGlobeSurvey,globeSurfacePixels,type GlobeSurface,type GlobeSurvey } from "./globe-survey";
 import type {SeasonalField} from "./atlas-seasonal-climate";
-import { globeWeatherGrid, type GlobeTerrain } from "@/lib/ek/globe-weather";
+import {buildAtmosphere,atmosphereFrame,type Atmosphere,type GlobeTerrain} from "@/lib/ek/globe-weather";
 
 export type GlobeView = { longitude: number; latitude: number; zoom: number };
 
@@ -122,14 +122,17 @@ void main() {
   float vapor = noise(q) * 0.6 + noise(q * 2.3 + 6.1) * 0.27 + noise(q * 5.0) * 0.13;
   if (weatherVisible && !surveyVisible) {
     vec3 local = hasArtwork ? texture(climate, mapUv).rgb : vec3(0.34, 0.0, 0.0);
-    float threshold = mix(0.65, 0.42, local.r);
-    float cloud = smoothstep(threshold, threshold + 0.21, vapor) * 0.75;
-    surface = mix(surface, vec3(0.82, 0.90, 0.96) * (0.57 + 0.43 * light), cloud);
+    // The CPU atmosphere determines where a cloud can actually form.
+    // Shader noise adds fine structure only; it cannot create a cloud
+    // over a dry, cloud-free model cell.
+    float cloud = local.r * (0.22 + 0.78 * smoothstep(0.26, 0.78, vapor)) * 0.88;
+    vec3 cloudTint = mix(vec3(0.88, 0.93, 0.97),vec3(0.54, 0.64, 0.73),local.g * 0.65);
+    surface = mix(surface, cloudTint * (0.57 + 0.43 * light), cloud);
 
-    // Small precipitation marks follow the world surface as the globe turns.
-    float shower = smoothstep(threshold, threshold + 0.19, vapor);
+    // Keep snow, but no animated rain streaks. Show precipitation only
+    // during simulated passing showers, not continuously in wet climates.
     float snow = smoothstep(0.79, 0.96, noise(point * 128.0 + vec3(0.21, 1.5, 0.41) * motionTime));
-    surface += vec3(0.78, 0.89, 1.0) * snow * local.b * shower * 0.65;
+    surface += vec3(0.78, 0.89, 1.0) * snow * local.b * 0.65;
   }
   float atmosphere = pow(1.0 - normal.z, 3.3) * 0.56;
   color = vec4(mix(surface, vec3(0.23, 0.52, 0.77), atmosphere), 1.0);
@@ -219,6 +222,16 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     gl.uniform1i(gl.getUniformLocation(program,"survey"),3);
     const surfaceUniform=gl.getUniformLocation(program,"surveyVisible");
     let survey:GlobeSurvey|null=null;
+    let atmosphere:Atmosphere|null=null,atmosphereTerrain:GlobeTerrain|null=null,lastWeatherStep=-1;
+    const wrap=fit[0]===1&&fit[1]===1;
+    function uploadWeather(seconds:number){
+      if(!atmosphere)return;
+      const step=Math.floor(Math.max(0,seconds)/1.5);
+      if(step===lastWeatherStep)return;
+      lastWeatherStep=step;
+      gl.activeTexture(gl.TEXTURE2);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,atmosphere.width,atmosphere.height,0,gl.RGBA,gl.UNSIGNED_BYTE,atmosphereFrame(atmosphere,step*1.5));
+    }
     const climateScale = Math.min(1, 192 / Math.max(width, height));
     const climateWidth = Math.max(1, Math.round(width * climateScale));
     const climateHeight = Math.max(1, Math.round(height * climateScale));
@@ -243,19 +256,26 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
         const physicalMask=geographyLandMask(terrain.geography,width,height);
         gl.activeTexture(gl.TEXTURE1);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,width,height,0,gl.RED,gl.UNSIGNED_BYTE,physicalMask?physicalMask.map(v=>v*255):mask);
-        const pixels = globeWeatherGrid(climateMask, climateWidth, climateHeight, terrain, fit[0] === 1 && fit[1] === 1);
-        survey=makeGlobeSurvey(climateMask,climateWidth,climateHeight,terrain,fit[0]===1&&fit[1]===1);
-        gl.activeTexture(gl.TEXTURE2);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, climateWidth, climateHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        survey=makeGlobeSurvey(climateMask,climateWidth,climateHeight,terrain,wrap);
+        atmosphereTerrain=terrain;
+        atmosphere=climateWidth>=2&&climateHeight>=2?buildAtmosphere(climateMask,climateWidth,climateHeight,terrain,wrap,null,survey):null;
+        lastWeatherStep=-1;uploadWeather(0);
+        gl.uniform3f(gl.getUniformLocation(program,"wind"),windAt(0,terrain.latitudes.wind).dx,windAt(45,terrain.latitudes.wind).dx,windAt(75,terrain.latitudes.wind).dx);
       },
       getSurvey(){return survey;},
+      setWeatherSeason(phase:number|null,seasonal?:SeasonalField){
+        if(!survey||!atmosphereTerrain||climateWidth<2||climateHeight<2)return;
+        atmosphere=buildAtmosphere(survey.land,climateWidth,climateHeight,atmosphereTerrain,wrap,phase,survey,seasonal);
+        lastWeatherStep=-1;
+      },
       setSurface(surface:GlobeSurface,seasonal?:SeasonalField){
         const show=surface!=="artwork"&&!!survey&&(surface!=="elevation"||survey.hasElevation);
         gl.uniform1i(surfaceUniform,show?1:0);
         if(show&&survey&&surface!=="artwork"){gl.activeTexture(gl.TEXTURE3);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,survey.width,survey.height,0,gl.RGBA,gl.UNSIGNED_BYTE,globeSurfacePixels(survey,surface,seasonal));}
       },
       draw(view: GlobeView, seconds: number, showWeather: boolean) {
-        gl.uniform1i(weather, showWeather ? 1 : 0);
+        if(showWeather)uploadWeather(seconds);
+        gl.uniform1i(weather, showWeather && !!atmosphere ? 1 : 0);
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform2f(size, canvas.width, canvas.height);
         gl.uniform2f(angles, view.longitude, view.latitude);

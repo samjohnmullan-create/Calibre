@@ -3,10 +3,11 @@ import type { Latitudes } from "@/lib/ek/climate";
 import type { Pt } from "@/lib/ek/geometry";
 import { cellPosition, cloudPosition, makeCells, makeClouds, mulberry32, skyMix, visibleKm, type Cloud, type SkyKind, type SkyRegion, type WeatherCell } from "@/lib/ek/weather";
 import type { ViewportApi } from "./MapViewport";
+import {atmosphereFrame,atmosphereAt,type Atmosphere} from "@/lib/ek/globe-weather";
 
 type Props = {
   api: RefObject<ViewportApi | null>; W: number; H: number; spanKm: number; seed: number;
-  regions: SkyRegion[]; latitudes: Latitudes | null; clouds: boolean; birds: boolean; weather: boolean;
+  regions: SkyRegion[]; latitudes: Latitudes | null; clouds: boolean; birds: boolean; weather: boolean; atmosphere?:Atmosphere|null;
 };
 type Flock = { x: number; y: number; vx: number; vy: number; birds: number; phase: number };
 
@@ -38,15 +39,18 @@ const PARTICLE_BUDGET = 420;
  * Animated sky over the map: clouds, birds and regional weather on one canvas that follows the map's
  * pan and zoom. Purely decorative — it reads the view and never receives pointer events.
  */
-export function SkyLayer({ api, W, H, spanKm, seed, regions, latitudes, clouds, birds, weather }: Props) {
+export function SkyLayer({ api, W, H, spanKm, seed, regions, latitudes, clouds, birds, weather, atmosphere }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ W, H, spanKm, regions, latitudes, clouds, birds, weather });
-  live.current = { W, H, spanKm, regions, latitudes, clouds, birds, weather };
+  const live = useRef({ W, H, spanKm, regions, latitudes, clouds, birds, weather,atmosphere });
+  live.current = { W, H, spanKm, regions, latitudes, clouds, birds, weather,atmosphere };
 
   useEffect(() => {
     const el = canvas.current; const ctx = el?.getContext("2d");
     if (!el || !ctx) return;
     const sprites = makeSprites();
+    const cloudCanvas=document.createElement("canvas"),cloudCtx=cloudCanvas.getContext("2d");
+    let lastAtmosphere:Atmosphere|null=null,lastWeatherStep=-1,weatherPixels:Uint8Array|null=null;
+    const snowRandom=mulberry32(seed+17),snowPoints=Float32Array.from({length:120*3},()=>snowRandom());
     const systems = makeClouds(seed, 9, [0.12, 0.24], [420, 900]);
     const cumulus = makeClouds(seed + 1, 28, [0.025, 0.06], [240, 520]);
     const flocks: Flock[] = [];
@@ -128,18 +132,56 @@ export function SkyLayer({ api, W, H, spanKm, seed, regions, latitudes, clouds, 
         });
       }
 
+      // Refresh the small model texture only once per simulated step.
+      // Atlas geography remains underneath, independent of visible layers.
+      if(s.atmosphere&&(s.clouds||s.weather)){
+        const step=Math.floor(t/1.5);
+        if(lastAtmosphere!==s.atmosphere||lastWeatherStep!==step){
+          lastAtmosphere=s.atmosphere;lastWeatherStep=step;
+          weatherPixels=atmosphereFrame(s.atmosphere,step*1.5);
+          if(cloudCtx){
+            const {width:w,height:h}=s.atmosphere;
+            if(cloudCanvas.width!==w||cloudCanvas.height!==h){cloudCanvas.width=w;cloudCanvas.height=h;}
+            const data=cloudCtx.createImageData(w,h);
+            for(let i=0;i<w*h;i++){
+              const shade=weatherPixels[i*4+1]/255;
+              data.data.set([248-55*shade,250-47*shade,253-36*shade,weatherPixels[i*4]*.78],i*4);
+            }
+            cloudCtx.putImageData(data,0,0);
+          }
+        }
+        if(s.clouds&&cloudCtx&&weatherPixels){
+          ctx.globalAlpha=Math.min(1,.84*mix.systems+.70*mix.cumulus);
+          ctx.drawImage(cloudCanvas,view.x,view.y,mapW,mapH);ctx.globalAlpha=1;
+        }
+        if(s.weather&&weatherPixels&&mix.streaks>.05){
+          // A bounded screen-space snowfall preview, sampled against the
+          // evolving temperature-dependent snow field. No rain streaks.
+          const x0=Math.max(0,-view.x/mapW),x1=Math.min(1,(width-view.x)/mapW),y0=Math.max(0,-view.y/mapH),y1=Math.min(1,(height-view.y)/mapH);
+          if(x1>x0&&y1>y0)for(let i=0;i<120;i++){
+            const px=x0+snowPoints[i*3]*(x1-x0),py=y0+((snowPoints[i*3+1]+t*.045)%1)*(y1-y0);
+            const weather=atmosphereAt(s.atmosphere,weatherPixels,px,py);
+            if(weather.snow*mix.streaks<snowPoints[i*3+2]*.65)continue;
+            const [sx,sy]=screen([px,py]);
+            ctx.fillStyle="rgba(245,250,255,.75)";ctx.beginPath();ctx.arc(sx+Math.sin(t*.7+i)*2,sy,1.15,0,Math.PI*2);ctx.fill();
+          }
+        }
+      }
       const drawClouds = (list: Cloud[], opacity: number) => {
         if (opacity <= 0.01) return;
         for (const c of list) {
-          const [x, y] = screen(cloudPosition(c, t, s.latitudes)); const w = c.size * mapW, h = w * c.stretch;
+          const p=cloudPosition(c,t,s.latitudes);
+          const local=s.atmosphere&&weatherPixels?atmosphereAt(s.atmosphere,weatherPixels,p[0],p[1]).cloud:1;
+          if(local<.06)continue;
+          const [x, y] = screen(p); const w = c.size * mapW, h = w * c.stretch;
           if (x + w < 0 || y + h < 0 || x - w > width || y - h > height) continue;
           const sprite = sprites[c.sprite]!;
-          ctx.globalAlpha = opacity * c.alpha * 0.4; ctx.drawImage(sprite.dark, x - w / 2 + w * 0.05, y - h / 2 + w * 0.07, w, h);
-          ctx.globalAlpha = opacity * c.alpha; ctx.drawImage(sprite.light, x - w / 2, y - h / 2, w, h);
+          ctx.globalAlpha = opacity * local * c.alpha * 0.4; ctx.drawImage(sprite.dark, x - w / 2 + w * 0.05, y - h / 2 + w * 0.07, w, h);
+          ctx.globalAlpha = opacity * local * c.alpha; ctx.drawImage(sprite.light, x - w / 2, y - h / 2, w, h);
         }
         ctx.globalAlpha = 1;
       };
-      if (s.clouds) { drawClouds(systems, mix.systems * 0.85); drawClouds(cumulus, mix.cumulus * 0.8); }
+      if (s.clouds) { if(!s.atmosphere)drawClouds(systems, mix.systems * 0.85); drawClouds(cumulus, mix.cumulus * (s.atmosphere?0.45:0.8)); }
 
       if (s.birds && mix.birds > 0.05) {
         // Flocks cross the part of the map on screen, then are replaced by new ones from the edge.

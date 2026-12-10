@@ -60,6 +60,8 @@ import { loadWorldPlan, useMapLatitudes } from "@/lib/ek/map-files";
 import { planBiomeZones, worldPlanPath } from "@/lib/ek/world-plan";
 import { matchesMapArtwork } from "@/lib/ek/elevation";
 import { seedOf, skyRegions, spanForScale } from "@/lib/ek/weather";
+import {buildAtmosphere,type Atmosphere} from "@/lib/ek/globe-weather";
+import {plannedLandMask} from "@/lib/ek/world-geography";
 import { sizeForAspect } from "@/lib/ek/ai/map-gen-client";
 import { useElevation } from "@/components/ek/atlas/Elevation";
 import { biomeColorOf, biomeFact, biomeKindOf } from "@/lib/ek/climate";
@@ -299,6 +301,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed, url, featsLoading, loreLoading, layersLoading, loreError, canReadSecrets]);
   const spanKm = spanOf(map.id, maps);
+  const [mapView, setMapView] = useMapView();
+  const reducedMotion = usePrefersReducedMotion();
+  const skySpan=spanKm??spanForScale(map.scale),indoors=skySpan<0.4;
+  const skyWanted=mapView.sky&&!reducedMotion&&!indoors&&(mapView.clouds||mapView.birds||mapView.weather);
   // Areas mapped as farmland or forest (by lore resources, biome or name) are ground truth for the climate views.
   const fertile = features.filter((f) => {
     const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined;
@@ -309,7 +315,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
   const planningAnchors=features.filter(f=>f.kind==="marker"&&f.geometry[0]&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&featureAtDate(f)).flatMap(f=>{const e=permittedLore.find(e=>e.id===f.lore_entry_id);return e?[{id:f.id,name:e.name,point:f.geometry[0]}]:f.label?[{id:f.id,name:f.label,point:f.geometry[0]}]:[];});
   const planningResources=features.filter(f=>f.geometry.length&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&featureAtDate(f)&&resourcesOf(Array.isArray(permittedLore.find(e=>e.id===f.lore_entry_id)?.properties)?permittedLore.find(e=>e.id===f.lore_entry_id)!.properties as Property[]:[]).length).map(f=>anchorOf(f));
-  const elev = useElevation({ map,maps, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||setupOpen, interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const elev = useElevation({ map,maps, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     geography: elev.geography,
@@ -317,7 +323,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     climateFeedback: elev.climateFeedback,
     latitudes: { version: 1 as const, north: elev.lat.north, south: elev.lat.south, wind: elev.lat.wind },
     spanKm: spanKm ?? spanForScale(map.scale),
-  }), [elev.model,elev.geography,elev.seasonalClimate,elev.climateFeedback, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale]);
+    weatherSeed:seedOf(map.id),
+  }), [elev.model,elev.geography,elev.seasonalClimate,elev.climateFeedback, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale,map.id]);
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
@@ -326,9 +333,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { data: parentFeats = [] } = useQuery({ queryKey: qk.features(parent?.id ?? "none"), enabled: !!parent,
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").eq("map_id", parent!.id); if (error) throw error; return data as unknown as Feature[]; } });
   const tf = transformOf(map);
-  // Personal viewing options: the reference grid and live sky belong to the viewer, never to the map.
-  const [mapView, setMapView] = useMapView();
-  const reducedMotion = usePrefersReducedMotion();
+  // Personal viewing options are declared before terrain loading so the live sky can read saved physical layers.
   const rootMap = chain[0] ?? map;
   const rootGrid = useMemo(() => mapGrid(rootMap.width, rootMap.height), [rootMap.width, rootMap.height]);
   /** Child→parent transforms from this map up to the top map; empty on a top-level map. */
@@ -388,18 +393,24 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const personallyVisible=(f:Feature)=>personalLayerVisible(f.layer_id?layerById.get(f.layer_id):undefined,hiddenLayers);
   const visible=visibleBeforePersonal.filter(personallyVisible);
   const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
-  // Live sky: weather comes from each visible area's own lore (biome kind, climate) and saved latitudes.
-  const skySpan = spanKm ?? spanForScale(map.scale);
-  const indoors = skySpan < 0.4;
-  const skyWanted = mapView.sky && !reducedMotion && !indoors && (mapView.clouds || mapView.birds || mapView.weather);
+  // Read accepted geography, never image colours or draft relief. A
+  // small deterministic atmospheric model is shared with the globe.
+  const skyAtmosphere=useMemo<Atmosphere|null>(()=>{
+    if(!skyWanted||globeOpen||!(mapView.clouds||mapView.weather)||elev.terrainLoading||elev.terrainReadError||elev.staleTerrain||!globeTerrain.geography?.landmasses?.length||!globeTerrain.elevation)return null;
+    try{
+      const w=Math.max(2,Math.round(192*Math.min(1,W/H))),h=Math.max(2,Math.round(192*Math.min(1,H/W)));
+      const wrap=map.scale==="world"&&Math.abs(W/H-2)<.02;
+      return buildAtmosphere(plannedLandMask(globeTerrain.geography,w,h),w,h,globeTerrain,wrap);
+    }catch{return null;}
+  },[skyWanted,globeOpen,mapView.clouds,mapView.weather,elev.terrainLoading,elev.terrainReadError,elev.staleTerrain,globeTerrain,W,H,map.scale]);
   const latitudes = useMapLatitudes(map, skyWanted);
-  const skyAreas = skyWanted && mapView.weather ? visible.filter((f) => f.kind === "area" && !isFog(f)).map((f) => {
+  const skyAreas = skyWanted && mapView.weather ? visibleBeforePersonal.filter((f) => f.kind === "area" && !isFog(f)).map((f) => {
     const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; const ps = (e?.properties as unknown as Property[]) ?? [];
     return { id: f.id, geometry: f.geometry, stamp: f.updated_at, facts: e ? { kind: biomeKindOf(ps), climate: biomeFact(ps, "climate"), hazards: biomeFact(ps, "hazard"), analogue: biomeFact(ps, "analogue"), ...(e.type === "biome" ? { name: e.name } : {}) } : null };
   }) : [];
   const skyKey = JSON.stringify(skyAreas.map((a) => [a.id, a.stamp, a.facts]));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const weatherRegions = useMemo(() => skyRegions(skyAreas, latitudes), [skyKey, latitudes?.north, latitudes?.south]);
+  const weatherRegions = useMemo(() => skyRegions(skyAreas, skyAtmosphere?null:latitudes).filter(r=>!skyAtmosphere||r.kind!=="rain"&&r.kind!=="snow"), [skyKey, latitudes?.north, latitudes?.south,skyAtmosphere]);
   const skySeed = useMemo(() => seedOf(map.id), [map.id]);
   const lensLayers = layers.filter((l) => inLens(lens, l.category));
   const activeLayer = layerById.get(layerId);
@@ -1021,7 +1032,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} />} />
-          {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
+          {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
 
         {/* invitations */}
