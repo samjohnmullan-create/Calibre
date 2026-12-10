@@ -1,4 +1,5 @@
 import {canonState} from "./canon-status";
+import {repeatedLoreFields} from "./lore-editor-fields";
 import {readLivingChronology,journeySchedule,LIVING_CHRONOLOGY_KEY} from "./living-chronology";
 import {chronologyAxis,convertRealmYear,calendarForRealm,type StoredAnchor,type SharedEvent} from "./chronology";
 import {mapIntegrity} from "./atlas-integrity";
@@ -140,6 +141,7 @@ export function quickWorldAudit(input:AuditData):AuditFinding[]{
    }
   }
  }
+ for(const e of d.entries){if(!Array.isArray(e.properties))continue;const fields=repeatedLoreFields(e.properties.filter((p):p is {key:string;value:string}=>!!p&&typeof p==="object"&&!Array.isArray(p)&&typeof p.key==="string"&&typeof p.value==="string"));if(fields.length)add("duplicate-fields","Lore & canon","review","Repeated saved fields",fields.map(f=>f.key+(f.conflict?" (different values)":" (identical repeats)")).join(", "),"Open Your own fields to review duplicates and remove identical copies. Never merge different facts automatically.",[loreRef(e)]);}
  for(const issue of mapIntegrity(d.maps)){const m=maps.get(issue.mapId)!;add("map-"+issue.code,"Atlas",["cycle","parent"].includes(issue.code)?"conflict":"review","Atlas: "+issue.code.replace(/-/g," "),issue.message,"Review the map's calibration, hierarchy or artwork.",[mapRef(m)]);}
  for(const f of d.features){
   const m=maps.get(f.map_id),e=f.lore_entry_id?entries.get(f.lore_entry_id):undefined,refs=[...(m?[mapRef(m)]:[]),...(e?[loreRef(e)]:[])];
