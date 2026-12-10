@@ -14,12 +14,14 @@ import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
 import {canRenderGuided} from "../atlas-guided-draft";
 async function finalBucket(){return (await import("@/integrations/supabase/client.server")).supabaseAdmin.storage.from("calibre-spark-atlas");}
 async function signFinal(userId:string,art:AtlasFinalArtwork){const {data,error}=await (await finalBucket()).createSignedUrl(atlasFinalPath(userId,art),300);if(error||!data)throw Error("The saved original artwork is unavailable. Reopen it from Atlas rather than generating again.");return data.signedUrl;}
-export const getAtlasFinalArtwork=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive()})).handler(async({data,context})=>{
+export const getAtlasFinalArtwork=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),sourceArtwork:z.boolean().optional()})).handler(async({data,context})=>{
  try{
   const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});if(role.error||role.data!==true)throw Error("Only current world owners and editors may review saved final artwork.");
   const row=await (await import("./atlas-guided-draft.server")).readGuidedRevision({projectId:data.projectId,userId:context.userId});
-  if(!row||row.revision!==data.expected||!canRenderGuided(row.draft)||!row.draft.finalArtwork)throw Error("No original artwork is saved for this approved revision.");
-  return {ok:true as const,source:await signFinal(context.userId,row.draft.finalArtwork)};
+  if(!row||row.revision!==data.expected)throw Error("Refresh the saved revision before opening artwork.");
+  const art=data.sourceArtwork?row.draft.sourceArtwork:row.draft.finalArtwork;
+  if(!art||(!data.sourceArtwork&&!canRenderGuided(row.draft)))throw Error("No original artwork is saved for this revision.");
+  return {ok:true as const,source:await signFinal(context.userId,art)};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not reopen saved artwork."};}
 });
 export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional()}))
