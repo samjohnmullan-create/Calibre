@@ -49,6 +49,8 @@ import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { DetailRegionPanel } from "@/components/ek/ai/DetailRegionPanel";
 import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from "@/components/ek/ai/PlaceSuggestions";
 import { newLandOutlines } from "@/lib/ek/lore-drafts";
+import {missingAcceptedOutlines} from "@/lib/ek/atlas-workspace-tools";
+import {reviewInheritedFeatures,copyInheritedFeature} from "@/lib/ek/atlas-inheritance";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
 import { GlobePreview, type GlobePlace, type GlobeRegion,type GlobePanel } from "@/components/ek/atlas/GlobePreview";
@@ -170,6 +172,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const visual=activeVisual(map),{data:visualUrl}=useSignedUrl(visual?.path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain && !placeLore);
   const [parentReviewOpen,setParentReviewOpen]=useState(false);
+  const [inheritReviewOpen,setInheritReviewOpen]=useState(false),[inheritChosen,setInheritChosen]=useState<string[]>([]),[inheritBusy,setInheritBusy]=useState(false);
   const [artworkReviewOpen,setArtworkReviewOpen]=useState(false);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<GlobePanel>(null);
@@ -289,12 +292,17 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const linkedContinents = draftAreas.filter((a) => a.layer === "landmass" && lore.find((e) => e.id === a.lore_entry_id)?.type === "continent").length;
   async function outlineLand() {
     if (!url) throw new Error("This map has no image to trace.");
-    const { outlineLandmasses } = await import("@/lib/ek/ai/map-gen-client");
+    if(!canReadSecrets||mode!=="edit")throw Error("Only world editors can restore outlines.");
     const have = draftAreas.filter((a) => a.layer === "landmass").map((a) => a.geometry);
-    // Tracing again only adds land that is not outlined yet; existing outlines are never replaced.
-    const shapes = newLandOutlines(await outlineLandmasses(await (await fetch(url)).blob()), have);
-    if (!shapes.length) throw new Error(have.length ? "All the land Spark can make out is already outlined." : "No clear land outlines were found on this map.");
-    let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").limit(1).maybeSingle();
+    const plan=await loadWorldPlan(worldPlanPath(projectId,map.id));
+    if(plan&&(!matchesMapArtwork(plan,map.image_path)||plan.elevation.sourceImagePath&&plan.elevation.sourceImagePath!==map.image_path))throw Error("The saved physical plan belongs to older artwork. Review map readiness rather than tracing over it.");
+    let shapes:Pt[][];
+    if(plan?.landmasses?.length)shapes=missingAcceptedOutlines(plan.landmasses,have);
+    else{const {outlineLandmasses}=await import("@/lib/ek/ai/map-gen-client");shapes=newLandOutlines(await outlineLandmasses(await(await fetch(url)).blob()),have);}
+    if (!shapes.length) throw new Error(have.length ? "No additional land outlines found." : "No clear land outlines were found on this map.");
+    if(!window.confirm((plan?.landmasses?.length?"Restore ":"Trace ")+shapes.length+" missing land outlines? Existing boundaries are not replaced."))throw Error("Outline recovery cancelled.");
+    let { data: layer } = await supabase.from("overlay_layers").select("id").eq("project_id", projectId).eq("category", "landmass").eq("locked",false).eq("visible",true).limit(1).maybeSingle();
+    if(!layer&&layers.some(l=>l.category==="landmass"))throw Error("Make the existing Landmasses layer visible and unlocked first.");
     if (!layer) ({ data: layer } = await supabase.from("overlay_layers").insert({ project_id: projectId, name: "Landmasses", category: "landmass", color: "#a08c5b" }).select("id").single());
     if (!layer) throw new Error("The Landmasses layer could not be created.");
     const { data: rows, error } = await supabase.from("map_features").insert(shapes.map((g, i) => ({ project_id: projectId, map_id: map.id, layer_id: layer!.id, kind: "area", geometry: g as never, label: null, style: { fill: 0.08 } as never, sort: features.length + i }))).select("id, geometry, lore_entry_id");
@@ -369,14 +377,26 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [parentFeats, features, map.transform, year, layers,historicalLore,canReadSecrets,chronologyReady,mapRealm,chronology.data,parent]);
-  async function adoptInherited() {
-    const now = new Date().toISOString();
-    try {
-      for (const [i, f] of inherited.entries()) {
-        await run({ t: "create", f: { ...f, childGeom: undefined, id: crypto.randomUUID(), map_id: map.id, geometry: f.childGeom, sort: features.length + i, created_at: now, updated_at: now } as unknown as Feature });
-      }
-      toast.success(`${inherited.length} placed on this map — they share the same lore, so edits stay in sync`);
-    } catch (e) { toast.error((e as Error).message); }
+  const inheritanceReview=useMemo(()=>parent&&inheritReviewOpen?reviewInheritedFeatures(parent,map,parentFeats.filter(f=>featureAtDate(f,false)),features,lore,layers):{error:null,items:[]},[parent,map,parentFeats,features,lore,layers,inheritReviewOpen,year]);
+  async function adoptInherited(){
+    if(!parent||!inheritChosen.length||inheritBusy||!canReadSecrets||mode!=="edit"||map.calibration_status!=="calibrated")return;
+    setInheritBusy(true);
+    try{
+      const fresh=await supabase.from("maps").select("*").eq("project_id",projectId).in("id",[parent.id,map.id]);
+      if(fresh.error||!fresh.data?.some(m=>m.id===map.id&&m.updated_at===map.updated_at)||!fresh.data?.some(m=>m.id===parent.id&&m.updated_at===parent.updated_at))throw Error("Map calibration changed. Reopen this review.");
+      const [pf,cf,ls]=await Promise.all([supabase.from("map_features").select("*").eq("project_id",projectId).eq("map_id",parent.id).limit(1001),supabase.from("map_features").select("*").eq("project_id",projectId).eq("map_id",map.id).limit(1001),supabase.from("overlay_layers").select("*").eq("project_id",projectId).limit(1001)]);
+      if(pf.error||cf.error||ls.error||!pf.data||!cf.data||!ls.data||[pf.data,cf.data,ls.data].some(rows=>rows.length>=1000))throw Error("Complete parent, child and layer records must be available before copying.");
+      const freshReview=reviewInheritedFeatures(parent,map,(pf.data as unknown as Feature[]).filter(f=>featureAtDate(f,false)),cf.data as unknown as Feature[],lore,ls.data);
+      const chosen=freshReview.items.filter(i=>inheritChosen.includes(i.key)&&i.status==="ready");
+      const signature=(rows:typeof freshReview.items)=>JSON.stringify(rows.filter(i=>inheritChosen.includes(i.key)).sort((a,b)=>a.key.localeCompare(b.key)).map(i=>[i.key,i.source.updated_at,i.source.style,i.status,i.geometry]));
+      if(freshReview.error||chosen.length!==inheritChosen.length||signature(freshReview.items)!==signature(inheritanceReview.items))throw Error("A feature or layer changed. Reopen the review.");
+      const now=new Date().toISOString();
+      const rows=chosen.map((item,i)=>copyInheritedFeature(item,map.id,crypto.randomUUID(),now,Math.max(-1,...(cf.data??[]).map(f=>f.sort))+1+i));
+      const saved=await supabase.from("map_features").insert(rows.map(f=>({...f,geometry:f.geometry as never,style:f.style as never}))).select("id");
+      if(saved.error||saved.data?.length!==rows.length)throw Error(saved.error?.message??"Copy not confirmed. Refresh before retrying.");
+      await qc.invalidateQueries({predicate:q=>["features","entryFeatures","childFeatures","enclosingAreas","ingredient-placements","atlas-shared-context"].includes(String(q.queryKey[0]))});
+      setInheritReviewOpen(false);setInheritChosen([]);toast.success(rows.length+" reviewed placements copied. Parent records remain unchanged.");
+    }catch(e){toast.error((e as Error).message);}finally{setInheritBusy(false);}
   }
   const kids = childrenOf(maps, map.id).filter((c) => sameMapRealm(c)&&coverageOf(c)&&(!c.lore_entry_id||featureAtDate({lore_entry_id:c.lore_entry_id})));
   const kidIds = kids.map((c) => c.id).sort().join(",");
@@ -1043,7 +1063,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ mapId: map.id, parent: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Position, calibrate & details</Link>
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ parent: map.id, mapId: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Import a more detailed map inside this one</Link>
               {parent && <>
-                {inherited.length > 0 && mode === "edit" && <button onClick={adoptInherited} className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-accent">Place all {inherited.length} from {parent.name} on this map</button>}
+                {inherited.length>0&&canReadSecrets&&mode==="edit"&&<Button className="min-h-11 w-full justify-start whitespace-normal" variant="ghost" disabled={workspaceBlocked} onClick={()=>{setInheritChosen([]);setInheritReviewOpen(true);}}>Review inherited placements</Button>}
               </>}
               <Button variant="ghost" className="w-full min-h-11 justify-start" disabled={taskBlocked} onClick={()=>openAtlasTask({kind:"setup"})}>Map setup &amp; scale</Button>
               <button onClick={() => setConfirmDelete(true)} className="block w-full rounded px-3 py-2 text-left text-sm text-destructive hover:bg-accent">Delete this map…</button>
@@ -1158,6 +1178,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </div>
         </AtlasWorkspaceDock>
 
+        {parent&&canReadSecrets&&mode==="edit"&&<Dialog open={inheritReviewOpen} onOpenChange={v=>{if(!inheritBusy)setInheritReviewOpen(v);}}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Review inherited placements</DialogTitle><DialogDescription>Parent features are visible references. Copy only the selected new features into this calibrated child; existing local geometry and lore stay untouched.</DialogDescription>{inheritanceReview.error?<p className="text-sm text-muted-foreground">{inheritanceReview.error}</p>:<><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={inheritBusy} onClick={()=>setInheritChosen(inheritanceReview.items.filter(i=>i.status==="ready").slice(0,100).map(i=>i.key))}>Select ready (up to 100)</Button><Button size="sm" variant="ghost" onClick={()=>setInheritChosen([])} disabled={inheritBusy}>Clear</Button></div><div className="space-y-1 max-h-[45dvh] overflow-y-auto">{inheritanceReview.items.map(i=><label className="flex gap-2 rounded border p-2 text-xs" key={i.key}><input type="checkbox" disabled={inheritBusy||i.status!=="ready"||inheritChosen.length>=100&&!inheritChosen.includes(i.key)} checked={inheritChosen.includes(i.key)} onChange={e=>setInheritChosen(v=>e.target.checked?[...v,i.key]:v.filter(k=>k!==i.key))}/><span><b>{i.name}</b><span className="block text-muted-foreground">{i.reason}</span></span></label>)}{!inheritanceReview.items.length&&<p className="text-xs">No new eligible parent features in this footprint.</p>}</div><Button disabled={inheritBusy||!inheritChosen.length} onClick={()=>void adoptInherited()}>{inheritBusy?"Copying…":"Copy "+inheritChosen.length+" reviewed features"}</Button></>}</DialogContent></Dialog>}
         {canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={artworkReviewOpen} onOpenChange={setArtworkReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Artwork revisions &amp; refresh</DialogTitle><DialogDescription>Approve or restore a visual rendering independently of the original geography.</DialogDescription><ParentArtworkReview parent={map}/></DialogContent></Dialog>}
         {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Review, regenerate or approve a parent visual revision without replacing the physical geography.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
         {!globeOpen&&parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:destinationYear(parent) } })} />}
