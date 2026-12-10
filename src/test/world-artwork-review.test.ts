@@ -1,5 +1,6 @@
 import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
 import {isWater} from "@/lib/ek/landmass";
+import {earthLandMask,EARTH_W,EARTH_H} from "@/lib/ek/atlas-earth-screen";
 import { describe,expect,it } from "vitest";
 import { makeWorldPlan,type WorldPlanDraft } from "@/lib/ek/world-plan";
 import { reviewWorldArtwork,riverClimb,blocksPlannedArtwork } from "@/lib/ek/world-artwork-review";
@@ -87,4 +88,15 @@ it("does not mistake olive-green vegetation for ocean on a blue-water world",()=
  // A monochrome parchment palette still uses the old neutral-sea rule.
  for(let i=0;i<expected.length;i++)rgba.set(expected[i]?[196,161,119,255]:[173,183,161,255],i*4);
  expect(artworkLandMask(rgba,w,h)).toEqual(expected);
+});
+
+
+it("rejects a recognizable Earth substitution for an invented world without rejecting Earth-like approved plans by name",()=>{
+ const plan=makeWorldPlan({...base,landmasses:[[{x:.1,y:.18},{x:.35,y:.18},{x:.35,y:.58},{x:.1,y:.58}]]},{},40000);
+ const result=reviewWorldArtwork(plan,earthLandMask(),EARTH_W,EARTH_H,true);
+ expect(result.earthSubstitution).toBe(true);expect(blocksPlannedArtwork(result,true)).toBe(true);
+ // A strong overall overlap cannot override the independent Earth warning.
+ expect(blocksPlannedArtwork({...result,landOverlap:.85},true)).toBe(true);
+ const expected=Uint8Array.from({length:EARTH_W*EARTH_H},(_,i)=>Number((i%EARTH_W+.5)/EARTH_W>.1&&(i%EARTH_W+.5)/EARTH_W<.35&&(Math.floor(i/EARTH_W)+.5)/EARTH_H>.18&&(Math.floor(i/EARTH_W)+.5)/EARTH_H<.58));
+ expect(reviewWorldArtwork(plan,expected,EARTH_W,EARTH_H,true).earthSubstitution).toBeUndefined();
 });

@@ -39,7 +39,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     let rules:StyleRules|null=builtinStyle(request.styleRef)?.rules??null;
     if(!rules){const s=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",request.styleRef).maybeSingle();if(!s.error&&s.data&&isStyleRules(s.data.rules))rules=s.data.rules;}
     if(!rules)throw Error("Choose an available final map style.");
-    prompt=seedreamTier?(await import("./atlas-map-benchmark")).atlasBenchmarkPrompt(rules,request.brief,true,row.draft.physical??undefined)+"\nUse the first reference as the physical placement guide, not a flat colour palette. The second reference fixes the land and inland-water silhouette. Render natural habitat transitions, continuous detailed ridges, and no polygon-shaped fills.":finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
+    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
    }else{
     const entries=await readResolvedAtlasLore(context.supabase,data.projectId),focus=request.focusEntryId;
     if(focus&&!entries.some(e=>e.id===focus&&e.type==="world"))throw Error("The selected world has no resolved geographic lore. Review the world links first.");
@@ -49,7 +49,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
    const references=atlasLayerReferences(row.draft,stage);
-   if(stage==="final"&&seedreamTier)references.reverse();
+   if(stage==="final"&&(references.length!==1||references[0].path!=="atlas-final-edit"))throw Error("The approved world edit reference is missing. No artwork request was sent.");
    reserved=await store.appendGuidedRevision(scope,row.revision,next);
    const running=reserved;
    const {charged}=await import("./coins.server");

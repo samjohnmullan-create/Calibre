@@ -2,6 +2,7 @@ import { pointInPolygon, type Pt } from "./geometry";
 import { heightAt } from "./elevation";
 import { plannedLandMask } from "./world-geography";
 import { worldPlanWarnings, type WorldPlan } from "./world-plan";
+import {earthSilhouetteOverlap,EARTH_REJECTION_OVERLAP} from "./atlas-earth-screen";
 
 /** These checks compare a colour-derived land mask with a proposed plan.
  * They do NOT identify mountains or measure actual heights from pixels. */
@@ -15,6 +16,7 @@ export type ArtworkPlanReview = {
   warnings: string[];
   reliableMask: boolean;
   landOverlap: number | null;
+  earthSubstitution?: boolean;
   plannedLandFraction: number | null;
   lakeWaterShare: number | null;
 };
@@ -42,11 +44,15 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
   const issues:PlanIssue[]=[];
   const warnings=worldPlanWarnings(plan,width/height);
   let landOverlap:number|null=null,lakeWaterShare:number|null=null,plannedLandFraction:number|null=null;
+  let earthSubstitution=false;
   if (plan.landmasses?.length) {
     const expected=plannedLandMask(plan,width,height);
     let intersection=0,union=0;
     for(let i=0;i<mask.length;i++){if(expected[i]&&mask[i])intersection++;if(expected[i]||mask[i])union++;}
     const plannedCount=expected.reduce((n,v)=>n+v,0);
+    if(globe&&reliableMask&&width>=32&&height>=16&&earthSilhouetteOverlap(mask,width,height)>=EARTH_REJECTION_OVERLAP&&earthSilhouetteOverlap(expected,width,height)<EARTH_REJECTION_OVERLAP){
+      earthSubstitution=true;warnings.push("The artwork resembles Earth rather than the approved fictional geography. Generate an edit of the saved world instead.");
+    }
     plannedLandFraction=plannedCount/expected.length;
     if(reliableMask&&plannedCount>0&&plannedCount<expected.length&&union){landOverlap=intersection/union;if(landOverlap<.75)warnings.push("The artwork coastline differs substantially from the geographical guide. Compare the proposed geography before accepting.");}
     if(reliableMask&&plan.lakes.length){const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},width,height);let lake=0,water=0;for(let i=0;i<mask.length;i++)if(mainland[i]&&!expected[i]){lake++;if(!mask[i])water++;}if(lake)lakeWaterShare=water/lake;}
@@ -95,7 +101,7 @@ export function reviewWorldArtwork(plan: WorldPlan, mask: Uint8Array, width: num
     // Only flag substantial mismatch, never require a perfectly dry river trace.
     plan.rivers.forEach((p,index)=>{if(lineShare(p.pts)<.45)issues.push({kind:"river",index,message:(p.name||"River "+(index+1))+" mostly overlaps detected water; inspect its course."});});
   }
-  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask,landOverlap,lakeWaterShare,plannedLandFraction};
+  return {landFraction,centralLandFraction,cornerLandShare,seamMismatch,issues,warnings,reliableMask,landOverlap,lakeWaterShare,plannedLandFraction,...(earthSubstitution?{earthSubstitution}:{} )};
 }
 
 /** Check a river's full course, not just endpoint elevations. A line between
@@ -118,5 +124,5 @@ export function riverClimb(points: Pt[],plan: WorldPlan,aspect=1):number{
 /** Conservative safety gate. Low-confidence colour estimates still need human review.
  * A severe spatial mismatch cannot be accepted with the original geographic data. */
 export function blocksPlannedArtwork(report:ArtworkPlanReview|null|undefined,strictGeography=false){
- return report?.reliableMask===true&&report.landOverlap!==null&&report.landOverlap<(strictGeography ? .80 : .5);
+ return report?.reliableMask===true&&((strictGeography&&report.earthSubstitution===true)||(report.landOverlap!==null&&report.landOverlap<(strictGeography ? .80 : .5)));
 }
