@@ -3,7 +3,7 @@ import {AtlasNamedGeographyPanel} from "./AtlasNamedGeographyPanel";
 import {planNamedAtlasGeography} from "@/lib/ek/ai/atlas-named-geography.functions";
 import {AtlasRegionOverlayPanel} from "./AtlasRegionOverlayPanel";
 import {AtlasTerrainOverlayPanel} from "./AtlasTerrainOverlayPanel";
-import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
+import {generateAtlasRegionOverlay,getAtlasFinalArtwork} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {AtlasSeasonalWaterPanel} from "@/components/ek/atlas/AtlasSeasonalWaterPanel";
 import {developmentLayers,type DevelopmentLayer} from "@/lib/ek/atlas-overlay-proposals";
@@ -103,7 +103,8 @@ function LayerPreview({draft,view,blocked,onSaveClimate,onFeedback}:{draft:Guide
 import {atlasFinalLabel,atlasFinalRequestLabel,type AtlasFinalArtist} from "@/lib/ek/atlas-final-artwork";
 import {StylePicker} from "./StylePicker";
 export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;previewed?:boolean;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:{styleRef:string;direction:string})=>Promise<void>;onBusy:(busy:boolean)=>void}){
- const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft),regionImage=useServerFn(generateAtlasRegionOverlay),namedPlan=useServerFn(planNamedAtlasGeography);
+ const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft),regionImage=useServerFn(generateAtlasRegionOverlay),namedPlan=useServerFn(planNamedAtlasGeography),getOriginal=useServerFn(getAtlasFinalArtwork);
+ const [sourcePreview,setSourcePreview]=useState<{id:string;url:string}|null>(null);
  const key=["atlas-guided-workspace",owner,projectId] as const;
  const scope=JSON.stringify([owner,projectId]),scopeRef=useRef(scope);scopeRef.current=scope;
  const query=useQuery({queryKey:key,enabled:!!owner,queryFn:()=>get({data:{projectId}}),retry:false,refetchOnWindowFocus:true,refetchInterval:q=>q.state.data?.current?.draft.planning?5000:false});
@@ -174,6 +175,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
   {draft&&<div className="space-y-2"><p className="text-sm font-medium" role="status">Step {step+1} of {steps.length} · {steps[step]}</p><ol aria-label="World builder progress" className="grid grid-cols-5 gap-1">{steps.map((label,i)=><li key={label} aria-current={i===step?"step":undefined} className={cn("min-w-0 border-t-4 pt-1 text-[10px] leading-tight break-words",i<step?"border-primary text-muted-foreground":i===step?"border-primary font-semibold":"border-muted text-muted-foreground")}><span className="block">{i<step?"✓":i+1}</span>{label}</li>)}</ol></div>}
   {query.isPending?<p role="status" className="text-xs">Reading saved workspace…</p>:query.isError?<p role="alert" className="text-sm text-destructive">Could not read the saved workspace. It has not been replaced.</p>:<>
    {row&&draft?<>
+    {draft.sourceArtwork&&!canRenderGuided(draft)&&<details className="min-w-0 space-y-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Original artwork · {draft.sourceArtwork.width} × {draft.sourceArtwork.height}</summary><Button type="button" size="sm" variant="outline" disabled={blocked} onClick={()=>void work(async()=>{const original=draft.sourceArtwork;if(!original)return;const r=await getOriginal({data:{projectId,expected:row.revision,sourceArtwork:true}});if(!r.ok)throw Error(r.error);if(scopeRef.current===scope)setSourcePreview({id:original.id,url:r.source});})}>Open saved original · free</Button>{sourcePreview?.id===draft.sourceArtwork.id&&<img src={sourcePreview.url} alt="Original native world artwork" className="block w-full rounded border"/>}</details>}
     <details className="min-w-0 space-y-1 rounded border p-2 text-xs">
      <summary className="cursor-pointer font-medium">{draft.request.label} · saved draft details</summary><p>Revision {row.revision}</p>
      <p>{draft.request.size} · {draft.request.spanKm.toLocaleString()} km across · {draft.request.continentCount} requested major continents</p>
