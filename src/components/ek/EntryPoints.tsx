@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import {useState} from "react";
+import {atlasYear} from "@/lib/ek/atlas-integrity";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, History, MapPin, Quote } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -30,10 +32,11 @@ function Heading({ icon: Icon, children }: { icon: typeof MapPin; children: Reac
 }
 
 export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: string; entryId: string; type: string }) {
+  const [placementYear,setPlacementYear]=useState("");
   const featuresQuery = useEntryFeatures(entryId);
   const mapsQuery = useMaps(projectId);
   const maps=mapsQuery.data??[];
-  const feats=(featuresQuery.data??[]).filter(f=>maps.some(m=>m.id===f.map_id));
+  const feats=(featuresQuery.data??[]).filter(f=>maps.some(m=>m.id===f.map_id)).slice().sort((a,b)=>(a.valid_from??-Infinity)-(b.valid_from??-Infinity)||a.id.localeCompare(b.id));
   const { data: lore = [] } = useLoreIndex(projectId);
   const mapIds = [...new Set(feats.filter((f) => f.kind === "marker").map((f) => f.map_id))];
   const { data: areas = [] } = useQuery({
@@ -44,7 +47,8 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
   const {data:role}=useMyRole(projectId),entry=lore.find(e=>e.id===entryId);
   const realmIds=[...new Set([...maps.map(m=>m.realm_id),...lore.map(e=>e.realm_id)].filter((v):v is string=>!!v))];
   const placementMaps=maps.filter(m=>!!m.image_path&&(!entry?.realm_id||atlasMapRealm(m,maps,lore,realmIds)===entry.realm_id));
-  const placement=(role==="owner"||role==="editor")&&placementMaps.length>0?<details className="mt-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium text-primary">Place on Atlas</summary><p className="mt-1 text-xs text-muted-foreground">Choose a map, then tap the location. Atlas uses this entry’s existing token if available.</p><div className="mt-2 max-h-48 space-y-1 overflow-y-auto">{placementMaps.map(m=><Link key={m.id} to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} search={{placeLore:entryId}} className="block rounded border px-2 py-2 text-sm hover:bg-accent">{mapChain(maps,m.id).map(a=>a.name).join(" › ")}</Link>)}</div></details>:null;
+  const parsedYear=placementYear.trim()?atlasYear(placementYear):undefined,yearValid=!placementYear.trim()||parsedYear!==undefined;
+  const placement=(role==="owner"||role==="editor")&&placementMaps.length>0?<details className="mt-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium text-primary">Place on Atlas</summary><p className="mt-1 text-xs text-muted-foreground">Choose a map, then tap the location. Atlas uses this entry’s existing token. Enter a local map year for a dated position; leave it blank for an undated placement.</p><label className="block text-xs mt-2">Map year (optional)<input type="number" step={1} className="w-full min-h-10 rounded border bg-background px-2" value={placementYear} onChange={e=>setPlacementYear(e.target.value)}/></label>{!yearValid&&<p className="text-xs text-destructive">Enter a valid whole local year.</p>}<div className="mt-2 max-h-48 space-y-1 overflow-y-auto">{yearValid&&placementMaps.map(m=><Link key={m.id} to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} search={{placeLore:entryId,year:parsedYear}} className="block rounded border px-2 py-2 text-sm hover:bg-accent">{mapChain(maps,m.id).map(a=>a.name).join(" › ")}</Link>)}</div></details>:null;
   if(featuresQuery.isError||mapsQuery.isError)return <p role="alert" className="text-sm text-muted-foreground">Atlas links could not be loaded.</p>;
   if(featuresQuery.isPending||mapsQuery.isPending)return <p role="status" className="text-sm text-muted-foreground">Loading Atlas links…</p>;
   if (!feats.length && !linkedMap.length) return <div><Heading icon={MapPin}>On the atlas</Heading><p className="mt-2 text-sm text-muted-foreground">Not placed on a map yet.</p>{placement}</div>;
@@ -59,12 +63,12 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
   const ratio = (m: (typeof maps)[number]) => (m.width && m.height ? m.height / m.width : 1);
   const sizes = feats.filter((f) => f.kind === "area").map((f) => {
     const m = maps.find((x) => x.id === f.map_id); const span = m ? spanOf(m.id, maps) : null;
-    const fp = m && span ? footprint(f.geometry as [number, number][], span, ratio(m)) : null;
+    const fp = m && span && m.scale!=="world" ? footprint(f.geometry as [number, number][], span, ratio(m)) : null;
     return fp ? { id: f.id, map: m!.name, fp } : null;
   }).filter((x): x is NonNullable<typeof x> => !!x);
   const lengths = feats.filter((f) => f.kind === "line" && f.geometry.length > 1).map((f) => {
     const m = maps.find((x) => x.id === f.map_id); const span = m ? spanOf(m.id, maps) : null;
-    return m && span ? { id: f.id, map: m.name, km: lengthKm(f.geometry as [number, number][], span, ratio(m)) } : null;
+    return m && span && m.scale!=="world" ? { id: f.id, map: m.name, km: lengthKm(f.geometry as [number, number][], span, ratio(m)) } : null;
   }).filter((x): x is NonNullable<typeof x> => !!x);
   return (
     <div>
@@ -77,7 +81,7 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
       <ul className="mt-2 space-y-1">
         {linkedMap.map((m) => <li key={m.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Open the {m.name} map</Link></li>)}
         {feats.map((f) => { const m = maps.find((x) => x.id === f.map_id); const place = placeOf(f); return (
-          <li key={f.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: f.map_id }} search={{ focus: f.id }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Fly to {f.kind === "marker" ? "pin" : f.kind === "area" ? "area" : "route"}{place ? ` in ${place}` : ""} on {m?.name ?? "map"}</Link>{squares(f, m) && <span className="ml-1.5 text-xs tabular-nums text-muted-foreground" title="Square on the map's reference grid">· grid {squares(f, m)}</span>}{f.kind==="marker"&&m&&f.geometry[0]&&<PlacementFacts key={f.id} map={m} maps={maps} feature={f}/>}</li>); })}
+          <li key={f.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: f.map_id }} search={{ focus: f.id,year:f.valid_from??f.valid_to??undefined }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Fly to {f.kind === "marker" ? "pin" : f.kind === "area" ? "area" : "route"}{place ? ` in ${place}` : ""} on {m?.name ?? "map"}</Link>{(f.valid_from!==null||f.valid_to!==null)&&<span className="ml-1.5 text-xs text-muted-foreground">· {f.valid_from??"open"}–{f.valid_to??"open"} (map calendar)</span>}{squares(f, m) && <span className="ml-1.5 text-xs tabular-nums text-muted-foreground" title="Square on the map's reference grid">· grid {squares(f, m)}</span>}{f.kind==="marker"&&m&&f.geometry[0]&&<PlacementFacts key={f.id} map={m} maps={maps} feature={f}/>}</li>); })}
       </ul>
     </div>
   );

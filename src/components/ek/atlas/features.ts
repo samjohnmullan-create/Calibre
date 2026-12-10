@@ -16,7 +16,7 @@ export function useFeatureStore(mapId: string) {
   const qc = useQueryClient();
   const key = qk.features(mapId);
   const set = (fn: (l: Feature[]) => Feature[]) => qc.setQueryData<Feature[]>(key, (old) => fn(old ?? []));
-  const touchLinks = () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "entryFeatures" || q.queryKey[0] === "childFeatures" });
+  const touchLinks = () => qc.invalidateQueries({ predicate: (q) => ["entryFeatures","childFeatures","enclosingAreas","ingredient-placements","atlas-shared-context"].includes(String(q.queryKey[0])) });
 
   async function apply(op: Op) {
     await qc.cancelQueries({ queryKey: key });

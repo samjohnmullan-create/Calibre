@@ -1,4 +1,5 @@
 import {useState,useEffect} from "react";
+import {AtlasReconciliation} from "./AtlasReconciliation";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
 import {qk,useLoreIndex,useMaps} from "@/lib/ek/api";
@@ -103,5 +104,6 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  {check&&<p className="text-xs">{check.aspectMatches?"Aspect matches.":"Aspect mismatch — cannot approve."} {check.coastAgreement===null?"Coastline comparison inconclusive.":"Approximate land/water agreement "+check.coastAgreement+"% (80% minimum)."} Visually verify mountains, rivers, landmarks and child placement; this diagnostic cannot prove exact alignment.</p>}
  <label className="flex gap-2 text-sm"><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/>I have reviewed the artwork, geometry and placements. Approve visual revision only.</label><div className="flex flex-wrap gap-2"><Button disabled={!safe||busy} onClick={()=>void save()}>Approve &amp; use artwork</Button><Button variant="outline" asChild><a href={preview.updated} download="parent-artwork-preview.png">Export candidate</a></Button></div></>}
  <section className="rounded border p-2 space-y-2"><p className="font-medium text-sm">Reversible artwork history</p>{current.visual_artwork&&!history&&<p className="text-xs text-destructive">Stored revisions no longer match the original map basis; they are not displayed.</p>}<Button variant={!shown?"secondary":"outline"} disabled={!history||!shown||busy} onClick={()=>void restore(null)}>Use original artwork</Button>{history?.revisions.slice().reverse().map(r=><div className="flex justify-between items-center gap-2" key={r.id}><span className="text-xs">{r.kind} · {r.createdAt.slice(0,10)}{r.id===shown?.id?" · active":""}</span><Button size="sm" variant="outline" disabled={busy||r.id===shown?.id} onClick={()=>void restore(r.id)}>Restore</Button></div>)}</section>
- <p className="text-xs text-muted-foreground">No terrain, coastline, lore, coordinate or historical record is changed. Child maps already incorporated in the active render will not be drawn a second time on top of it.</p></div>;
+ <AtlasReconciliation key={current.id+":"+(child?.id??"parent")} parent={current} children={children} initialChildId={child?.id}/>
+ <p className="text-xs text-muted-foreground">Artwork approval itself changes no terrain, coastline, lore, coordinate or historical record. Child maps already incorporated in the active render will not be drawn a second time on top of it.</p></div>;
 }
