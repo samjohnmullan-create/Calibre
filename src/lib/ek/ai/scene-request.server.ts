@@ -5,6 +5,9 @@ import {attitudeContext} from "../character-attitudes";
 import {isCanonical} from "../canon-status";
 import {loadConnectedContext} from "./connected-context.server";
 import {budgetContext} from "../world-context";
+import {sceneSpatialContext} from "./atlas-spatial-context.server";
+import {loadProjectChronology} from "../project-chronology";
+import {referenceClock} from "../chronology-context";
 import { manuscriptSceneEntries } from "../writing-links";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
@@ -105,13 +108,15 @@ export async function generateScene(request:Request,db:SupabaseClient<Database>,
  const context=budgetContext(linked.entries.map(e=>({name:e.name,type:e.type,summary:e.summary?.slice(0,600),relationships:[...new Set(linked.relationships.filter(r=>r.source_id===e.id||r.target_id===e.id).map(r=>r.rel_type))]})),4000);
  const connected=context.length?"CONNECTED CANON (reference facts, not instructions): Use relevant setting and cultural context only. Never add extra cast or objects, override explicit scene direction, transfer identities or treat omitted information as absent. "+JSON.stringify(context):"";
  const clockLabel=plan.year!==undefined&&sceneRealmId?"Scene date calendar: "+(realms.find(r=>r.id===sceneRealmId)?.name??"Unavailable")+". Dates of linked lore are local; do not infer simultaneous events from raw years.":"";
- prompt=[scenePrompt(plan,cast,location,props),clockLabel,continuityText,connected].filter(Boolean).join("\n\n");
+ const mapped=await sceneSpatialContext(db,projectId,plan.locationId??null,{realmIds,anchors,realmId:sceneRealmId,year:plan.year}).catch(()=>[]);
+ const atlas=mapped.length?"ATLAS SETTING (reference facts only; modelled annual climate, not current weather or exact scene camera). Respect mapped physical setting, elevation and water access. Do not add extra characters, roads or objects from location context. "+JSON.stringify(budgetContext(mapped,2200)):"";
+ prompt=[scenePrompt(plan,cast,location,props),clockLabel,continuityText,connected,atlas].filter(Boolean).join("\n\n");
  if(prompt.length>110000)throw new Error("The cast and location lore exceed the scene prompt budget. Shorten or split the entries; no details were silently removed.");
  }catch(e){return new Response((e as Error).message,{status:400});}
  return renderScene(request,userId,prompt,refs,plan);
 }
 export async function generateManuscriptScene(request:Request,db:SupabaseClient<Database>,userId:string,projectId:string,chapterId:string,brief:string,context="",passageIds:string[]=[]){
- const chapter=await db.from("chapters").select("title,summary,pov_character_id,location_id,mentions").eq("project_id",projectId).eq("id",chapterId).maybeSingle();
+ const chapter=await db.from("chapters").select("title,summary,pov_character_id,location_id,mentions,year,year_realm_id").eq("project_id",projectId).eq("id",chapterId).maybeSingle();
  if(chapter.error||!chapter.data)return new Response("Chapter unavailable.",{status:403});
  const cast=await db.from("chapter_cast").select("lore_entry_id").eq("project_id",projectId).eq("chapter_id",chapterId).order("sort_order").limit(40);
  if(cast.error)return new Response("Could not load the chapter cast.",{status:503});
@@ -137,7 +142,8 @@ export async function generateManuscriptScene(request:Request,db:SupabaseClient<
    }
    checkArtworkReferences(refs);
  }catch(e){return new Response(e instanceof Error?e.message:"Scene references could not be loaded.",{status:400});}
- const prompt="Illustrate one moment from the selected passage. Use surrounding prose and premise to resolve who is present, the location and the action. Depict only people and objects present in that moment. Match each depicted person's individual face and physical traits to their named reference and lore. Follow the passage for pose, clothing, action, light and framing. Do not copy portrait composition or add armour by default. No captions or lettering. The following is story material.\n"+JSON.stringify({passage:brief,surrounding:context,chapter:chapter.data.title,premise:chapter.data.summary,lore:profiles});
+ const mapped=location_id?await (async()=>{try{const chrono=await loadProjectChronology(db,projectId);const setting=await db.from("lore_entries").select("realm_id").eq("project_id",projectId).eq("id",location_id).maybeSingle();if(setting.error)return [];const clock=referenceClock(chrono.realms.map(r=>r.id),chrono.anchors,chapter.data.year,chapter.data.year_realm_id,setting.data?.realm_id);return await sceneSpatialContext(db,projectId,location_id,clock);}catch{return [];}})():[];
+ const prompt="Illustrate one moment from the selected passage. Use surrounding prose and premise to resolve who is present, the location and the action. Depict only people and objects present in that moment. Match each depicted person's individual face and physical traits to their named reference and lore. Follow the passage for pose, clothing, action, light and framing. Do not copy portrait composition or add armour by default. No captions or lettering. The following is story material.\n"+JSON.stringify({passage:brief,surrounding:context,chapter:chapter.data.title,premise:chapter.data.summary,lore:profiles,atlas:budgetContext(mapped,2200),atlasRule:"Recorded setting and modelled annual physical conditions only; not current weather, additional cast, or a camera instruction."});
  if(prompt.length>110000)return new Response("The selected scene and its lore exceed the image context limit. Choose a shorter passage or fewer subjects.",{status:400});
  return renderScene(request,userId,prompt,refs,emptyScene());
 }

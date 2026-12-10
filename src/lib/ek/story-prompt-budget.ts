@@ -21,7 +21,8 @@ export function packStoryPrompt(input:{direction:string;selection:string;context
  field(result,"direction",input.direction,short?1400:3000);
  field(result,"selection",input.selection,short?2300:4000);
  context.chapter={};for(const key of ["title","premise","year"])field(context.chapter as RecordData,key,chapter[key],key==="premise"?900:250);
- list("atlasContext",short?1200:3200);
+ list("journeyPlans",short?1000:2200);
+ list("atlasContext",short?1500:4200);
  list("personalContext",short?1400:3000);
  list("storyThreads",short?700:1800);
  field(context,"chapterVoice",source.chapterVoice,short?500:1100);

@@ -45,15 +45,23 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job"),artworkModel=str("artwork_model");
   // Old clients must not pay for the retired, unconstrained silhouette mode.
   if(kind==="coastline-study")return new Response("AI silhouette generation has been retired because it could reproduce Earth. Refresh Atlas and choose the free original coastline generator.",{status:410});
-  const worldMap = kind === "world" || kind === "sketch";
+  const refresh=kind==="refresh";
+  const worldMap = kind === "world" || kind === "sketch" || refresh;
   const globeMap = worldMap && isGlobeMapSize(size);
-  if (!["world", "sketch", "region", "settlement"].includes(kind) || (!globeMap && !SIZES.has(size))) {
+  if (!["world", "sketch", "region", "settlement","refresh"].includes(kind) || (!globeMap && !SIZES.has(size))) {
     return new Response("Invalid request.", { status: 400 });
   }
 
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) return new Response("Only world owners and editors can generate maps.", { status: 403 });
+  if(refresh){
+    const mapId=str("map_id"),basis=str("basis_image_path");
+    if(!z.string().uuid().safeParse(mapId).success||!basis||benchmarkModel||backgroundJob||artworkModel)return new Response("Invalid parent refresh request.",{status:400});
+    const {data:parent,error}=await supabase.from("maps").select("id,image_path,width,height,scale").eq("project_id",projectId).eq("id",mapId).maybeSingle();
+    const [w,h]=size.split("x").map(Number);
+    if(error||!parent||parent.image_path!==basis||!parent.width||!parent.height||Math.abs(Math.log((parent.width/parent.height)/(w/h)))>.01)return new Response("Parent map or original proportions changed. Review the current artwork.",{status:409});
+  }
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) return new Response("OpenRouter is not configured for map generation.", { status: 503 });
   const { data: project } = await supabase.from("projects").select("id, name, description").eq("id", projectId).maybeSingle();
@@ -106,6 +114,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     parts.push(`Create a top-level world map. ${brief}`, context && `Known world lore: ${context}`,
       "Fill the whole canvas edge to edge with geography, not a decorative frame. Do not shrink continents into equal framed slots. On a whole-world map, retain both polar regions at the top and bottom; polar coastlines and ice may meet the frame naturally. Ocean gaps must be uneven, not identical gutters.");
+  } else if(refresh){
+    image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
+    parts.push("Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary, settlement and route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Reduce fine child details to the parent scale; avoid painting individual buildings on world maps. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
@@ -166,7 +177,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   try {
     const [width, height] = size.split("x").map(Number);
     const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
-    const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : "Parent map crop", image }] : [];
+    const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : refresh?"Registered parent artwork":"Parent map crop", image }] : [];
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL, (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});

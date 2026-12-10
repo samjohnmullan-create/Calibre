@@ -43,6 +43,7 @@ import { useFeatures, useLayers, useLoreIndex, useMaps, useMyRole, useRelationsh
 import { FieldGuideButton } from "@/components/ek/FieldGuide";
 import { projectIntoChild, projectIntoParent, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, type Pt, type Rect } from "@/lib/ek/geometry";
 import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
+import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { DetailRegionPanel } from "@/components/ek/ai/DetailRegionPanel";
 import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from "@/components/ek/ai/PlaceSuggestions";
@@ -165,8 +166,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const navigate = useNavigate();
   const { focus, seed, terrain,year:routeYear,placeLore } = Route.useSearch();
   const { data: url, isError: imageError } = useSignedUrl(map.image_path);
+  const visual=activeVisual(map),{data:visualUrl}=useSignedUrl(visual?.path);
   const [globeOpen, setGlobeOpen] = useState(() => map.scale === "world" && !focus && !seed && !terrain && !placeLore);
   const [parentReviewOpen,setParentReviewOpen]=useState(false);
+  const [artworkReviewOpen,setArtworkReviewOpen]=useState(false);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<"journey"|null>(null);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
@@ -975,6 +978,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   if(layerCounts.has(ATLAS_UNLAYERED_OVERLAY))personalItems.push({id:ATLAS_UNLAYERED_OVERLAY,label:"Unlayered features",group:"Notes & other",count:layerCounts.get(ATLAS_UNLAYERED_OVERLAY)});
   if(kids.length&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_CHILD_OVERLAY,label:"Child map outlines & places",group:"Map references",count:kids.length});
   if(parent&&!(fogOn&&mode==="view"))personalItems.push({id:ATLAS_PARENT_OVERLAY,label:"Inherited parent outlines",group:"Map references",count:inherited.length});
+  const displayUrl=!fogOn&&visualUrl?visualUrl:url;
+  const incorporatedChildren=new Set(!fogOn&&visualUrl?visual?.children??[]:[]);
   const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
@@ -1005,7 +1010,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 </div>
                 {globeBlock
                   ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
-                  : <GlobePreview key={map.image_path+":"+globePanel} initialPanel={globePanel} imageUrl={url} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions}
+                  : <GlobePreview key={(displayUrl===visualUrl?visual?.path:map.image_path)+":"+globePanel} initialPanel={globePanel} imageUrl={displayUrl} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions}
                       terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
                       spanKm={spanKm} staleTerrain={elev.staleTerrain} onFlatMap={()=>switchAtlasView("all")} onOpenTerrain={() => switchAtlasView("elevation")} />}
               </DialogContent>
@@ -1034,6 +1039,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Popover>
             <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="max-h-[75dvh] w-72 max-w-[calc(100vw-1rem)] space-y-1 overflow-y-auto p-2">
+              {canReadSecrets&&mode==="edit"&&!fogOn&&<Button variant="outline" size="sm" className="w-full min-h-11" disabled={taskBlocked} onClick={()=>setArtworkReviewOpen(true)}>Artwork revisions &amp; refresh</Button>}
               <div className="grid grid-cols-3 gap-1 border-b pb-2" aria-label="Jump to">
                 <Link to="/p/$projectId" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Overview</Link>
                 <Link to="/p/$projectId/lore" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Lore</Link>
@@ -1070,11 +1076,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
 
         <div className="map-enter relative min-h-0 flex-1">
-          <MapViewport ref={api} imageUrl={url} W={W} H={H} animating={animating} under={elev.under} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+          <MapViewport ref={api} imageUrl={displayUrl} W={W} H={H} animating={animating} under={elev.under} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
-            overlay={<Overlay placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
+            overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1164,7 +1170,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </div>
         </CommandDock>}
 
-        {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Preview a blended child footprint without replacing the parent geography or artwork.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
+        {canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={artworkReviewOpen} onOpenChange={setArtworkReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Artwork revisions &amp; refresh</DialogTitle><DialogDescription>Approve or restore a visual rendering independently of the original geography.</DialogDescription><ParentArtworkReview parent={map}/></DialogContent></Dialog>}
+        {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Review, regenerate or approve a parent visual revision without replacing the physical geography.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
         {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:destinationYear(parent) } })} />}
         {tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
           <div className="command-hint pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
@@ -1253,7 +1260,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 }
 
 function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; onClick: () => void }) {
-  const { data: url } = useSignedUrl(parent.image_path);
+  const { data: url } = useSignedUrl(displayArtworkPath(parent));
   const cov = coverageOf(map);
   if (!url || !parent.width || !parent.height) return null;
   const w = 132, h = (132 * parent.height) / parent.width;
@@ -1265,7 +1272,7 @@ function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; o
   );
 }
 
-function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, editVertex, onEditVertex, originalOutline, ghosts, detailRect, inherited, fromChildren, parentName }: { grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
+function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, editVertex, onEditVertex, originalOutline, ghosts, detailRect, inherited, fromChildren, parentName }: { incorporatedChildren:Set<string>;grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
   inherited: (Feature & { childGeom: Pt[] })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[] })[]; parentName: string;
   resourcesFor: (f: Feature) => string[]; ghosts: { name: string; x: number; y: number; geometry?: Pt[] }[]; detailRect: Rect | null; fog: { reveals: Pt[][]; opaque: boolean } | null;
   features: Feature[]; layers: Map<string, { color: string; opacity: number; category: string }>; nameOf: (f: Feature) => string; selected: string | null;
@@ -1295,7 +1302,7 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
         const cov = coverageOf(c)!; const ctr = centroid(cov);
         const m = transformOf(c); const bp = kidBannerOf?.(c);
         return <g key={c.id}>
-          {m && !suppressAreaFills && <ChildInset map={c} m={m} W={W} H={H} />}
+          {m && !suppressAreaFills && !incorporatedChildren.has(c.id) && <ChildInset map={c} m={m} W={W} H={H} />}
           <polygon points={cov.map(P).join(" ")} fill="none" className="stroke-foreground/40" strokeWidth={1} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />
           {bp && <MapBanner path={bp} name={c.name} x={ctr[0] * W - 16 * s} y={ctr[1] * H - 46 * s} size={32 * s} />}
           <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={13 * s} className="font-display" fill="white" letterSpacing={1.5 * s} style={{ paintOrder: "stroke" }} stroke="rgba(0,0,0,.7)" strokeWidth={3.5 * s}>{c.name}</text>
@@ -1396,7 +1403,7 @@ function Overlay({ grid, visibleRect, parentGrid, placementPreview, suppressArea
 
 /** Child map art composited into its coverage on the parent, feathered so it blends into the parent terrain. */
 function ChildInset({ map, m, W, H }: { map: MapRow; m: [number, number, number, number, number, number]; W: number; H: number }) {
-  const { data: url } = useSignedUrl(map.image_path);
+  const { data: url } = useSignedUrl(displayArtworkPath(map));
   if (!url) return null;
   const id = `inset-${map.id}`;
   return <g transform={`matrix(${m[0] * W} ${m[3] * H} ${m[1] * W} ${m[4] * H} ${m[2] * W} ${m[5] * H})`} pointerEvents="none">
@@ -1439,7 +1446,7 @@ function Handle({ p, onMove,active,onSelect }: { p: Pt; onMove: (p: Pt) => void;
 
 /** Dimmed parent map drawn around the child (in child pixel space) so panning past the edge keeps context. */
 function ParentContext({ parent, map, W, H }: { parent: MapRow; map: MapRow; W: number; H: number }) {
-  const { data: url } = useSignedUrl(parent.image_path);
+  const { data: url } = useSignedUrl(displayArtworkPath(parent));
   const m = transformOf(map); const inv = m && invertAffine(m);
   if (!url || !inv || !parent.width || !parent.height) return null;
   const [a, b, c, d, e, f] = inv; const pW = parent.width, pH = parent.height;
