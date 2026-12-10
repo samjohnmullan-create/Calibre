@@ -1,4 +1,5 @@
 import {useRef,useState} from "react";
+import {AtlasWorldContext} from "./AtlasWorldContext";
 import {Link} from "@tanstack/react-router";
 import {useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
@@ -44,6 +45,7 @@ export function DomainForge({domain,projectId,entry,properties,entries,readOnly,
  return <div className="min-w-0 space-y-4">
  <p className="text-xs text-muted-foreground">{domain==="faith"?"Design pantheons, sacred traditions and mythology through existing lore. A myth is an authored account, not proof that its events occurred.":domain==="artisan"?"Record makers, commissions, ownership, craft origins and architectural traditions. Link existing people, works and places; artwork remains in the original entry gallery.":domain==="commerce"?"Record trading partners, suppliers and road endpoints. A connection does not imply prices, quantities or a particular commodity.":"Record fictional ecological interactions and habitats through existing lore. Links are author-established relationships, not inferred biological or population simulations."} Source facts remain editable in Details; relationships are saved in the shared Connections graph.</p>
  {facts.length>0&&<details className="rounded border p-2"><summary className="cursor-pointer text-xs font-medium">Reference facts from Details</summary><dl className="mt-2 grid gap-2 sm:grid-cols-2">{facts.map(f=><div key={f.label} className="rounded border p-2"><dt className="text-xs font-medium text-muted-foreground">{f.label}</dt><dd className="text-sm whitespace-pre-wrap break-words">{f.value}</dd></div>)}</dl></details>}
+ {domain!=="commerce"&&valid&&<AtlasWorldContext projectId={projectId} ids={[entry.id,...records.map(r=>r.other.id)].slice(0,8)} year={at??null} realmId={entry.realm_id} title="Atlas · mapped context"/>}
  {sharedYear===undefined&&<label className="block text-xs">Preview world year<Input type="number" step={1} value={year} onChange={e=>setYear(e.target.value)} placeholder="All recorded years"/></label>}
  {!valid&&<p role="alert" className="text-xs text-destructive">Enter a valid whole-number year.</p>}{isPending&&<p role="status" className="text-xs">Loading relationships…</p>}{isError&&<p role="alert" className="text-xs text-destructive">Relationships unavailable. <button type="button" className="underline" onClick={()=>void refetch()}>Retry</button></p>}
  {records.map(({edge,other,incoming})=><div key={edge.id} className="rounded border p-2 text-sm"><span className="text-muted-foreground">{relLabel(edge.rel_type,incoming)} </span>{link(other.id,other.name)}{(edge.valid_from!=null||edge.valid_to!=null)&&<p className="text-xs text-muted-foreground">{edge.valid_from??"…"}–{edge.valid_to??"…"}</p>}</div>)}

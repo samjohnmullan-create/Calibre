@@ -19,7 +19,7 @@ export function useTemplate(projectId: string, type: string) {
 }
 
 /** Guided fields for an entry's type: built-in blueprint plus this world's saved template. */
-export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [], inherited = [], visible = () => true, allowedOptions = () => undefined }: {
+export function TypeBlueprint({ projectId, type, properties, onChange, excludedKeys = [], inherited = [], visible = () => true, allowedOptions = () => undefined }: {
   projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined;
 }) {
   const qc = useQueryClient();
