@@ -1,0 +1,7 @@
+import {describe,it,expect} from "vitest";
+import {modelReadiness,queueReadiness,priceReadiness,workerReadiness} from "@/lib/ek/spark-readiness";
+describe("free Spark runtime readiness",()=>{
+ it("distinguishes unverified catalogue from a missing model and never calls a listed model tested",()=>{expect(modelReadiness("Text",["a"],null).status).toBe("unknown");expect(modelReadiness("Text",["a"],[]).status).toBe("missing");expect(modelReadiness("Text",["a"],[{id:"a"}])).toMatchObject({status:"listed",detail:expect.stringContaining("Inference not tested")});});
+ it("flags incomplete pricing and disabled or unconfigured queues",()=>{expect(priceReadiness(["text","map"],[{action:"text",coins:2}]).status).toBe("attention");expect(priceReadiness(["text"],[{action:"text",coins:2}]).status).toBe("ready");expect(queueReadiness("Atlas",false).status).toBe("disabled");expect(queueReadiness("Atlas",true,false).status).toBe("attention");expect(queueReadiness("Atlas",true).status).toBe("configured");});
+ it("does not count a throttled GPU as ready",()=>{expect(workerReadiness("Flux",{workers:{ready:0,idle:0,running:0,throttled:1},jobs:{inQueue:0}}).status).toBe("attention");expect(workerReadiness("SDXL",{workers:{ready:1}}).status).toBe("ready");expect(workerReadiness("SDXL",null).status).toBe("unknown");});
+});

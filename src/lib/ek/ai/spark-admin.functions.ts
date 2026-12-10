@@ -340,3 +340,52 @@ export const sparkModelLibraryAction=createServerFn({method:"POST"}).middleware(
   else await lib.removeCandidate(data.id);
   return {ok:true};
 });
+
+/** Free, administrator-only runtime diagnostic. Check actual routing
+ * constants and deployment flags without exposing values or starting jobs. */
+export const sparkRuntimeReadiness=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async({context})=>{
+ const role=await context.supabase.rpc("has_role",{_user_id:context.userId,_role:"admin"});if(role.error||!role.data)throw Error("Administrator access required.");
+ const {modelReadiness,queueReadiness,priceReadiness,workerReadiness}=await import("../spark-readiness");
+ const {STRUCTURED_TEXT_MODELS,STRUCTURED_VISION_MODEL}=await import("./seed.server");
+ const {LORE_REVIEW_MODELS}=await import("../lore-review");
+ const {cloudArtworkModels}=await import("./cloud-artwork-models");
+ const {ATLAS_FINAL_GPT,ATLAS_FINAL_TENCENT,ATLAS_FINAL_SEEDREAM_45,ATLAS_FINAL_SEEDREAM_55}=await import("../atlas-final-artwork");
+ const {DEFAULT_VOICE,STATIC_VOICE_CATALOG,EXTRA_VOICE_MODELS}=await import("../character-voice");
+ const {MUSIC_MODEL,MUSIC_PRO_MODEL}=await import("../music-forge");
+ const {ALL_COIN_ACTIONS}=await import("../spark-modes");
+ const {openRouterArtworkModel}=await import("./openrouter-artwork.server");
+ const key=process.env.OPENROUTER_API_KEY?.trim(),runpodKey=process.env.RUNPOD_API_KEY?.trim();
+ const request=(path:string)=>key?fetch("https://openrouter.ai/api/v1/"+path,{headers:{Authorization:"Bearer "+key},signal:AbortSignal.timeout(12000)}).catch(()=>null):Promise.resolve(null);
+ const [account,general,images,speech,prices]=await Promise.all([request("key"),request("models?output_modalities=all").then(readCatalogue),request("images/models").then(readCatalogue),request("models?output_modalities=speech").then(readCatalogue),context.supabase.from("coin_prices").select("action,coins")]);
+ await account?.body?.cancel().catch(()=>{});
+ const connected=account?.ok===true,router=!!key;
+ const checks:import("../spark-readiness").ReadinessCheck[]=[
+ {label:"OpenRouter connection",status:connected?"ready":router?"attention":"missing",detail:connected?"Authenticated account check succeeded. No paid generation was requested.":router?"Account check failed or timed out.":"Server provider key is not configured."},
+ priceReadiness(ALL_COIN_ACTIONS,prices.error?null:prices.data),
+ modelReadiness("Writing, lore and specialist text",Object.values(STRUCTURED_TEXT_MODELS),connected?general:null),
+ modelReadiness("Atlas and visual analysis",[STRUCTURED_VISION_MODEL],connected?general:null),
+ modelReadiness("Character reference analysis",["qwen/qwen3.5-35b-a3b"],connected?general:null),
+ modelReadiness("Lore review model options",LORE_REVIEW_MODELS.map(m=>m.id),connected?general:null),
+ modelReadiness("Artwork, portraits and wardrobe",[openRouterArtworkModel(),...cloudArtworkModels.map(m=>m.id)],connected?images:null),
+ modelReadiness("Atlas final-artwork engines",[ATLAS_FINAL_GPT,ATLAS_FINAL_TENCENT,ATLAS_FINAL_SEEDREAM_45,ATLAS_FINAL_SEEDREAM_55],connected?images:null),
+ modelReadiness("Voice and narration",[DEFAULT_VOICE.model,...STATIC_VOICE_CATALOG.map(m=>m.id),...EXTRA_VOICE_MODELS],connected?speech:null),
+ modelReadiness("Music generation",[MUSIC_MODEL,...(process.env.CALIBRE_LYRIA_PRO==="1"?[MUSIC_PRO_MODEL]:[])],connected?general:null),
+ {label:"Sound effects provider",status:process.env.ELEVENLABS_API_KEY?.trim()?"configured":"missing",detail:"Configuration only; sound generation has not been tested."},
+ queueReadiness("Background lore reviews",process.env.CALIBRE_DURABLE_LORE_REVIEWS==="1",router),
+ queueReadiness("Background character drafts",process.env.CALIBRE_DURABLE_CHARACTER_DRAFTS==="1",router),
+ queueReadiness("Background Tencent images",process.env.CALIBRE_DURABLE_TENCENT==="1",router),
+ queueReadiness("Background Atlas artwork",process.env.CALIBRE_DURABLE_ATLAS==="1",router),
+ queueReadiness("Full background worlds",process.env.CALIBRE_DURABLE_ATLAS==="1"&&process.env.CALIBRE_DURABLE_ATLAS_FULL_WORLD==="1",router),
+ queueReadiness("Background audio",process.env.CALIBRE_DURABLE_AUDIO==="1",router),
+ queueReadiness("Background scene narration",process.env.CALIBRE_DURABLE_AUDIO==="1"&&process.env.CALIBRE_DURABLE_SCENES==="1",router),
+ queueReadiness("Background lore audio and music",process.env.CALIBRE_DURABLE_AUDIO==="1"&&process.env.CALIBRE_DURABLE_LORE_AUDIO==="1",router),
+ ];
+ if(!runpodKey||process.env.SPARK_RUNPOD_PORTRAITS==="false")checks.push({label:"Runpod portraits",status:"disabled",detail:"Runpod key is absent or portrait support is disabled."});
+ else{
+  const {portraitEndpoint}=await import("./runpod-portrait.server");
+  const health=async(endpoint:string)=>{if(!/^[a-zA-Z0-9_-]+$/.test(endpoint))return null;try{const r=await fetch("https://api.runpod.ai/v2/"+endpoint+"/health",{headers:{Authorization:"Bearer "+runpodKey},signal:AbortSignal.timeout(10000)});if(!r.ok)return null;return await r.json();}catch{return null;}};
+  const [sdxl,flux]=await Promise.all([health(portraitEndpoint()),health(portraitEndpoint("flux-dev"))]);
+  checks.push(workerReadiness("Runpod SDXL portraits",sdxl),workerReadiness("Runpod FLUX portraits",flux));
+ }
+ return {checkedAt:new Date().toISOString(),checks};
+});
