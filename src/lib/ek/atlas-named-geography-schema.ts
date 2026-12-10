@@ -29,3 +29,6 @@ export const namedContinentSuggestionSchema=z.object({assignments:namedContinent
 // Compact request-local lore indices avoid repeating long UUIDs in vision output.
 export const compactNamedRegionProposalSchema=z.object({areas:z.array(z.object({region:z.number().int().min(0).max(29),geometry:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(3).max(30),reason:z.string().max(240)})).max(30)});
 export const compactContinentSuggestionSchema=z.object({matches:z.array(z.object({lore:z.number().int().min(0).max(199),anchor:z.number().int().min(0).max(59)})).max(60)});
+
+/** Region generation uses compact, quantised coordinates in a known parent frame. */
+export const localNamedRegionProposalSchema=z.object({areas:z.array(z.object({region:z.number().int().min(0).max(7),geometry:z.array(z.array(z.number().int().min(0).max(1000)).length(2)).min(3).max(24),reason:z.string().max(100)})).max(8)});

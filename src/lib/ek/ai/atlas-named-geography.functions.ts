@@ -4,8 +4,9 @@ import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {changeGuidedDraft,guidedDraftSchema,startGuidedRegionPlanning,finishGuidedRegionPlanning,type GuidedRevision} from "../atlas-guided-draft";
 import {readNamedCatalog,readNamedBodies,recoverAuthoredNamedRegions} from "../atlas-named-geography-data";
 import {eligibleNamedTarget,mergeNamedRegionBatch,prepareContinentMatches,mergeContinentMatches,validateNamedLore,namedAreaLayer,namedLayerForArea,reconcileNamedRegions} from "../atlas-named-geography";
-import {compactContinentSuggestionSchema,compactNamedRegionProposalSchema} from "../atlas-named-geography-schema";
+import {compactContinentSuggestionSchema,localNamedRegionProposalSchema} from "../atlas-named-geography-schema";
 import {coastlinePromptRings} from "../coastline-prompt-summary";
+import {namedRegionFrame,regionPromptPoint,regionPromptBounds,decodeNamedRegionPoints,NAMED_REGION_BATCH_LIMIT} from "../atlas-region-planning-frame";
 import {polygonArea} from "../landmass";
 import {bbox} from "../geometry";
 import {landmassRole} from "../atlas-silhouette-lore";
@@ -42,7 +43,7 @@ export const planNamedAtlasGeography=createServerFn({method:"POST"}).middleware(
    return {ok:true as const,current:await store.appendGuidedRevision(scope,row.revision,guidedDraftSchema.parse({...d,namedGeography:result.next,error:null}))};
   }
   const targets=catalog.regions.filter(t=>data.entryIds.includes(t.entry.id));
-  if(data.kind==="regions"&&(!targets.length||new Set(data.entryIds).size!==targets.length||new Set(targets.map(t=>t.group)).size!==1||new Set(targets.map(t=>namedAreaLayer(t.entry))).size!==1||targets.some(t=>!eligibleNamedTarget(g!,t,coast))))throw Error("Choose a batch of up to 30 eligible regions from one classified layer and parent continent or marine group.");
+  if(data.kind==="regions"&&(!targets.length||targets.length>NAMED_REGION_BATCH_LIMIT||new Set(data.entryIds).size!==targets.length||new Set(targets.map(t=>t.group)).size!==1||new Set(targets.map(t=>namedAreaLayer(t.entry))).size!==1||targets.some(t=>!eligibleNamedTarget(g!,t,coast))))throw Error("Choose a batch of up to 8 eligible regions from one classified layer and parent continent or marine group.");
   const matching=data.kind==="continents"?prepareContinentMatches(catalog,coast,g?.assignments??[]):null;
   if(matching&&!matching.missing.length){
    if(matching.fixed.length===(g?.assignments.length??0))throw Error("All named continent identities are already assigned. Review and approve them or adjust an outline manually.");
@@ -52,7 +53,8 @@ export const planNamedAtlasGeography=createServerFn({method:"POST"}).middleware(
   }
   const ids= data.kind==="continents"?catalog.continents.map(e=>e.id):targets.map(t=>t.entry.id);
   if(!ids.length)throw Error("No eligible lore entries in this group.");
-  const bodies=await readNamedBodies(context.supabase,data.projectId,ids);
+  const parentIds=data.kind==="regions"?[...new Set(targets.flatMap(t=>t.parentEntryId?[t.parentEntryId]:[]))]:[];
+  const bodies=await readNamedBodies(context.supabase,data.projectId,[...ids,...parentIds]);
   const details=new Map([...bodies].map(([id,body])=>[id,body.slice(0,1600)]));
   const names=new Map(catalog.continents.map(e=>[e.id,e.name]));
   const anchors=coast.rings.map((geometry,index)=>({index,geometry,label:g?.assignments.find(a=>a.anchor===index)?names.get(g.assignments.find(a=>a.anchor===index)!.entryId)??"Landmass "+(index+1):"Landmass "+(index+1)}));
@@ -70,9 +72,19 @@ export const planNamedAtlasGeography=createServerFn({method:"POST"}).middleware(
     if(assignments.length<=(g?.assignments.length??0))throw Error("Spark found no additional eligible continent identities. Your saved matches and coastline are unchanged. Adjust a known outline manually or retry.");
     finished=changeGuidedDraft(finished,{kind:"setNamedContinents",realmId:catalog.world.realm_id!,assignments});
    }else{
-    const answer=await runStructured(compactNamedRegionProposalSchema,"Propose one independent simple polygon per requested EXISTING region entry. Coordinates are global normalized [0,1] with north at top, not pixels of an old local continent map. The numbered outlines and confirmed continent identities are immutable. Land and subsurface regions MUST be inside the assigned parent's outline; marine regions MUST be in water, not colored land. Use geographic descriptions, relative position, coastal direction and nearby named features. The supplied layer describes purpose, independent of land/marine/subsurface environment. Explicit principal surface regions must not overlap other principal surface regions; avoid their reviewed bounds, use irregular landscape transitions and leave uncertain gaps. Landforms, local coastal features, watersheds, corridors, frontiers, underground networks and political jurisdictions can overlap principal regions and other independent layers. Sovereign states and jurisdictions are different; do not invent a state or a continuous surveyed border for a road compact, disputed belt or historic claim. Authored X/Y ranges are approximate locator envelopes, not mandated sizes or rectangles; narrow or omit an outline when the actual geography is uncertain. Do not spread them over other continents or force all land to be covered. Do not invent missing names. Use 6–30 boundary points per region, irregular outlines where appropriate, and omit only a genuinely unplaceable entry. Return only exact request-local numeric region indices. Each geometry point is an object with numeric x and y. Use the provided approximate coastline outlines and bounds as coordinate guides; the server clips exact geometry.",JSON.stringify({world:facts(catalog.world),poles:coast.poles,landmasses:legend.map(l=>({...l,outline:targets.some(t=>t.parentEntryId&&g!.assignments.some(a=>a.entryId===t.parentEntryId&&a.anchor===l.anchor))?l.outline:undefined,bounds:bbox(coast.rings[l.anchor])})),confirmedIdentities:g!.assignments.map(a=>({anchor:a.anchor,name:names.get(a.entryId)})),regions:targets.map((t,region)=>({region,...facts(t.entry),kind:t.kind,layer:namedAreaLayer(t.entry),parent:t.parentEntryId?names.get(t.parentEntryId):null,parentAnchors:g!.assignments.filter(a=>a.entryId===t.parentEntryId).map(a=>a.anchor),description:details.get(t.entry.id)})),existingAreas:g!.areas.map(a=>({entryId:a.entryId,name:a.name,layer:namedLayerForArea(a,catalog),kind:a.kind,bounds:bbox(a.geometry)}))}),null,modelFor("write",mode),effortFor(mode),{label:"atlas named region batch",maxTokens:16000});
+    const marine=targets[0].kind==="marine";
+    const parentId=marine?null:targets[0].parentEntryId;
+    const parentAnchors=parentId?g!.assignments.filter(a=>a.entryId===parentId).map(a=>a.anchor):[];
+    const frame=namedRegionFrame(coast.rings,parentAnchors,marine);
+    const regionIds=new Set(targets.map(t=>t.entry.id));
+    const parent=catalog.continents.find(e=>e.id===parentId);
+    const contextRings=marine?legend:legend.filter(l=>parentAnchors.includes(l.anchor));
+    const answer=await runStructured(localNamedRegionProposalSchema,
+      "Propose one independent simple polygon per requested EXISTING geographic entry. ALL output points are integer pairs [x,y] from 0 to 1000, west to east and north to south, in the supplied placement frame. For land/subsurface the frame is the APPROVED PARENT CONTINENT, not the world. For marine the frame is the whole world. Do NOT return global fractions, pixel coordinates, or coordinates from the author's historical gazetteer. Match relative position, coastal direction and neighbouring lore. The provided land outlines are immutable: land and subsurface polygons belong within an eligible parent outline; marine polygons must stay in water. Use 6–24 points, no repeated closing point, no self intersections, and short reasons (max 100 characters). Principal landscape regions must not overlap other principal landscape regions. Sovereign states must be distinguished from physical regions, local jurisdictions, roads and historic/disputed claims; use actual described territorial extent, not the entire continent for each. Independent layers may overlap. Authored X/Y ranges are approximate locator envelopes, not exact borders. Omit genuinely unplaceable entries. Return only requested numeric region indices. Never invent names, redraw land, or assign an area to another continent.",
+      JSON.stringify({world:{name:catalog.world.name},frame:{space:marine?"whole world":"approved parent continent",scale:1000,north:"top",parent:parent?.name??null},parentLore:parent?{...facts(parent),description:details.get(parent.id)}:null,landmasses:contextRings.map(l=>({anchor:l.anchor,name:l.name,outline:l.outline.map(p=>regionPromptPoint(p,frame))})),regions:targets.map((t,region)=>({region,...facts(t.entry),kind:t.kind,layer:namedAreaLayer(t.entry),parent:t.parentEntryId?names.get(t.parentEntryId):null,parentAnchors:g!.assignments.filter(a=>a.entryId===t.parentEntryId).map(a=>a.anchor),description:details.get(t.entry.id)})),existingAreas:g!.areas.filter(a=>!regionIds.has(a.entryId)&&(marine?a.kind==="marine":a.parentEntryId===parentId)).map(a=>({name:a.name,layer:namedLayerForArea(a,catalog),kind:a.kind,bounds:regionPromptBounds(a.geometry,frame)}))}),
+      null,modelFor("write",mode),effortFor(mode),{label:"atlas named region batch",maxTokens:24000,reasoningEffort:"low"});
     const budget=Math.max(0,Math.min(155000,370000-regionPayloadBytes({...finished,namedGeography:{...g!,areas:[]}})));
-    const merged=mergeNamedRegionBatch(g!,targets,answer.areas.flatMap(a=>targets[a.region]?[{entryId:targets[a.region].entry.id,geometry:a.geometry.map(p=>[p.x,p.y] as [number,number]),reason:a.reason}]:[]),coast,budget);
+    const merged=mergeNamedRegionBatch(g!,targets,answer.areas.flatMap(a=>targets[a.region]?[{entryId:targets[a.region].entry.id,geometry:decodeNamedRegionPoints(a.geometry,frame),reason:a.reason}]:[]),coast,budget);
     if(!merged.recovered)throw Error("None of the proposed named outlines fit their parent or water geometry. Existing proposals remain unchanged. Try a smaller batch or review the continent identities.");
     finished=guidedDraftSchema.parse({...finished,namedGeography:merged.next});
    }
