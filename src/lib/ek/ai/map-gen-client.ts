@@ -5,6 +5,10 @@ import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles
 import { toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
 import type { MapGrid } from "@/lib/ek/map-grid";
+import {clippedDetailFeatures,detailCoastAgreement,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
+import type {WorldPlan} from "@/lib/ek/world-plan";
+import {plannedLandMask} from "@/lib/ek/world-geography";
+import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
 import { streamImage,imageResponseError } from "./stream-image";
 
 // Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
@@ -101,7 +105,7 @@ export async function annotateMap(url: string, max: number, a: MapAnnotation): P
 }
 
 /** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
-export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = []): Promise<{ file: File; preview: string }> {
+export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:WorldPlan|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
   const img = await loadImage(url);
   const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement("canvas"); c.width = outW; c.height = outH;
@@ -115,8 +119,16 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
     if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0], pts[0][1], 6, 0, Math.PI * 2); g.fill(); }
     else { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
   }
+  if(registered){
+    const path=(pts:Pt[],closed:boolean,color:string,width:number)=>{if(!pts.length)return;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0]*outW,p[1]*outH):g.moveTo(p[0]*outW,p[1]*outH));if(closed)g.closePath();g.strokeStyle=color;g.lineWidth=width;g.stroke();};
+    for(const ring of registered.plan?.landmasses??[])path(ring,true,"#21d9ef",2.5);
+    for(const lake of registered.plan?.lakes??[])path(lake.pts,true,"#21d9ef",2.5);
+    for(const river of registered.plan?.rivers??[])path(river.pts,false,"#21d9ef",3);
+    for(const {anchor,geometry} of registered.anchors){if(anchor.kind!=="marker")path(geometry,anchor.kind==="area","rgba(235,57,152,.85)",2);const [x,y]=anchor.point;g.beginPath();g.arc(x*outW,y*outH,7,0,Math.PI*2);g.fillStyle="#da297f";g.fill();g.font="bold 15px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;g.strokeText(anchor.code,x*outW+9,y*outH-5);g.fillStyle="#fff";g.fillText(anchor.code,x*outW+9,y*outH-5);}
+  }
+  const guidePreview=c.toDataURL("image/jpeg",.9);
   const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));
-  return { file: new File([blob], "region.png", { type: "image/png" }), preview };
+  return { file: new File([blob], "region.png", { type: "image/png" }), preview,guidePreview };
 }
 
 /** Re-encode generated map artwork as WebP so large maps load quickly. */
@@ -161,17 +173,14 @@ export async function loadQueuedMapImage(url:string,maxBytes:number,mime:string)
 
 /** Parent features inside a child's region, re-expressed as placements of the same lore on the child map. */
 export function carryOver(parentFeatures: Feature[], m: Affine, childMapId: string, layerFallback: string | null): Feature[] {
-  const out: Feature[] = [];
-  const now = new Date().toISOString();
-  for (const f of parentFeatures) {
-    if (!f.lore_entry_id && !f.label) continue;
-    const g = toChildCoords(m, f.geometry); if (!g) continue;
-    const inside = g.some((p) => p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1);
-    if (!inside) continue;
-    if ((f.kind === "marker" || f.kind === "label") && !(g[0][0] >= 0 && g[0][0] <= 1 && g[0][1] >= 0 && g[0][1] <= 1)) continue;
-    out.push({ ...f, id: crypto.randomUUID(), map_id: childMapId, geometry: g, layer_id: f.layer_id ?? layerFallback, created_at: now, updated_at: now });
-  }
-  return out;
+ const now=new Date().toISOString();
+ return clippedDetailFeatures(parentFeatures,m).map(f=>({...f,id:crypto.randomUUID(),map_id:childMapId,layer_id:f.layer_id??layerFallback,created_at:now,updated_at:now}));
+}
+export async function reviewDetailArtwork(url:string,plan:WorldPlan|null,aspect:number){
+ const img=await loadImage(url),w=Math.max(2,Math.round(256*Math.min(1,aspect))),h=Math.max(2,Math.round(256*Math.min(1,1/aspect)));
+ const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d");if(!g)throw Error("Cannot inspect detail artwork.");
+ g.drawImage(img,0,0,w,h);
+ return {aspectMatches:Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/aspect))<.04,coastAgreement:plan?.landmasses?.length?detailCoastAgreement(plannedLandMask(plan,w,h),artworkLandMask(g.getImageData(0,0,w,h).data,w,h)):null};
 }
 
 /** Outline landmasses on a map image in the browser (coastline trace on a ~720px copy for coast-hugging outlines). */

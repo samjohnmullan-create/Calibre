@@ -2,12 +2,16 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, History, MapPin, Quote } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useEntryFeatures, useLoreIndex, useMaps, useRelationships, type LoreEntry } from "@/lib/ek/api";
+import { useEntryFeatures, useLoreIndex, useMaps, useRelationships, useMyRole, type LoreEntry,type MapRow,type Feature } from "@/lib/ek/api";
 import { fmtDays, fmtDist, footprint, lengthKm, spanOf } from "@/lib/ek/distance";
 import { enclosingAreas, placementVerb } from "@/lib/ek/token";
 import { chapterRoles, historyFor, mentionSnippet, publicMentionText } from "@/lib/ek/entry-points";
 import { relLabel } from "@/lib/ek/lore-types";
 import { mapGrid, refRange } from "@/lib/ek/map-grid";
+import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
+import {localGeography} from "@/lib/ek/atlas-detail-context";
+import {mapChain} from "@/lib/ek/maps";
+import {atlasMapRealm} from "@/lib/ek/chronology-context";
 
 /** Every way into this entry from the rest of the world — atlas, writing, history and other lore. All derived live. */
 export function EntryPoints({ projectId, entry, name, type, includeMaps=true }: { projectId: string; entry: Pick<LoreEntry, "id" | "start_year" | "end_year">; name: string; type: string; includeMaps?:boolean }) {
@@ -37,9 +41,13 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("id,map_id,kind,geometry,lore_entry_id,label").in("map_id", mapIds).eq("kind", "area"); if (error) throw error; return (data ?? []) as unknown as { id: string; map_id: string; kind: string; geometry: [number, number][]; lore_entry_id: string | null; label: string | null }[]; },
   });
   const linkedMap = maps.filter((m) => m.lore_entry_id === entryId);
+  const {data:role}=useMyRole(projectId),entry=lore.find(e=>e.id===entryId);
+  const realmIds=[...new Set([...maps.map(m=>m.realm_id),...lore.map(e=>e.realm_id)].filter((v):v is string=>!!v))];
+  const placementMaps=maps.filter(m=>!!m.image_path&&(!entry?.realm_id||atlasMapRealm(m,maps,lore,realmIds)===entry.realm_id));
+  const placement=(role==="owner"||role==="editor")&&placementMaps.length>0?<details className="mt-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium text-primary">Place on Atlas</summary><p className="mt-1 text-xs text-muted-foreground">Choose a map, then tap the location. Atlas uses this entry’s existing token if available.</p><div className="mt-2 max-h-48 space-y-1 overflow-y-auto">{placementMaps.map(m=><Link key={m.id} to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} search={{placeLore:entryId}} className="block rounded border px-2 py-2 text-sm hover:bg-accent">{mapChain(maps,m.id).map(a=>a.name).join(" › ")}</Link>)}</div></details>:null;
   if(featuresQuery.isError||mapsQuery.isError)return <p role="alert" className="text-sm text-muted-foreground">Atlas links could not be loaded.</p>;
   if(featuresQuery.isPending||mapsQuery.isPending)return <p role="status" className="text-sm text-muted-foreground">Loading Atlas links…</p>;
-  if (!feats.length && !linkedMap.length) return <div><Heading icon={MapPin}>On the atlas</Heading><p className="mt-2 text-sm text-muted-foreground">Not placed on a map yet — open a map, add a marker or area and link it to this entry.</p></div>;
+  if (!feats.length && !linkedMap.length) return <div><Heading icon={MapPin}>On the atlas</Heading><p className="mt-2 text-sm text-muted-foreground">Not placed on a map yet.</p>{placement}</div>;
   const placeOf = (f: (typeof feats)[number]) => {
     if (f.kind !== "marker") return null;
     const hit = enclosingAreas(f.geometry[0] as [number, number], areas.filter((a) => a.map_id === f.map_id && a.lore_entry_id !== entryId && (a.lore_entry_id || a.label)))[0];
@@ -61,6 +69,7 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
   return (
     <div>
       <Heading icon={MapPin}>On the atlas</Heading>
+      {placement}
       <p className="mt-2 text-xs text-muted-foreground">Live map references and approximate map-derived measurements. A map placement or enclosing shape is not automatically a canonical containment or political relationship.</p>
       {lengths.map(({ id, map, km }) => <p key={id} className="mt-2 text-sm"><span className="text-muted-foreground">Length on {map}: </span>{fmtDist(km)} · about {fmtDays(km / 30)} on foot</p>)}
       {places.length > 0 && <p className="mt-2 text-sm"><span className="text-muted-foreground">{placementVerb(type)} </span>{places.join(", ")}</p>}
@@ -68,10 +77,17 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
       <ul className="mt-2 space-y-1">
         {linkedMap.map((m) => <li key={m.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Open the {m.name} map</Link></li>)}
         {feats.map((f) => { const m = maps.find((x) => x.id === f.map_id); const place = placeOf(f); return (
-          <li key={f.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: f.map_id }} search={{ focus: f.id }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Fly to {f.kind === "marker" ? "pin" : f.kind === "area" ? "area" : "route"}{place ? ` in ${place}` : ""} on {m?.name ?? "map"}</Link>{squares(f, m) && <span className="ml-1.5 text-xs tabular-nums text-muted-foreground" title="Square on the map's reference grid">· grid {squares(f, m)}</span>}</li>); })}
+          <li key={f.id}><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: f.map_id }} search={{ focus: f.id }} className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"><MapPin className="h-3.5 w-3.5" />Fly to {f.kind === "marker" ? "pin" : f.kind === "area" ? "area" : "route"}{place ? ` in ${place}` : ""} on {m?.name ?? "map"}</Link>{squares(f, m) && <span className="ml-1.5 text-xs tabular-nums text-muted-foreground" title="Square on the map's reference grid">· grid {squares(f, m)}</span>}{f.kind==="marker"&&m&&f.geometry[0]&&<PlacementFacts key={f.id} map={m} maps={maps} feature={f}/>}</li>); })}
       </ul>
     </div>
   );
+}
+
+function PlacementFacts({map,maps,feature}:{map:MapRow;maps:MapRow[];feature:Pick<Feature,"geometry"|"valid_from"|"valid_to">}){
+ const span=spanOf(map.id,maps),p=feature.geometry[0];
+ const query=useQuery({queryKey:["entry-placement-physical",map.id,map.image_path,span],queryFn:()=>loadDetailPhysical(map,span),staleTime:60_000,retry:1});
+ const geo=query.data&&p?localGeography(p,query.data):null;
+ return <details className="my-1 rounded border p-2 text-xs"><summary className="cursor-pointer text-muted-foreground">Location facts · {mapChain(maps,map.id).map(m=>m.name).join(" › ")}</summary><p>Map position: {(p[0]*100).toFixed(3)}%, {(p[1]*100).toFixed(3)}% · {feature.valid_from??"undated"} to {feature.valid_to??"open-ended"}</p>{query.isPending?<p>Reading physical layers…</p>:query.isError?<p>Physical context unavailable.</p>:geo&&<><p>Setting: {geo.setting} · elevation {geo.elevationM===null?"unknown":geo.elevationM+" m"}</p><p>Latitude {geo.latitude??"unknown"}° · estimated annual temperature {geo.meanTemperatureC===null?"unknown":geo.meanTemperatureC+"°C"}</p>{geo.coastKm!==null&&<p>Coast ~{geo.coastKm} km</p>}{geo.riverKm!==null&&<p>River ~{geo.riverKm} km</p>}{geo.lakeKm!==null&&<p>Lake ~{geo.lakeKm} km</p>}<p className="text-muted-foreground">Derived from current accepted map layers; not a historical weather record. Coordinates and estimates follow the marker when it moves.</p></>}</details>;
 }
 
 function InWriting({ projectId, entryId }: { projectId: string; entryId: string }) {

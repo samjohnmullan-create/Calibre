@@ -3,7 +3,8 @@ import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/li
 import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
 import { isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { SKETCH_LEGEND } from "@/lib/ek/sketch-legend";
-import { planSettlement, settlementPrompt } from "@/lib/ek/settlement";
+import {detailContextSchema,detailContextPrompt} from "@/lib/ek/atlas-detail-context";
+import { planSettlement, settlementPrompt,settlementPlanningInputSchema,planDetailedSettlement,detailedSettlementPrompt } from "@/lib/ek/settlement";
 import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema, type WorldPlan } from "@/lib/ek/world-plan";
 
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
@@ -123,11 +124,15 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       "Any coloured dots or lines in the input are placement guides for existing places — keep a fitting feature at those exact spots but do not draw the guide marks themselves.",
       placeSummary && `About this place: ${placeSummary}`, context && `Nearby lore: ${context}`, brief && `Creator's brief: ${brief}`,
     );
+    const detailRaw=form.get("detail_context");
+    if(detailRaw!==null){try{if(typeof detailRaw!=="string"||detailRaw.length>20000)throw Error("Invalid detail context");parts.push(detailContextPrompt(detailContextSchema.parse(JSON.parse(detailRaw))));}catch{return new Response("Invalid registered detail context.",{status:400});}}
     if (kind === "settlement") {
       const pop = Number(str("population"));
       if (!Number.isFinite(pop) || pop <= 0) return new Response("A population is required for settlement maps.", { status: 400 });
-      parts.push(settlementPrompt(planSettlement({ population: pop, terrain: str("terrain"), type: str("settlement_type") })),
-        "For a settlement, the existing geography in the input stays; the settlement is built into it at the centre.");
+      const planning=form.get("settlement_planning");
+      if(planning!==null){try{if(typeof planning!=="string"||planning.length>2000)throw Error("Invalid settlement planning");const input=settlementPlanningInputSchema.parse(JSON.parse(planning));if(input.population!==pop)throw Error("Population changed");parts.push(detailedSettlementPrompt(planDetailedSettlement(input)));}catch{return new Response("Invalid settlement planning assumptions.",{status:400});}}
+      else parts.push(settlementPrompt(planSettlement({ population: pop, terrain: str("terrain"), type: str("settlement_type") })));
+      parts.push("The existing geography stays. Build the subject at its registered marker when supplied, otherwise in the selected area. Do not recenter a recorded settlement or duplicate existing infrastructure.");
     }
   }
   if (globeMap) parts.push(
