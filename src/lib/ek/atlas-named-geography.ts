@@ -146,8 +146,8 @@ export function missingNamedRegions(g:NamedGeography,catalog:NamedCatalog){retur
 export function eligibleNamedTarget(g:NamedGeography,t:NamedRegionTarget,coast:ApprovedCoastlines){
  return !!t.group&&(!t.parentEntryId||namedParentRings(g,t.parentEntryId,coast).length>0);
 }
-export function recoverNamedRegion(target:NamedRegionTarget,geometry:Pt[],reason:string,g:NamedGeography,coast:ApprovedCoastlines):NamedRegion|null{
- if(!eligibleNamedTarget(g,target,coast)||!loreBoundary("region",geometry,40))return null;
+export function recoverNamedRegion(target:NamedRegionTarget,geometry:Pt[],reason:string,g:NamedGeography,coast:ApprovedCoastlines,maxVertices=40):NamedRegion|null{
+ if(!eligibleNamedTarget(g,target,coast)||!loreBoundary("region",geometry,maxVertices))return null;
  const parents=namedParentRings(g,target.parentEntryId,coast);
  const clipped=target.kind==="marine"?clipBiomeProposalToDryLand(geometry,[whole],coast.rings):clipBiomeProposalToDryLand(geometry,parents);
  if(!clipped||polygonArea(clipped)<Math.max(1e-6,polygonArea(geometry)*.35))return null;
@@ -156,10 +156,10 @@ export function recoverNamedRegion(target:NamedRegionTarget,geometry:Pt[],reason
 }
 /** Merge only the requested batch. Never erase successful other batches,
  * or replace an existing successful area with an omitted/invalid proposal. */
-export function mergeNamedRegionBatch(g:NamedGeography,targets:NamedRegionTarget[],proposals:{entryId:string;geometry:Pt[];reason:string}[],coast:ApprovedCoastlines,maxBytes:number){
+export function mergeNamedRegionBatch(g:NamedGeography,targets:NamedRegionTarget[],proposals:{entryId:string;geometry:Pt[];reason:string}[],coast:ApprovedCoastlines,maxBytes:number,maxVertices=40){
  const areas=[...g.areas],issues=g.issues.filter(i=>!targets.some(t=>t.entry.id===i.entryId));let recovered=0;
  for(const target of targets){
-  const rows=proposals.filter(p=>p.entryId===target.entry.id),candidate=rows.length===1?recoverNamedRegion(target,rows[0].geometry,rows[0].reason,g,coast):null;
+  const rows=proposals.filter(p=>p.entryId===target.entry.id),candidate=rows.length===1?recoverNamedRegion(target,rows[0].geometry,rows[0].reason,g,coast,maxVertices):null;
   if(!candidate){issues.push({entryId:target.entry.id,reason:rows.length===1?"Proposed outline did not fit its permitted parent/water geometry.":rows.length?"Duplicate proposals; review again.":"Spark omitted this region."});continue;}
   const next=[...areas.filter(a=>a.entryId!==candidate.entryId),candidate];
   if(next.length>80||next.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(next)>maxBytes){issues.push({entryId:target.entry.id,reason:"Saved geometry budget reached. Remove an unnecessary proposal or use a smaller outline."});continue;}
