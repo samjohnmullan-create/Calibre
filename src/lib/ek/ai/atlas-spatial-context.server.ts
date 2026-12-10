@@ -2,13 +2,13 @@ import type {SupabaseClient} from "@supabase/supabase-js";
 import type {Database} from "@/integrations/supabase/types";
 import type {Feature} from "../api";
 import {loadAtlasPhysical} from "./atlas-physical-context.server";
-import {enrichSpatial} from "../atlas-terrain-context";
+import {enrichSpatial,type SeasonalRouteRequest} from "../atlas-terrain-context";
 import type {DetailPhysical} from "../atlas-detail-context";
 import {atlasMapRealm,projectRecordsToClock,projectRelationshipDates,type ChronologyReference} from "../chronology-context";
 import {automaticContextAllowed} from "../world-context";
 import {readAllPages} from "../pagination";
 import {spatialContext,type SpatialEntry,type SpatialEdge,type SpatialRecord} from "../atlas-spatial-context";
-export async function loadSpatialContext(db:SupabaseClient<Database>,input:{projectId:string;entries:readonly SpatialEntry[];edges:readonly SpatialEdge[];seedIds:readonly string[];clock:ChronologyReference;excludedIds:readonly string[]}):Promise<SpatialRecord[]>{
+export async function loadSpatialContext(db:SupabaseClient<Database>,input:{projectId:string;entries:readonly SpatialEntry[];edges:readonly SpatialEdge[];seedIds:readonly string[];clock:ChronologyReference;excludedIds:readonly string[];seasonalRequests?:readonly SeasonalRouteRequest[]}):Promise<SpatialRecord[]>{
  const {projectId,clock}=input,excluded=new Set(input.excludedIds);
  const publicEntries=input.entries.filter(e=>automaticContextAllowed(e,projectId)&&!excluded.has(e.id));
  const seedIds=[...new Set(input.seedIds)].filter(id=>publicEntries.some(e=>e.id===id)).slice(0,8);
@@ -41,11 +41,13 @@ export async function loadSpatialContext(db:SupabaseClient<Database>,input:{proj
  const records=spatialContext({projectId,maps:scoped,entries:projected,edges,features,layers,seedIds,year:clock.year??null});
  const needed=[...new Set(records.map(r=>r.mapId).filter((v):v is string=>!!v))].slice(0,4),physical=new Map<string,DetailPhysical>();
  await Promise.all(needed.map(async id=>{const m=mapById.get(id);if(!m)return;try{const data=await loadAtlasPhysical(db,m);if(data)physical.set(id,data);}catch{/* Optional physical facts unavailable. */}}));
- return enrichSpatial(records,physical);
+ return enrichSpatial(records,physical,input.seasonalRequests);
 }
 
-export async function sceneSpatialContext(db:SupabaseClient<Database>,projectId:string,locationId:string|null,clock:ChronologyReference){
- if(!locationId)return [];
+export async function loadAtlasSubjects(db:SupabaseClient<Database>,projectId:string,seedIds:readonly string[],clock:ChronologyReference,includeJourneys=false,seasonalRequests?:readonly SeasonalRouteRequest[]){
+ if(!seedIds.length)return [];
  const entries=await readAllPages(async(offset,size)=>{const r=await db.from("lore_entries").select("id,project_id,name,type,is_secret,properties,start_year,end_year,realm_id").eq("project_id",projectId).eq("is_secret",false).order("id").range(offset,offset+size-1);if(r.error)throw Error("Location lore unavailable.");return r.data??[];});
- return (await loadSpatialContext(db,{projectId,entries,edges:[],seedIds:[locationId],clock,excludedIds:[]})).filter(r=>r.kind==="location");
+ const edges=includeJourneys?await readAllPages(async(offset,size)=>{const r=await db.from("entity_relationships").select("project_id,source_id,target_id,rel_type,valid_from,valid_to").eq("project_id",projectId).eq("rel_type","connects").order("id").range(offset,offset+size-1);if(r.error)throw Error("Atlas route relationships unavailable.");return r.data??[];}):[];
+ const records=await loadSpatialContext(db,{projectId,entries,edges,seedIds,clock,excludedIds:[],seasonalRequests});return includeJourneys?records:records.filter(r=>r.kind==="location");
 }
+export async function sceneSpatialContext(db:SupabaseClient<Database>,projectId:string,locationId:string|null,clock:ChronologyReference){return locationId?loadAtlasSubjects(db,projectId,[locationId],clock):[];}
