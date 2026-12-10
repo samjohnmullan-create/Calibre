@@ -42,11 +42,11 @@ export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedM
         {parentName && <Row id="view-parent-grid" label={`Show ${parentName}'s squares`} hint="Dashed guides from the wider map" checked={view.parentGrid} disabled={!view.grid} onChange={(parentGrid) => onChange({ parentGrid })} />}
         <p className="eyebrow mt-3 border-t pt-3">Live sky</p>
         <Row id="view-sky" label="Animate the sky" checked={view.sky && !skyOff} disabled={skyOff} onChange={(sky) => onChange({ sky })} />
-        <Row id="view-clouds" label="Clouds" hint="Weather systems from afar, puffy clouds closer in" checked={view.clouds} disabled={!view.sky || skyOff} onChange={(clouds) => onChange({ clouds })} />
+        <Row id="view-clouds" label="Clouds" hint="Moving weather systems, with cloud formation over saved mountain ranges" checked={view.clouds} disabled={!view.sky || skyOff} onChange={(clouds) => onChange({ clouds })} />
         <Row id="view-birds" label="Birds" hint="Flocks appear when you zoom in" checked={view.birds} disabled={!view.sky || skyOff} onChange={(birds) => onChange({ birds })} />
-        <Row id="view-weather" label="Regional weather" hint="Rain, snow, fog or ash from each region's climate" checked={view.weather} disabled={!view.sky || skyOff} onChange={(weather) => onChange({ weather })} />
+        <Row id="view-weather" label="Regional weather" hint="Temperature-driven snowfall, fog and lore weather; no rain streaks" checked={view.weather} disabled={!view.sky || skyOff} onChange={(weather) => onChange({ weather })} />
         <p className="mt-2 text-xs text-muted-foreground">
-          {reducedMotion ? "Your device asks for reduced motion, so the sky stays still." : indoors ? "This map is too close-up for sky effects." : "Only on your screen — nothing here is saved to the map, and it pauses while you draw."}
+          {reducedMotion ? "Your device asks for reduced motion, so the sky stays still." : indoors ? "This map is too close-up for sky effects." : "A display simulation based on accepted terrain where available; nothing is saved to the map, and it pauses while you draw."}
         </p>
   </div>;
   if(embedded)return content;
