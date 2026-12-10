@@ -9,3 +9,5 @@ describe("Spark readiness checks",()=>{
  it("distinguishes missing or failed price reads from complete prices",()=>{expect(sparkPriceCheck(null).state).toBe("unknown");expect(sparkPriceCheck([]).state).toBe("warning");expect(sparkPriceCheck(ALL_COIN_ACTIONS.map(action=>({action,coins:2}))).state).toBe("pass");});
  it("does not claim models are unavailable when the catalogue read failed",()=>{expect(sparkCatalogueChecks(undefined).every(c=>c.state==="unknown")).toBe(true);const c=sparkCatalogueChecks({connected:true,models:[],error:"",imageError:"image catalogue failed"});expect(c.find(x=>x.id==="image-models")?.state).toBe("unknown");expect(c.find(x=>x.id==="text-models")?.state).toBe("warning");});
 });
+
+it("uses the actual native MCP feature flag contract",()=>{expect(sparkConfigChecks({CALIBRE_MCP_PAID_GENERATION:"true"}).find(c=>c.id==="mcp")?.state).toBe("pass");expect(sparkConfigChecks({CALIBRE_MCP_PAID_GENERATION:"1"}).find(c=>c.id==="mcp")?.state).toBe("warning");});

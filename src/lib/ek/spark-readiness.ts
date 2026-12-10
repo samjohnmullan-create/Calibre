@@ -27,7 +27,7 @@ export function sparkConfigChecks(env:Readonly<Record<string,string|undefined>>)
  config("lore-audio","Lore audio & music",flag("CALIBRE_DURABLE_AUDIO")&&flag("CALIBRE_DURABLE_LORE_AUDIO"),"Requires audio and lore-audio flags."),
  config("music-pro","Full Lyria songs",flag("CALIBRE_DURABLE_AUDIO")&&flag("CALIBRE_DURABLE_LORE_AUDIO")&&flag("CALIBRE_LYRIA_PRO")&&key("OPENROUTER_API_KEY"),"Requires background lore audio, Lyria Pro flag and OpenRouter."),
  config("library","World audio library",env.WORLD_AUDIO_ENABLED==="true","World audio library disabled."),
- config("mcp","Paid MCP tools",flag("CALIBRE_MCP_PAID_GENERATION"),"Paid generation through MCP is not enabled.")
+ config("mcp","Paid MCP tools",env.CALIBRE_MCP_PAID_GENERATION==="true","Paid generation through MCP is not enabled.")
  ];
 }
 export function sparkPriceCheck(prices:readonly {action:string;coins:number}[]|null):SparkDependencyCheck{
