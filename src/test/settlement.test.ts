@@ -1,3 +1,4 @@
+import {settlementLoreDefaults} from "@/lib/ek/settlement";
 import { describe, expect, it } from "vitest";
 import { parsePopulation, planSettlement, tierFor,planDetailedSettlement,detailedSettlementPrompt } from "@/lib/ek/settlement";
 
@@ -31,3 +32,5 @@ describe("reviewed settlement planning",()=>{
  it("estimates housing and commercial capacity without inventing walls",()=>{const plan=planDetailedSettlement(base);expect(plan.households).toBe(480);expect(plan.residentialBuildings).toBe(480);expect(plan.walled).toBe(false);expect(plan.waterFacilities.join(" ")).toMatch(/boats/);expect(detailedSettlementPrompt(plan)).toMatch(/unspecified/);});
  it("responds to density, economy and actual water access",()=>{const coastal=planDetailedSettlement(base),inland=planDetailedSettlement({...base,water:"inland",householdsPerBuilding:2,economy:"farming"});expect(inland.residentialBuildings).toBe(240);expect(inland.waterFacilities).toEqual([]);expect(coastal.commercialPremises[1]).toBeGreaterThan(inland.commercialPremises[1]);});
 });
+
+it("prefills explicit planning facts without inventing fortifications or changing lore",()=>{const p=[{key:"Population",value:"2400"},{key:"Economy",value:"Fishing"},{key:"People per household",value:"4"},{key:"Defences",value:"No walls"}];expect(settlementLoreDefaults(p)).toEqual({population:2400,peoplePerHousehold:4,householdsPerBuilding:1,economy:"fishing",defences:"none"});expect(settlementLoreDefaults([{key:"Settlement tier",value:"city"}]).defences).toBe("unknown");expect(settlementLoreDefaults([{key:"Economy",value:"Farming and fishing"}]).economy).toBe("mixed");});

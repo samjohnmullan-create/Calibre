@@ -9,15 +9,15 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 /** Cartographic scale bar: picks a round distance that fits ~140px at the current zoom. */
-export function ScaleBar({ spanKm, W, k }: { spanKm: number; W: number; k: number }) {
+export function ScaleBar({ spanKm, W, k,equatorial=false }: { spanKm: number; W: number; k: number;equatorial?:boolean }) {
   const kmPerPx = spanKm / (W * k);
   const len = niceLength(kmPerPx * 140);
   if (!len) return null;
   const px = len / kmPerPx;
   return (
-    <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-md bg-popover/90 px-2.5 py-1.5 shadow-panel" aria-label="Scale bar">
+    <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-md bg-popover/90 px-2.5 py-1.5 shadow-panel atlas-scale" aria-label="Scale bar">
       <div className="flex h-2 border-x-2 border-b-2 border-foreground/80" style={{ width: px }}><div className="w-1/2 bg-foreground/70" /></div>
-      <p className="mt-0.5 text-center text-[10px] tabular-nums">{fmtDist(len)} · {fmtDist(len, "mi")}</p>
+      <p className="mt-0.5 text-center text-[10px] tabular-nums">{fmtDist(len)} · {fmtDist(len, "mi")}{equatorial?" · equator":""}</p>
     </div>
   );
 }
