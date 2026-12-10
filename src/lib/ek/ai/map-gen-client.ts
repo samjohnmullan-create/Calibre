@@ -104,6 +104,8 @@ export async function annotateMap(url: string, max: number, a: MapAnnotation): P
   return c.toDataURL("image/jpeg", 0.85);
 }
 
+import {MAP_REFERENCE_LIMIT,mapRequestFits} from "@/lib/ek/atlas-spark-validation";
+
 /** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
 export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:WorldPlan|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
   const img = await loadImage(url);
@@ -127,8 +129,20 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
     for(const {anchor,geometry} of registered.anchors){if(anchor.kind!=="marker")path(geometry,anchor.kind==="area","rgba(235,57,152,.85)",2);const [x,y]=anchor.point;g.beginPath();g.arc(x*outW,y*outH,7,0,Math.PI*2);g.fillStyle="#da297f";g.fill();g.font="bold 15px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;g.strokeText(anchor.code,x*outW+9,y*outH-5);g.fillStyle="#fff";g.fillText(anchor.code,x*outW+9,y*outH-5);}
   }
   const guidePreview=c.toDataURL("image/jpeg",.9);
-  const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));
-  return { file: new File([blob], "region.png", { type: "image/png" }), preview,guidePreview };
+  const encode=(canvas:HTMLCanvasElement,mime:string,quality?:number)=>new Promise<Blob>((res,rej)=>canvas.toBlob(b=>b?res(b):rej(Error("Could not encode the map reference.")),mime,quality));
+  let blob=await encode(c,"image/png");
+  if(blob.size>MAP_REFERENCE_LIMIT){
+    // Prefer the native guide when it fits. Otherwise bound its transfer
+    // size without changing the selected generation output dimensions.
+    const reduced=document.createElement("canvas");let scale=Math.min(1,2048/Math.max(outW,outH));
+    for(let attempt=0;attempt<5&&blob.size>MAP_REFERENCE_LIMIT;attempt++){
+      reduced.width=Math.max(1,Math.round(outW*scale));reduced.height=Math.max(1,Math.round(outH*scale));
+      const ctx=reduced.getContext("2d")!;ctx.imageSmoothingQuality="high";ctx.drawImage(c,0,0,reduced.width,reduced.height);
+      blob=await encode(reduced,"image/jpeg",.94);scale*=.76;
+    }
+  }
+  if(blob.size>MAP_REFERENCE_LIMIT)throw Error("The map reference is too large to submit safely.");
+  return {file:new File([blob],blob.type==="image/png"?"region.png":"region.jpg",{type:blob.type}),preview,guidePreview};
 }
 
 /** Re-encode generated map artwork as WebP so large maps load quickly. */
@@ -145,6 +159,7 @@ export async function dataUrlToFile(dataUrl: string, name: string): Promise<File
 
 /** Read a completed map preview from the shared Spark image stream. */
 export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void) {
+  if(!mapRequestFits(form))throw Error("The map request is too large. Use a smaller reference or geography crop. No generation was started.");
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error("Please sign in again.");
@@ -153,6 +168,7 @@ export async function generateMap(form: FormData, onFrame: (src: string, final: 
 
 /** Queue only the artwork phase; the server has accepted the geography guide. */
 export async function queueAtlasMap(form:FormData){
+ if(!mapRequestFits(form))throw Error("The background map request is too large. No generation was started.");
  const {data}=await supabase.auth.getSession(),token=data.session?.access_token;
  if(!token)throw Error("Please sign in again.");
  const res=await fetch("/api/generate-map",{method:"POST",body:form,headers:{Authorization:"Bearer "+token}});

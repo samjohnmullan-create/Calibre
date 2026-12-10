@@ -42,13 +42,13 @@ export async function charged<T extends { ok: boolean }>(userId: string, base: S
 export async function chargedMany<T extends { ok: boolean }>(userId: string, bases: readonly SparkBase[], run: (mode: SparkMode) => Promise<T>): Promise<T | { ok: false; error: string; coins: true }> {
   const mode = await sparkModeOf(userId);
   const ids: string[] = [];
-  const refundAll = () => Promise.all(ids.map(refundCoins));
+  const refundAll = async () => {const pending=ids.splice(0);await Promise.allSettled(pending.map(refundCoins));};
+  try {
   for (const b of bases) {
     const lid = await reserveCoins(userId, b, mode);
     if (!lid || lid === "limited") { await refundAll(); return { ok: false, error: lid === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS, coins: true }; }
     ids.push(lid);
   }
-  try {
     const out = await run(mode);
     if (!out.ok) await refundAll();
     return out;

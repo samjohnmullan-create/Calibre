@@ -170,7 +170,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const {startDurableAtlasMap}=await import("./durable-atlas-map.server");
     return startDurableAtlasMap({userId:caller.userId,projectId,id:backgroundJob},meta.data,mode,prompt,image,aspectRatio,isHdSize(size)?"4K":globeMap?"2K":"1.5K");
   }
-  const coinId = await reserveCoins(caller.userId, isHdSize(size) ? "map_hd" : "map", mode);
+  let coinId:Awaited<ReturnType<typeof reserveCoins>>;
+  try{coinId=await reserveCoins(caller.userId,isHdSize(size)?"map_hd":"map",mode);}catch{return new Response("Spark coin accounting is unavailable. No image request was sent.",{status:503});}
   if (coinId === "limited") return new Response(RATE_LIMITED, { status: 429 });
   if (!coinId) return new Response(NOT_ENOUGH_COINS, { status: 402 });
   const { ArtworkProviderError, generateOpenRouterArtwork } = await import("./openrouter-artwork.server");
