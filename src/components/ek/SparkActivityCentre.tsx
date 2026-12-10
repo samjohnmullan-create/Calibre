@@ -95,7 +95,8 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
   const atlas=useQuery({queryKey:atlasMapJobsKey(owner,projectId),enabled:!!owner,queryFn:()=>listAtlas({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.jobs.some(j=>j.status==="running"),open),retry:false});
   const atlasItems=useMemo(()=>(atlas.data?.jobs??[]).map(atlasMapActivityItem),[atlas.data]);
   const checkAudio=useServerFn(backgroundAudioAvailable),listAudio=useServerFn(listBackgroundAudio);
-  const audioEnabled=useQuery({queryKey:["durable-audio-enabled",owner],enabled:!!owner,queryFn:()=>checkAudio(),staleTime:60000,retry:false}).data?.enabled===true;
+  const audioAvailability=useQuery({queryKey:["durable-audio-enabled",owner],enabled:!!owner,queryFn:()=>checkAudio(),staleTime:60000,retry:false});
+  const audioEnabled=audioAvailability.data?.enabled===true;
   const audio=useQuery({queryKey:["spark-audio-jobs",owner,projectId],enabled:!!owner&&audioEnabled,queryFn:()=>listAudio({data:{projectId}}),refetchInterval:q=>activityPollingInterval(!!q.state.data?.some(j=>j.status==="queued"||j.status==="running"),open),refetchIntervalInBackground:false,gcTime:0,staleTime:0,retry:false});
   const audioItems=useMemo(()=>audioEnabled?(audio.data??[]).map(audioActivityItem):[],[audioEnabled,audio.data]);
   const draftsKey = characterDraftJobsKey(projectId, owner);
@@ -135,11 +136,11 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
   const counts = { All: activity.length, Active: 0, Ready: 0, Failed: 0 };
   for (const job of activity) counts[job.group]++;
   const visible = filterActivity(activity, filter, search);
-  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending || (audioEnabled&&audio.isPending)||atlas.isPending);
-  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching || (audioEnabled&&audio.isFetching)||atlas.isFetching;
+  const loading = !!owner && (reviews.loading || drafts.isPending || runpod.isPending || tencent.isPending || audioAvailability.isPending||(audioEnabled&&audio.isPending)||atlas.isPending);
+  const fetching = reviews.fetching || drafts.isFetching || runpod.isFetching || tencent.isFetching || audioAvailability.isFetching||(audioEnabled&&audio.isFetching)||atlas.isFetching;
   const unavailable = [
     reviews.error && "Lore reviews", drafts.isError && "Character drafts",
-    runpod.isError && "Runpod", tencent.isError && "Tencent", audioEnabled&&audio.isError&&"Audio",atlas.isError&&"Atlas maps",
+    runpod.isError && "Runpod", tencent.isError && "Tencent", audioAvailability.isError&&"Audio availability",audioEnabled&&audio.isError&&"Audio",atlas.isError&&"Atlas maps",
   ].filter(Boolean).join(", ");
   const scope = owner ? owner + ":" + projectId : "";
   const observations = useRef<{ scope: string; sources: Partial<Record<Source, ActivityObservation>> }>({ scope: "", sources: {} });
@@ -191,7 +192,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
 
   function refresh() {
     if (!owner) return;
-    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(),atlas.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
+    void Promise.allSettled([reviews.reload(), drafts.refetch(), runpod.refetch(), tencent.refetch(),atlas.refetch(),audioAvailability.refetch(), ...(audioEnabled?[audio.refetch()]:[])]);
   }
 
   async function removeAtlasHistory(target:import("@/lib/ek/atlas-generation-history").AtlasGenerationRemoval){

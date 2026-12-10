@@ -1,6 +1,7 @@
 import { NOT_ENOUGH_COINS, RATE_LIMITED } from "@/lib/ek/coins";
 import { resolveAction, type SparkBase, type SparkMode } from "@/lib/ek/spark-modes";
 import { parsePrefs } from "@/lib/ek/theme";
+import {runChargedSteps} from "@/lib/ek/spark-charge";
 
 async function admin() { return (await import("@/integrations/supabase/client.server")).supabaseAdmin; }
 
@@ -10,7 +11,7 @@ const RATE_LIMITS: Record<SparkBase, number> = { text: 60, write: 60, import: 60
 /** The member's saved Spark mode; the server decides, so the browser can't pick Thinking at the Lite price. */
 export async function sparkModeOf(userId: string): Promise<SparkMode> {
   const { data, error } = await (await admin()).from("profiles").select("theme").eq("id", userId).maybeSingle();
-  if (error) console.error("spark mode", error.message);
+  if (error) { console.error("spark mode", error.message); throw new Error("Spark mode could not be confirmed. Refresh your preferences before generating."); }
   return parsePrefs(data?.theme).sparkMode ?? "lite";
 }
 
@@ -41,18 +42,7 @@ export async function charged<T extends { ok: boolean }>(userId: string, base: S
 /** Like charged(), but reserves several jobs at once (e.g. size-scaled smart import); all refunded on failure. */
 export async function chargedMany<T extends { ok: boolean }>(userId: string, bases: readonly SparkBase[], run: (mode: SparkMode) => Promise<T>): Promise<T | { ok: false; error: string; coins: true }> {
   const mode = await sparkModeOf(userId);
-  const ids: string[] = [];
-  const refundAll = () => Promise.all(ids.map(refundCoins));
-  for (const b of bases) {
-    const lid = await reserveCoins(userId, b, mode);
-    if (!lid || lid === "limited") { await refundAll(); return { ok: false, error: lid === "limited" ? RATE_LIMITED : NOT_ENOUGH_COINS, coins: true }; }
-    ids.push(lid);
-  }
-  try {
-    const out = await run(mode);
-    if (!out.ok) await refundAll();
-    return out;
-  } catch (e) { await refundAll(); throw e; }
+  return runChargedSteps(bases,mode,run,{reserve:(base,chosen)=>reserveCoins(userId,base,chosen),refund:refundCoins,onRefundError:()=>console.error("Spark reservation refund needs reconciliation.")});
 }
 
 /** The caller's plan tier (0 free … 3 Guildhall); beta members count as Smith. */

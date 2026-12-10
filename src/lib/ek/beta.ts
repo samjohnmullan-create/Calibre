@@ -22,12 +22,13 @@ export async function requireBeta(options?: { context: { user?: { id: string }; 
 }
 
 export const walletQuery = (userId: string) => queryOptions({
-  queryKey: ["coins", "wallet"],
+  queryKey: ["coins", "wallet",userId],
   staleTime: 0,
   refetchInterval: 20_000,
   queryFn: async () => {
     try { await supabase.rpc("grant_plan_coins", { _env: getStripeEnvironment() }); } catch { /* payments not configured */ }
-    const { data } = await supabase.from("coin_wallets").select("balance").eq("user_id", userId).maybeSingle();
+    const { data,error } = await supabase.from("coin_wallets").select("balance").eq("user_id", userId).maybeSingle();
+    if(error)throw error;
     return data?.balance ?? 0;
   },
 });
@@ -53,13 +54,13 @@ export const useCoinAccess = () => {
 
 export const pricesQuery = queryOptions({
   queryKey: ["coins", "prices"],
-  queryFn: async () => (await supabase.rpc("list_coin_prices")).data ?? [],
+  queryFn: async () => {const {data,error}=await supabase.rpc("list_coin_prices");if(error)throw error;return data??[];},
 });
 
 export const useIsAdmin = () => {
   const { user } = getRouteApi("/_authenticated").useRouteContext();
   return useQuery({
-  queryKey: ["me", "admin"],
+  queryKey: ["me", "admin",user.id],
   queryFn: async () => {
     const { data } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
     return !!data;

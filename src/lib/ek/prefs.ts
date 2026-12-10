@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient,useIsMutating } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { applyPrefs, DEFAULT_PREFS, parsePrefs, type Prefs } from "./theme";
 import type { SparkMode } from "./spark-modes";
+import {toast} from "sonner";
 import { DEFAULT_MAP_VIEW, type MapViewPrefs } from "./map-view";
 
 const prefsKey = (userId: string) => ["ek-prefs", userId] as const;
@@ -24,13 +25,29 @@ export function usePrefs() {
 export function useSavePrefs() {
   const qc = useQueryClient();
   const { user } = getRouteApi("/_authenticated").useRouteContext();
+  const key=prefsKey(user.id);
   return useMutation({
+    mutationKey:key,
+    scope:{id:"ek-prefs:"+user.id},
+    onMutate:async(p:Prefs)=>{
+      await qc.cancelQueries({queryKey:key,exact:true});
+      const previous=qc.getQueryData<Prefs&{stored:boolean}>(key);
+      applyPrefs(p);qc.setQueryData(key,{...p,stored:true});
+      return {previous};
+    },
     mutationFn: async (p: Prefs) => {
-      applyPrefs(p);
-      qc.setQueryData(prefsKey(user.id), { ...p, stored: true });
       const { error } = await supabase.from("profiles").upsert({ id: user.id, theme: JSON.stringify(p) });
       if (error) throw error;
       return p;
+    },
+    onError:(_error,_prefs,ctx)=>{
+      if(qc.isMutating({mutationKey:key,exact:true})===1&&ctx?.previous){applyPrefs(ctx.previous);qc.setQueryData(key,ctx.previous);}
+      toast.error("Preferences could not be saved. Spark will use the confirmed server settings.");
+    },
+    onSettled:async()=>{
+      // Do not replace the next optimistic preference with a previous
+      // write. Await the final authoritative read before enabling Spark.
+      if(qc.isMutating({mutationKey:key,exact:true})===1)await qc.invalidateQueries({queryKey:key,exact:true});
     },
   });
 }
@@ -44,10 +61,18 @@ export function useMapView(): [MapViewPrefs, (patch: Partial<MapViewPrefs>) => v
 }
 
 /** This person's Spark mode (Lite unless they chose Thinking), saved with their profile so the server charges the same. */
-export function useSparkMode(): [SparkMode, (mode: SparkMode) => void] {
-  const { data: prefs } = usePrefs();
-  const save = useSavePrefs();
-  return [prefs?.sparkMode ?? "lite", (sparkMode) => save.mutate({ ...(prefs ?? DEFAULT_PREFS), sparkMode })];
+export type SparkModeStatus={ready:boolean;saving:boolean;error:boolean;retry:()=>void};
+export function useSparkMode(): [SparkMode, (mode: SparkMode) => void,SparkModeStatus] {
+  const query=usePrefs(),prefs=query.data;
+  const save = useSavePrefs(),qc=useQueryClient();
+  const {user}=getRouteApi("/_authenticated").useRouteContext(),key=prefsKey(user.id);
+  const saving=useIsMutating({mutationKey:key,exact:true})>0;
+  const ready=!!prefs&&!query.isError&&!saving&&!query.isPending;
+  return [prefs?.sparkMode ?? "lite", (sparkMode) => {
+    const latest=qc.getQueryData<Prefs&{stored:boolean}>(key);
+    if(!ready||!latest||qc.isMutating({mutationKey:key,exact:true})||latest.sparkMode===sparkMode)return;
+    save.mutate({...latest,sparkMode});
+  },{ready,saving,error:query.isError,retry:()=>{void query.refetch();}}];
 }
 
 /** Which lore detail boxes this person keeps open or folded, remembered across entries and devices. */
