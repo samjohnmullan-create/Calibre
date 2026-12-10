@@ -608,7 +608,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (g === "place") { setToolRaw("select"); return; }
     setToolRaw("select");
   }
-  const taskBlocked=!!(draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
+  const taskBlocked=!!(shapeSaving||draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
   const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
   function openAtlasTask(action:AtlasTaskAction){
     if(taskBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
@@ -822,7 +822,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     // Locked layers are click-through everywhere, so things inside them stay easy to pick.
     const hits = hitTestAll(tool === "select" ? visible : editable, p, W, H, k);
     const hit = hits[0] ?? null;
-    if (tool === "edit") { if(editGeom)return; if (hit && (hit.kind==="area"||hit.kind==="line")) { setSelected(hit.id); setEditGeom(editableOutline(hit.geometry,hit.kind==="area")); } return; }
+    if (tool === "edit") { if(editGeom||!canReadSecrets||mode!=="edit")return; if (hit && (hit.kind==="area"||hit.kind==="line")&&!layerById.get(hit.layer_id??"")?.locked) { if(hit.style.region_feature_id&&!window.confirm("This shape follows another region. Editing it separately will detach its shared boundary. Continue?"))return;setSelected(hit.id); setEditGeom(editableOutline(hit.geometry,hit.kind==="area")); } return; }
     if (hits.length > 1) { setPicker({ items: hits.slice(0, 8), at: p }); setSelected(null); setChildHint(null); return; }
     setPicker(null);
     setSelected(hit?.id ?? null); setNewId(null);
@@ -1105,7 +1105,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>}
         <div className="command-utilities absolute left-2 top-32 z-20 flex flex-col gap-1 rounded-lg border bg-popover/95 p-1 shadow-panel md:left-3">
-          <Button variant="ghost" size="icon" disabled={!canReadSecrets} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
+          <Button variant="ghost" size="icon" disabled={!canReadSecrets||shapeSaving||!!editGeom||draft.length>0} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>

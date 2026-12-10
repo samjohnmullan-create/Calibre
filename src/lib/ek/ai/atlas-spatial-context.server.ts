@@ -8,7 +8,7 @@ import {spatialContext,type SpatialEntry,type SpatialEdge,type SpatialRecord} fr
 export async function loadSpatialContext(db:SupabaseClient<Database>,input:{projectId:string;entries:readonly SpatialEntry[];edges:readonly SpatialEdge[];seedIds:readonly string[];clock:ChronologyReference;excludedIds:readonly string[]}):Promise<SpatialRecord[]>{
  const {projectId,clock}=input,excluded=new Set(input.excludedIds);
  const publicEntries=input.entries.filter(e=>automaticContextAllowed(e,projectId)&&!excluded.has(e.id));
- const seedIds=input.seedIds.filter(id=>publicEntries.some(e=>e.id===id)).slice(0,8);
+ const seedIds=[...new Set(input.seedIds)].filter(id=>publicEntries.some(e=>e.id===id)).slice(0,8);
  if(!seedIds.length)return [];
  const read=async<T>(request:PromiseLike<{data:T|null;error:unknown}>)=>{const result=await request;if(result.error)throw Error("Atlas context unavailable.");return result.data;};
  const maps=await readAllPages(async(offset,size)=>(await read(db.from("maps").select("id,name,project_id,parent_map_id,realm_id,lore_entry_id,scale,span_km,width,height,transform,calibration_status").eq("project_id",projectId).order("id").range(offset,offset+size-1)))??[]);
