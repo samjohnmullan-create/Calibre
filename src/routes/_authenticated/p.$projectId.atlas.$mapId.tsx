@@ -51,10 +51,10 @@ import { PlaceSuggestionsPanel, usePlaceSuggestions, type MapDraftContext } from
 import { newLandOutlines } from "@/lib/ek/lore-drafts";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
-import { GlobePreview, type GlobePlace, type GlobeRegion } from "@/components/ek/atlas/GlobePreview";
+import { GlobePreview, type GlobePlace, type GlobeRegion,type GlobePanel } from "@/components/ek/atlas/GlobePreview";
 import type {PlannedRoute} from "@/lib/ek/geography-planning";
 import {editableOutline,insertOutlinePoint,removeOutlinePoint,outlineError} from "@/lib/ek/atlas-outline-edit";
-import { AtlasViewBar, GlobeViewShortcuts } from "@/components/ek/atlas/AtlasViewBar";
+import { AtlasViewBar } from "@/components/ek/atlas/AtlasViewBar";
 import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
@@ -70,7 +70,7 @@ import { sizeForAspect } from "@/lib/ek/ai/map-gen-client";
 import { useElevation } from "@/components/ek/atlas/Elevation";
 import { biomeColorOf, biomeFact, biomeKindOf } from "@/lib/ek/climate";
 import { MapViewport, useViewport, type View, type ViewportApi } from "@/components/ek/atlas/MapViewport";
-import { CommandDock } from "@/components/ek/atlas/CommandDock";
+import {AtlasWorkspaceDock,workspaceFor} from "@/components/ek/atlas/AtlasWorkspaceDock";
 import { ContentBrowser } from "@/components/ek/atlas/ContentBrowser";
 import { MAP_CONTENT, initialContentNavigation, permittedContent, type NavigationEntry } from "@/lib/ek/map-navigation";
 import { libraryLayer, libraryMarker, markerLayers, markerLink } from "@/lib/ek/marker-library";
@@ -172,7 +172,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [parentReviewOpen,setParentReviewOpen]=useState(false);
   const [artworkReviewOpen,setArtworkReviewOpen]=useState(false);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
-  const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<"journey"|null>(null);
+  const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<GlobePanel>(null);
+  const [globeDisplayHost,setGlobeDisplayHost]=useState<HTMLDivElement|null>(null);
   const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
   const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
@@ -441,7 +442,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const selectedF = visible.find((f) => f.id === selected) ?? null;
   const regionParent = features.find((f) => f.id === regionParentId && f.kind === "area") ?? null;
   const markerEditable = !!selectedF && canEditMarker(selectedF, layers, canReadSecrets && mode === "edit");
-  const inspectorVisible = !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
+  const inspectorVisible = !globeOpen && !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
   useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); setMarkerPreview(null); markerDrag.current = null; }, [selected]);
   const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? "";
 
@@ -595,34 +596,47 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if(next==="planning"&&!canReadSecrets){toast.info("Geography Planning is available to world editors.");return;}
     if(markerSaving.current||placing||markerPreview){toast.info("Finish the current marker edit first.");return;}
     if(draft.length||editGeom){toast.info("Finish or cancel the current shape before switching views.");return;}
+    if((elev.drafts.elevation||elev.drafts.water)&&next!==currentAtlasView){toast.info("Save or discard the physical layer draft before switching views.");return;}
+    if(libraryPlacing){toast.info("Finish or cancel marker placement first.");return;}
     if(claim||detail||sugg.drafts.length||sugg.busy){toast.info("Finish or close the current map review first.");return;}
     const target=atlasViewTarget(next);
-    setGlobeOpen(false);
+    setGlobeOpen(false);setGlobePanel(null);setDisplayOpen(false);
     setLensId(target.lens);
     if(target.terrain)elev.setView(target.terrain);
     setGroup(target.group);setCommandsOpen(target.open);
     setToolRaw("select");setRegionParentId(null);setNewLoreType(null);setSelected(null);setNewId(null);setPicker(null);setChildHint(null);setInspectorCollapsed(false);setPresetId(null);setLibraryId(null);setHoverPoint(null);previousContext.current=null;
   }
   function chooseGroup(g: Group) {
-    if (g === group && !inspectorVisible) { setCommandsOpen(!commandsOpen); return; }
-    if (draft.length || editGeom || markerSaving.current || placing || markerPreview) { toast.info("Finish or cancel the current edit before changing tools."); return; }
+    if (workspaceFor(g) === workspaceFor(group) && !inspectorVisible) { setCommandsOpen(!commandsOpen);if(globeOpen)setGlobePanel(null); return; }
+    if (taskBlocked||libraryPlacing||elev.drafts.elevation||elev.drafts.water) { toast.info("Finish or cancel the current edit before changing tools."); return; }
+    setGlobePanel(null);
+    if(globeOpen&&g!=="select"&&g!=="terrain"){setGlobeOpen(false);setLensId("all");}
+    if(!globeOpen&&g!=="terrain"&&lensId==="physical")setLensId("all");
     setCommandsOpen(true); setSelected(null); setPicker(null); setInspectorCollapsed(false); previousContext.current = null;
     setGroup(g); setDraft([]); setEditGeom(null); setPresetId(null); setLibraryId(null); setHoverPoint(null);
-    if (g === "terrain") { setToolRaw("select"); setLensId("physical"); return; }
+    if (g === "terrain") { setToolRaw("select"); if(!globeOpen)setLensId("physical"); return; }
     if (g === "route") { setToolRaw("select"); setLayerId(roadLayer()); return; }
     if (g === "territory") { setToolRaw("select"); setLayerId(layerForTool(layers, "area", layerId, lens)); return; }
     if (g === "place") { setToolRaw("select"); return; }
     setToolRaw("select");
   }
   const taskBlocked=!!(shapeSaving||draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
+  const workspaceBlocked=taskBlocked||libraryPlacing||elev.drafts.elevation||elev.drafts.water;
+  function toggleGlobe(){
+    if(workspaceBlocked){toast.info("Save or cancel the current edit before changing map display.");return;}
+    if(globeOpen){switchAtlasView("all");return;}
+    setLensId("all");setToolRaw("select");setGroup("select");setCommandsOpen(false);setGlobePanel(null);setSelected(null);setNewId(null);setPicker(null);setInspectorCollapsed(false);setGlobeOpen(true);
+  }
+  function chooseGlobePanel(panel:GlobePanel){setGlobePanel(panel);setCommandsOpen(false);}
+  function showSurfaceSettings(){setDisplayTab("personal");setDisplayOpen(true);setCommandsOpen(false);}
   const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
   function openAtlasTask(action:AtlasTaskAction){
-    if(taskBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
+    if(workspaceBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
     if(action.kind==="habitat"){if(!canReadSecrets||mode!=="edit"||!surveyReady)return;setGlobeOpen(false);setHabitatOpen(true);return;}
     if(action.kind==="view"){setSetupOpen(false);switchAtlasView(action.view);return;}
-    if(action.kind==="setup"){setGlobeOpen(false);setSetupOpen(true);return;}
-    if(action.kind==="globe"){setSetupOpen(false);if(map.scale==="world")setGlobeOpen(true);return;}
-    if(action.kind==="survey"){if(!surveyReady){toast.info("Map and lore data must finish loading first.");return;}setSetupOpen(false);setGlobeOpen(false);setSurveyTab(action.tab);setSurveyOpen(true);return;}
+    if(action.kind==="setup"){setCommandsOpen(false);setSetupOpen(true);return;}
+    if(action.kind==="globe"){setSetupOpen(false);if(map.scale==="world"&&!globeOpen)toggleGlobe();return;}
+    if(action.kind==="survey"){if(!surveyReady){toast.info("Map and lore data must finish loading first.");return;}setSetupOpen(false);setCommandsOpen(false);setGlobePanel(null);setSurveyTab(action.tab);setSurveyOpen(true);return;}
     if(action.group!=="select"&&(!canReadSecrets||mode!=="edit")){toast.info("Switch to edit mode to use this tool.");return;}
     if(!groupAvailable(action.group)){toast.info("Add or unlock a suitable drawing layer first.");return;}
     setSetupOpen(false);setGlobeOpen(false);
@@ -958,6 +972,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       globePlaces.push({
         id: f.id, name: entry.name, kind: entry.type, point: f.geometry[0], artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
         open: () => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId } }),
+        inspect:()=>{if(workspaceBlocked)return;switchAtlasView("all");setNewId(null);setSelected(f.id);setInspectorCollapsed(false);setCommandsOpen(false);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));},
       });
     }
     if (showChildren) {
@@ -992,30 +1007,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
-      <div className={cn("command-centre relative flex h-full flex-col", inspectorVisible && "command-inspecting")}>
+      <div className={cn("atlas-v2 relative isolate flex h-full min-h-0 flex-col overflow-hidden",inspectorVisible&&"atlas-inspecting")}>
         {/* top bar */}
-        <div className="absolute inset-x-0 top-0 z-30 flex min-w-0 items-start gap-1 p-2 md:gap-2 md:p-3">
-          <Popover><PopoverTrigger asChild><Button variant="secondary" title="Map hierarchy" aria-label={"Map hierarchy · "+map.name} className="h-11 min-w-0 flex-1 justify-between gap-1 px-2 shadow-panel"><MapIcon className="h-4 w-4 shrink-0"/><span className="min-w-0 flex-1 truncate text-left font-medium">{map.name}</span><ChevronDown className="h-3 w-3 shrink-0"/></Button></PopoverTrigger><PopoverContent align="start" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">Map hierarchy</p><Button asChild variant="outline" className="min-h-11 w-full justify-start"><Link to="/p/$projectId/atlas" params={{projectId}}>All maps</Link></Button><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{year:destinationYear(m)}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}{parent?" · "+map.calibration_status:""}</p>{mapView.grid&&parent&&coverageRef&&<p className="text-xs text-muted-foreground">Covers squares {coverageRef} of {parent.name}</p>}{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||featureAtDate({lore_entry_id:m.lore_entry_id})).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
-          {isWorldMap && (
-            <Dialog open={globeOpen} onOpenChange={setGlobeOpen}>
-              <DialogTrigger asChild><Button variant="secondary" size="icon" aria-label="Globe view" title="Globe view" className="h-11 w-11 shrink-0 shadow-panel"><Globe2 className="h-4 w-4" /></Button></DialogTrigger>
-              <DialogContent className="flex h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] w-[calc(100%-0.5rem)] max-w-[min(96vw,100rem)] flex-col gap-2 overflow-y-auto rounded-xl p-2 motion-reduce:animate-none sm:p-4">
-                <div className="pr-12">
-                  <DialogTitle className="font-display text-lg">{map.name} · Globe</DialogTitle>
-                  <DialogDescription className="sr-only">Explore the world, inspect its terrain, find places or estimate journeys. Drag to rotate; pinch to zoom.</DialogDescription>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5"><GlobeViewShortcuts compact onOpen={switchAtlasView}/><AtlasTaskMenu surface="globe" canEdit={false} world={false} onAction={openAtlasTask} disabled={taskBlocked}/><Popover><PopoverTrigger asChild><Button type="button" variant="secondary" className="min-h-11 gap-2" aria-label="Globe layers"><Layers className="size-4"/>Layers</Button></PopoverTrigger><PopoverContent align="start" className="w-[min(360px,calc(100vw-1rem))] max-h-[min(72dvh,var(--radix-popover-content-available-height))] overflow-y-auto p-2"><LayerPanel {...layerPanelProps} globe/></PopoverContent></Popover></div>
-                </div>
-                {globeBlock
-                  ? <p role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">{globeBlock}</p>
-                  : <GlobePreview key={(displayUrl===visualUrl?visual?.path:map.image_path)+":"+globePanel} initialPanel={globePanel} imageUrl={displayUrl} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions}
-                      terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError}
-                      spanKm={spanKm} staleTerrain={elev.staleTerrain} onOpenTerrain={() => switchAtlasView("elevation")} />}
-              </DialogContent>
-            </Dialog>
-          )}
+        <div className="atlas-v2-header relative z-40 flex shrink-0 min-w-0 items-center gap-1 border-b px-2 py-1.5 md:gap-2">
+          <Popover><PopoverTrigger asChild><Button variant="ghost" title="Map hierarchy" aria-label={"Map hierarchy · "+map.name} className="h-11 min-w-0 flex-1 justify-between gap-1 px-2"><MapIcon className="h-4 w-4 shrink-0"/><span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-semibold">{map.name}</span><span className="block truncate text-[10px] font-normal text-muted-foreground">{globeOpen?"Globe":map.scale==="world"?"Flat map":map.scale}{year!==null?" · "+formatYear(year,mapCal):""}</span></span><ChevronDown className="h-3 w-3 shrink-0"/></Button></PopoverTrigger><PopoverContent align="start" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">Map hierarchy</p><Button asChild variant="outline" className="min-h-11 w-full justify-start"><Link to="/p/$projectId/atlas" params={{projectId}} onClick={e=>{if(workspaceBlocked&&!window.confirm("Leave current map drafts?"))e.preventDefault();}}>All maps</Link></Button><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{year:destinationYear(m)}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}{parent?" · "+map.calibration_status:""}</p>{mapView.grid&&parent&&coverageRef&&<p className="text-xs text-muted-foreground">Covers squares {coverageRef} of {parent.name}</p>}{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||featureAtDate({lore_entry_id:m.lore_entry_id})).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
+          {isWorldMap&&<Button type="button" size="icon" variant="ghost" aria-label={globeOpen?"Switch to flat map":"Switch to globe"} title={globeOpen?"Flat map":"Globe"} aria-pressed={globeOpen} disabled={workspaceBlocked} className="size-11 shrink-0" onClick={toggleGlobe}>{globeOpen?<MapIcon className="size-5"/>:<Globe2 className="size-5"/>}</Button>}
 
           <Popover>
-            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverTrigger asChild><Button variant="ghost" size="icon" disabled={workspaceBlocked} aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="w-72">
               <p className="eyebrow">Historical era</p>
               <p className="mt-1 text-sm">{mapRealmName??(realmIds.length<=1?"Project calendar":"Calendar not assigned")}{mapCal?" · "+mapCal.name:""}</p>
@@ -1029,20 +1028,18 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </PopoverContent>
           </Popover>
           <Popover open={displayOpen} onOpenChange={setDisplayOpen}>
-            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map layers and display" title="Layers & display" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Layers":t==="personal"?"My view":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel {...layerPanelProps} canEdit={canReadSecrets&&mode==="edit"}/>:displayTab==="personal"?<ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
+            <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Map layers and display" title="Layers & display" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Overlays":t==="personal"?"Surface & sky":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel {...layerPanelProps} globe={globeOpen} canEdit={canReadSecrets&&mode==="edit"}/>:displayTab==="personal"?globeOpen?(globeBlock?<p className="text-xs">{globeBlock}</p>:<div ref={setGlobeDisplayHost}/>):<div className="space-y-3"><AtlasViewBar compact current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"} onTools={()=>{setDisplayOpen(false);if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/><ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/></div>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
           </Popover>
-          <FieldGuideButton variant="icon" tone="secondary" chapter="atlas" className="hidden h-11 w-11 shrink-0 shadow-panel sm:inline-flex" />
           <Popover>
-            <PopoverTrigger asChild><Button variant="secondary" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
+            <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="max-h-[75dvh] w-72 max-w-[calc(100vw-1rem)] space-y-1 overflow-y-auto p-2">
-              {canReadSecrets&&mode==="edit"&&!fogOn&&<><Button variant="outline" size="sm" className="w-full min-h-11" disabled={taskBlocked} onClick={()=>setArtworkReviewOpen(true)}>Artwork revisions &amp; refresh</Button>{parent&&<Button variant="outline" size="sm" className="w-full min-h-11" disabled={taskBlocked} onClick={()=>setParentReviewOpen(true)}>Refresh parent &amp; reconcile detail</Button>}</>}
               <div className="grid grid-cols-3 gap-1 border-b pb-2" aria-label="Jump to">
                 <Link to="/p/$projectId" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Overview</Link>
                 <Link to="/p/$projectId/lore" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Lore</Link>
                 <Link to="/p/$projectId/write" params={{ projectId }} className="rounded px-2 py-2 text-center text-xs hover:bg-accent">Write</Link>
               </div>
-              <FieldGuideButton variant="sheet" chapter="atlas" className="w-full sm:hidden" />
+              <FieldGuideButton variant="sheet" chapter="atlas" className="w-full" />
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ mapId: map.id, parent: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Position, calibrate & details</Link>
               <Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ parent: map.id, mapId: undefined }} className="block rounded px-3 py-2 text-sm hover:bg-accent">Import a more detailed map inside this one</Link>
               {parent && <>
@@ -1055,22 +1052,20 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        <div className="absolute inset-x-0 top-[4.25rem] z-20 flex justify-center px-2">
-          <AtlasTaskMenu surface="flat" canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={taskBlocked}/><Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"?()=>{if(taskBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning();}:undefined} onGlobe={isWorldMap?()=>{if(taskBlocked)return;setSurveyOpen(false);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+        <div className="atlas-v2-stage relative min-h-0 flex-1 overflow-hidden">
+          <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"?()=>{if(taskBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning();}:undefined} onGlobe={isWorldMap?()=>{if(taskBlocked)return;setSurveyOpen(false);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);if(globeOpen)switchAtlasView("all");setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
           <Dialog open={habitatOpen} onOpenChange={setHabitatOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Place plants &amp; creatures by habitat</DialogTitle><DialogDescription>Review candidate locations before adding markers.</DialogDescription><HabitatPlacement entries={draftEntries.filter(e=>permittedLore.some(l=>l.id===e.id&&!l.is_secret&&isCanonical(l.properties)&&featureAtDate({lore_entry_id:l.id},false)))} areas={draftAreas.filter(a=>visible.some(f=>f.id===a.id&&!f.is_secret&&!!f.layer_id&&!isFog(f)&&(!f.lore_entry_id||permittedLore.some(l=>l.id===f.lore_entry_id&&!l.is_secret&&isCanonical(l.properties)))))} placed={placedIds} onReview={(es,as)=>{setHabitatOpen(false);setCommandsOpen(false);sugg.placeHabitats(es,as,placedIds);}}/></DialogContent></Dialog>
           <Dialog open={setupOpen} onOpenChange={setSetupOpen}><DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Map setup &amp; readiness</DialogTitle><DialogDescription>Check the foundations before generating or analysing geography.</DialogDescription><AtlasSetup status={atlasSetupStatus({scale:spanKm??null,latitudeKnown:elev.latKnown,terrainKnown:!!elev.model,loading:elev.terrainLoading,error:elev.terrainReadError,stale:elev.staleTerrain,drafts:elev.drafts,nested:!!parent,calibrated:map.calibration_status==="calibrated"})} canEdit={canReadSecrets&&mode==="edit"} onAction={openAtlasTask} onPosition={()=>{if((elev.drafts.elevation||elev.drafts.water)&&!window.confirm("Leave unsaved map drafts?"))return;setSetupOpen(false);void navigate({to:"/p/$projectId/atlas/import",params:{projectId},search:{mapId:map.id}});}} scaleEditor={<WorldSize projectId={projectId} map={map} maps={maps}/>}/>{canReadSecrets&&<AtlasLayerReadiness review={elev.layerReview} loading={elev.terrainLoading} error={elev.terrainReadError}/>}</DialogContent></Dialog>
-          <AtlasViewBar compact current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"&&!inspectorVisible} onTools={()=>{if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/>
-        </div>
-        {lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
-          <div className="absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1.5 text-xs shadow-panel">No fog layer yet — add a “Fog of war” layer from the Layers menu, then draw areas to reveal them.</span></div>
+
+        {!globeOpen&&lensId === "fog" && !layers.some((l) => l.category === "fog") && mode === "edit" && (
+          <div className="absolute inset-x-0 top-3 z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1.5 text-xs shadow-panel">No fog layer yet — add a “Fog of war” layer from the Layers menu, then draw areas to reveal them.</span></div>
         )}
-        {spanKm && view && <ScaleBar spanKm={spanKm} W={W} k={view.k} />}
+        
 
-        {!commandsOpen && !inspectorVisible && !libraryPlacing && <Button size="sm" variant="secondary" className="absolute right-2 bottom-24 z-20 h-9 shadow-panel" onClick={()=>{setDisplayTab("legend");setDisplayOpen(true);}}>Legend</Button>}
 
-        {mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
+        {!globeOpen&&mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
 
-        <div className="map-enter relative min-h-0 flex-1">
+        <div className={cn("atlas-map-frame",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
           <MapViewport ref={api} imageUrl={displayUrl} W={W} H={H} animating={animating} under={elev.under} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
@@ -1078,11 +1073,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
+          {!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
 
+        {globeOpen&&<div className="atlas-map-frame atlas-globe-frame">{globeBlock?<div className="grid size-full place-items-center p-6 text-center"><div className="space-y-3"><p role="status" className="text-sm text-muted-foreground">{globeBlock}</p><Button variant="outline" onClick={()=>switchAtlasView("all")}>Open flat map</Button></div></div>:<GlobePreview key={displayUrl===visualUrl?visual?.path:map.image_path} embedded displayHost={globeDisplayHost} controlledPanel={globePanel} onPanelChange={chooseGlobePanel} imageUrl={displayUrl} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions} terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError} spanKm={spanKm} staleTerrain={elev.staleTerrain} onOpenTerrain={()=>switchAtlasView("elevation")}/>}</div>}
         {/* invitations */}
-        {(hint || offerParent) && !selectedF && (
+        {!globeOpen&&(hint || offerParent) && !selectedF && (
           <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center md:bottom-24">
             {hint ? <Button className="pointer-events-auto shadow-panel" onClick={() => enter(hint)}><LogIn className="mr-1.5 h-4 w-4" />Enter {hint.name}</Button>
               : parent && <Button variant="secondary" className="pointer-events-auto shadow-panel" onClick={toParent}><ArrowUpLeft className="mr-1.5 h-4 w-4" />Back to {parent.name}</Button>}
@@ -1094,7 +1091,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(true)}><X className="h-4 w-4" />Cancel</Button>
           <Button size="sm" className="h-11" disabled={placing} onClick={() => endLibraryPlacement(false)}><Check className="h-4 w-4" />Done</Button>
         </div>}
-        {elev.editHint && !commandsOpen && <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3"><Button variant="secondary" size="sm" className="pointer-events-auto max-w-full whitespace-normal shadow-panel" onClick={()=>setCommandsOpen(true)}>{elev.editHint} · Open terrain tools</Button></div>}
+        {!globeOpen&&elev.editHint && !commandsOpen && <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-3"><Button variant="secondary" size="sm" className="pointer-events-auto max-w-full whitespace-normal shadow-panel" onClick={()=>setCommandsOpen(true)}>{elev.editHint} · Open terrain tools</Button></div>}
         {/* drawing controls */}
         {((draft.length > 0 && tool !== "ai" && tool !== "slice") || (tool === "edit" && editGeom)) && (
           <div className="absolute inset-x-2 bottom-24 z-30 mx-auto max-w-lg space-y-1 rounded-lg bg-popover/95 p-2 shadow-panel md:bottom-24">
@@ -1107,7 +1104,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
         )}
 
-        {mode === "edit" && activeLayer?.category === "political" && <div className="absolute right-3 top-32 z-30 md:left-64 md:right-auto">
+        {!globeOpen&&mode === "edit" && group==="territory"&&commandsOpen&&activeLayer?.category === "political" && <div className="absolute right-3 top-3 z-30">
           <Popover open={reuseRegion} onOpenChange={setReuseRegion}>
             <PopoverTrigger asChild><Button variant="secondary" size="sm" disabled={activeLayer.locked}><Hexagon className="mr-1.5 h-4 w-4" />Use region boundary</Button></PopoverTrigger>
             <PopoverContent align="start" className="w-72"><p className="eyebrow mb-2">Existing regions</p><div className="max-h-64 space-y-1 overflow-auto">
@@ -1116,63 +1113,61 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             </div></PopoverContent>
           </Popover>
         </div>}
-        <div className="command-utilities absolute left-2 top-32 z-20 flex flex-col gap-1 rounded-lg border bg-popover/95 p-1 shadow-panel md:left-3">
-          <Button variant="ghost" size="icon" disabled={!canReadSecrets||shapeSaving||!!editGeom||draft.length>0} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
+        {!globeOpen&&<div className="atlas-utility" aria-label="Map camera and history">
+          <Button variant="ghost" size="icon" disabled={!canReadSecrets||workspaceBlocked} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
-          {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
-        </div>
-        {(mode === "edit" || lensId === "physical" || commandsOpen&&group==="select") && <CommandDock categories={GROUPS.filter((g) => mode === "edit" ? groupAvailable(g.key) : g.key === "select" || g.key === "terrain")} group={group} expanded={commandsOpen} hidden={inspectorVisible || !!picker || !!claim || !!detail || sugg.drafts.length > 0 || (tool === "ai" && draft.length > 0)} onCategory={chooseGroup} onCollapse={() => setCommandsOpen(false)} onAction={() => setCommandsOpen(false)}>
-            {mode === "edit" && ["place","territory","route"].includes(group) && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
+          {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length||workspaceBlocked} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length||workspaceBlocked} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
+        </div>}
+        <AtlasWorkspaceDock group={group} expanded={commandsOpen} locked={workspaceBlocked} canEdit={canReadSecrets&&mode==="edit"} hidden={inspectorVisible||!!picker||!!claim||!!detail||sugg.drafts.length>0||libraryPlacing||!!editGeom||draft.length>0||!!globePanel} onCategory={chooseGroup} onCollapse={()=>setCommandsOpen(false)} onAction={()=>setCommandsOpen(false)}>
+            {!globeOpen&&canReadSecrets&&mode === "edit" && ["territory","route"].includes(group) && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
               <SelectTrigger aria-label="Drawing on layer" className="mb-3 h-11 w-full"><SelectValue placeholder="Pick a layer" /></SelectTrigger>
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
             </Select>}
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
-              {group === "select" && <p className="w-full text-xs text-muted-foreground">Tap a marker, area or road to inspect it and access its available actions. Use Explore for search, journeys and historical surveys.</p>}
-              {group === "place" && <>
+              {group==="select"&&<div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Select a place or boundary directly on the map.</p><div className="grid grid-cols-2 gap-1.5">{globeOpen?<><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("places")}>Find places</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("regions")}>Boundaries</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("survey")}>Inspect surface</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("journey")}>Measure distance</Button></>:<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button>}<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Plan journey</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"trade"})}>Trade</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"ecology"})}>Ecology</Button></div><details className="rounded border p-2"><summary className="cursor-pointer py-1 text-xs font-medium">Search all Atlas tools</summary><AtlasTaskMenu surface={globeOpen?"globe":"flat"} canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={workspaceBlocked}/></details></div>}
+              {!globeOpen&&group === "place" && <>
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 <details className="w-full rounded border p-2"><summary className="cursor-pointer min-h-9 flex items-center text-sm font-medium">Create new lore or annotation</summary><div className="flex flex-wrap gap-1">{PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}{(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}</div></details>
-                <ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!lore.find(l=>l.id===e.id)?.realm_id||lore.find(l=>l.id===e.id)?.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
+                <div className="w-full flex flex-wrap gap-1.5">{unplaced.length>0&&<SparkButton actions={["text"]} size="sm" variant="outline" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.placeLore(draftContext());}}>Suggest placements ({unplaced.length})</SparkButton>}<Button variant="outline" size="sm" onClick={()=>openAtlasTask({kind:"habitat"})}>Habitat placement</Button></div><ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!lore.find(l=>l.id===e.id)?.realm_id||lore.find(l=>l.id===e.id)?.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
                   to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: { spark: "token" },
                 }) : undefined} />
               </>}
-              {group === "territory" && <>
+              {!globeOpen&&["territory","route"].includes(group)&&<div className="flex w-full gap-1 rounded border p-1"><Button className="min-h-10 flex-1" variant={group==="territory"?"secondary":"ghost"} onClick={()=>{if(workspaceBlocked)return;setGroup("territory");setToolRaw("select");setLayerId(layerForTool(layers,"area",layerId,lens));}}>Boundaries</Button><Button className="min-h-10 flex-1" variant={group==="route"?"secondary":"ghost"} onClick={()=>{if(workspaceBlocked)return;setGroup("route");setToolRaw("select");setLayerId(roadLayer());}}>Routes</Button></div>}
+              {!globeOpen&&group === "territory" && <>
                 <SubTool on={tool === "area"} onClick={() => { setTool("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); }}>Draw area</SubTool>
                 <SubTool on={tool === "region"} onClick={() => startNestedRegion(selectedF?.kind === "area" && selLayerCat === "landmass" ? selectedF : undefined)}>Add state / region</SubTool>
                 {showTool("edit") && !selectedF && <SubTool on={tool === "edit"} onClick={() => setTool("edit")}>Select outline to edit</SubTool>}
                 {showTool("slice") && <SubTool on={tool === "slice"} onClick={() => { setTool("slice"); setDraft([]); }}>Slice</SubTool>}
               </>}
-              {group === "route" && <>
+              {!globeOpen&&group === "route" && <>
                 {ROUTE_TYPES.map((r) => <SubTool key={r.id} on={tool === "line" && routeKind === r.id} onClick={() => { setRouteKind(r.id); setTool("line"); setLayerId(roadLayer()); }}>{r.label}</SubTool>)}
                 <SubTool on={tool === "line" && routeKind === "none"} onClick={() => { setRouteKind("none"); setTool("line"); }}>Plain map line</SubTool>
                 <Button type="button" size="sm" variant="outline" className="h-11" onClick={()=>switchAtlasView("water")}>Rivers &amp; lakes editor</Button>
                 <p className="w-full px-1 text-[11px] leading-tight text-muted-foreground">Start and end on towns to connect them. Select a town to link a road from it.</p>
               </>}
-              {group === "terrain" && elev.panel}
-              {group === "spark" && <>
-                <SubTool on={tool === "ai"} onClick={() => setTool("ai")}>Ask what belongs here</SubTool>
-                <SubTool on={tool === "detail"} onClick={() => setTool("detail")}>Detail a region</SubTool>
-                {unplaced.length > 0 && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={sugg.busy} onClick={() => void sugg.placeLore(draftContext())} className="h-9">{sugg.busy ? "Studying…" : `Place my lore (${unplaced.length})`}</SparkButton>}
-                <SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={sugg.run} className="h-9">Suggest new places</SparkButton>
-                <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext())} className="h-9">Name & place continents</SparkButton>
-                {linkedContinents > 0 && <SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy || !url} onClick={() => void sugg.findContinents(draftContext(), true)} className="h-9">Re-check continent links</SparkButton>}
-                <SubTool on={false} onClick={() => openAtlasTask({kind:"habitat"})}>Place creatures & plants by habitat</SubTool>
-                {url && <SubTool on={false} onClick={() => { outlineLand().catch((e) => toast.error((e as Error).message)); }}>{draftAreas.some((a) => a.layer === "landmass") ? "Outline missing land" : "Outline the land"}</SubTool>}
+              {group==="terrain"&&<div className="w-full space-y-3">{globeOpen?<><p className="text-xs text-muted-foreground">Inspect the planet or open an editable physical layer.</p><div className="grid grid-cols-2 gap-1.5"><Button variant="outline" className="min-h-11" onClick={showSurfaceSettings}>Surface &amp; sky</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("circulation")}>Circulation</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("seasonalWater")}>Water &amp; ice</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"setup"})}>World settings</Button></div></>:<Button className="min-h-11 w-full" variant="outline" disabled={workspaceBlocked} onClick={()=>openAtlasTask({kind:"setup"})}>Map setup &amp; dependencies</Button>}<div className="grid grid-cols-2 gap-1.5">{([["elevation","Elevation"],["temperature","Climate"],["biomes","Biomes"],["water","Rivers & lakes"],["planning","Geography planning"]] as const).map(([v,label])=><Button key={v} type="button" variant={!globeOpen&&currentAtlasView===v?"secondary":"outline"} className="min-h-11 whitespace-normal" disabled={workspaceBlocked&&currentAtlasView!==v||v==="planning"&&!canReadSecrets} onClick={()=>switchAtlasView(v)}>{label}{v==="elevation"&&elev.drafts.elevation||v==="water"&&elev.drafts.water?" · draft":""}</Button>)}</div>{!globeOpen&&elev.panel}</div>}
+              {!globeOpen&&group === "spark" && <>
+                <div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Select an existing area to develop its lore or generate a registered detail map. For a new area, choose a crop below.</p><div className="grid grid-cols-2 gap-1.5"><SubTool on={tool==="ai"} onClick={()=>setTool("ai")}>Develop new area</SubTool><SubTool on={tool==="detail"} onClick={()=>setTool("detail")}>Generate custom crop</SubTool></div>
+                <Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setArtworkReviewOpen(true);}}>Map artwork &amp; consistency</Button>{parent&&<Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setParentReviewOpen(true);}}>Reconcile with parent</Button>}
+                <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer py-1 text-sm font-medium">Map-wide &amp; import tools</summary><p className="text-xs text-muted-foreground">Use these for whole-map suggestions or imported geography. Accepted terrain and existing lore are retained.</p><SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={()=>{setCommandsOpen(false);sugg.run();}} className="min-h-11">Suggest new places</SparkButton>
+                {isWorldMap&&<><SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext());}} className="min-h-11">Review unassigned continents</SparkButton>{linkedContinents>0&&<SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext(),true);}} className="min-h-11">Review continent links</SparkButton>}</>}
+                {url&&<Button variant="outline" size="sm" className="min-h-11" onClick={()=>{setCommandsOpen(false);outlineLand().catch(e=>toast.error((e as Error).message));}}>Restore or trace missing outlines</Button>}</details></div>
               </>}
             </div>
-        </CommandDock>}
+        </AtlasWorkspaceDock>
 
         {canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={artworkReviewOpen} onOpenChange={setArtworkReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Artwork revisions &amp; refresh</DialogTitle><DialogDescription>Approve or restore a visual rendering independently of the original geography.</DialogDescription><ParentArtworkReview parent={map}/></DialogContent></Dialog>}
         {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Review, regenerate or approve a parent visual revision without replacing the physical geography.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
-        {parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:destinationYear(parent) } })} />}
-        {tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
-          <div className="command-hint pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
+        {!globeOpen&&parent && <MiniOverview parent={parent} map={map} onClick={() => navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: parent.id }, search: { focus: undefined,year:destinationYear(parent) } })} />}
+        {!globeOpen&&tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
+          <div className="atlas-hint pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-2"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
             {tool === "marker" ? `Tap the map to place ${presetOf(presetId) ? `a ${presetOf(presetId)!.label.toLowerCase()}` : "a marker"}` : tool === "label" ? "Tap to place a label" : tool === "detail" ? "Tap two opposite corners of the region to detail" : tool === "region" ? (regionParent ? `Adding inside ${nameOf(regionParent) || "this continent"} — draw its outline; the continent stays unchanged` : "Tap a continent to add a state or region inside it") : tool === "slice" ? (selectedF && canSlice(selLayerCat, selectedF.kind) ? `Cutting ${selectedF.label ?? "this shape"} — tap two points either side of it` : "Tap the landmass or territory you want to cut") : tool === "ai" ? "Tap a spot, or tap several points to circle an area" : tool === "area" ? "Tap to add points · tap the first point again to close" : "Tap to add route points"}</span></div>
         )}
-        {tool === "edit" && !editGeom && <div className="pointer-events-none absolute inset-x-0 top-[7.5rem] z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1 text-xs shadow-panel">Tap a feature, then drag its points</span></div>}
+        {!globeOpen&&tool === "edit" && !editGeom && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1 text-xs shadow-panel">Tap a feature, then drag its points</span></div>}
 
-        {neighbours.map(({ m: n, side }) => (
+        {!globeOpen&&neighbours.map(({ m: n, side }) => (
           <div key={n.id} className={cn("absolute z-20", side === "left" && "left-16 top-1/2 -translate-y-1/2 md:left-20", side === "right" && "right-3 top-1/2 -translate-y-1/2", side === "top" && "left-1/2 top-16 -translate-x-1/2", side === "bottom" && "bottom-24 left-1/2 -translate-x-1/2 md:bottom-24")}>
             <Button size="sm" variant="secondary" className="shadow-panel" onClick={() => enter(n)}>Continue into {n.name}</Button>
           </div>
@@ -1214,14 +1209,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <Button type="submit" size="sm" disabled={!newRealm.trim()}><Plus className="h-4 w-4" /></Button></form>
             <button onClick={() => setClaim((c) => (c && c.length > 1 ? c.slice(1) : null))} className="mt-2 w-full text-center text-xs text-muted-foreground hover:underline">Unclaimed for now</button>
           </div>); })()}
-        {selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
+        {!globeOpen&&selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
           onClose={() => { cancelMarkerEdit(); setSelected(null); }} onCancel={cancelMarkerEdit} onInspect={() => { cancelMarkerEdit(); setInspectorCollapsed(false); }} onArtwork={!tokenPath(lore.find(e => e.id === selectedF.lore_entry_id)?.properties) && !bannerPath(groupOf(selectedF)?.properties ?? lore.find(e => e.id === selectedF.lore_entry_id)?.properties) ? () => { cancelMarkerEdit(); setInspectorCollapsed(false); } : undefined}
           onPreview={scale => setMarkerPreview({ ...selectedF, style: { ...selectedF.style, marker_scale: scale } })}
           onResize={scale => void saveMarker({ t: "update", id: selectedF.id, before: { style: selectedF.style }, after: { style: { ...selectedF.style, marker_scale: scale } } })}
           onDuplicate={singleLocationType(lore.find(e=>e.id===selectedF.lore_entry_id)?.type??"")?undefined:()=>void saveMarker({ t: "create", f: duplicateMarker(selectedF, W, H, api.current?.getView().k ?? 1, features.length) })}
           onLayer={id => void saveMarker({ t: "update", id: selectedF.id, before: { layer_id: selectedF.layer_id }, after: { layer_id: id } })}
           onDelete={() => {if(window.confirm("Remove this map marker? Its linked lore is retained."))void saveMarker({ t: "delete", f: selectedF });}} onFocus={focusSelected} onOpenChild={selectedChild?()=>enter(selectedChild):undefined} onDetail={canEditSelected&&url&&!selectedChild?detailSelected:undefined} />}
-        {selectedF && selectedF.kind !== "marker" && tool === "select" && !picker && inspectorCollapsed && <Button variant="secondary" className="absolute right-3 top-32 z-30 max-w-48 truncate" onClick={() => setInspectorCollapsed(false)}>Inspect {nameOf(selectedF) || "object"}</Button>}
+        {!globeOpen&&selectedF && selectedF.kind !== "marker" && tool === "select" && !picker && inspectorCollapsed && <Button variant="secondary" className="absolute right-3 top-32 z-30 max-w-48 truncate" onClick={() => setInspectorCollapsed(false)}>Inspect {nameOf(selectedF) || "object"}</Button>}
         {inspectorVisible && selectedF && (
           <FeaturePanel key={selectedF.id} projectId={projectId} map={map} calendar={mapCal} calendarReady={chronologyReady} year={year} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
             presetType={newId === selectedF.id ? newLoreType ?? presetOf(presetId)?.loreType : undefined}
@@ -1247,6 +1242,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={deleteMap} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Delete map</AlertDialogAction></AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        </div>
       </div>
     </TooltipProvider>
   );
