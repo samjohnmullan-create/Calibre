@@ -38,7 +38,8 @@ function SharedLayerSettings({projectId,layers,disabled=false}:{projectId:string
   const [cat, setCat] = useState("custom"),[query,setQuery]=useState(""),[adding,setAdding]=useState(false);
   const ordered=orderedDisplayLayers(layers),shown=orderedDisplayLayers(layers,query);
   async function add(e: React.FormEvent) {
-    e.preventDefault(); if(!canEdit||adding)return;setAdding(true); const a = archetype(cat); const n = name.trim() || a.label;
+    e.preventDefault(); if(!canEdit||adding)return; const a = archetype(cat); const n = name.trim() || a.label;
+    if(layers.some(l=>l.category===a.category&&l.name.trim().normalize("NFKC").toLowerCase()===n.normalize("NFKC").toLowerCase())){toast.info("A layer with this name and type already exists. Use its existing controls.");return;}setAdding(true);
     const { error } = await supabase.from("overlay_layers").insert({ project_id: projectId, name: n, category: a.category, sort: layers.length, color: a.color });
     setAdding(false);if (error) return toast.error(error.message);
     setName(""); setCat("custom"); qc.invalidateQueries({ queryKey: qk.layers(projectId) });
