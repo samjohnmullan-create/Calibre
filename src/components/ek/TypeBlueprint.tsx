@@ -19,7 +19,7 @@ export function useTemplate(projectId: string, type: string) {
 }
 
 /** Guided fields for an entry's type: built-in blueprint plus this world's saved template. */
-export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys, excludedKeys = [], inherited = [], visible = () => true, allowedOptions = () => undefined }: {
+export function TypeBlueprint({ projectId, type, properties, onChange, excludedKeys = [], inherited = [], visible = () => true, allowedOptions = () => undefined }: {
   projectId: string; type: string; properties: Property[]; onChange: (p: Property[]) => void; extraKeys: string[]; excludedKeys?: readonly string[]; inherited?: Property[]; visible?: (key:string)=>boolean; allowedOptions?: (key:string)=>string[]|undefined;
 }) {
   const qc = useQueryClient();
@@ -27,25 +27,17 @@ export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys
   const fields = genericEditorFields(templateFields(type, saved), excludedKeys).filter(visible);
   const hints = Object.fromEntries((BLUEPRINTS[type]?.fields ?? []).map((f) => [f.key, f]));
   const T = typeDef(type);
-  async function saveTemplate() {
-    const next = [...new Set([...saved, ...extraKeys.filter((k) => k.trim() && !fields.includes(k))])];
-    const { error } = await supabase.from("lore_types").upsert({ project_id: projectId, key: type, label: T.label, category: "template", fields: next }, { onConflict: "project_id,key" });
-    if (error) return toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["lore-template", projectId, type] });
-    toast.success(`Every ${T.label.toLowerCase()} in this world now offers these fields`);
-  }
   async function removeField(k: string) {
     const { error } = await supabase.from("lore_types").update({ fields: saved.filter((f) => f !== k) }).eq("project_id", projectId).eq("key", type);
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["lore-template", projectId, type] });
   }
-  const canSave = extraKeys.some((k) => k.trim() && !fields.includes(k));
-  if (!fields.length && !canSave) return null;
+  if (!fields.length) return null;
   return (
     <section aria-label={`${T.label} blueprint`} className="rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><p className="eyebrow">Blueprint</p><h2 className="font-display text-2xl">{BLUEPRINTS[type]?.title ?? T.label}</h2></div>
-        {canSave && <Button size="sm" variant="outline" onClick={saveTemplate}><BookmarkPlus />Save my fields as {T.label.toLowerCase()} template</Button>}
+
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         {fields.map((k) => { const h = hints[k]; const own=propValue(properties,k); const inheritedValue=propValue(inherited,k); const v=own||inheritedValue; const allowed=allowedOptions(k); const set = (val: string) => onChange(inheritedValue?setSpeciesTraitOverride(properties,k,val):setProp(properties,k,val));
@@ -58,4 +50,18 @@ export function TypeBlueprint({ projectId, type, properties, onChange, extraKeys
       </div>
     </section>
   );
+}
+
+/** Promoting keys moves their editing home into Details; it creates no
+ * duplicate property value and keeps existing template fields. */
+export function SaveCustomFieldsTemplate({projectId,type,keys,disabled=false}:{projectId:string;type:string;keys:readonly string[];disabled?:boolean}){
+ const qc=useQueryClient(),query=useTemplate(projectId,type),saved=query.data??[],existing=new Set(templateFields(type,saved)),newKeys=[...new Set(keys.filter(k=>k.trim()&&!existing.has(k)))];
+ if(!newKeys.length||query.isPending||query.isError)return null;
+ return <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={async()=>{
+  const latest=await supabase.from("lore_types").select("fields").eq("project_id",projectId).eq("key",type).maybeSingle();
+  if(latest.error){toast.error(latest.error.message);return;}
+  const next=[...new Set([...(latest.data?.fields??[]),...newKeys])],T=typeDef(type);
+  const r=await supabase.from("lore_types").upsert({project_id:projectId,key:type,label:T.label,category:"template",fields:next},{onConflict:"project_id,key"});
+  if(r.error){toast.error(r.error.message);return;}await qc.invalidateQueries({queryKey:["lore-template",projectId,type]});toast.success("Custom fields are now offered in the guided template.");
+ }}><BookmarkPlus className="size-4"/>Save custom fields as template</Button>;
 }

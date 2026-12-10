@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { genericEditorFields, specialistEditorKeys, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
+import { repeatedLoreFields,removeIdenticalLoreFields,genericEditorFields, specialistEditorKeys, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
 import { templateFields, propValue } from "@/lib/ek/blueprints";
 import { TRAIT_GROUPS } from "@/lib/ek/traits";
 import { CHARACTER_FIELDS } from "@/lib/ek/visual-lore";
@@ -65,3 +65,5 @@ describe("species and physical field ownership", () => {
     expect([...split.biology,...split.society]).toEqual(sections);
   });
 });
+
+it("removes only identical ordinary rows, retaining conflicting values, case and private state",()=>{const a={key:"Habitat",value:"Forest"},b={key:"Habitat",value:"Marsh"},c={key:"habitat",value:"Forest"},internal={key:"_canon_status",value:"draft"},p=[a,a,b,c,internal,internal];expect(removeIdenticalLoreFields(p)).toEqual([a,b,c,internal,internal]);expect(repeatedLoreFields(p)).toEqual([{key:"Habitat",values:["Forest","Marsh"],redundant:1,conflict:true}]);expect(genericEditorFields(["Population","Population","Habitat"],["Habitat"])).toEqual(["Population"]);});

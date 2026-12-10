@@ -4,7 +4,7 @@ import {atlasYear} from "@/lib/ek/atlas-integrity";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, History, MapPin, Quote } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useEntryFeatures, useLoreIndex, useMaps, useRelationships, useMyRole, type LoreEntry,type MapRow,type Feature } from "@/lib/ek/api";
+import { useEntryFeatures, useLoreIndex, useMaps, useRelationships, useMyRole,useLayers, type LoreEntry,type MapRow,type Feature } from "@/lib/ek/api";
 import { fmtDays, fmtDist, footprint, lengthKm, spanOf } from "@/lib/ek/distance";
 import { enclosingAreas, placementVerb } from "@/lib/ek/token";
 import { chapterRoles, historyFor, mentionSnippet, publicMentionText } from "@/lib/ek/entry-points";
@@ -34,17 +34,18 @@ function Heading({ icon: Icon, children }: { icon: typeof MapPin; children: Reac
 export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: string; entryId: string; type: string }) {
   const [placementYear,setPlacementYear]=useState("");
   const featuresQuery = useEntryFeatures(entryId);
+  const {data:role}=useMyRole(projectId),{data:layers=[]}=useLayers(projectId);
   const mapsQuery = useMaps(projectId);
   const maps=mapsQuery.data??[];
-  const feats=(featuresQuery.data??[]).filter(f=>maps.some(m=>m.id===f.map_id)).slice().sort((a,b)=>(a.valid_from??-Infinity)-(b.valid_from??-Infinity)||a.id.localeCompare(b.id));
+  const feats=(featuresQuery.data??[]).filter(f=>(role==="editor"||role==="owner"||!f.is_secret)&&maps.some(m=>m.id===f.map_id)).slice().sort((a,b)=>(a.valid_from??-Infinity)-(b.valid_from??-Infinity)||a.id.localeCompare(b.id));
   const { data: lore = [] } = useLoreIndex(projectId);
   const mapIds = [...new Set(feats.filter((f) => f.kind === "marker").map((f) => f.map_id))];
   const { data: areas = [] } = useQuery({
     queryKey: ["enclosingAreas", entryId, mapIds.join(",")], enabled: mapIds.length > 0,
-    queryFn: async () => { const { data, error } = await supabase.from("map_features").select("id,map_id,kind,geometry,lore_entry_id,label").in("map_id", mapIds).eq("kind", "area"); if (error) throw error; return (data ?? []) as unknown as { id: string; map_id: string; kind: string; geometry: [number, number][]; lore_entry_id: string | null; label: string | null }[]; },
+    queryFn: async () => { const { data, error } = await supabase.from("map_features").select("id,map_id,kind,geometry,lore_entry_id,label,valid_from,valid_to,is_secret,layer_id").eq("project_id",projectId).in("map_id", mapIds).eq("kind", "area").eq("is_secret",false); if (error) throw error; return (data ?? []) as unknown as { id: string; map_id: string; kind: string; geometry: [number, number][]; lore_entry_id: string | null; label: string | null;valid_from:number|null;valid_to:number|null;is_secret:boolean;layer_id:string|null }[]; },
   });
   const linkedMap = maps.filter((m) => m.lore_entry_id === entryId);
-  const {data:role}=useMyRole(projectId),entry=lore.find(e=>e.id===entryId);
+  const entry=lore.find(e=>e.id===entryId);
   const realmIds=[...new Set([...maps.map(m=>m.realm_id),...lore.map(e=>e.realm_id)].filter((v):v is string=>!!v))];
   const placementMaps=maps.filter(m=>!!m.image_path&&(!entry?.realm_id||atlasMapRealm(m,maps,lore,realmIds)===entry.realm_id));
   const parsedYear=placementYear.trim()?atlasYear(placementYear):undefined,yearValid=!placementYear.trim()||parsedYear!==undefined;
@@ -54,7 +55,7 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
   if (!feats.length && !linkedMap.length) return <div><Heading icon={MapPin}>On the atlas</Heading><p className="mt-2 text-sm text-muted-foreground">Not placed on a map yet.</p>{placement}</div>;
   const placeOf = (f: (typeof feats)[number]) => {
     if (f.kind !== "marker") return null;
-    const hit = enclosingAreas(f.geometry[0] as [number, number], areas.filter((a) => a.map_id === f.map_id && a.lore_entry_id !== entryId && (a.lore_entry_id || a.label)))[0];
+    const hit = enclosingAreas(f.geometry[0] as [number, number], areas.filter((a) => a.map_id === f.map_id && a.lore_entry_id !== entryId && (a.lore_entry_id || a.label)&&(!a.layer_id||layers.some(l=>l.id===a.layer_id&&l.visible&&l.category!=="fog"))&&(!a.lore_entry_id||lore.some(e=>e.id===a.lore_entry_id&&!e.is_secret))&&(f.valid_from===null&&f.valid_to===null?a.valid_from===null&&a.valid_to===null:(a.valid_from??-Infinity)<=(f.valid_from??-Infinity)&&(a.valid_to??Infinity)>=(f.valid_to??Infinity))))[0];
     return hit ? (lore.find((e) => e.id === hit.lore_entry_id)?.name ?? hit.label) : null;
   };
   const places = [...new Set(feats.map(placeOf).filter((x): x is string => !!x))];
@@ -88,10 +89,10 @@ export function EntryAtlasFacts({ projectId, entryId, type }: { projectId: strin
 }
 
 function PlacementFacts({map,maps,feature}:{map:MapRow;maps:MapRow[];feature:Pick<Feature,"geometry"|"valid_from"|"valid_to">}){
- const span=spanOf(map.id,maps),p=feature.geometry[0];
- const query=useQuery({queryKey:["entry-placement-physical",map.id,map.image_path,span],queryFn:()=>loadDetailPhysical(map,span),staleTime:60_000,retry:1});
+ const [open,setOpen]=useState(false);const span=spanOf(map.id,maps),p=feature.geometry[0];
+ const query=useQuery({queryKey:["entry-placement-physical",map.id,map.image_path,span],queryFn:()=>loadDetailPhysical(map,span),enabled:open,staleTime:60_000,retry:1});
  const geo=query.data&&p?localGeography(p,query.data):null;
- return <details className="my-1 rounded border p-2 text-xs"><summary className="cursor-pointer text-muted-foreground">Location facts · {mapChain(maps,map.id).map(m=>m.name).join(" › ")}</summary><p>Map position: {(p[0]*100).toFixed(3)}%, {(p[1]*100).toFixed(3)}% · {feature.valid_from??"undated"} to {feature.valid_to??"open-ended"}</p>{query.isPending?<p>Reading physical layers…</p>:query.isError?<p>Physical context unavailable.</p>:geo&&<><p>Setting: {geo.setting} · elevation {geo.elevationM===null?"unknown":geo.elevationM+" m"}</p><p>Latitude {geo.latitude??"unknown"}° · estimated annual temperature {geo.meanTemperatureC===null?"unknown":geo.meanTemperatureC+"°C"}</p>{geo.coastKm!==null&&<p>Coast ~{geo.coastKm} km</p>}{geo.riverKm!==null&&<p>River ~{geo.riverKm} km</p>}{geo.lakeKm!==null&&<p>Lake ~{geo.lakeKm} km</p>}<p className="text-muted-foreground">Derived from current accepted map layers; not a historical weather record. Coordinates and estimates follow the marker when it moves.</p></>}</details>;
+ return <details className="my-1 rounded border p-2 text-xs" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer text-muted-foreground">Location facts · {mapChain(maps,map.id).map(m=>m.name).join(" › ")}</summary><p>Map position: {(p[0]*100).toFixed(3)}%, {(p[1]*100).toFixed(3)}% · {feature.valid_from??"undated"} to {feature.valid_to??"open-ended"}</p>{!open?null:query.isPending?<p>Reading physical layers…</p>:query.isError?<p>Physical context unavailable.</p>:geo&&<><p>Setting: {geo.setting} · elevation {geo.elevationM===null?"unknown":geo.elevationM+" m"}</p><p>Latitude {geo.latitude??"unknown"}° · estimated annual temperature {geo.meanTemperatureC===null?"unknown":geo.meanTemperatureC+"°C"}</p>{geo.coastKm!==null&&<p>Coast ~{geo.coastKm} km</p>}{geo.riverKm!==null&&<p>River ~{geo.riverKm} km</p>}{geo.lakeKm!==null&&<p>Lake ~{geo.lakeKm} km</p>}<p className="text-muted-foreground">Derived from current accepted map layers; not a historical weather record. Coordinates and estimates follow the marker when it moves.</p></>}</details>;
 }
 
 function InWriting({ projectId, entryId }: { projectId: string; entryId: string }) {

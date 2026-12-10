@@ -88,11 +88,11 @@ import { LinkedLoreFields } from "@/components/ek/LinkedLoreFields";
 import { linkedFieldDefinitions,resolveLinkedFacts,linkedDossierProperties } from "@/lib/ek/linked-lore-fields";
 import { setProp } from "@/lib/ek/blueprints";
 import { TypeSelect } from "@/components/ek/TypeSelect";
-import { TypeBlueprint, useTemplate } from "@/components/ek/TypeBlueprint";
+import { TypeBlueprint, useTemplate , SaveCustomFieldsTemplate} from "@/components/ek/TypeBlueprint";
 import { DeepDivePacks } from "@/components/ek/DeepDivePacks";
 import { isDeepProperty, packsFor, resolvedDeepProperties } from "@/lib/ek/deep-dive";
 import { templateFields } from "@/lib/ek/blueprints";
-import { specialistEditorKeys, genericEditorFields, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
+import { repeatedLoreFields,removeIdenticalLoreFields,specialistEditorKeys, genericEditorFields, speciesQuestionOwnsField, splitCharacterCultureSections } from "@/lib/ek/lore-editor-fields";
 import { TraitChecklist } from "@/components/ek/TraitChecklist";
 import { cultureSectionIds, traitGroupsFor } from "@/lib/ek/traits";
 import { BODY_FORM_KEY, dossierFor, hasBodyForm, isHumanoid, type EntryShape } from "@/lib/ek/archetypes";
@@ -447,12 +447,13 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
   const genericTemplateKeys = genericEditorFields(templateKeys, editorOwnedKeys).filter(speciesVisible);
   const blueprintKeys = [...templateKeys, ...traitGroups.map((g) => g.key), ...(hasBodyForm(draft.type) ? [BODY_FORM_KEY] : []), ...(draft.type === "biome" ? Object.values(BIOME_KEYS) as string[] : [])];
   const isOwnField = (k: string) => !linkedKeys.includes(k) && (reading || !editorOwnedKeys.includes(k)) && !isDeepProperty(k) && !isBannerProperty(k) && !isTokenProperty(k) && !isClothingProperty(k) && !(CULTURE_TYPES.includes(draft.type) && isCultureProperty(k)) && !k.startsWith("_") && k !== "Exports" && !blueprintKeys.includes(k);
-  const looseKeys = draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k));
+  const looseKeys = [...new Set(draft.properties.map((p) => p.key).filter((k) => k && isOwnField(k)))];
+  const repeatedFields=repeatedLoreFields(draft.properties),cleanedFields=removeIdenticalLoreFields(draft.properties),redundantFields=draft.properties.length-cleanedFields.length;
   const years = yearsLabel(draft.start_year, draft.end_year,calendarForRealm(dateContext.data?.calendars??[],draft.realm_id));
   const hasBody = extractText(draft.body).trim().length > 0;
   const hasDetails = reading
     ? (Array.isArray(shape.properties) ? shape.properties as Property[] : draft.properties).some(p => p.value?.trim() && p.key !== FIGURE_KEY && !isBannerProperty(p.key) && !isTokenProperty(p.key) && !isClothingProperty(p.key) && !p.key.startsWith("_"))
-    : genericTemplateKeys.length > 0 || looseKeys.length > 0;
+    : genericTemplateKeys.length > 0;
   const hasAttributes = !reading && Boolean((!characterWorkspace && editableTraitGroups.length) || overviewCulture.length || draft.type === "biome");
   const hasPhysicalAttributes = !reading && characterWorkspace && Boolean(editableTraitGroups.length || characterCulture.biology.length);
   const hasDeepDive = reading
@@ -604,7 +605,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           <EntrySection id="gallery" hidden={hiddenTab("gallery")} title="Gallery" onOpenChange={setGalleryOpen}><LoreGallery active={galleryOpen&&!hiddenTab("gallery")} projectId={projectId} entryId={entry.id} name={draft.name} entry={{ cover_path: coverPath, properties: draft.properties }} canEdit={!reading && canEdit} onCover={galleryCover} onRemove={removeGalleryImages} /></EntrySection>
           {hasLinkedFacts&&<EntrySection id="linked-lore" hidden={hiddenTab("profile")} title="Linked lore"><LinkedLoreFields projectId={projectId} facts={linkedFacts} readOnly={reading||!canEdit} loading={linkedPending} error={linkedError} onLink={openLinkedRelationship} onNote={(key,value)=>update({properties:setProp(latest.current.properties,key,value)})}/></EntrySection>}
           {reading ? (hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><ReaderFacts entry={shape} properties={Array.isArray(shape.properties)?shape.properties as Property[]:draft.properties} templateKeys={templateKeys.filter(k=>!linkedKeys.includes(k))} looseKeys={looseKeys} /></EntrySection>) : <>
-            {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={looseKeys} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
+            {hasDetails && <EntrySection id="details" hidden={hiddenTab("profile")} title="Details"><TypeBlueprint visible={speciesVisible} allowedOptions={speciesOptions} projectId={projectId} type={draft.type} properties={draft.properties} onChange={(properties) => update({ properties })} extraKeys={[]} excludedKeys={editorOwnedKeys} inherited={inheritedTraits} /></EntrySection>}
             {hasPhysicalAttributes && <EntrySection id="physical-attributes" hidden={hiddenTab("biology")} title="Physical appearance & natural traits"><div className="space-y-4">
               <TraitChecklist visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} projectId={projectId} type={draft.type} groups={editableTraitGroups} title="Body & abilities" properties={draft.properties} onChange={(properties) => update({ properties })} />
               {characterCulture.biology.length > 0 && <CultureBlueprint onBeforeGenerate={flush} visible={attributeVisible} allowedOptions={speciesOptions} singleChoice={speciesSingle} inherited={inheritedTraits} entryId={entry.id} properties={draft.properties} onChange={(properties) => update({ properties })} onGenerateOutfit={requestOutfit} showWardrobe={false} sections={characterCulture.biology} humanoid={humanoid} title="Appearance & diet" />}
@@ -643,6 +644,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
           {!reading && <>
             <EntrySection id="own-fields" hidden={hiddenTab("profile")} title="Your own fields">
               <p className="mt-1 text-xs text-muted-foreground">Anything the guided fields don't cover. Save them as a template to offer them on every {T.label.toLowerCase()}.</p>
+              {repeatedFields.length>0&&<div className="mt-2 space-y-2 rounded border p-2 text-xs"><p className="font-medium">Repeated saved fields</p>{repeatedFields.map(f=><details key={f.key}><summary>{f.key}: {f.conflict?"different saved values — review":"identical values repeated"}</summary>{f.values.map((v,i)=><p key={i} className="whitespace-pre-wrap break-words rounded border p-1">{v||"(empty)"}</p>)}</details>)}{redundantFields>0&&canEdit&&<Button size="sm" variant="outline" onClick={()=>{if(window.confirm("Remove "+redundantFields+" byte-identical field rows? All distinct values and internal fields are retained."))update({properties:cleanedFields});}}>Remove identical copies ({redundantFields})</Button>}<p className="text-muted-foreground">Distinct values, case-sensitive keys and internal fields are not merged. Review conflicts in the source record.</p></div>}
               <div className="mt-2 space-y-2">
                 {draft.properties.map((p, i) => (
                   (!p.key || isOwnField(p.key)) && <div key={i} className="flex gap-1.5">
@@ -651,7 +653,7 @@ export function EntryEditor({ projectId, entry, activity, activityJob }: { proje
                     <button aria-label="Remove field" onClick={() => update({ properties: draft.properties.filter((_, j) => j !== i) })} className="px-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
                   </div>
                 ))}
-                <Button size="sm" variant="ghost" onClick={() => update({ properties: [...draft.properties, { key: "", value: "" }] })}>+ Add field</Button>
+                <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={!canEdit||draft.properties.some(p=>!p.key.trim())} onClick={() => update({ properties: [...draft.properties, { key: "", value: "" }] })}>+ Add field</Button><SaveCustomFieldsTemplate projectId={projectId} type={draft.type} keys={looseKeys} disabled={!canEdit}/></div>
               </div>
             </EntrySection>
             <EntrySection id="revisions" hidden={hiddenTab("history")} loadOn="open" title="Revision history"><Revisions entry={entry} onRestore={(s) => { setDraft((d) => ({ ...d, ...s })); setStatus("dirty"); clearTimeout(timer.current); timer.current = setTimeout(save, 50); }} /></EntrySection>
