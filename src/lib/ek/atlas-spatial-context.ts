@@ -11,8 +11,10 @@ export type SpatialEntry=Pick<LoreEntry,"id"|"project_id"|"name"|"type"|"is_secr
 export type SpatialEdge={project_id:string;source_id:string;target_id:string;rel_type:string;valid_from?:number|null;valid_to?:number|null};
 export type SpatialMap=Pick<MapRow,"id"|"name"|"project_id"|"parent_map_id"|"realm_id"|"lore_entry_id"|"scale"|"span_km"|"width"|"height"|"transform"|"calibration_status">;
 export type SpatialLayer=Pick<Layer,"id"|"project_id"|"visible"|"category">;
-export type SpatialRecord={kind:"location";id:string;name:string;map:string;featureId:string;point:Pt;within:string[];calibration:string|null}
- |{kind:"journey";from:string;to:string;map:string;directKm:number|null;routeKm:number|null;routeNames:string[];travelDays:{method:string;days:number;kmPerDay:number}[];basis:string};
+import type {LocalGeography} from "./atlas-detail-context";
+import type {TerrainEstimate} from "./atlas-terrain-context";
+export type SpatialRecord={kind:"location";mapId?:string;geography?:LocalGeography;id:string;name:string;map:string;featureId:string;point:Pt;within:string[];calibration:string|null}
+ |{kind:"journey";mapId?:string;fromId?:string;toId?:string;origin?:Pt;destination?:Pt;terrain?:TerrainEstimate[];from:string;to:string;map:string;directKm:number|null;routeKm:number|null;routeNames:string[];travelDays:{method:string;days:number;kmPerDay:number}[];basis:string};
 const round=(v:number)=>Math.round(v*100)/100;
 const validPoint=(p:Pt)=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
 const metric=(m:SpatialMap,points:Pt[])=>{
@@ -54,12 +56,12 @@ export function spatialContext(input:{projectId:string;maps:readonly SpatialMap[
  for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
   const a=ids[i]!,b=ids[j]!,aa=locations.get(a)??[],bb=locations.get(b)??[];
   if(!aa.length||!bb.length||!consistent(aa)||!consistent(bb))continue;
-  let selected:{map:SpatialMap;direct:number|null;legs:ReturnType<typeof mappedRoadLegs>["legs"]}|undefined;
+  let selected:{map:SpatialMap;direct:number|null;origin?:Pt;destination?:Pt;legs:ReturnType<typeof mappedRoadLegs>["legs"]}|undefined;
   for(const m of mapOrder){const pa=aa.find(x=>x.map.id===m.id),pb=bb.find(x=>x.map.id===m.id);if(!pa||!pb)continue;
    const survey=atlasSurvey(projectId,m.id,entries,features,input.edges,year);
    const span=m.span_km&&m.span_km>0?m.span_km:null;
    const legs=mappedRoadLegs(survey,span,m.width&&m.height?m.height/m.width:1,m.scale==="world").legs;
-   selected={map:m,direct:metric(m,[pa.point,pb.point]),legs};break;
+   selected={map:m,direct:metric(m,[pa.point,pb.point]),origin:pa.point,destination:pb.point,legs};break;
   }
   if(!selected){
    const pa=aa[0]!,pb=bb[0]!,fa=frames.get(pa.map.id),fb=frames.get(pb.map.id);
@@ -70,13 +72,13 @@ export function spatialContext(input:{projectId:string;maps:readonly SpatialMap[
   }
   const journeys=TRAVEL.filter(t=>t.id!=="courier").map(t=>({method:t,journey:recordedJourney(selected!.legs,a,b,t.id)}));
   const best=journeys.find(v=>v.journey?.km!=null)??journeys.find(v=>v.journey);
-  results.push({kind:"journey",from:names(a),to:names(b),map:selected.map.name,directKm:selected.direct===null?null:round(selected.direct),routeKm:best?.journey?.km==null?null:round(best.journey.km),routeNames:best?.journey?.steps.map(s=>s.leg.name).slice(0,12)??[],travelDays:journeys.filter(v=>v.journey?.days!=null).map(v=>({method:v.method.label,days:round(v.journey!.days!),kmPerDay:v.method.kmPerDay})),basis:best?.journey?"Recorded connected routes; standard pace, no allowance for stops, weather or obstacles. Route distance shown for "+best.method.label+".":"Direct distance only; no verified connected route. Do not treat as journey length or time."});
+  results.push({kind:"journey",mapId:selected.map.id,fromId:a,toId:b,origin:selected.origin,destination:selected.destination,from:names(a),to:names(b),map:selected.map.name,directKm:selected.direct===null?null:round(selected.direct),routeKm:best?.journey?.km==null?null:round(best.journey.km),routeNames:best?.journey?.steps.map(s=>s.leg.name).slice(0,12)??[],travelDays:journeys.filter(v=>v.journey?.days!=null).map(v=>({method:v.method.label,days:round(v.journey!.days!),kmPerDay:v.method.kmPerDay})),basis:best?.journey?"Recorded connected routes; standard pace, no allowance for stops, weather or obstacles. Route distance shown for "+best.method.label+".":"Direct distance only; no verified connected route. Do not treat as journey length or time."});
   if(results.length>=8)break;
  }
  for(const id of ids){const choices=locations.get(id)??[];for(const choice of choices.slice(0,2)){
   const f=choice.feature,m=choice.map;
   const within=enclosingEntries(choice.point,features.filter(x=>x.map_id===m.id),id).map(names).slice(0,8);
-  results.push({kind:"location",id,name:names(id),map:m.name,featureId:f.id,point:choice.point.map(round) as Pt,within,calibration:m.calibration_status});
+  results.push({kind:"location",mapId:m.id,id,name:names(id),map:m.name,featureId:f.id,point:choice.point,within,calibration:m.calibration_status});
  }}
  return results.slice(0,24);
 }

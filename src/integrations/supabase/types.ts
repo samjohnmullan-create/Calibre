@@ -249,6 +249,7 @@ export type Database = {
       }
       chapters: {
         Row: {
+          journey_plan?: Json | null
           content: Json | null
           content_text: string
           created_at: string
@@ -269,6 +270,7 @@ export type Database = {
           year_realm_id: string | null
         }
         Insert: {
+          journey_plan?: Json | null
           content?: Json | null
           content_text?: string
           created_at?: string
@@ -289,6 +291,7 @@ export type Database = {
           year_realm_id?: string | null
         }
         Update: {
+          journey_plan?: Json | null
           content?: Json | null
           content_text?: string
           created_at?: string
@@ -1119,6 +1122,7 @@ export type Database = {
       }
       maps: {
         Row: {
+          visual_artwork?: Json | null
           calibration_error: number | null
           calibration_status: string
           coverage: Json | null
@@ -1141,6 +1145,7 @@ export type Database = {
           width: number | null
         }
         Insert: {
+          visual_artwork?: Json | null
           calibration_error?: number | null
           calibration_status?: string
           coverage?: Json | null
@@ -1163,6 +1168,7 @@ export type Database = {
           width?: number | null
         }
         Update: {
+          visual_artwork?: Json | null
           calibration_error?: number | null
           calibration_status?: string
           coverage?: Json | null

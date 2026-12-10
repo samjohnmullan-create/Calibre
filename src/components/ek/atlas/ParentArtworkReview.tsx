@@ -1,8 +1,20 @@
 import {useState,useEffect} from "react";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
+import {supabase} from "@/integrations/supabase/client";
+import {qk,useLoreIndex,useMaps} from "@/lib/ek/api";
+import {activeVisual,displayArtworkPath,visualHistory,MAX_VISUAL_REVISIONS} from "@/lib/ek/atlas-visual-revisions";
+import {saveVisualArtwork,restoreVisualArtwork} from "@/lib/ek/atlas-visual-storage";
+import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
+import {spanOf} from "@/lib/ek/distance";
+import {isCanonical} from "@/lib/ek/canon-status";
+import {DEFAULT_STYLE_REF} from "@/lib/ek/map-styles";
+import {mapCoinActions} from "@/lib/ek/coins";
+import {SparkButton} from "@/components/ek/SparkButton";
+import {toast} from "sonner";
 import {useSignedUrl,type MapRow} from "@/lib/ek/api";
 import {validMapTransform} from "@/lib/ek/atlas-integrity";
 import {coverageFromAffine,invertAffine,type Affine} from "@/lib/ek/geometry";
-import {loadImage} from "@/lib/ek/ai/map-gen-client";
+import {loadImage,cropRegion,generateMap,reviewDetailArtwork} from "@/lib/ek/ai/map-gen-client";
 import {edgeToneCorrection,childEdgeAlpha} from "@/lib/ek/atlas-parent-blend";
 import {Button} from "@/components/ui/button";
 import {Slider} from "@/components/ui/slider";
@@ -29,11 +41,67 @@ async function previewBlend(parentUrl:string,childUrl:string,tf:Affine){
  pg.putImageData(px,0,0);g.setTransform(tf[0]*w,tf[3]*h,tf[1]*w,tf[4]*h,tf[2]*w,tf[5]*h);g.drawImage(patch,0,0,1,1);g.setTransform(1,0,0,1,0,0);
  return {original,updated:canvas.toDataURL("image/png"),width:w,height:h};
 }
-export function ParentArtworkReview({parent,child}:{parent:MapRow;child:MapRow}){
- const p=useSignedUrl(parent.image_path),c=useSignedUrl(child.image_path),tf=validMapTransform(child.transform);
- const [preview,setPreview]=useState<Awaited<ReturnType<typeof previewBlend>>|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[mix,setMix]=useState(1);
- const valid=!!tf&&child.parent_map_id===parent.id&&child.project_id===parent.project_id&&coverageFromAffine(tf).every(v=>v.every(n=>n>=-1e-6&&n<=1+1e-6));
- useEffect(()=>{setPreview(null);setError("");},[parent.image_path,child.image_path,child.updated_at]);
- async function render(){if(!valid||!tf||!p.data||!c.data||busy)return;setBusy(true);setError("");try{setPreview(await previewBlend(p.data,c.data,tf));}catch(e){setError(e instanceof Error?e.message:"Preview failed.");}finally{setBusy(false);}}
- return <div className="space-y-3"><p className="text-sm">Compare {parent.name} with a tone-matched, feathered contribution from {child.name}. Only the child's registered footprint is composited. This is a free preview and export, not AI regeneration or an approved parent update.</p>{child.calibration_status!=="calibrated"&&<p className="text-xs text-amber-600">Child calibration is approximate. Review alignment before any future parent refresh.</p>}<Button disabled={!valid||!p.data||!c.data||busy} onClick={()=>void render()}>{busy?"Preparing preview…":"Preview parent refresh"}</Button>{!valid&&<p role="alert" className="text-sm">The child does not have a valid registered parent footprint.</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}{preview&&<><div className="relative overflow-hidden rounded border" style={{aspectRatio:preview.width/preview.height}}><img src={preview.original} alt="Original parent artwork" className="absolute inset-0 size-full"/><img src={preview.updated} alt="Blended parent preview" className="absolute inset-0 size-full" style={{opacity:mix}}/></div><div className="flex items-center gap-3 text-xs"><span>Original</span><Slider aria-label="Parent artwork comparison" value={[mix]} min={0} max={1} step={.01} onValueChange={([v])=>setMix(v)}/><span>Blended</span></div><Button variant="outline" asChild><a href={preview.updated} download={parent.name.replace(/[^a-z0-9]+/gi,"-")+"-parent-preview.png"}>Export candidate artwork</a></Button><p className="text-xs text-muted-foreground">The current parent artwork, coastlines, terrain, lore and child maps are untouched. Replacing the parent asset requires a separate validated revision workflow.</p></>}</div>;
+const supported=[["4096x2048",2],["3072x2048",1.5],["2048x2048",1],["2048x3072",2/3]] as const;
+export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}){
+ const qc=useQueryClient(),{data:maps=[]}=useMaps(parent.project_id),{data:lore=[]}=useLoreIndex(parent.project_id);
+ const current=maps.find(m=>m.id===parent.id)??parent,original=useSignedUrl(current.image_path),active=useSignedUrl(displayArtworkPath(current));
+ const history=visualHistory(current),shown=activeVisual(current);
+ const children=maps.filter(m=>m.parent_map_id===current.id&&m.project_id===current.project_id&&!!m.image_path&&(!m.realm_id||!current.realm_id||m.realm_id===current.realm_id)&&(!m.lore_entry_id||lore.some(e=>e.id===m.lore_entry_id&&!e.is_secret&&isCanonical(e.properties))));
+ const [selected,setSelected]=useState<string[]>(child?[child.id]:[]),[preview,setPreview]=useState<{original:string;updated:string;width:number;height:number}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[mix,setMix]=useState(1),[approved,setApproved]=useState(false),[kind,setKind]=useState<"blend"|"regenerated">("blend"),[check,setCheck]=useState<{aspectMatches:boolean;coastAgreement:number|null}|null>(null),[basis,setBasis]=useState("");
+ const chosen=children.filter(c=>selected.includes(c.id));
+ const validChild=(c:MapRow)=>{const tf=validMapTransform(c.transform);return !!tf&&coverageFromAffine(tf).every(v=>v.every(n=>n>=-1e-6&&n<=1+1e-6));};
+ const calibrated=chosen.length===selected.length&&chosen.every(c=>c.calibration_status==="calibrated"&&validChild(c));
+ const physical=useQuery({queryKey:["parent-visual-physical",current.id,current.image_path,current.updated_at],queryFn:()=>loadDetailPhysical(current,spanOf(current.id,maps)),retry:1,staleTime:0});
+ const plan=physical.data?.plan?{...physical.data.plan,lakes:physical.data.water?.lakes??physical.data.plan.lakes,rivers:physical.data.water?.rivers??physical.data.plan.rivers}:null;
+ const aspect=current.width&&current.height?current.width/current.height:0,size=supported.find(s=>Math.abs(Math.log(aspect/s[1]))<.01)?.[0];
+ const snapshot=JSON.stringify([current.id,current.image_path,current.updated_at,chosen.map(c=>[c.id,c.updated_at,c.image_path,c.transform])]);
+ useEffect(()=>{setPreview(null);setCheck(null);setApproved(false);setError("");},[snapshot]);
+ async function compose(){
+  if(!active.data||!original.data)throw Error("Map images are unavailable.");
+  const base=await loadImage(active.data),scale=Math.min(1,4096/Math.max(base.naturalWidth,base.naturalHeight)),width=Math.round(base.naturalWidth*scale),height=Math.round(base.naturalHeight*scale);
+  const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;canvas.getContext("2d")!.drawImage(base,0,0,width,height);
+  let updated=canvas.toDataURL("image/png"),before=canvas.toDataURL("image/jpeg",.94);
+  for(const c of chosen){
+   const tf=validMapTransform(c.transform);if(!tf||!validChild(c))throw Error("A selected child footprint is invalid.");
+   const path=displayArtworkPath(c);if(!path)throw Error("Child artwork is missing.");
+   const signed=await supabase.storage.from("project-files").createSignedUrl(path,120);if(signed.error||!signed.data?.signedUrl)throw Error("Could not read "+c.name);
+   updated=(await previewBlend(updated,signed.data.signedUrl,tf)).updated;
+  }
+  return {original:before,updated,width,height};
+ }
+ async function render(regenerate:boolean){
+  if(busy||physical.isPending||physical.isError||chosen.length!==selected.length||!active.data||!original.data)return;
+  if(regenerate&&(!size||!calibrated))return;
+  setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);
+  try{
+   let p=await compose();setKind(regenerate?"regenerated":"blend");
+   if(regenerate){
+    const [w,h]=size!.split("x").map(Number);
+    // Reference remains the registered complete parent, including reviewed
+    // child contributions and accepted physical guides. Never change map size.
+    const ref=await cropRegion(p.updated,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[]});
+    const form=new FormData();form.set("project_id",current.project_id);form.set("kind","refresh");form.set("map_id",current.id);form.set("basis_image_path",current.image_path!);form.set("style_ref",current.style_ref??DEFAULT_STYLE_REF);form.set("size",size!);form.set("brief","Unify the parent artwork and reviewed child details at the parent scale. Preserve all established positions and physical geography. "+(plan?"Cyan lines are accepted coastline and water guides, not visible artwork.":""));form.append("image",ref.file);
+    let result:string|undefined;
+    await generateMap(form,(src,final)=>{if(final)result=src;});
+    if(!result)throw Error("No completed regenerated artwork was returned.");
+    p={...p,updated:result};
+   }
+   const review=await reviewDetailArtwork(p.updated,plan,aspect);
+   const candidate=await loadImage(p.updated);setPreview(p);setCheck({...review,aspectMatches:review.aspectMatches&&Math.abs(Math.log((candidate.naturalWidth/candidate.naturalHeight)/aspect))<=.01&&(aspect!==2||candidate.naturalWidth===2*candidate.naturalHeight)});setMix(1);
+  }catch(e){setError(e instanceof Error?e.message:"Artwork review failed.");}finally{setBusy(false);}
+ }
+ const safe=!!preview&&!!check?.aspectMatches&&(check.coastAgreement===null||check.coastAgreement>=80)&&calibrated&&basis===snapshot&&!physical.isError&&!physical.isPending&&(!current.scale.includes("world")||!!plan)&&approved&&(!current.visual_artwork||!!history)&&(history?.revisions.length??0)<MAX_VISUAL_REVISIONS;
+ async function save(){if(!safe||!preview||busy)return;setBusy(true);try{await saveVisualArtwork(current,chosen,preview.updated,kind,[...new Set([...(shown?.children??[]),...selected])]);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success("Visual artwork approved. Physical geography retained.");setPreview(null);setApproved(false);}catch(e){setError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}
+ async function restore(id:string|null){if(busy)return;setBusy(true);try{await restoreVisualArtwork(current,id);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(id?"Visual revision restored":"Original artwork restored");}catch(e){setError(e instanceof Error?e.message:"Restore failed.");}finally{setBusy(false);}}
+ return <div className="space-y-3"><p className="text-sm">Refresh {current.name} using calibrated child maps or regenerate its complete visual artwork. The original image remains the physical reference; approved visual revisions can be restored at any time.</p>
+ <section className="rounded border p-2 space-y-2"><p className="text-sm font-medium">Child maps to include</p>{!children.length&&<p className="text-xs text-muted-foreground">No accessible child maps yet. You can regenerate the current parent artwork alone.</p>}{children.map(c=><label key={c.id} className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" disabled={busy||!selected.includes(c.id)&&selected.length>=8} checked={selected.includes(c.id)} onChange={e=>setSelected(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><span className="min-w-0 flex-1">{c.name}<small className="block text-muted-foreground">{c.calibration_status}{shown?.children.includes(c.id)?" · already incorporated":""}</small></span></label>)}</section>
+ {!calibrated&&<p className="text-xs text-amber-600">Preview only: every selected child must have calibrated placement before approval or AI regeneration.</p>}
+ {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world visual revision cannot be activated until one is available.</p>:<p className="text-xs text-muted-foreground">Accepted coastline and water guides are available for review.</p>}
+ <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false)}>Preview blended parent · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>Regenerate parent artwork</SparkButton>}</div>
+ {!size&&<p className="text-xs">AI regeneration is unavailable for this image aspect ratio; blending remains available.</p>}{busy&&<p role="status" className="text-xs">Preparing or saving artwork…</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+ {preview&&<><div className="relative overflow-hidden rounded border" style={{aspectRatio:preview.width/preview.height}}><img src={preview.original} alt="Current parent artwork" className="absolute inset-0 size-full"/><img src={preview.updated} alt="Candidate artwork" className="absolute inset-0 size-full" style={{opacity:mix}}/></div><div className="flex items-center gap-3 text-xs"><span>Current</span><Slider aria-label="Compare parent artwork" value={[mix]} min={0} max={1} step={.01} onValueChange={([v])=>setMix(v)}/><span>Candidate</span></div>
+ {check&&<p className="text-xs">{check.aspectMatches?"Aspect matches.":"Aspect mismatch — cannot approve."} {check.coastAgreement===null?"Coastline comparison inconclusive.":"Approximate land/water agreement "+check.coastAgreement+"% (80% minimum)."} Visually verify mountains, rivers, landmarks and child placement; this diagnostic cannot prove exact alignment.</p>}
+ <label className="flex gap-2 text-sm"><input type="checkbox" checked={approved} disabled={busy} onChange={e=>setApproved(e.target.checked)}/>I have reviewed the artwork, geometry and placements. Approve visual revision only.</label><div className="flex flex-wrap gap-2"><Button disabled={!safe||busy} onClick={()=>void save()}>Approve &amp; use artwork</Button><Button variant="outline" asChild><a href={preview.updated} download="parent-artwork-preview.png">Export candidate</a></Button></div></>}
+ <section className="rounded border p-2 space-y-2"><p className="font-medium text-sm">Reversible artwork history</p>{current.visual_artwork&&!history&&<p className="text-xs text-destructive">Stored revisions no longer match the original map basis; they are not displayed.</p>}<Button variant={!shown?"secondary":"outline"} disabled={!history||!shown||busy} onClick={()=>void restore(null)}>Use original artwork</Button>{history?.revisions.slice().reverse().map(r=><div className="flex justify-between items-center gap-2" key={r.id}><span className="text-xs">{r.kind} · {r.createdAt.slice(0,10)}{r.id===shown?.id?" · active":""}</span><Button size="sm" variant="outline" disabled={busy||r.id===shown?.id} onClick={()=>void restore(r.id)}>Restore</Button></div>)}</section>
+ <p className="text-xs text-muted-foreground">No terrain, coastline, lore, coordinate or historical record is changed. Child maps already incorporated in the active render will not be drawn a second time on top of it.</p></div>;
 }
