@@ -1,4 +1,5 @@
-import {orderedDisplayLayers,layerMove,sharedLayerPreset} from "@/lib/ek/atlas-display";
+import {orderedDisplayLayers,layerMove,sharedLayerPreset,type AtlasVisibilityItem} from "@/lib/ek/atlas-display";
+import {LayerVisibilityList} from "./LayerVisibilityList";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Lock, Unlock, ArrowUp, ArrowDown, Plus } from "lucide-react";
@@ -19,7 +20,18 @@ const PRESETS: Record<string, string[] | null> = {
   Mystic: ["magical", "settlements"],
 };
 
-export function LayerPanel({ projectId, layers, showChildren, setShowChildren, canEdit=true }: { projectId: string; layers: Layer[]; showChildren: boolean; setShowChildren: (v: boolean) => void; canEdit?:boolean }) {
+export function LayerPanel({projectId,layers,items,hidden,onVisibility,canEdit=false,disabled=false,viewLabel,globe=false,fogActive=false}:{projectId:string;layers:Layer[];items:readonly AtlasVisibilityItem[];hidden:readonly string[];onVisibility:(ids:readonly string[],shown:readonly string[])=>void;canEdit?:boolean;disabled?:boolean;viewLabel?:string;globe?:boolean;fogActive?:boolean}){
+ const [showEmpty,setShowEmpty]=useState(false);
+ const available=items.filter(i=>showEmpty||i.count===undefined||i.count>0),selected=available.filter(i=>!i.disabled&&!hidden.includes(i.id)).map(i=>i.id);
+ return <div className="min-w-0 space-y-3">
+  <div><p className="text-sm font-semibold">Layers · my view</p><p className="text-xs text-muted-foreground">Hide, show or isolate overlays without editing your world. Choices are remembered for this map in this browser session.</p>{viewLabel&&<p className="mt-1 text-xs text-muted-foreground">Current view: {viewLabel}. Other views and shared-hidden layers still restrict what is displayed.</p>}{globe&&<p className="mt-1 text-xs text-muted-foreground">The globe displays area outlines and place markers; route lines and detailed tools are on the flat map.</p>}{fogActive&&<p className="mt-1 text-xs text-muted-foreground">Fog of war stays active and cannot be hidden by personal layer controls.</p>}</div>
+  <LayerVisibilityList items={available} selected={selected} disabled={disabled} onChange={shown=>onVisibility(available.filter(i=>!i.disabled).map(i=>i.id),shown)}/>
+  {items.some(i=>i.count===0)&&<label className="flex min-h-10 items-center gap-2 text-xs"><input type="checkbox" checked={showEmpty} onChange={e=>setShowEmpty(e.target.checked)}/> Include empty layers</label>}
+  {canEdit&&<details className="rounded border p-2"><summary className="cursor-pointer py-1 text-sm font-medium">Manage shared layers</summary><div className="mt-2"><SharedLayerSettings projectId={projectId} layers={layers} disabled={disabled}/></div></details>}
+ </div>;
+}
+function SharedLayerSettings({projectId,layers,disabled=false}:{projectId:string;layers:Layer[];disabled?:boolean}) {
+ const canEdit=!disabled;
   const upd = useUpdateLayer(projectId);
   const qc = useQueryClient();
   const [name, setName] = useState("");
@@ -37,7 +49,7 @@ export function LayerPanel({ projectId, layers, showChildren, setShowChildren, c
   function preset(cats:string[]|null){if(!canEdit||!window.confirm("Change shared layer visibility for this world?"))return;void apply(sharedLayerPreset(layers,cats));}
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">{canEdit?"Visibility, opacity, locking and layer order are saved to the shared world.":"Shared layer settings are read-only."} Display lenses do not change these settings.</p><Input aria-label="Find overlay layer" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find layer…"/>
+      <p className="text-xs text-muted-foreground">These settings affect the shared world, unlike the personal visibility controls above.</p><Input aria-label="Find overlay layer" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find layer…"/>
       {canEdit&&<details><summary className="cursor-pointer text-sm font-medium">Shared visibility presets</summary><div className="mt-2 flex flex-wrap gap-1.5">{Object.entries(PRESETS).map(([k,v])=><Button size="sm" variant="outline" key={k} disabled={applying} onClick={()=>preset(v)}>{k}</Button>)}</div></details>}
       <ul className="space-y-1">
         {shown.map(l => (
@@ -53,8 +65,6 @@ export function LayerPanel({ projectId, layers, showChildren, setShowChildren, c
             {l.visible && <Slider aria-label={l.name+" opacity"} disabled={!canEdit||applying} className="mt-2 px-1" value={[l.opacity]} min={0.1} max={1} step={0.05} onValueChange={([v]) => qc.setQueryData<Layer[]>(qk.layers(projectId), (o) => o?.map((x) => (x.id === l.id ? { ...x, opacity: v } : x)))} onValueCommit={([v]) => upd.mutate({ id: l.id, opacity: v })} />}
           </li>
         ))}
-        <li className="flex items-center gap-2 rounded-md border p-2 text-sm"><span className="flex-1">Child map outlines</span>
-          <button aria-label="Toggle child maps" onClick={() => setShowChildren(!showChildren)} className="grid h-8 w-8 place-items-center rounded hover:bg-accent">{showChildren ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4 text-muted-foreground" />}</button></li>
       </ul>
       {canEdit&&<form onSubmit={add} className="space-y-2"><p className="eyebrow">New layer</p>
         <Select value={cat} onValueChange={setCat}><SelectTrigger aria-label="Layer type"><SelectValue /></SelectTrigger>
