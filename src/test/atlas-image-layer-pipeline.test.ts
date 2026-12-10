@@ -156,10 +156,17 @@ it("keeps native final art metadata bounded and does not pass flat planning colo
  const request=guidedRequestSchema.parse({projectId:"00000000-0000-4000-8000-000000000001",brief:"Original",context:"",north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:null,requestedBiomes:[],coastlineDetail:"exact",islandDensity:"lore",reliefDetail:"smooth",landBalance:"balanced",approvedCoastlines:{...coast,proceduralSeed:42},size:"2048x1024",styleRef:"builtin:painted",regionDensity:"off",label:"World"});
  let d=changeGuidedDraft(null,{kind:"captureAndLock",request});d=changeGuidedDraft(d,{kind:"skipRegionOverlay"});
  for(const layer of ["elevation","hydrology","climate","biomes"] as const){d=changeGuidedDraft(d,{kind:"generateLayer",layer,seed:42});d=changeGuidedDraft(d,{kind:"approve",layer});}
- const refs=atlasLayerReferences(d,"final");expect(refs.map(r=>r.path)).toEqual(["atlas-coastline","atlas-physical"]);
+ const refs=atlasLayerReferences(d,"final");expect(refs.map(r=>r.path)).toEqual(["atlas-final-edit"]);
  for(const r of refs){const info=imageSize(new Uint8Array(await r.image.arrayBuffer()));expect(info.width!/info.height!).toBe(2);}
  const prompt=finalAtlasImagePrompt(builtinStyle("builtin:painted")!.rules,"",d.physical!);
  expect(prompt).toContain("not a coloured diagram");expect(prompt).toContain("no padding");
+ expect(prompt).toContain("Repaint the ONE attached image");expect(prompt).toContain("Never substitute Earth");expect(prompt).not.toContain("Author\u0027s world direction");
+ expect(new TextEncoder().encode(prompt).length).toBeLessThanOrEqual(3500);
+ const png=decodeAtlasMaskPng(new Uint8Array(await refs[0].image.arrayBuffer()));
+ expect(png.width).toBe(1024);expect(png.height).toBe(512);
+ const colorAt=(x:number,y:number)=>Array.from(png.rgba.slice(4*(Math.floor(y*png.height)*png.width+Math.floor(x*png.width)),4*(Math.floor(y*png.height)*png.width+Math.floor(x*png.width))+3));
+ const ocean=colorAt(.02,.50),land=colorAt(.40,.40);
+ expect(ocean[2]).toBeGreaterThan(ocean[0]);expect(land).not.toEqual(ocean);
  const art=atlasFinalArtworkSchema.parse({id:"00000000-0000-4000-8000-000000000002",artist:"gpt",width:3840,height:1920,mime:"image/webp",bytes:1234});
  expect(atlasFinalPath("user",art)).toBe("user/"+art.id+"/guided-final.webp");
  expect(atlasFinalArtworkSchema.safeParse({...art,width:3840,height:2160}).success).toBe(false);
