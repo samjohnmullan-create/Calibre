@@ -13,8 +13,8 @@ import type {NamedRegion} from "@/lib/ek/atlas-named-geography-schema";
 
 const namedKey=(a:NamedRegion)=>"named:"+namedLayerForArea(a);
 const politicalLayer=(a:NamedRegion)=>["state","political","administrative","disputed","historical"].includes(namedLayerForArea(a));
-export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal }: {
-  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;
+export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal,onTraceArtwork,traceCandidate,onAdoptArtwork,onCancelTrace }: {
+  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;onTraceArtwork?:()=>void;traceCandidate?:[number,number][][];onAdoptArtwork?:()=>void;onCancelTrace?:()=>void;
 }) {
   const [snapshot,setResult]=useState<{src:string;plan:WorldPlan;report:ArtworkPlanReview}|null>(null);
   const result=snapshot?.src===src&&snapshot.plan===plan?snapshot.report:null;
@@ -46,18 +46,8 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const issue=(kind:string,index:number)=>!physical&&result?.issues.some(i=>i.kind===kind&&i.index===index);
   const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
   return <section className="min-w-0 space-y-3 p-3">
-    <div><h3 className="font-medium">Review the artwork against its world plan</h3><p className="mt-1 text-xs text-muted-foreground">Overlays mark proposed positions, not terrain measured from the finished image. On acceptance, Atlas records the physical layer dependencies separately from the image. Natural regions remain editable proposals; political borders, settlements and trade routes are separate overlays.</p></div>
-    {mismatch&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork does not match this world</strong><p>Estimated coastline overlap: {result?.landOverlap===null||result?.landOverlap===undefined?"inconclusive":Math.round(result.landOverlap*100)+"%"}. {result?.earthSubstitution?"The image resembles Earth rather than the approved fictional world.":"Too low to safely attach these regions, rivers or terrain."} The approved geographical data has not been changed. Keep the plan and replace the artwork, or use the geography-locked map.</p></div>}
-    {nativeArtwork&&<p className="text-xs text-muted-foreground">{nativeArtwork.artist} · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels. Requested: {nativeArtwork.requested}. No procedural repaint or resolution enlargement.</p>}
-    {onOriginal&&<Button type="button" variant="outline" className="w-full min-h-11" disabled={busy} onClick={onOriginal}>Return to original AI artwork · free</Button>}
-    {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked terrain selected":"Render geography-locked layered map · free"}</Button>}
-    {onConstrain&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant="outline" disabled={busy} onClick={onConstrain}>Procedural geography with AI texture · free</Button>}
-    {physical&&<p className="text-xs text-muted-foreground">Rendered directly from the saved geographical plan. Exact land, lakes and river paths are composited from data. Optional AI texture contributes limited local contrast only; it cannot move the land mask. Review the underlying plan for geological consistency.</p>}
-    <div className="flex items-center justify-between gap-2">
-      <p className="text-xs text-muted-foreground">Inspect individual layers over the original artwork.</p>
-      <Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button>
-    </div>
-    <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2"><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
+    <div><h3 className="font-display text-lg">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">Choose whether to keep the approved geography or start a new draft from the image.</p></div>
+    {nativeArtwork&&<p className="text-xs text-muted-foreground">{nativeArtwork.artist} · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels</p>}
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
@@ -71,15 +61,28 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
         {layers.includes("water")&&plan.lakes.map((l,i)=><polygon key={i} points={points(l.pts)} fill="#38bdf855" stroke="#7dd3fc" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("water")&&plan.rivers.map((r,i)=><polyline key={i} points={points(r.pts)} fill="none" stroke={issue("river",i)?"#ef4444":"#38bdf8"} strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("terrain")&&plan.elevation.peaks.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r={5} fill={issue("peak",i)?"#ef4444":"#facc15"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
+        {traceCandidate?.map((ring,i)=><polygon key={"trace"+i} points={points(ring)} fill="#34d39918" stroke="#34d399" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
       </svg>
     </div>
+    {traceCandidate&&<div className="space-y-2 rounded-lg border p-3 text-sm"><strong>New coastline candidate</strong><p className="text-muted-foreground">Green outlines are traced from the artwork. Inland water is reviewed separately in Hydrology. Check every coastline, island and polar area before starting the new draft.</p><Button type="button" className="min-h-11 w-full whitespace-normal" disabled={busy||!onAdoptArtwork} onClick={onAdoptArtwork}>Start new draft from this trace</Button><Button type="button" variant="ghost" className="min-h-10 w-full" disabled={busy} onClick={onCancelTrace}>Cancel trace</Button></div>}
+    {mismatch&&!traceCandidate&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork differs from approved geography</strong><p>{result?.earthSubstitution?"The image resembles Earth rather than the approved fictional world.":"The original image is not aligned closely enough to safely reuse the existing geographic data."} Your approved data has not changed.</p></div>}
+    {!traceCandidate&&<div className="space-y-2 rounded-lg border p-3">
+      <h4 className="text-sm font-medium">Keep approved geography</h4>
+      <p className="text-xs text-muted-foreground">Use the locked map to retain the existing coastlines, rivers and lore positions.</p>
+      {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
+      {onConstrain&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
+      {onOriginal&&<Button type="button" variant="ghost" className="w-full min-h-10 whitespace-normal" disabled={busy} onClick={onOriginal}>Return to original artwork</Button>}
+    </div>}
+    {!traceCandidate&&onTraceArtwork&&!result?.earthSubstitution&&<div className="space-y-2 rounded-lg border p-3"><h4 className="text-sm font-medium">Start a new geography from this artwork</h4><p className="text-xs text-muted-foreground">Trace the actual image and review the result before creating a new saved draft. Original artwork and previous revisions are retained. Existing maps and lore are not overwritten.</p><Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={()=>{setLayers([]);onTraceArtwork();}}>Trace artwork as geography · free</Button></div>}
+    {physical&&<p className="text-xs text-muted-foreground">Rendered from the saved geographic plan, not a newly drawn coastline.</p>}
+    <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">These overlays are approved or proposed data, not measurements of the painted terrain.</p><Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     {plan.generationOverlays?.namedGeography&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.namedGeography.continents.length} reviewed continent outlines and {plan.generationOverlays.namedGeography.areas.length} named geographic regions will import as separate lore-linked features, including marine and subsurface regions. They are not painted into the base artwork.</p>}
     {!!plan.generationOverlays?.lorePlacements?.items.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.lorePlacements.items.length} approved existing-lore placements, including local-year validity, will be saved independently of the artwork.</p>}
     {!!plan.generationOverlays?.development?.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.development.length} approved resource, settlement and route proposals will import as separate editable layers, not new lore entries.</p>}
     {regions.length>0&&<p className="text-xs text-muted-foreground">{regions.length} proposed geographic regions will be saved as editable dashed areas when you accept the map and world data. They are not political borders.</p>}
     {!result&&!error&&<p role="status" className="text-xs text-muted-foreground">Checking land and water alignment…</p>}
     {error&&<div role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>}
-    {result&&!physical&&<div className="space-y-2">
+    {result&&!physical&&<details className="space-y-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Technical checks · {result.landOverlap!==null?Math.round(result.landOverlap*100)+"% land alignment":"alignment inconclusive"}</summary>
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="rounded border p-2"><p className="text-muted-foreground">Detected land</p><strong>{Math.round(result.landFraction*100)}%</strong></div>
         <div className="rounded border p-2"><p className="text-muted-foreground">Central land coverage</p><strong>{Math.round(result.centralLandFraction*100)}%</strong></div>
@@ -90,11 +93,11 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
       <details className="rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Review notes ({result.issues.length+result.warnings.length})</summary>
         {result.issues.length+result.warnings.length?<ul className="mt-2 space-y-1 text-xs">{[...result.warnings,...result.issues.map(i=>i.message)].map((message,i)=><li key={i}>{message}</li>)}</ul>:<p className="mt-2 text-xs text-muted-foreground">No obvious land-mask or plan consistency warnings. This does not verify the actual mountain heights.</p>}
       </details>
-    </div>}
+    </details>}
     <label className={cn("flex items-start gap-2 rounded-md border p-3 text-sm",reviewed&&"border-primary")}>
-      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed&&planReady} disabled={busy||!planReady} onChange={e=>onReviewed(e.target.checked)} />
+      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed&&planReady} disabled={busy||!planReady||!!traceCandidate} onChange={e=>onReviewed(e.target.checked)} />
       <span>I have inspected the proposed positions and want to keep the world data with this artwork.</span>
     </label>
-    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onAcceptArtwork}>Use artwork only</Button><Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed||!planReady} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
+    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy||!!traceCandidate} onClick={onAcceptArtwork}>Use artwork only</Button><Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed||!planReady||!!traceCandidate} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
   </section>;
 }

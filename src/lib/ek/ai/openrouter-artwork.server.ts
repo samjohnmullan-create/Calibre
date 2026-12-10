@@ -25,7 +25,7 @@ export function checkArtworkReferences(refs: LoadedReference[]) {
     throw new ArtworkProviderError("Use up to four reference images totalling 12 MB for this trial.", 400);
 }
 
-type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high" | "max"; nativeAtlasFinal?: boolean; seedreamAtlasFinal?: "2K"|"4K"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
+type ArtworkOptions = { map?: boolean; mapBenchmark?: boolean; binary?: boolean; requirePngAlpha?: boolean; scene?:boolean; legacyModel?: string; quality?: "medium" | "high" | "max"; nativeAtlasFinal?: boolean; nativeAtlasPng?: boolean; seedreamAtlasFinal?: "2K"|"4K"; cloudResolution?: TencentResolution; tencent?: { aspectRatio?: TencentAspectRatio; seed?: number; referenceMode?: TencentReferenceMode; bodyPose?: string; photographic?: boolean } };
 
 export function prepareOpenRouterArtworkPrompt(prompt: string, model: string, refs: LoadedReference[], options?: ArtworkOptions): PreparedImagePrompt {
   if (options?.map) return budgetArtworkPrompt(prompt,prompt,model);
@@ -99,6 +99,7 @@ export async function generateOpenRouterArtwork(
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
   const nativeFinal=options?.nativeAtlasFinal===true;
+  if(options?.nativeAtlasPng&&!nativeFinal)throw new ArtworkProviderError("Native PNG is available only for Atlas high-resolution artwork.",400);
   if(nativeFinal&&(!options?.map||model!==ATLAS_FINAL_GPT||size!==ATLAS_FINAL_GPT_SIZE||transparent))throw new ArtworkProviderError("Invalid native Atlas final artwork settings.",400);
   const seedreamFinal=options?.seedreamAtlasFinal;
   if(seedreamFinal&&(!options?.map||nativeFinal||transparent||options?.mapBenchmark||options?.cloudResolution||refs.length>4||!(seedreamFinal==="2K"&&model===ATLAS_FINAL_SEEDREAM_55&&size==="2048x1024"||seedreamFinal==="4K"&&model===ATLAS_FINAL_SEEDREAM_45&&size==="4096x2048")))throw new ArtworkProviderError("Invalid Seedream Atlas final resolution or model.",400);
@@ -124,7 +125,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prepared.prompt,
-      ...(nativeFinal ? { size, quality: "max", background: "opaque", output_format: "webp", output_compression: 100 } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
+      ...(nativeFinal ? { size, quality: "max", background: "opaque", output_format: options?.nativeAtlasPng?"png":"webp", ...(options?.nativeAtlasPng?{}:{output_compression:100}) } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) }),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),

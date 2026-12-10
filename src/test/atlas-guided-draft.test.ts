@@ -174,3 +174,33 @@ describe("active silhouette replacement",()=>{
   expect(()=>changeGuidedDraft(running,{kind:"replaceSilhouette",request},101)).toThrow(/still recorded/);
  });
 });
+
+describe("artwork-led draft adoption",()=>{
+ const art={id,artist:"gpt" as const,width:3840,height:1920,mime:"image/png" as const,bytes:100000,styleRef:"builtin:topographic"};
+ const coast={version:1 as const,poles:request.approvedCoastlines.poles,rings:request.approvedCoastlines.rings};
+ it("retains the saved native artwork and world scope, but clears previous coordinates and approvals",()=>{
+  const old=guidedDraftSchema.parse({...approved(),finalArtwork:art});
+  const next=changeGuidedDraft(old,{kind:"adoptArtwork",artworkId:id,coast});
+  expect(next.request.projectId).toBe(old.request.projectId);
+  expect(next.request.focusEntryId).toBe(old.request.focusEntryId);
+  expect(next.request.approvedCoastlines).toEqual(coast);
+  expect(next.request.landBalance).toBe("lore");
+  expect(next.sourceArtwork).toEqual(art);
+  expect(next.finalArtwork).toBeUndefined();
+  expect(next.coastlineLocked).toBe(false);
+  expect(next.physical).toBeNull();
+  expect(next.approved).toEqual([]);
+  expect(next.namedGeography).toBeUndefined();
+  expect(next.loreBindings).toBeUndefined();
+  expect(old.physical).toEqual(physical);
+  expect(old.finalArtwork).toEqual(art);
+  expect(changeGuidedDraft(next,{kind:"lock"}).sourceArtwork).toEqual(art);
+ });
+ it("rejects an unsaved original or a stale artwork ID",()=>{
+  expect(()=>changeGuidedDraft(approved(),{kind:"adoptArtwork",artworkId:id,coast})).toThrow();
+  const old=guidedDraftSchema.parse({...approved(),finalArtwork:art});
+  expect(()=>changeGuidedDraft(old,{kind:"adoptArtwork",artworkId:projectId,coast})).toThrow();
+  expect(()=>changeGuidedDraft(old,{kind:"adoptArtwork",artworkId:id,coast:{...coast,proceduralSeed:3}})).toThrow();
+  expect(()=>changeGuidedDraft(old,{kind:"adoptArtwork",artworkId:id,coast:{...coast,poles:{north:"ocean",south:"land"}}})).toThrow();
+ });
+});
