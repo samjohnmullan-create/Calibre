@@ -53,6 +53,26 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
    const references=atlasLayerReferences(row.draft,stage);
+   // For artwork-led drafts, use the retained original as a positional
+   // reference for physical features, not as a replacement for the coastline.
+   if(stage==="terrain"&&row.draft.sourceArtwork){
+    const art=row.draft.sourceArtwork;
+    const {data:original,error}=await (await finalBucket()).download(atlasFinalPath(context.userId,art));
+    if(error||!original||original.size!==art.bytes)throw Error("The saved original artwork is unavailable. No terrain request was sent.");
+    const label="Original world artwork: locate depicted mountains and enclosed lakes within the locked coastlines";
+    if(art.mime==="image/png"){
+     const {decodeAtlasMaskPng}=await import("./atlas-png-decode.server");
+     const {sampleWorldArtwork}=await import("../atlas-artwork-coastline");
+     const {layerReference}=await import("./atlas-layer-image.server");
+     const decoded=decodeAtlasMaskPng(new Uint8Array(await original.arrayBuffer()),true);
+     references.push(layerReference(padAtlasRaster(sampleWorldArtwork(decoded.rgba,decoded.width,decoded.height,768,384),768,384),"atlas-source-artwork",label));
+    }else{
+     references.push({path:"atlas-source-artwork",label,image:new Blob([original],{type:art.mime})});
+    }
+    prompt+="\nUse the original world artwork reference to locate depicted mountain ranges and enclosed inland lakes. Preserve their positions within the locked land boundary. The first coastline reference defines the exact map frame and land ownership. Do not reproduce the artwork itself; produce only the requested categorical terrain layer. Ignore decorative texture, clouds and floating sea ice.";
+    const {checkArtworkReferences}=await import("./openrouter-artwork.server");
+    checkArtworkReferences(references);
+   }
    if(stage==="final"&&(references.length!==1||references[0].path!=="atlas-final-edit"))throw Error("The approved world edit reference is missing. No artwork request was sent.");
    reserved=await store.appendGuidedRevision(scope,row.revision,next);
    const running=reserved;
