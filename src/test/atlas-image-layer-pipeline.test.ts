@@ -91,6 +91,32 @@ describe("partial terrain recovery",()=>{
   expect(saved.physical?.lakes).toHaveLength(2);
   expect(saved.approved).toEqual([]);
  },15000);
+ it("recovers a terrain with more than 32 mountain fragments and keeps usable lakes",()=>{
+  const rgba=new Uint8ClampedArray(W*H*4);
+  const paint=(x0:number,y0:number,x1:number,y1:number,color:readonly number[])=>{
+   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)rgba.set([...color,255],(y*W+x)*4);
+  };
+  paint(30,20,80,24,TERRAIN_COLORS[0]);
+  // 90 separate two-by-two mountain marks: larger coherent range should
+  // survive along with 79 smaller components, without losing the lake.
+  for(let j=0;j<9;j++)for(let i=0;i<10;i++)paint(28+i*5,30+j*4,30+i*5,32+j*4,TERRAIN_COLORS[0]);
+  paint(105,44,113,50,TERRAIN_COLORS[1]);
+  paint(120,34,121,35,TERRAIN_COLORS[0]); // isolated noise
+  const traced=traceTerrainOverlay(rgba,coast);
+  const candidate=terrainCandidateFromOverlay(request,traced,42),final=decodeTerrain(candidate.overlay);
+  expect(candidate.physical.landmasses).toEqual(coast.rings);
+  expect(candidate.physical.lakes).toHaveLength(1);
+  expect(candidate.physical.elevation.peaks).toHaveLength(80);
+  expect(candidate.physical.elevation.ridges.length).toBeGreaterThan(0);
+  expect(candidate.physical.elevation.ridges.length).toBeLessThanOrEqual(40);
+  expect(candidate.overlay.mountainReview?.omitted).toBe(12);
+  expect(candidate.overlay.mountainReview?.peakOnly).toBe(40);
+  for(let x=30;x<80;x++)expect(final[20*W+x]).toBe(1);
+  for(let i=0;i<final.length;i++)if(final[i]===1)expect(traced.cells[i]).toBe("1");
+  for(const p of candidate.physical.elevation.peaks)expect(final[Math.floor(p.y*H)*W+Math.floor(p.x*W)]).toBe(1);
+  const repeated=terrainCandidateFromOverlay(request,candidate.overlay,42);
+  expect(repeated.overlay.mountainReview).toEqual(candidate.overlay.mountainReview);
+ },30000);
  it("never invents a lake when only a coastal mark is supplied",()=>{
   const rgba=new Uint8ClampedArray(W*H*4);
   for(let y=14;y<16;y++)for(let x=45;x<65;x++)rgba.set([...TERRAIN_COLORS[1],255],(y*W+x)*4);
