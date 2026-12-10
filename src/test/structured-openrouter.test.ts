@@ -48,7 +48,7 @@ describe("Calibre shared OpenRouter Spark gateway",()=>{
   const body=JSON.parse(request.mock.calls[0][1].body);expect(body.provider.sort).toBe("throughput");expect(body.reasoning.effort).toBe("low");expect(body.max_tokens).toBe(24000);
  });
  it("gives only named Atlas tasks explicit bounded reasoning and extra output room",async()=>{
-  const request=vi.fn().mockResolvedValue(reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);
+  const request=vi.fn().mockImplementation(async()=>reply('{"summary":"OK"}'));vi.stubGlobal("fetch",request);
   await runStructured(schema,"match","compact","data:image/png;base64,AAAA",undefined,"medium",{label:"atlas continent identity review",maxTokens:12000,reasoningEffort:"minimal"});
   let body=JSON.parse(request.mock.calls[0][1].body);expect(body.model).toBe(STRUCTURED_VISION_MODEL);expect(body.reasoning).toEqual({effort:"minimal",exclude:true});expect(body.max_tokens).toBe(12000);
   await runStructured(schema,"regions","compact","data:image/png;base64,AAAA",undefined,"medium",{label:"atlas named region batch",maxTokens:24000,reasoningEffort:"low"});
