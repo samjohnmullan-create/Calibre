@@ -41,6 +41,9 @@ export const guidedDraftSchema=z.object({
  planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes","regionOverlay","terrainOverlay","finalArtwork"]).optional()}).nullable(),
  namedGeography:namedGeographySchema.optional(),
  finalArtwork:atlasFinalArtworkSchema.optional(),
+ // Original provider artwork adopted as a reference; downstream edits may invalidate
+ // finalArtwork, but must never discard the artwork that started this draft.
+ sourceArtwork:atlasFinalArtworkSchema.optional(),
  error:z.string().max(1000).nullable(),
 }).superRefine((draft,ctx)=>{
  if((draft.silhouetteReview&&draft.coastlineLocked)||draft.approved.some((value,i)=>value!==guidedPhysicalLayers[i])||
@@ -77,6 +80,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("capture"),request:guidedRequestSchema}),
  z.object({kind:z.literal("captureAndLock"),request:guidedRequestSchema}),
  z.object({kind:z.literal("replaceSilhouette"),request:guidedRequestSchema}),
+ z.object({kind:z.literal("adoptArtwork"),artworkId:z.string().uuid(),coast:approvedCoastlinesSchema}),
  z.object({kind:z.literal("setNamedContinents"),realmId:z.string().uuid(),assignments:namedContinentAssignmentsSchema}),
  z.object({kind:z.literal("approveNamedContinents"),allowMissing:z.boolean()}),
  z.object({kind:z.literal("reopenNamedContinents")}),
@@ -150,6 +154,16 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   if(action.kind!=="recover"||now-current.planning.startedAt<GUIDED_PLANNING_LEASE_MS)
    throw Error("A terrain planning request is still recorded. Refresh before making another change.");
   return guidedDraftSchema.parse({...current,planning:null,error:"The previous planning request could not be confirmed. Review Spark Activity and coin history before choosing to retry."});
+ }
+ if(action.kind==="adoptArtwork"){
+  // Only adopt a saved original from the exact active draft. Never carry
+  // coordinates or approvals across changed geography. Imported maps and
+  // immutable earlier revisions are not changed by this operation.
+  if(!current?.finalArtwork||current.finalArtwork.id!==action.artworkId||!canRenderGuided(current))throw Error("Open the current saved original artwork before adopting its geography.");
+  if(action.coast.proceduralSeed!==undefined||JSON.stringify(action.coast.poles)!==JSON.stringify(current.request.approvedCoastlines.poles))throw Error("The artwork trace must use the saved world's polar settings.");
+  assertApprovedCoastlines(action.coast,"lore");
+  assertOriginalImageCoastline(action.coast);
+  return guidedDraftSchema.parse({version:1,request:{...current.request,landBalance:"lore",approvedCoastlines:action.coast},coastlineLocked:false,silhouetteReview:true,physical:null,approved:[],planning:null,error:null,sourceArtwork:current.finalArtwork});
  }
  if(action.kind==="replaceSilhouette"){
   // A new immutable revision deliberately replaces the active draft only.
