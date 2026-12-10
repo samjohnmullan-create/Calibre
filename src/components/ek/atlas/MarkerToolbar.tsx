@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import {AtlasSelectionActions,type SelectionActions} from './AtlasSelectionActions';
 import { Copy, Move, Scaling, Layers, BookOpen, Trash2, X, Image, Check, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
@@ -7,16 +8,17 @@ import type { Feature, Layer } from '@/lib/ek/api';
 import { markerScale, MIN_MARKER_SCALE, MAX_MARKER_SCALE } from '@/lib/ek/marker-editing';
 import { archetype } from '@/lib/ek/lenses';
 
-export function MarkerToolbar({ feature, name, editable, busy, moving, layers, onPreview, onResize, onCancel, onDuplicate, onLayer, onInspect, onArtwork, onDelete, onClose }: {
+export function MarkerToolbar({ feature, name, editable, busy, moving, layers, onPreview, onResize, onCancel, onDuplicate, onLayer, onInspect, onArtwork, onDelete, onClose,onFocus,onOpenChild,onDetail }: {
   feature: Feature; name: string; editable: boolean; busy: boolean; moving: boolean; layers: Layer[];
   onPreview: (scale: number) => void; onResize: (scale: number) => void; onCancel: () => void;
   onDuplicate: () => void; onLayer: (id: string) => void; onInspect: () => void; onArtwork?: () => void; onDelete: () => void; onClose: () => void;
-}) {
+} & SelectionActions) {
   const [panel, setPanel] = useState<'size' | 'layer' | null>(null);
   const [size, setSize] = useState(markerScale(feature));
   const action = (label: string, Icon: typeof Move, fn: () => void, disabled = false) => <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" title={label} aria-label={label} disabled={busy || disabled} onClick={fn}><Icon className="h-4 w-4" /></Button>;
   return <div role="region" aria-label="Marker editing" className="absolute inset-x-2 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-sm rounded-md border bg-popover p-2 shadow-panel md:bottom-24">
     <div className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-xs font-semibold">{name || 'Marker'}</span><span role="status" className="text-xs text-muted-foreground">{busy ? 'Saving…' : moving ? 'Moving' : editable ? 'Selected' : 'Read only'}</span>{action('Deselect marker', X, onClose)}</div>
+    {!moving&&!panel&&!busy&&<AtlasSelectionActions onFocus={onFocus} onOpenChild={onOpenChild} onDetail={editable?onDetail:undefined}/>}
     <div className="flex justify-between">
       {editable && <>{action('Move marker', Move, () => { setPanel(null); onCancel(); })}{action('Resize marker', Scaling, () => { setSize(markerScale(feature)); setPanel(panel === 'size' ? null : 'size'); })}{action('Duplicate marker', Copy, onDuplicate)}{onArtwork && action('Change symbol', Image, onArtwork)}{action('Change marker layer', Layers, () => setPanel(panel === 'layer' ? null : 'layer'))}</>}
       {action('Open linked lore', BookOpen, onInspect)}{editable && action('Delete marker', Trash2, onDelete)}

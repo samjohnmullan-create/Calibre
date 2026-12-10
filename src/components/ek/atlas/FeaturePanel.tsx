@@ -7,6 +7,7 @@ import {supportsSoundForge} from "@/lib/ek/sound-forge";
 import {commerceTypes} from "@/lib/ek/domain-connections";
 import {economicFacts} from "@/lib/ek/commerce-forge";
 import {audioToolFor} from "@/lib/ek/studio-handoff";
+import {AtlasSelectionActions} from "./AtlasSelectionActions";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { useState } from "react";
@@ -37,12 +38,12 @@ import { EntryArtwork } from "../EntryArtwork";
 import { markerLink } from "@/lib/ek/marker-library";
 import {RegionalSparkPanel} from "./RegionalSparkPanel";
 
-export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef, calendar, calendarReady=true, year=null }: {
+export function FeaturePanel({ projectId, map, feature, layers, onClose, run, onEditShape, isNew, onDetail,onFocus,onOpenChild, readOnly, onTrace, spanKm, aspect = 1, presetType, towns = [], onConnectRoad, onCollapse, onAddRegion, onSplitRegions, splitting, gridRef, calendar, calendarReady=true, year=null }: {
   /** Reference-grid square(s) this object sits in, shown while the grid is on. */
   gridRef?: string | null; calendar?: YearFormat|null; calendarReady?: boolean; year?:number|null;
   projectId: string; map: MapRow; feature: Feature; layers: Layer[]; onClose: () => void; presetType?: string; towns?: Feature[]; onConnectRoad?: (to: Feature) => void;
   onCollapse?: () => void; onAddRegion?: () => void; onSplitRegions?: () => void; splitting?: boolean;
-  run: (op: Op) => Promise<void>; onEditShape: () => void; isNew: boolean; onDetail?: () => void; readOnly?: boolean; onTrace?: () => Promise<void>; spanKm?: number | null; aspect?: number;
+  run: (op: Op) => Promise<void>; onEditShape: () => void; isNew: boolean; onDetail?: () => void;onFocus?:()=>void;onOpenChild?:()=>void; readOnly?: boolean; onTrace?: () => Promise<void>; spanKm?: number | null; aspect?: number;
 }) {
   const { data: lore = [] } = useLoreIndex(projectId);
   const [browse, setBrowse] = useState<string[]>([]);
@@ -102,6 +103,7 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
         {onCollapse && <Button variant="ghost" size="icon" aria-label="Collapse inspector" onClick={onCollapse} className="h-11 w-11 shrink-0"><PanelRightClose /></Button>}
         <Button variant="ghost" size="icon" aria-label="Close inspector" onClick={onClose} className="h-11 w-11 shrink-0"><X /></Button>
       </div>
+      {!browse.length&&!isNew&&<AtlasSelectionActions onFocus={onFocus} onOpenChild={onOpenChild} onDetail={!readOnly&&(feature.kind==="area"||feature.kind==="marker")?onDetail:undefined} onEditOutline={!readOnly&&(feature.kind==="area"||feature.kind==="line")?onEditShape:undefined}/>}
       {gridRef && <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b px-4 py-1.5 text-xs text-muted-foreground">
         <Grid3x3 aria-hidden className="h-3.5 w-3.5" /><span className="min-w-0 truncate">Grid <b className="font-semibold text-foreground">{gridRef}</b></span>
         <button type="button" aria-label="Copy grid reference" onClick={() => { void navigator.clipboard?.writeText(gridRef).then(() => toast.success("Grid reference copied"), () => toast.error("Couldn't copy the grid reference.")); }} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><Copy className="h-3.5 w-3.5" /></button>
@@ -200,8 +202,7 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
             <div className="flex flex-wrap gap-2">
               {feature.kind === "area" && layer?.category === "landmass" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Add state / region</Button>}
               {feature.kind === "area" && onSplitRegions && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={splitting} onClick={onSplitRegions}><Sparkles className="mr-1.5 h-3.5 w-3.5" />{splitting ? "Spark is drawing…" : "Split into states with Spark"}</SparkButton>}
-              <Button variant="outline" size="sm" onClick={onEditShape}><PenTool className="mr-1.5 h-3.5 w-3.5" />Edit shape</Button>
-              {onDetail && (feature.kind === "area" || feature.kind === "marker") && <Button variant="spark" size="sm" onClick={onDetail}><Sparkles className="mr-1.5 h-3.5 w-3.5" />Detail with Spark</Button>}
+              {isNew&&(feature.kind==="area"||feature.kind==="line")&&<Button variant="outline" size="sm" onClick={onEditShape}><PenTool className="mr-1.5 h-3.5 w-3.5" />Edit outline</Button>}
               <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { if(window.confirm("Delete this map feature? Linked lore is retained."))void run({t:"delete",f:feature}).then(onClose,e=>toast.error(e.message)); }}><Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete</Button>
             </div>
           </div>
