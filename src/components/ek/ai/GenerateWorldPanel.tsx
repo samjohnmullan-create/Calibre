@@ -9,6 +9,7 @@ import {useAtlasGenerationDeletion} from "@/components/ek/atlas/useAtlasGenerati
 import {planAtlasSilhouetteSettings} from "@/lib/ek/ai/atlas-silhouette-lore.functions";
 import {generateAtlasSilhouetteImage} from "@/lib/ek/ai/atlas-ai-silhouette.functions";
 import type {traceOriginalSilhouette} from "@/lib/ek/atlas-ai-silhouette";
+import type {traceArtworkCoastline} from "@/lib/ek/atlas-artwork-coastline";
 import {coastlineLoreScope,coastlineLandmassCounts, type CoastlineLoreEntry} from "@/lib/ek/atlas-silhouette-lore";
 import {canRenderGuided,guidedRequestSchema,guidedSilhouetteSetupSchema,guidedPresentationSchema,type GuidedRevision} from "@/lib/ek/atlas-guided-draft";
 import {getGuidedAtlasDraft,changeGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
@@ -107,7 +108,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const requestedBiomes: string[] = [];
   const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
   const [originalArtwork,setOriginalArtwork]=useState<string|null>(null);
-  const [nativeArtwork,setNativeArtwork]=useState<{width:number;height:number;requested:string;artist:string}|null>(null);
+  const [nativeArtwork,setNativeArtwork]=useState<{width:number;height:number;requested:string;artist:string;artworkId?:string;adopted?:boolean}|null>(null);
+  const [artworkTrace,setArtworkTrace]=useState<{src:string;artworkId:string;revision:number;result:ReturnType<typeof traceArtworkCoastline>}|null>(null);
   useEffect(()=>()=>{if(originalArtwork?.startsWith("blob:"))URL.revokeObjectURL(originalArtwork);},[originalArtwork]);
   const comparisonForm=useRef<FormData|null>(null);
   const [physical,setPhysical]=useState(false);
@@ -349,7 +351,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     else if(activeJob.status==="failed"||activeJob.status==="expired"){setErr(activeJob.error??"Map generation could not finish.");setQueueNotice("");setTracked(null);}
   },[activeId,activeJob,busy]);
   useEffect(()=>{if(img&&final&&plan&&scrollToReview.current){scrollToReview.current=false;reviewRef.current?.scrollIntoView({block:"start",behavior:"smooth"});}},[generation,img,final,plan]);
-  async function renderGuided(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved",artwork?:{styleRef:string;direction:string}){
+  async function renderGuided(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:{styleRef:string;direction:string}){
     if(busy||guidedBusy||pending||!canRenderGuided(revision.draft)||revision.draft.request.projectId!==projectId)return;
     setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
     try{
@@ -358,7 +360,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current!==scope)return;
       if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
       const {request,physical}=latest.current.draft;
-      const selectedStyle=local==="saved"?(latest.current.draft.finalArtwork?.styleRef??request.styleRef):(artwork?.styleRef??request.styleRef);
+      const selectedStyle=local==="source"?(latest.current.draft.sourceArtwork?.styleRef??request.styleRef):local==="saved"?(latest.current.draft.finalArtwork?.styleRef??request.styleRef):(artwork?.styleRef??request.styleRef);
       const placements=materializeLoreBindings(latest.current.draft);
       if(placements?.items.length){
         const ids=new Set(placements.items.map(i=>i.entryId));
@@ -377,9 +379,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);
       setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local===true?layeredStyleRef(selectedStyle):selectedStyle,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
       if(typeof local==="string"){
-        setStage(local==="saved"?"Opening saved original artwork…":atlasFinalLabel(local)+" · native high-resolution artwork…");
+        setStage(local==="source"||local==="saved"?"Opening saved original artwork…":atlasFinalLabel(local)+" · native high-resolution artwork…");
         let generated;
-        try{generated=local==="saved"?await getFinalArtwork({data:{projectId,expected:latest.current.revision}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:artwork?.direction??"",stage:"final",artist:local,styleRef:selectedStyle}});}
+        try{generated=local==="saved"||local==="source"?await getFinalArtwork({data:{projectId,expected:latest.current.revision,sourceArtwork:local==="source"}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:artwork?.direction??"",stage:"final",artist:local,styleRef:selectedStyle}});}
         finally{void qc.invalidateQueries({queryKey:[ "atlas-guided-workspace",owner,projectId]});}
         if(!generated.ok)throw Error(generated.error);
         if(scopeRef.current!==scope)return;
@@ -391,8 +393,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         try{
           const image=await loadImage(raw);
           if(scopeRef.current!==scope){URL.revokeObjectURL(raw);return;}
-          const artist=local==="saved"?latest.current.draft.finalArtwork?.artist??"gpt":local;
-          setNativeArtwork({width:image.naturalWidth,height:image.naturalHeight,requested:atlasFinalRequestLabel(artist),artist:atlasFinalLabel(artist)});
+          const stored=local==="source"?latest.current.draft.sourceArtwork:local==="saved"?latest.current.draft.finalArtwork:"current" in generated?generated.current.draft.finalArtwork:undefined;
+          const artist=stored?.artist??(local==="saved"||local==="source"?"gpt":local);
+          setNativeArtwork({width:image.naturalWidth,height:image.naturalHeight,requested:atlasFinalRequestLabel(artist),artist:atlasFinalLabel(artist),artworkId:stored?.id,adopted:local==="source"});
           // Preserve the complete native RGB artwork. Geographic overlays
           // and import review remain independent of the image.
           setOriginalArtwork(raw);setPhysical(false);setImg(raw);setFinal(true);scrollToReview.current=true;return;
@@ -435,6 +438,41 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}
     finally{if(scopeRef.current===scope)setBusy(false);}
   }
+  const activeArtworkTrace=artworkTrace?.src===img&&artworkTrace.artworkId===nativeArtwork?.artworkId?artworkTrace:null;
+  async function previewArtworkTrace(){
+    if(busy||guidedBusy||pending||!originalArtwork||img!==originalArtwork||!nativeArtwork?.artworkId||nativeArtwork.adopted||!isGlobeMapSize(generatedSize))return;
+    const source=originalArtwork,artworkId=nativeArtwork.artworkId;
+    setBusy(true);setErr(null);setArtworkTrace(null);setStage("Tracing the original artwork…");
+    try{
+      const latest=await getGuided({data:{projectId}});
+      if(scopeRef.current!==scope)return;
+      if(!latest.current||latest.current.draft.planning||latest.current.draft.finalArtwork?.id!==artworkId)throw Error("Open the current saved original artwork before tracing it.");
+      const image=await loadImage(source);
+      if(Math.abs(image.naturalWidth/image.naturalHeight-2)>.02)throw Error("Only a full 2:1 world artwork can be traced.");
+      const canvas=document.createElement("canvas");canvas.width=512;canvas.height=256;
+      const ctx=canvas.getContext("2d");if(!ctx)throw Error("Artwork tracing is unavailable.");
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const {traceArtworkCoastline}=await import("@/lib/ek/atlas-artwork-coastline");
+      const result=traceArtworkCoastline(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,latest.current.draft.request.approvedCoastlines.poles);
+      if(scopeRef.current===scope)setArtworkTrace({src:source,artworkId,revision:latest.current.revision,result});
+    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Artwork tracing failed. Your saved draft is unchanged.");}
+    finally{if(scopeRef.current===scope)setBusy(false);}
+  }
+  async function adoptArtworkTrace(){
+    if(busy||guidedBusy||pending||!activeArtworkTrace)return;
+    if(!window.confirm("Start a new draft from these traced coastlines? Existing imported maps and lore are unchanged. Earlier draft revisions are retained; you must review all new geographic placements."))return;
+    setBusy(true);setErr(null);
+    try{
+      const response=await changeGuided({data:{projectId,expected:activeArtworkTrace.revision,action:{kind:"adoptArtwork",artworkId:activeArtworkTrace.artworkId,coast:activeArtworkTrace.result.approved}}});
+      if(!response.ok)throw Error(response.error);
+      if(scopeRef.current!==scope)return;
+      cacheGuidedRevision(response.current);
+      setArtworkTrace(null);setStudy(null);setSilhouetteAttempt("idle");setImg(null);setPlan(null);setRegions([]);setFinal(false);setReviewed(false);setOriginalArtwork(null);setNativeArtwork(null);setPhysical(false);comparisonForm.current=null;generatedMeta.current=null;
+      setQueueNotice("New artwork-led draft saved. Approve the traced coastlines below, then rebuild and review the world layers. The original native artwork is saved for reuse.");
+      requestAnimationFrame(()=>document.getElementById("atlas-guided-world")?.scrollIntoView({block:"start",behavior:"smooth"}));
+    }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"Could not save the artwork-led draft.");}
+    finally{if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
+  }
   async function useMap(includePlan:boolean){
     const meta=generatedMeta.current;
     if(!img||!final||!meta||(includePlan&&!reviewed))return;
@@ -449,8 +487,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   }
   return (
     <div className="grid min-w-0 gap-4 rounded-2xl border p-3 xl:grid-cols-2 xl:gap-6 xl:p-5">
-      <div className="space-y-4">
-        <p className="font-display text-xl"><span className="text-flame">Spark</span> layered world builder</p><p className="text-xs text-muted-foreground">Start with the continent silhouette. Save it, review separate layers, then render the finished map.</p>
+      <div className="min-w-0 space-y-4">
+        <div><p className="font-display text-xl">World builder</p><p className="text-sm text-muted-foreground">{savedRow?"Continue your saved world below, or open the new-draft settings to start over.":"Choose a world, then create its geography and artwork."}</p></div>
         {canQueue&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Generation history ({queue.data?.jobs.length??0})</summary><div className="mt-2 space-y-2">
           <p className="text-xs text-muted-foreground">Completed artwork and its geography are retained for seven days. Deleting a generation does not delete an imported map.</p>
           {(queue.data?.jobs??[]).some(j=>j.status==="failed")&&<Button type="button" size="sm" variant="outline" disabled={!!generationDeletion.removing||busy||guidedBusy} onClick={()=>void deleteGenerations({kind:"failed"})}>{generationDeletion.removing==="failed"?"Clearing…":"Clear failed generations"}</Button>}
@@ -459,7 +497,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         </div></details>}
         {queue.isError&&<p className="text-xs text-muted-foreground">Background status unavailable; ordinary map generation remains available. <Button size="sm" variant="ghost" onClick={()=>void queue.refetch()}>Retry</Button></p>}
         {queueNotice&&<p role="status" className="rounded border p-3 text-sm">{queueNotice}</p>}
-        <fieldset disabled={busy||guidedBusy||pending} className="min-w-0 space-y-4">
+        <details className="min-w-0 rounded-lg border p-3" open={!savedRow||mode==="sketch"||undefined}><summary className="cursor-pointer text-sm font-medium">{savedRow?"New draft / generation settings":"World setup"}</summary><fieldset disabled={busy||guidedBusy||pending} className="mt-3 min-w-0 space-y-3">
         <div className="inline-flex rounded-lg border p-0.5" role="tablist">
           {(["lore", "sketch"] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setImg(null);setPlan(null);setReviewed(false); }} className={cn("rounded-md px-3 py-1.5 text-sm", mode === m ? "bg-accent font-medium" : "text-muted-foreground")}>{m === "lore" ? "From lore" : "Sketch it"}</button>)}
         </div>
@@ -487,20 +525,20 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         </div></details>}
         {mode==="lore"&&<div className="space-y-1.5"><Label htmlFor="region-density">Proposed geographic regions</Label><Select value={regionDensity} onValueChange={v=>setRegionDensity(v as RegionDensity)}><SelectTrigger id="region-density"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">None</SelectItem><SelectItem value="sparse">Sparse</SelectItem><SelectItem value="moderate">Moderate</SelectItem><SelectItem value="dense">Dense</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">Draft dashed areas derived from the world geography, not countries. You can edit or link them after accepting the world data.</p></div>}
         {globeTexture && <p className="text-xs text-muted-foreground">A pole-to-pole map for both the flat Atlas and Globe view.</p>}
-        <div className="space-y-1.5"><Label>Map of</Label><Select value={focusId} onValueChange={setFocusId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
-          <SelectItem value="all">The whole world</SelectItem>{places.map((e) => <SelectItem key={e.id} value={e.id}>{e.name} · {e.type}</SelectItem>)}</SelectContent></Select></div>
+        {(mode==="sketch"||!globeTexture||geographyMethod==="coordinates")&&<div className="space-y-1.5"><Label>Map of</Label><Select value={focusId} onValueChange={setFocusId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+          <SelectItem value="all">The whole world</SelectItem>{places.map((e) => <SelectItem key={e.id} value={e.id}>{e.name} · {e.type}</SelectItem>)}</SelectContent></Select></div>}
         <div className="space-y-1.5"><Label>How big is it?</Label><Select value={worldSize} onValueChange={setWorldSize}><SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>{WORLD_SIZES.map((w) => <SelectItem key={w.id} value={w.id}>{w.label} · {fmtDist(w.km)} across</SelectItem>)}</SelectContent></Select>
           <p className="text-xs text-muted-foreground">Unlocks distances, a scale bar and travel times. Change it any time in map settings.</p></div>
         {geo.length > 0 && <p className="text-xs text-muted-foreground">Uses your lore: {geo.map((e) => e.name).join(", ")}</p>}
         {canQueue&&mode==="lore"&&<label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={background} onChange={e=>setBackground(e.target.checked)} className="mt-1"/><span>{canQueueFull?"Generate entire world in background":"Render artwork in background"}<span className="block text-xs text-muted-foreground">{canQueueFull?"After submission, geography and artwork run independently. Review the finished world in Spark Activity.":"Keep Atlas open through geography planning and submission. Then continue elsewhere; the artwork is saved to Activity."}</span></span></label>}
         </div></details>
-        </fieldset>
+        </fieldset></details>
         {busy&&<p role="status" className="text-sm text-muted-foreground">{stage}</p>}
         {activeId&&<div role="status" className="rounded-md border p-3 text-sm"><strong>{statusText}</strong><p className="mt-1 text-xs text-muted-foreground">You can leave Atlas and reopen the job in Spark Activity.</p><Button type="button" size="sm" variant="ghost" disabled={queue.isFetching} onClick={()=>void queue.refetch()}>Refresh status</Button></div>}
         {err && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
-        {requiresCoastline&&<section className="min-w-0 space-y-3 rounded-lg border p-3">
-          <h3 className="font-medium">1 · Generate and review silhouette</h3>
+        {requiresCoastline&&<details className="min-w-0 rounded-lg border p-3" open={!savedRow||!!currentStudy||undefined}>
+          <summary className="cursor-pointer font-medium">{savedRow?"Generate a different coastline":"Create the coastline"}</summary><div className="mt-3 space-y-3">
           <p className="text-xs text-muted-foreground">A successful new silhouette becomes the active draft. Previous drafts remain in saved revisions; failed generations do not replace them.</p>
           {workspaceUnavailable&&<p role="status" className="text-xs text-muted-foreground">{savedWorkspace.isError?"Saved workspace is unavailable. Refresh before spending coins.":savedRow?.draft.planning?"Finish or recover the current layer before generating a new silhouette.":"Checking saved workspace…"}</p>}
           <p className="text-xs text-muted-foreground">{useAI?"GPT Image draws an original black-and-white image from your world and continent lore. Atlas rejects recognizable Earth geography and invalid traces before you can save it.":"Generate an original seeded layout locally. Black is permanent land; white is ocean."} Polar ice is separate. The approved outlines are locked before other layers.</p>
@@ -522,7 +560,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             <Button type="button" variant="ghost" size="sm" disabled={busy||guidedBusy||pending} onClick={()=>{setStudy(null);setSilhouetteAttempt("idle");}}>Hide image preview</Button>
           </div>}
           <p className="text-xs text-muted-foreground">{useAI?"One standard map generation charge. Invalid images are rejected within the server refund path; no automatic paid retry. Successful outlines are automatically saved as the current draft; download the original image preview if you want to keep it.":"Free previews use no AI or Spark coins."} Later layers use the locked geography.</p>
-        </section>}
+        </div></details>}
         {silhouetteAttempt==="running"?<p role="status" className="rounded border p-3 text-xs">Generating a new silhouette. The previous workspace is hidden until this generation finishes.</p>:silhouetteAttempt==="failed"?<div className="space-y-2 rounded border p-3 text-xs"><p>The new generation was not confirmed as saved. Previous work has not been deliberately changed. Retry, or explicitly reopen the saved draft.</p><Button type="button" size="sm" disabled={busy||guidedBusy||pending} variant="outline" onClick={()=>{setStudy(null);setSilhouetteAttempt("idle");void qc.invalidateQueries({queryKey:guidedKey});}}>Resume saved workspace</Button></div>:<AtlasGuidedWorkspace key={scope+":"+(savedRow?.draft.silhouetteReview?"review":"layers")} projectId={projectId} owner={owner} previewed={savedPreview} presentation={guidedPresentation.success?guidedPresentation.data:null} disabled={busy||pending} onBusy={setGuidedBusy} onRender={renderGuided}/>}
         <details className="rounded-lg border p-3" open={!requiresCoastline||undefined}><summary className="cursor-pointer text-sm font-medium">{requiresCoastline?"Advanced · quick world (legacy)":"Generate map"}</summary><div className="mt-2 flex flex-wrap gap-2">
           {requiresCoastline&&<p className="w-full text-xs text-muted-foreground">Skips the separate layer reviews. Use the saved layered builder for more control.</p>}
@@ -531,12 +569,11 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
             {mode==="sketch"&&<Button variant="outline" disabled={busy} onClick={()=>{setImg(null);setPlan(null);setReviewed(false);}}>Back to sketch</Button>}
           </> : <SparkButton actions={mapCoinActions(size, true)} variant="spark" className="w-full" disabled={busy||guidedBusy||pending||requiresCoastline&&!approvedCoastlines} onClick={go}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? stage : pending ? "World generation submitted" : requiresCoastline?"Generate approved world":"Ignite with Spark"}</SparkButton>}
         </div></details>
-        {plan && <details open className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.landmasses?.length?Math.round((plannedLandCoverage(plan)??0)*100)+"% planned land · ":""}{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. {plan.coastlineSource==="procedural"?" Procedural coastline seed: "+plan.coastlineSeed+".":" Island preference is a planning guide, not a guaranteed count."}</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
+        {plan && <details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.landmasses?.length?Math.round((plannedLandCoverage(plan)??0)*100)+"% planned land · ":""}{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. {plan.coastlineSource==="procedural"?" Procedural coastline seed: "+plan.coastlineSeed+".":" Island preference is a planning guide, not a guaranteed count."}</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
-        {img&&final&&!reviewed&&<p className="text-xs text-muted-foreground">Inspect the generated map and tick its review box to include the proposed terrain. Artwork only keeps the image without that proposed world plan.</p>}
       </div>
-      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)}/>
-      {comparisonForm.current&&originalArtwork&&<AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
+      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)} onTraceArtwork={img===originalArtwork&&nativeArtwork?.artworkId&&!nativeArtwork.adopted&&isGlobeMapSize(generatedSize)?()=>void previewArtworkTrace():undefined} traceCandidate={activeArtworkTrace?.result.approved.rings} onAdoptArtwork={activeArtworkTrace?()=>void adoptArtworkTrace():undefined} onCancelTrace={activeArtworkTrace?()=>setArtworkTrace(null):undefined}/>
+      {comparisonForm.current&&originalArtwork&&<details className="min-w-0 rounded-lg border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced · compare artwork generators</summary><AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/></details>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
         {img ? <img src={img} alt="Generated world map" className={cn("w-full transition-[filter]", final ? "blur-0" : "blur-2xl")} />
