@@ -17,6 +17,13 @@ export function globeMapFit(width: number, height: number): Pt {
 }
 export const globeRadius = (width: number, height: number, zoom: number) => Math.min(width, height) * 0.45 * zoom;
 
+/** Pixel footprint, not fictional wave height. Suppress unresolved fine
+ * surface detail at orbital distances; clouds retain their larger forms. */
+export function globeOpticalDetail(radiusPx:number):[number,number]{
+ const ramp=(a:number,b:number)=>{const v=Math.max(0,Math.min(1,(radiusPx-a)/(b-a)));return v*v*(3-2*v);};
+ return [ramp(320,1000),ramp(85,380)];
+}
+
 export function turnGlobe(view: GlobeView, longitude: number, latitude: number): GlobeView {
   return {
     ...view,
@@ -57,6 +64,7 @@ uniform vec2 mapFit;
 uniform vec3 uncharted;
 uniform vec2 angles;
 uniform float radius;
+uniform vec2 opticalDetail;
 uniform float motionTime;
 uniform vec3 wind;
 out vec4 color;
@@ -105,34 +113,67 @@ void main() {
   vec3 sun = normalize(vec3(-0.48, 0.55, 1.0));
   float light = max(dot(normal, sun), 0.0);
 
-  float waves = sin(dot(point, vec3(116.0, 48.0, 88.0)) + motionTime * 2.4)
-              * sin(dot(point, vec3(-49.0, 95.0, 57.0)) - motionTime * 1.7);
-  float glint = pow(max(dot(normal, normalize(sun + vec3(0, 0, 1))), 0.0), 26.0);
-  vec3 surface = art * (0.49 + 0.51 * light)
-    + vec3(0.28, 0.56, 0.73) * water * (0.028 + glint * (0.19 + waves * 0.07) + waves * 0.023);
+  vec3 surface = art * (0.49 + 0.51 * light);
+  // From orbit individual waves are subpixel. Use a broad, view-dependent
+  // solar reflection rather than kilometre-scale repeating wave bands.
+  // Preserve the artist's ocean colour, and leave analytical views alone.
+  if (!surveyVisible && water > 0.0) {
+    float halfLight = max(dot(normal, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0);
+    float glint = pow(halfLight, 42.0);
+    float shoulder = pow(halfLight, 8.0);
+    float grazing = pow(1.0 - normal.z, 4.0);
+    float grain = 0.0;
+    if (opticalDetail.x > 0.0) {
+      // Small non-periodic variations in reflected light. Fade to the
+      // average when the projected radius is too small to resolve them.
+      grain = (noise(point * 360.0 + vec3(0.019, -0.011, 0.015) * motionTime) - 0.5)
+        * opticalDetail.x;
+    }
+    float pale = smoothstep(0.70, 0.94, min(art.r, min(art.g, art.b)));
+    float reflection = water * (1.0 - pale * 0.85)
+      * clamp(0.035 * shoulder + 0.24 * glint + 0.016 * grazing
+        + 0.022 * grain * (0.2 + 0.8 * glint), 0.0, 0.30);
+    surface = mix(surface, vec3(0.86, 0.92, 0.97) * (0.68 + 0.32 * light), reflection);
+  }
 
   // Sample a slightly larger sphere for the cloud layer, above the painted map.
   vec2 cloudScreen = p / 1.018;
   vec3 air = worldPoint(vec3(cloudScreen, sqrt(1.0 - dot(cloudScreen, cloudScreen))));
   float absLat = abs(asin(clamp(air.y, -1.0, 1.0)));
   float direction = mix(mix(wind.x, wind.y, smoothstep(0.46, 0.59, absLat)), wind.z, smoothstep(0.98, 1.11, absLat));
-  float drift = -motionTime * 0.016 * direction;
-  vec3 cloudPoint = vec3(air.x * cos(drift) + air.z * sin(drift), air.y, air.z * cos(drift) - air.x * sin(drift));
-  vec3 q = cloudPoint * vec3(4.2, 7.9, 4.2);
-  float vapor = noise(q) * 0.6 + noise(q * 2.3 + 6.1) * 0.27 + noise(q * 5.0) * 0.13;
   if (weatherVisible && !surveyVisible) {
-    vec3 local = hasArtwork ? texture(climate, mapUv).rgb : vec3(0.34, 0.0, 0.0);
-    // The CPU atmosphere determines where a cloud can actually form.
-    // Shader noise adds fine structure only; it cannot create a cloud
-    // over a dry, cloud-free model cell.
-    float cloud = local.r * (0.22 + 0.78 * smoothstep(0.26, 0.78, vapor)) * 0.88;
-    vec3 cloudTint = mix(vec3(0.88, 0.93, 0.97),vec3(0.54, 0.64, 0.73),local.g * 0.65);
-    surface = mix(surface, cloudTint * (0.57 + 0.43 * light), cloud);
+    float drift = -motionTime * 0.009425 * direction;
+    vec3 cloudPoint = vec3(air.x * cos(drift) + air.z * sin(drift), air.y,
+      air.z * cos(drift) - air.x * sin(drift));
+    // Curved, stretched multi-scale structures instead of a translucent
+    // blanket. Coordinates are on the sphere, so there is no UV seam.
+    vec3 q = cloudPoint * vec3(13.0, 25.0, 13.0);
+    float bend = noise(cloudPoint * 5.7 + 8.3) - 0.5;
+    q += bend * vec3(3.4, 1.5, -2.6);
+    float broad = noise(q);
+    float middle = noise(q * 2.65 + 6.1);
+    float fine = noise(q * 6.1 - 3.3);
+    float vapor = 0.51 * broad + 0.32 * middle + 0.17 * mix(0.5, fine, opticalDetail.y);
 
-    // Keep snow, but no animated rain streaks. Show precipitation only
-    // during simulated passing showers, not continuously in wet climates.
-    float snow = smoothstep(0.79, 0.96, noise(point * 128.0 + vec3(0.21, 1.5, 0.41) * motionTime));
-    surface += vec3(0.78, 0.89, 1.0) * snow * local.b * 0.65;
+    vec3 local = hasArtwork ? texture(climate, mapUv).rgb : vec3(0.0);
+    // The moving CPU atmosphere owns the weather envelope. An empty
+    // cell stays clear; thinner margins break into filaments and gaps.
+    float support = smoothstep(0.015, 0.21, local.r);
+    float threshold = mix(0.76, 0.36, pow(local.r, 0.8));
+    float cover = smoothstep(threshold - 0.045, threshold + 0.095, vapor);
+    float core = smoothstep(threshold + 0.055, threshold + 0.23, vapor);
+    float cloud = support * cover * mix(0.28, 0.95, core) * (0.64 + 0.36 * local.r);
+
+    // A restrained sun-facing relief gives cloud tops depth while thin
+    // edges stay translucent. Precipitation darkens clouds subtly.
+    float relief = clamp(dot(vec2(dFdx(vapor), dFdy(vapor)), normalize(sun.xy))
+      * radius * 0.018, -1.0, 1.0);
+    vec3 cloudTint = mix(vec3(0.74, 0.81, 0.88), vec3(1.0, 0.99, 0.97), 0.30 + 0.70 * core);
+    cloudTint *= clamp(0.88 + 0.12 * core + 0.10 * relief - 0.12 * local.g, 0.65, 1.0);
+    surface *= 1.0 - 0.08 * cloud;
+    surface = mix(surface, cloudTint * (0.64 + 0.36 * light), cloud);
+    // Individual precipitation particles are not resolvable from orbit.
+    // Snow/rain potential stays in the atmosphere model and close-up map.
   }
   float atmosphere = pow(1.0 - normal.z, 3.3) * 0.56;
   color = vec4(mix(surface, vec3(0.23, 0.52, 0.77), atmosphere), 1.0);
@@ -241,6 +282,7 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
     const size = gl.getUniformLocation(program, "canvasSize");
     const angles = gl.getUniformLocation(program, "angles");
     const radius = gl.getUniformLocation(program, "radius");
+    const optics = gl.getUniformLocation(program, "opticalDetail");
     const time = gl.getUniformLocation(program, "motionTime");
     return {
       fit,
@@ -279,7 +321,9 @@ export function createGlobeRenderer(canvas: HTMLCanvasElement, image: HTMLImageE
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform2f(size, canvas.width, canvas.height);
         gl.uniform2f(angles, view.longitude, view.latitude);
-        gl.uniform1f(radius, globeRadius(canvas.width, canvas.height, view.zoom));
+        const projectedRadius=globeRadius(canvas.width,canvas.height,view.zoom);
+        gl.uniform1f(radius,projectedRadius);
+        gl.uniform2f(optics,...globeOpticalDetail(projectedRadius));
         gl.uniform1f(time, seconds);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
