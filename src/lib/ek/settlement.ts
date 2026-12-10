@@ -104,3 +104,16 @@ export function detailedSettlementPrompt(p:DetailedSettlementPlan){
   a.defences==="unknown"?"Defences are unspecified; do not invent city walls.":a.defences==="none"?"No enclosing defensive wall.":"Include reviewed fortifications, about "+p.gates+" access gates.",
   "Features: "+p.features.join("; ")+". Do not introduce a religion, construction technology, species or political institution that contradicts supplied lore. Respect exact placed anchors and available land; if the footprint is insufficient, do not move the coastline or duplicate the settlement."].join("\n");
 }
+
+/** Prefill editable assumptions from explicit saved settlement facts. Do not
+ * infer fortifications from settlement tier or automatically change lore. */
+export function settlementLoreDefaults(properties:unknown){
+ const props=Array.isArray(properties)?properties.filter(p=>p&&typeof p.key==="string"&&typeof p.value==="string") as {key:string;value:string}[]:[];
+ const read=(key:string)=>{const values=[...new Set(props.filter(p=>p.key.trim().toLowerCase()===key.toLowerCase()).map(p=>p.value.trim()).filter(Boolean))];return values.length===1?values[0]:"";};
+ const bounded=(key:string,min:number,max:number,fallback:number)=>{const raw=read(key);const n=Number(raw);return raw&&Number.isFinite(n)&&n>=min&&n<=max?n:fallback;};
+ const rawEconomy=read("Economy").toLowerCase();
+ const economies=([["farming",/\b(farming|agriculture|agricultural)\b/],["fishing",/\b(fishing|fishery)\b/],["trade",/\b(trade|trading|commerce|merchant)\b/],["craft",/\b(craft|crafts|artisans|craftsmanship)\b/],["industrial",/\b(industrial|industry|manufacturing)\b/]] as const).filter(([,rx])=>rx.test(rawEconomy)).map(([v])=>v);
+ const defence=read("Defences").toLowerCase();
+ const defences:SettlementPlanningInput["defences"]=/^(none|unwalled|no (enclosing )?(walls|wall|fortifications|defences))\.?$/.test(defence)?"none":/^(fortified|walled|city walls|stone walls|defensive walls|fortifications)\.?$/.test(defence)?"fortified":"unknown";
+ return {population:parsePopulation(read("Population")),peoplePerHousehold:bounded("People per household",1,30,5),householdsPerBuilding:bounded("Households per building",1,100,1),economy:(economies.length===1?economies[0]:"mixed") as SettlementPlanningInput["economy"],defences};
+}

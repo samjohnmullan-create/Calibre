@@ -815,3 +815,7 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
  .atlas-tool-drawer { max-height:calc(100% - var(--atlas-dock) - .35rem); }
  .atlas-v2 .atlas-utility { flex-direction:row; bottom:calc(var(--atlas-dock) + .3rem); }
 }
+
+@media(min-width:768px) and (max-width:1023px) { .atlas-v2 .map-inspector { top:auto;left:.5rem;right:.5rem;width:auto; } }
+.atlas-v2 .atlas-hint { max-width:100%; }
+.atlas-v2 .atlas-globe-content button:focus-visible { outline-offset:2px; }

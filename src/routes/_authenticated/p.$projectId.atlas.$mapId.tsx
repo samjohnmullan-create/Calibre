@@ -269,12 +269,15 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null } | null>(null);
   const [animating, setAnimating] = useState(false);
   const placeable = ["continent", "settlement", "landmark", "region", "kingdom", "territory", "biome", "fauna", "flora"];
-  const unplaced = lore.filter((e) => placeable.includes(e.type) && e.id !== map.lore_entry_id && !features.some((f) => f.lore_entry_id === e.id)).map((e) => e.id);
-  const sugg = usePlaceSuggestions(map, url ?? undefined, features.map((f) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : f.label) ?? "").filter(Boolean), unplaced);
+  const eligibleDraftLore=historicalLore.filter(e=>!e.is_secret&&isCanonical(e.properties)&&featureAtDate({lore_entry_id:e.id},false)&&(!mapRealm||!lore.find(x=>x.id===e.id)?.realm_id||lore.find(x=>x.id===e.id)?.realm_id===mapRealm));
+  const eligibleDraftIds=new Set(eligibleDraftLore.map(e=>e.id));
+  const eligibleDraftFeatures=features.filter(f=>!f.is_secret&&featureAtDate(f,false)&&(!f.lore_entry_id||eligibleDraftIds.has(f.lore_entry_id))&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible&&l.category!=="fog")));
+  const unplaced = eligibleDraftLore.filter((e) => placeable.includes(e.type) && e.id !== map.lore_entry_id && !features.some((f) => f.lore_entry_id === e.id)).map((e) => e.id);
+  const sugg = usePlaceSuggestions(map, url ?? undefined, eligibleDraftFeatures.map((f) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : f.label) ?? "").filter(Boolean), unplaced);
 
   // Reviewable lore drafts: areas carry their name, lore type and biome kind so habitats can match them.
-  const draftEntries = lore.map((e) => ({ id: e.id, name: e.name, type: e.type, properties: ((e.properties as unknown as Property[]) ?? []).map((p) => ({ key: p.key, value: String(p.value ?? "") })) }));
-  const draftAreas = features.filter((f) => f.kind === "area").map((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; return { id: f.id, geometry: f.geometry as Pt[], lore_entry_id: f.lore_entry_id, layer: layers.find((l) => l.id === f.layer_id)?.category ?? "", text: [f.label, e?.name, e?.type, biomeKindOf((e?.properties as unknown as Property[]) ?? []), biomeFact((e?.properties as unknown as Property[]) ?? [], "analogue")].filter(Boolean).join(" ") }; });
+  const draftEntries = eligibleDraftLore.map((e) => ({ id: e.id, name: e.name, type: e.type, properties: ((e.properties as unknown as Property[]) ?? []).map((p) => ({ key: p.key, value: String(p.value ?? "") })) }));
+  const draftAreas = eligibleDraftFeatures.filter((f) => f.kind === "area").map((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; return { id: f.id, geometry: f.geometry as Pt[], lore_entry_id: f.lore_entry_id, layer: layers.find((l) => l.id === f.layer_id)?.category ?? "", text: [f.label, e?.name, e?.type, biomeKindOf((e?.properties as unknown as Property[]) ?? []), biomeFact((e?.properties as unknown as Property[]) ?? [], "analogue")].filter(Boolean).join(" ") }; });
   const placedIds = new Set(features.map((f) => f.lore_entry_id).filter((x): x is string => !!x));
   const grid = useMemo(() => mapGrid(W, H), [W, H]);
   /** Everything the Spark review tools need to know about this map; read fresh on each run. */
@@ -285,7 +288,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       const plan = await qc.fetchQuery({ queryKey: ["world-plan", path], queryFn: () => loadWorldPlan(path), staleTime: 5 * 60_000 });
       return matchesMapArtwork(plan, map.image_path) ? planBiomeZones(plan) : [];
     },
-    anchors: features.flatMap((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; const name = e?.name ?? f.label; const cells = refRange(grid, f.geometry);
+    anchors: eligibleDraftFeatures.flatMap((f) => { const e = f.lore_entry_id ? lore.find((x) => x.id === f.lore_entry_id) : undefined; const name = e?.name ?? f.label; const cells = refRange(grid, f.geometry);
       return name && cells ? [{ name, type: e?.type ?? (f.kind === "line" ? "route" : f.kind), cells }] : []; }),
   });
   /** Landmasses already linked to a continent can be re-read by Spark when a link looks wrong. */
@@ -293,7 +296,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   async function outlineLand() {
     if (!url) throw new Error("This map has no image to trace.");
     if(!canReadSecrets||mode!=="edit")throw Error("Only world editors can restore outlines.");
-    const have = draftAreas.filter((a) => a.layer === "landmass").map((a) => a.geometry);
+    const have = features.filter(f=>f.kind==="area"&&layers.some(l=>l.id===f.layer_id&&l.category==="landmass")).map(f=>f.geometry);
     const plan=await loadWorldPlan(worldPlanPath(projectId,map.id));
     if(plan&&(!matchesMapArtwork(plan,map.image_path)||plan.elevation.sourceImagePath&&plan.elevation.sourceImagePath!==map.image_path))throw Error("The saved physical plan belongs to older artwork. Review map readiness rather than tracing over it.");
     let shapes:Pt[][];
@@ -641,13 +644,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setToolRaw("select");
   }
   const taskBlocked=!!(shapeSaving||draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
-  const workspaceBlocked=taskBlocked||libraryPlacing||elev.drafts.elevation||elev.drafts.water;
+  const workspaceBlocked=taskBlocked||libraryPlacing||elev.drafts.elevation||elev.drafts.water||inheritBusy;
   function toggleGlobe(){
     if(workspaceBlocked){toast.info("Save or cancel the current edit before changing map display.");return;}
     if(globeOpen){switchAtlasView("all");return;}
     setLensId("all");setToolRaw("select");setGroup("select");setCommandsOpen(false);setGlobePanel(null);setSelected(null);setNewId(null);setPicker(null);setInspectorCollapsed(false);setGlobeOpen(true);
   }
-  function chooseGlobePanel(panel:GlobePanel){setGlobePanel(panel);setCommandsOpen(false);}
+  function chooseGlobePanel(panel:GlobePanel){setGlobePanel(panel);setCommandsOpen(false);setDisplayOpen(false);}
   function showSurfaceSettings(){setDisplayTab("personal");setDisplayOpen(true);setCommandsOpen(false);}
   const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
   function openAtlasTask(action:AtlasTaskAction){
@@ -659,7 +662,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if(action.kind==="survey"){if(!surveyReady){toast.info("Map and lore data must finish loading first.");return;}setSetupOpen(false);setCommandsOpen(false);setGlobePanel(null);setSurveyTab(action.tab);setSurveyOpen(true);return;}
     if(action.group!=="select"&&(!canReadSecrets||mode!=="edit")){toast.info("Switch to edit mode to use this tool.");return;}
     if(!groupAvailable(action.group)){toast.info("Add or unlock a suitable drawing layer first.");return;}
-    setSetupOpen(false);setGlobeOpen(false);
+    setSetupOpen(false);setGlobeOpen(false);setGlobePanel(null);
     if(group===action.group&&!inspectorVisible){setToolRaw("select");setCommandsOpen(true);return;}
     chooseGroup(action.group);
   }
@@ -970,6 +973,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const offerParent = parent && view && view.k < fitK * 0.72;
   const hint = childHint ?? invite;
   const isWorldMap = map.scale === "world";
+  const localInterior=map.scale==="building";
   const globeBlock = layersLoading ? "Loading map layers…"
     : layersError ? "Atlas could not load the map layers."
     : fogOn ? "Globe view is unavailable while this lens shows fog of war."
@@ -1073,7 +1077,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         <div className="atlas-v2-stage relative min-h-0 flex-1 overflow-hidden">
-          <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"?()=>{if(taskBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning();}:undefined} onGlobe={isWorldMap?()=>{if(taskBlocked)return;setSurveyOpen(false);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);if(globeOpen)switchAtlasView("all");setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
+          <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"&&!fogOn?request=>{if(workspaceBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning(request);}:undefined} onGlobe={isWorldMap&&!fogOn?()=>{if(workspaceBlocked)return;setSurveyOpen(false);setLensId("all");setGroup("select");setToolRaw("select");setCommandsOpen(false);setSelected(null);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);if(globeOpen)switchAtlasView("all");setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
           <Dialog open={habitatOpen} onOpenChange={setHabitatOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Place plants &amp; creatures by habitat</DialogTitle><DialogDescription>Review candidate locations before adding markers.</DialogDescription><HabitatPlacement entries={draftEntries.filter(e=>permittedLore.some(l=>l.id===e.id&&!l.is_secret&&isCanonical(l.properties)&&featureAtDate({lore_entry_id:l.id},false)))} areas={draftAreas.filter(a=>visible.some(f=>f.id===a.id&&!f.is_secret&&!!f.layer_id&&!isFog(f)&&(!f.lore_entry_id||permittedLore.some(l=>l.id===f.lore_entry_id&&!l.is_secret&&isCanonical(l.properties)))))} placed={placedIds} onReview={(es,as)=>{setHabitatOpen(false);setCommandsOpen(false);sugg.placeHabitats(es,as,placedIds);}}/></DialogContent></Dialog>
           <Dialog open={setupOpen} onOpenChange={setSetupOpen}><DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Map setup &amp; readiness</DialogTitle><DialogDescription>Check the foundations before generating or analysing geography.</DialogDescription><AtlasSetup status={atlasSetupStatus({scale:spanKm??null,latitudeKnown:elev.latKnown,terrainKnown:!!elev.model,loading:elev.terrainLoading,error:elev.terrainReadError,stale:elev.staleTerrain,drafts:elev.drafts,nested:!!parent,calibrated:map.calibration_status==="calibrated"})} canEdit={canReadSecrets&&mode==="edit"} onAction={openAtlasTask} onPosition={()=>{if((elev.drafts.elevation||elev.drafts.water)&&!window.confirm("Leave unsaved map drafts?"))return;setSetupOpen(false);void navigate({to:"/p/$projectId/atlas/import",params:{projectId},search:{mapId:map.id}});}} scaleEditor={<WorldSize projectId={projectId} map={map} maps={maps}/>}/>{canReadSecrets&&<AtlasLayerReadiness review={elev.layerReview} loading={elev.terrainLoading} error={elev.terrainReadError}/>}</DialogContent></Dialog>
 
@@ -1167,7 +1171,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <Button type="button" size="sm" variant="outline" className="h-11" onClick={()=>switchAtlasView("water")}>Rivers &amp; lakes editor</Button>
                 <p className="w-full px-1 text-[11px] leading-tight text-muted-foreground">Start and end on towns to connect them. Select a town to link a road from it.</p>
               </>}
-              {group==="terrain"&&<div className="w-full space-y-3">{globeOpen?<><p className="text-xs text-muted-foreground">Inspect the planet or open an editable physical layer.</p><div className="grid grid-cols-2 gap-1.5"><Button variant="outline" className="min-h-11" onClick={showSurfaceSettings}>Surface &amp; sky</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("circulation")}>Circulation</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("seasonalWater")}>Water &amp; ice</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"setup"})}>World settings</Button></div></>:<Button className="min-h-11 w-full" variant="outline" disabled={workspaceBlocked} onClick={()=>openAtlasTask({kind:"setup"})}>Map setup &amp; dependencies</Button>}<div className="grid grid-cols-2 gap-1.5">{([["elevation","Elevation"],["temperature","Climate"],["biomes","Biomes"],["water","Rivers & lakes"],["planning","Geography planning"]] as const).map(([v,label])=><Button key={v} type="button" variant={!globeOpen&&currentAtlasView===v?"secondary":"outline"} className="min-h-11 whitespace-normal" disabled={workspaceBlocked&&currentAtlasView!==v||v==="planning"&&!canReadSecrets} onClick={()=>switchAtlasView(v)}>{label}{v==="elevation"&&elev.drafts.elevation||v==="water"&&elev.drafts.water?" · draft":""}</Button>)}</div>{!globeOpen&&elev.panel}</div>}
+              {group==="terrain"&&<div className="w-full space-y-3">{globeOpen?<><p className="text-xs text-muted-foreground">Inspect the planet or open an editable physical layer.</p><div className="grid grid-cols-2 gap-1.5"><Button variant="outline" className="min-h-11" onClick={showSurfaceSettings}>Surface &amp; sky</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("circulation")}>Circulation</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("seasonalWater")}>Water &amp; ice</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"setup"})}>World settings</Button></div></>:<Button className="min-h-11 w-full" variant="outline" disabled={workspaceBlocked} onClick={()=>openAtlasTask({kind:"setup"})}>Map setup &amp; dependencies</Button>}<div className="grid grid-cols-2 gap-1.5">{([["elevation","Elevation"],["temperature","Climate"],["biomes","Biomes"],["water","Rivers & lakes"],["planning","Geography planning"]] as const).filter(([v])=>!localInterior||v==="elevation").map(([v,label])=><Button key={v} type="button" variant={!globeOpen&&currentAtlasView===v?"secondary":"outline"} className="min-h-11 whitespace-normal" disabled={workspaceBlocked&&currentAtlasView!==v||v==="planning"&&!canReadSecrets} onClick={()=>switchAtlasView(v)}>{label}{v==="elevation"&&elev.drafts.elevation||v==="water"&&elev.drafts.water?" · draft":""}</Button>)}</div>{!globeOpen&&elev.panel}</div>}
               {!globeOpen&&group === "spark" && <>
                 <div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Select an existing area to develop its lore or generate a registered detail map. For a new area, choose a crop below.</p><div className="grid grid-cols-2 gap-1.5"><SubTool on={tool==="ai"} onClick={()=>setTool("ai")}>Develop new area</SubTool><SubTool on={tool==="detail"} onClick={()=>setTool("detail")}>Generate custom crop</SubTool></div>
                 <Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setArtworkReviewOpen(true);}}>Map artwork &amp; consistency</Button>{parent&&<Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setParentReviewOpen(true);}}>Reconcile with parent</Button>}

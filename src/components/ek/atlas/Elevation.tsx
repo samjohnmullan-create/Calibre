@@ -2,6 +2,7 @@ import {acceptedPhysicalBasis,physicalLayerValues,reviewAtlasLayers} from "@/lib
 import {currentPhysicalGeography,geographyLandMask,simulateAtlasClimate,climateFeedbackAvailable} from "@/lib/ek/world-geography";
 import {hydrologyPath} from "@/lib/ek/hydrology";
 import { useGeographyPlanning } from "./GeographyPlanning";
+import type {RoutePlanningRequest} from "@/lib/ek/journey-workspace";
 import { planningGridFromRaster,type PlannedRoute } from "@/lib/ek/geography-planning";
 import { useSurvey } from "./ClimateSurvey";
 import { useHydrology } from "./HydrologyEditor";
@@ -406,6 +407,6 @@ export function useElevation({ map, url, spanKm, active, readForGlobe = false, i
     </div>
   ) : null;
 
-  return { under, panel, view, setView, openRoutePlanning:()=>{setView("planning");planning.selectTab("routes");}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, seasonalClimate:worldPlan?.seasonalClimate, climateFeedback:worldPlan?.climateFeedback, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { under, panel, view, setView, openRoutePlanning:(request?:RoutePlanningRequest)=>{setView("planning");planning.startRoute(request);}, drafts:{elevation:!!preview,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, seasonalClimate:worldPlan?.seasonalClimate, climateFeedback:worldPlan?.climateFeedback, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

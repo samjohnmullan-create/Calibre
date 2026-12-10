@@ -34,10 +34,11 @@ export function reviewInheritedFeatures(parent:MapInfo,child:MapInfo,parentFeatu
   if(items.some(x=>x.source.lore_entry_id===f.lore_entry_id&&x.source.kind===f.kind&&periodsOverlap(x.source,f))){add("blocked","Another parent placement overlaps this identity and period.",geometry);continue;}
   add("ready","New clipped placement; review before copying.",geometry);
  }
+ for(const row of items.filter(i=>i.status==="ready"))if(items.some(i=>i!==row&&i.source.lore_entry_id===row.source.lore_entry_id&&i.source.kind===row.source.kind&&periodsOverlap(i.source,row.source))){row.status="blocked";row.reason="Competing parent records require review before copying.";}
  return {error:null,items};
 }
 export function copyInheritedFeature(item:InheritedCandidate,childId:string,id:string,now:string,sort:number):Feature{
  if(item.status!=="ready")throw Error("Only a reviewed new placement may be copied.");
- const {region_feature_id:_,history_group:__,promoted_from:___,...style}=item.source.style;
- return {...item.source,id,map_id:childId,geometry:item.geometry.map(p=>[...p] as Pt),style:{...style},created_at:now,updated_at:now,sort};
+ const {region_feature_id:_,history_group:__,promoted_from:___,inherited_from:____,...style}=item.source.style;
+ return {...item.source,id,map_id:childId,geometry:item.geometry.map(p=>[...p] as Pt),style:{...style,inherited_from:item.source.id},created_at:now,updated_at:now,sort};
 }
