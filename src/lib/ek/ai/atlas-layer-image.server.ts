@@ -1,6 +1,6 @@
 import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {layeredRaster} from "../atlas-layered-render";
-import {SHORE_SAND,SHORE_ESTUARY} from "../atlas-coastal-materials";
+import {SHORE_SAND,SHORE_ROCK,SHORE_ESTUARY} from "../atlas-coastal-materials";
 import {atlasEnvironmentPrompt,DEFAULT_ATLAS_ENVIRONMENT,type AtlasEnvironmentStyle} from "../atlas-environment-style";
 import {paddedRegionReference,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
 import type {GuidedDraft} from "../atlas-guided-draft";
@@ -56,7 +56,9 @@ export function atlasFinalEditRaster(plan:WorldPlan,environment:AtlasEnvironment
    if(wet[i])rgba.set([43,105,143,255],i*4);
   }
  }
- return {width,height,rgba};
+ const coastalSummary={sandPixels:0,rockPixels:0,estuaryPixels:0};
+ for(const material of shoreMaterials??[]){if(material===SHORE_SAND)coastalSummary.sandPixels++;else if(material===SHORE_ROCK)coastalSummary.rockPixels++;else if(material===SHORE_ESTUARY)coastalSummary.estuaryPixels++;}
+ return {width,height,rgba,coastalSummary};
 }
 export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"|"final",environment?:AtlasEnvironmentStyle){
  if(stage==="final"){
