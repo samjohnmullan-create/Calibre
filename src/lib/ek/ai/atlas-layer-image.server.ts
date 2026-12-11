@@ -79,19 +79,19 @@ export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:Wo
  const paletteRules=rulesToPrompt(rules).replace(/MUST use this palette: ([^\n]*)/, "Use these style palette anchors, with local environmental colours and tones from the reference rather than uniform land/water fills: $1");
  const authored=(plan?.customBiomes??[]).filter(b=>plan?.biomes.some(zone=>zone.kind===b.id)).map(b=>b.name+": "+b.color+(b.look?" "+b.look:"")).join("; ");
  const core=[
- "IMAGE EDIT. Repaint the ONE attached image. It is the actual approved map of a fictional planet, not an example or style reference. Preserve the position, shape, size, orientation and complete silhouette of EVERY continent, island, peninsula, bay and inland lake in that image. Preserve the exact ocean gaps and river courses, and keep terrain features and vegetation in their existing locations. Change visual treatment only. Do not create a different map, move land, rotate, mirror, resize or redraw coastlines. Never substitute Earth's continents, familiar world geography or another planet.",
- "Output a polished, high-detail cartographic illustration, not a coloured diagram or height map. Use the same full-frame 2:1 equirectangular projection edge to edge, with no padding, border or cropping. The left and right edges are the same meridian. Preserve the visible sea/land boundary even if a style instruction conflicts.",
- plan?("Retain all "+(plan.landmasses?.length??0)+" source land outlines"+(coverage===null?"":", about "+Math.round(coverage*100)+"% land in the rectangular frame")+". These numbers are verification hints only; follow the attached image."):"",
- plan?.polarSettings?polarDirection(plan.polarSettings)+" Keep existing sea ice floating over water, not as new land.":"",
- "Render the existing mountains as fine continuous ridgelines, natural valleys and foothills; refine vegetation and habitat transitions organically without creating new features. No labels, grids, political or region borders, text, markers, symbols, legend or compass. Use detailed native artwork, not flat planning colours.",
+ "IMAGE EDIT. Repaint the ONE attached image, the approved fictional world. Preserve every continent, island, peninsula, bay, lake, river, ridge and vegetation zone at its exact position, shape and scale. Change appearance only; never redraw, move, mirror, rotate or resize geography. Never substitute Earth.",
+ "Output a polished cartographic illustration, not a coloured diagram or height map. Full-frame 2:1 equirectangular projection with no padding, border or cropping. Left/right edges join. No text, grid, region borders, symbols, legend or compass. Coastlines override style conflicts.",
+ plan?("Preserve "+(plan.landmasses?.length??0)+" land outlines"+(coverage===null?"":", about "+Math.round(coverage*100)+"% land")+". Follow the attached image rather than inventing geography."):"",
+ plan?.polarSettings?polarDirection(plan.polarSettings)+" Floating sea ice is water.":"",
+ "Render existing mountains as fine coherent ridges with valleys and foothills. Preserve the local environmental palette instead of a uniform green-brown world.",
  atlasEnvironmentPrompt(environment),
- "Respect the requested art medium. For intentionally monochrome or muted styles, express regional differences through tonal values and texture instead of saturation. The reference controls where climates and materials occur.",
- "Final check: preserve exact land/water boundaries and local environments. Do not output a generic world map."
+ "Respect the selected art medium; muted or monochrome styles express the same differences through tones and texture. Do not output a generic world map."
  ].filter(Boolean).join("\n");
  const extra=direction?"Styling only, never new geography: "+bounded(direction,250):"";
  const lore=authored?"Authored biome appearances: "+bounded(authored,200):"";
- // Keep the full prompt within the strictest supported artist's app budget.
  const bytes=(v:string)=>new TextEncoder().encode(v).length;
+ // Allocate style space deliberately; keep the decisive geography and
+ // environment constraints intact, even for custom verbose styles.
  const rest=[extra,lore].filter(Boolean).join("\n");
  const available=Math.max(0,3500-bytes(core)-bytes(rest)-3);
  return [core,bounded(paletteRules,available),rest].filter(Boolean).join("\n");
