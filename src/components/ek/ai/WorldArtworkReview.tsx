@@ -22,7 +22,8 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const planReady=physical||!!result&&!mismatch;
   const [error,setError]=useState("");
   const [layers,setLayers]=useState<string[]>([]);
-  const named=plan.generationOverlays?.namedGeography;
+  const named=plan.generationOverlays?.namedGeography,sites=plan.generationOverlays?.namedSites;
+  const placed=sites?.items.filter(s=>s.point)??[];
   const items:AtlasVisibilityItem[]=[];
   if(plan.landmasses?.length)items.push({id:"coastlines",label:"Coastlines",group:"Physical overlays",color:"#f8fafc"});
   if(plan.elevation.peaks.length||plan.elevation.ridges.length||plan.elevation.plateaus.length)items.push({id:"terrain",label:"Mountains & elevation",group:"Physical overlays",color:"#fbbf24"});
@@ -31,6 +32,8 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   if(regions.length)items.push({id:"regions",label:"Proposed natural regions",group:"Physical overlays",color:"#fff5d5",count:regions.length});
   if(named?.continents.length)items.push({id:"named:continents",label:"Named continents",group:"Named geography",color:"#ffe9b0",count:named.continents.length});
   for(const a of named?.areas??[]){const id=namedKey(a),existing=items.find(i=>i.id===id);if(existing){existing.count=(existing.count??0)+1;continue;}items.push({id,label:namedAreaLayerLabels[namedLayerForArea(a)],group:politicalLayer(a)?"Political & historical":"Named geography",color:politicalLayer(a)?"#fca5a5":a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a",count:1});}
+  if(placed.some(s=>s.environment==="surface"))items.push({id:"sites:surface",label:"Named settlements & landmarks",group:"Named places",color:"#e3b057",count:placed.filter(s=>s.environment==="surface").length});
+  if(placed.some(s=>s.environment==="subsurface"))items.push({id:"sites:subsurface",label:"Underground sites",group:"Named places",color:"#d8b4fe",count:placed.filter(s=>s.environment==="subsurface").length});
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -51,6 +54,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {placed.filter(s=>layers.includes("sites:"+s.environment)).map(s=><circle key={s.entryId} cx={s.point![0]*1000} cy={s.point![1]*1000} r={3} fill={s.environment==="surface"?"#e3b057":"#d8b4fe"} stroke="#17232d" strokeWidth={1} vectorEffect="non-scaling-stroke"><title>{s.name}</title></circle>)}
         {layers.includes("named:continents")&&plan.generationOverlays?.namedGeography?.continents.map(c=><polygon key={"nc"+c.anchor} points={points(c.geometry)} fill="none" stroke="#ffe9b0" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
         {plan.generationOverlays?.namedGeography?.areas.filter(a=>layers.includes(namedKey(a))).map(a=><polygon key={a.entryId} points={points(a.geometry)} fill="none" stroke={politicalLayer(a)?"#fca5a5":a.kind==="marine"?"#38bdf8":a.kind==="subsurface"?"#d8b4fe":"#fde68a"} strokeWidth={1.5} strokeDasharray={a.kind==="subsurface"?"4 3":undefined} vectorEffect="non-scaling-stroke"/>)}
         {layers.includes("regions")&&regions.map(r=><polygon key={r.label} points={points(r.geometry)} fill="#fff5d50d" stroke="#fff5d5" strokeDasharray="7 5" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
@@ -77,6 +81,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {physical&&<p className="text-xs text-muted-foreground">Rendered from the saved geographic plan, not a newly drawn coastline.</p>}
     <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">These overlays are approved or proposed data, not measurements of the painted terrain.</p><Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     {plan.generationOverlays?.namedGeography&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.namedGeography.continents.length} reviewed continent outlines and {plan.generationOverlays.namedGeography.areas.length} named geographic regions will import as separate lore-linked features, including marine and subsurface regions. They are not painted into the base artwork.</p>}
+    {sites&&<p className="text-xs text-muted-foreground">{placed.length} reviewed named sites will import as linked markers; {sites.items.length-placed.length} unresolved sites remain in lore without pins. No places are painted into the base image.</p>}
     {!!plan.generationOverlays?.lorePlacements?.items.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.lorePlacements.items.length} approved existing-lore placements, including local-year validity, will be saved independently of the artwork.</p>}
     {!!plan.generationOverlays?.development?.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.development.length} approved resource, settlement and route proposals will import as separate editable layers, not new lore entries.</p>}
     {regions.length>0&&<p className="text-xs text-muted-foreground">{regions.length} proposed geographic regions will be saved as editable dashed areas when you accept the map and world data. They are not political borders.</p>}

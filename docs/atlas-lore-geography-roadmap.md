@@ -10,6 +10,9 @@ Approved direction: retain the geography-first, image-overlay workflow. Existing
 - Named ocean polygons are reviewed open-water core areas, not a complete spherical partition. Add multipart marine geometry later if needed.
 
 ## Phase 2 — existing lore placement
+- Live lore catalogue: discover new settlement and landmark records automatically from the selected world's current containment graph, including inherited world membership. Report new, changed, removed and unallocated entries. Refresh only the affected proposals; preserve all compatible existing points and never silently move a manual pin.
+- On imported world maps show an unmapped/needs-review inbox driven by current lore and existing linked features. A later pass will apply the free named-site engine to existing maps as an explicit incremental placement action.
+- Recognise place references in free-text lore as reviewable suggestions in a later extraction pass; never create duplicate location records or treat a mention as a proven permanent geographic parent.
 - Read canonical public lore and permanent containment relationships in the selected world. Resolve transitive continent, region, state and settlement ancestors; do not use display names as identity.
 - Build a placement manifest containing every eligible settlement, landmark, route and habitat reference with stable entry IDs, source evidence, layer, geographic parent, chronology and status. Support hundreds of records via bounded batches rather than the legacy 40-item optional binding workflow.
 - Fit explicit local anchors to the accepted parent outline. Score unknown positions by parent geometry, water, relief, coast, climate, relative location and access. Never invent fixed coordinates from an earlier map.

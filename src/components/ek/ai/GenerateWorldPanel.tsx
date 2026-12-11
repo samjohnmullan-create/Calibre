@@ -1,4 +1,6 @@
 import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
+import {readNamedSiteCatalogue} from "@/lib/ek/atlas-named-sites-data";
+import {validateNamedSiteLore,assertNoDuplicateSiteBindings} from "@/lib/ek/atlas-named-sites";
 import {materializeNamedGeography} from "@/lib/ek/atlas-named-geography";
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,unboundDevelopment,validateLorePlacements} from "@/lib/ek/atlas-lore-bindings";
@@ -395,7 +397,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const named=latest.current.draft.namedGeography?.approved?materializeNamedGeography(latest.current.draft.namedGeography,request.approvedCoastlines,await readNamedCatalog(supabase,projectId,request.focusEntryId,request.approvedCoastlines)):undefined;
       if(scopeRef.current!==scope)return;
       if(named&&placements&&placements.realmId!==named.realmId)throw Error("Optional lore placements must use the same world as named geography.");
-      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:(request.regionDensity==="off"||named)?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
+      const sites=latest.current.draft.namedSites;
+      if(sites){if(!named||!sites.approved)throw Error("Approve the named site review before opening artwork for import.");const {targets}=await readNamedSiteCatalogue(supabase,projectId,named);validateNamedSiteLore(sites,named,physical,targets);assertNoDuplicateSiteBindings(sites,placements);}
+      if(scopeRef.current!==scope)return;
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:(request.regionDensity==="off"||named)?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(sites?.approved?{namedSites:sites}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:named?[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);

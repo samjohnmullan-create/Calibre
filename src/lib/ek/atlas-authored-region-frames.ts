@@ -43,6 +43,15 @@ function relativeX(intervals:[number,number][],fraction:number):number|null{
  for(const [a,b] of intervals){if(remaining<=b-a+1e-10)return Math.min(b,a+Math.max(0,remaining));remaining-=b-a;}
  return intervals[intervals.length-1][1];
 }
+/** A point uses exactly the same authored frame transform as the region
+ * envelopes, so the two placement systems do not disagree at coastlines. */
+export function fitAuthoredPoint(frame:AuthoredFrame,x:number,y:number,ring:Pt[]):Pt|null{
+ if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>frame.width||y<0||y>frame.height)return null;
+ const b=bbox(ring),h=b.y1-b.y0;if(h<=0)return null;
+ const v=b.y0+h*Math.max(1e-7,Math.min(1-1e-7,y/frame.height));
+ const u=relativeX(crossSection(ring,v),Math.max(1e-7,Math.min(1-1e-7,x/frame.width)));
+ return u===null?null:[u,v];
+}
 /** All local extents share one latitude-relative land-width transform.
  * The coastline stays unchanged; this is a draft fit, not a survey. */
 export function fitAuthoredExtent(frame:AuthoredFrame,range:Range,ring:Pt[]){

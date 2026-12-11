@@ -1,4 +1,6 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
+import {AtlasNamedSitesPanel,type SiteReviewAction} from "./AtlasNamedSitesPanel";
+import {reviewNamedAtlasSites} from "@/lib/ek/ai/atlas-named-sites.functions";
 import {AtlasNamedGeographyPanel} from "./AtlasNamedGeographyPanel";
 import {planNamedAtlasGeography} from "@/lib/ek/ai/atlas-named-geography.functions";
 import {AtlasRegionOverlayPanel} from "./AtlasRegionOverlayPanel";
@@ -124,6 +126,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
   if(!row||!canRenderGuided(row.draft))return;
   void work(async()=>{const r=await previewEnvironment({data:{projectId,expected:row.revision,environment}});if(!r.ok)throw Error(r.error);if(scopeRef.current===scope)setColourGuide({key:colourKey,source:r.source});});
  }
+ const reviewSites=useServerFn(reviewNamedAtlasSites);
  const working=useRef(false),currentScope=useRef(scope);
  useEffect(()=>{if(currentScope.current!==scope){currentScope.current=scope;setBusy(false);setNotice("");setError("");setView("coastlines");setArtistChoice(null);setStyleChoice(null);setArtDirection("");setEnvironmentChoice(null);setColourGuide(null);working.current=false;}},[scope]);
  useEffect(()=>{if(!draft?.physical)setView("coastlines");},[!!draft?.physical]);
@@ -145,6 +148,10 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
    accept(r.current);
    if(scopeRef.current===scope){setNotice("Saved revision "+r.current.revision+".");if(action.kind==="capture"||action.kind==="captureAndLock"||action.kind==="restore"||action.kind==="unlock")setView("coastlines");if(action.kind==="approveTerrainOverlay")setView("climate");if(action.kind==="approveEnvironment")setView("biomes");if(action.kind==="approve"){const next=guidedPhysicalLayers[r.current.draft.approved.length];if(next)setView(next);}if(action.kind==="reopen"||action.kind==="generateLayer")setView(action.layer);if(action.kind==="generateRegions"||action.kind==="generateNaturalRegions"||action.kind==="reopenRegions")setView("regions");if(action.kind==="generateDevelopment"||action.kind==="reopenDevelopment")setView(action.layer);}
   });
+ }
+ function runSiteReview(action:SiteReviewAction){
+  if(!row||!draft?.namedGeography?.approved||draft.approved.length!==4||draft.planning)return;
+  void work(async()=>{const r=await reviewSites({data:{projectId,expected:row.revision,action}});if(!r.ok)throw Error(r.error);if(!r.current)throw Error("Site review was not saved.");accept(r.current);if(scopeRef.current===scope)setNotice(action.kind==="refresh"?"Live named places refreshed. Compatible existing positions retained; review the new and changed sites.":action.kind==="approve"?"Named site positions approved. The original artwork remains reusable.":"Named site review saved.");});
  }
  function runNamedPlan(kind:"continents"|"regions"|"imageRegions"|"authored"|"reconcile",entryIds:string[]){
   if(!row||!draft||draft.physical||draft.planning||draft.regionStage!=="open")return;
@@ -250,6 +257,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
       })}
       <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing-lore placement step below or edit the political and influence layers after import rather than treating geographic suitability as ownership.</p>
      </details>}
+     {draft.approved.length===4&&draft.namedGeography?.approved&&draft.physical&&!draft.planning&&<AtlasNamedSitesPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked} onReview={runSiteReview}/>}
      {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} revision={row.revision} projectId={projectId} disabled={blocked} onChange={edit}/>}
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
       <p className="text-xs font-medium">Approved geography ready. No further terrain planning charge is needed.</p>
