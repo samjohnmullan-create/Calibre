@@ -116,13 +116,13 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
  const finalArtist=artistChoice??draft?.finalArtwork?.artist??"seedream45",finalStyle=styleChoice??draft?.finalArtwork?.styleRef??draft?.request.styleRef??"builtin:painted";
  const [environmentChoice,setEnvironmentChoice]=useState<AtlasEnvironmentStyle|null>(null);
  const environment=environmentChoice??draft?.finalArtwork?.environment??DEFAULT_ATLAS_ENVIRONMENT;
- const [colourGuide,setColourGuide]=useState<{key:string;source:string}|null>(null);
+ const [colourGuide,setColourGuide]=useState<{key:string;source:string;coastalSummary:{sandPixels:number;rockPixels:number;estuaryPixels:number}}|null>(null);
  const colourKey=JSON.stringify([scope,row?.revision,environment]);
  const finalSettings:AtlasFinalRenderSettings={styleRef:finalStyle,direction:artDirection,environment};
  function changeEnvironment<K extends keyof AtlasEnvironmentStyle>(key:K,value:AtlasEnvironmentStyle[K]){setEnvironmentChoice({...environment,[key]:value});setColourGuide(null);}
  function openColourGuide(){
   if(!row||!canRenderGuided(row.draft))return;
-  void work(async()=>{const r=await previewEnvironment({data:{projectId,expected:row.revision,environment}});if(!r.ok)throw Error(r.error);if(scopeRef.current===scope)setColourGuide({key:colourKey,source:r.source});});
+  void work(async()=>{const r=await previewEnvironment({data:{projectId,expected:row.revision,environment}});if(!r.ok)throw Error(r.error);if(scopeRef.current===scope)setColourGuide({key:colourKey,source:r.source,coastalSummary:r.coastalSummary});});
  }
  const working=useRef(false),currentScope=useRef(scope);
  useEffect(()=>{if(currentScope.current!==scope){currentScope.current=scope;setBusy(false);setNotice("");setError("");setView("coastlines");setArtistChoice(null);setStyleChoice(null);setArtDirection("");setEnvironmentChoice(null);setColourGuide(null);working.current=false;}},[scope]);
@@ -274,7 +274,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
        <p className="text-xs text-muted-foreground">Red sand is a visual treatment for existing desert biomes. Shallows are modelled, not surveyed reefs. Authored biome colours remain authoritative.</p>
       </details>
       <Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={blocked} onClick={openColourGuide}>Preview exact artist colour guide · free</Button>
-      {colourGuide?.key===colourKey&&<div className="space-y-1"><img src={colourGuide.source} alt="The registered climate and coastal colour reference sent to the image model" className="block w-full rounded border"/><p className="text-xs text-muted-foreground">This is the actual full-colour input to the artist, not the final illustrated artwork. The selected art medium may use more muted tones.</p></div>}
+      {colourGuide?.key===colourKey&&<div className="space-y-1"><img src={colourGuide.source} alt="The registered climate and coastal colour reference sent to the image model" className="block w-full rounded border"/><p className="text-xs text-muted-foreground">This is the actual full-colour input to the artist, not the final illustrated artwork. The selected art medium may use more muted tones.</p><p className="text-xs">{colourGuide.coastalSummary.sandPixels>0?`${colourGuide.coastalSummary.sandPixels.toLocaleString()} sandy reference pixels · ${colourGuide.coastalSummary.rockPixels.toLocaleString()} rocky shore pixels · ${colourGuide.coastalSummary.estuaryPixels.toLocaleString()} river-mouth pixels.`:environment.coastalMaterials==="off"?"Beach accents are disabled.":"No sandy shore pixels were selected by the current terrain and climate. Review this free guide before paying for artwork."}</p><a className="text-xs underline" href={colourGuide.source} download="atlas-artist-colour-guide.png">Save full-size reference to inspect coastlines</a></div>}
       <label className="block space-y-1 text-xs"><span>Extra visual direction (optional)</span><textarea className="w-full rounded border bg-background p-2 text-sm" rows={2} maxLength={500} disabled={blocked} placeholder="e.g. lush tropical forests, iron-red southern desert, clear aqua coastal shelves" value={artDirection} onChange={e=>setArtDirection(e.target.value)}/></label>
       <SparkButton type="button" actions={mapCoinActions("4096x2048")} className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked} onClick={()=>{if(window.confirm("Generate final artwork with "+atlasFinalLabel(finalArtist)+" ("+atlasFinalRequestLabel(finalArtist)+") and the chosen style? High-resolution map coins apply. Approved geography remains unchanged."))void onRender(row,finalArtist,finalSettings);}}>Generate final artwork · {atlasFinalLabel(finalArtist)}</SparkButton>
       </details>
