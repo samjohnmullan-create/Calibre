@@ -11,7 +11,7 @@ export const NAMED_IMAGE_WIDTH=1024,NAMED_IMAGE_HEIGHT=512;
 export const NAMED_IMAGE_COLORS=["#E53935","#1E88E5","#43A047","#F9A825","#8E24AA","#00ACC1"] as const;
 const palette=NAMED_IMAGE_COLORS.map(c=>[1,3,5].map(p=>parseInt(c.slice(p,p+2),16)));
 const whole:Pt[]=[[0,0],[1,0],[1,1],[0,1]];
-export function namedImageBatchLimit(layer:NamedAreaLayer){return layer==="region"||layer==="state"?NAMED_IMAGE_COLORS.length:1;}
+export function namedImageBatchLimit(layer:NamedAreaLayer){return layer==="region"||layer==="state"||layer==="ocean"?NAMED_IMAGE_COLORS.length:1;}
 export type NamedImageGuide={frame:Rect,marine:boolean,width:number,height:number,rgba:Uint8ClampedArray,eligible:Uint8Array,land:Pt[][],blocked:Pt[][]};
 function local(p:Pt,f:Rect):Pt{return [(p[0]-f.x0)/(f.x1-f.x0),(p[1]-f.y0)/(f.y1-f.y0)];}
 function global(p:Pt,f:Rect):Pt{return [f.x0+p[0]*(f.x1-f.x0),f.y0+p[1]*(f.y1-f.y0)];}
