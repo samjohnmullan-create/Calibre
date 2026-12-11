@@ -2,7 +2,7 @@ import {useMemo,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {useLoreIndex,useRelationships} from "@/lib/ek/api";
-import {namedCatalog,eligibleNamedTarget,missingNamedContinents,missingNamedRegions,validNamedContinentAnchor,namedAreaLayer,namedAreaLayerLabels,namedLayerForArea,primaryRegionConflicts,largestMainlandReviewIssue,sphericalOutlineArea} from "@/lib/ek/atlas-named-geography";
+import {namedCatalog,eligibleNamedTarget,missingNamedContinents,missingNamedRegions,validNamedContinentAnchor,namedAreaLayer,namedAreaLayerLabels,namedLayerForArea,primaryRegionConflicts,largestMainlandReviewIssue,sphericalOutlineArea,prepareContinentMatches} from "@/lib/ek/atlas-named-geography";
 import {bbox,type Pt} from "@/lib/ek/geometry";
 import {polygonArea} from "@/lib/ek/landmass";
 import {namedImageBatchLimit} from "@/lib/ek/atlas-named-image-regions";
@@ -29,6 +29,7 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
  const visibleAreas=areas.filter(a=>namedLayerForArea(a,catalog)===activeLayer&&groupTargets.some(t=>t.entry.id===a.entryId)),selectedRegion=visibleAreas.find(a=>a.entryId===selected);
  const conflicts=g?primaryRegionConflicts(g,catalog):[];
  const sizeIssue=largestMainlandReviewIssue(catalog,coast,assignments);
+ const freeMatches=!g?.continentsApproved?prepareContinentMatches(catalog,coast,assignments).fixed:assignments;
  const unplaced=eligible.filter(t=>!areas.some(a=>a.entryId===t.entry.id)),batch=unplaced.slice(0,namedImageBatchLimit(activeLayer));
  const selectedTarget=eligible.find(t=>t.entry.id===selected);
  const localRings=g?.continentsApproved&&activeGroup&&activeGroup!=="marine"?assignments.filter(a=>a.entryId===activeGroup).map(a=>coast.rings[a.anchor]):[];
@@ -53,6 +54,7 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
   {!g&&editable&&draft.regionStage!=="open"&&<Button type="button" className="w-full" disabled={blocked} onClick={()=>onChange({kind:"setNamedContinents",realmId:catalog.world.realm_id!,assignments:[]})}>Start named geography on this coastline</Button>}
   {!g?.continentsApproved&&editable&&draft.regionStage==="open"&&<>
    <SparkButton type="button" actions={["write"]} className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked||!missingContinents.length} onClick={()=>{if(window.confirm("Suggest missing continent identities from the existing lore and numbered coastlines? Existing saved identities are locked. One Spark write charge may apply. Review the matches before approval."))onPlan("continents",[]);}}>Spark · {assignments.length?"match remaining continents":"match existing continents"}</SparkButton>
+   {freeMatches.length>assignments.length&&<Button type="button" variant="outline" className="w-full min-h-11 whitespace-normal" disabled={blocked} onClick={()=>onChange({kind:"setNamedContinents",realmId:catalog.world.realm_id!,assignments:freeMatches})}>Assign required mainland and polar identities · free</Button>}
    {sizeIssue&&<p role="status" className="rounded border p-2 text-xs text-muted-foreground">{sizeIssue}</p>}
    <details className="min-w-0 rounded border p-2 space-y-2"><summary className="text-xs font-medium cursor-pointer">Adjust identities manually</summary><label className="block text-xs">Landmass outline<select className={field} value={anchor} disabled={blocked} onChange={e=>{const n=Number(e.target.value);setAnchor(n);setContinent(assignments.find(a=>a.anchor===n)?.entryId??"");}}>{order.map(({index,surfaceArea})=><option key={index} value={index}>#{index+1} · {(surfaceArea*100).toFixed(2)}% globe surface{assignments.find(a=>a.anchor===index)?" · "+names.get(assignments.find(a=>a.anchor===index)!.entryId):""}</option>)}</select></label>
    <label className="block text-xs">Continent identity<select className={field} value={continent} disabled={blocked} onChange={e=>setContinent(e.target.value)}><option value="">Unassigned</option>{catalog.continents.filter(c=>validNamedContinentAnchor(c,anchor,coast)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
