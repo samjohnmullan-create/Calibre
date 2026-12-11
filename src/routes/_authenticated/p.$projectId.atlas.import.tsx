@@ -1,6 +1,8 @@
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
 import {readNamedSiteCatalogue} from "@/lib/ek/atlas-named-sites-data";
+import {readNamedRouteCatalogue} from "@/lib/ek/atlas-named-routes-data";
+import {validateNamedRouteLore,assertNoDuplicateRouteBindings} from "@/lib/ek/atlas-named-routes";
 import {validateNamedSiteLore,assertNoDuplicateSiteBindings} from "@/lib/ek/atlas-named-sites";
 import {validateNamedExport} from "@/lib/ek/atlas-named-geography";
 import {loreOverlayDefinitions,loreOverlayKinds,validateLorePlacements,bindableLore,type BindableLore} from "@/lib/ek/atlas-lore-bindings";
@@ -116,9 +118,10 @@ function ImportWizard() {
     setBusy(true);
     try {
       let realm = realmId || null;
-      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography,sites=gen?.worldPlan?.generationOverlays?.namedSites;
+      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography,sites=gen?.worldPlan?.generationOverlays?.namedSites,routes=gen?.worldPlan?.generationOverlays?.namedRoutes;
       if(named){const plan=gen?.worldPlan;if(!plan?.landmasses?.length||!plan.polarSettings||realm!==named.realmId||parentId!=="none"||scale!=="world"||loreId&&loreId!==named.worldEntryId)throw Error("Import named geography as a top-level map in its reviewed world.");const coast={version:1 as const,rings:plan.landmasses,poles:plan.polarSettings};validateNamedExport(named,coast,await readNamedCatalog(supabase,projectId,named.worldEntryId,coast));}
       if(sites){if(!named||!gen?.worldPlan||!sites.approved||realm!==sites.realmId)throw Error("Review and approve the named site catalogue in its selected world.");const {targets}=await readNamedSiteCatalogue(supabase,projectId,named);validateNamedSiteLore(sites,named,gen.worldPlan,targets);assertNoDuplicateSiteBindings(sites,placements);}
+      if(routes){if(!named||!sites?.approved||!routes.approved||!gen?.worldPlan||realm!==routes.realmId)throw Error("Approve named routes and their underlying site catalogue in this world.");const {targets}=await readNamedRouteCatalogue(supabase,projectId,named,sites,gen.worldPlan);validateNamedRouteLore(routes,named,gen.worldPlan,targets);assertNoDuplicateRouteBindings(routes,placements);}
       let placementEntries:BindableLore[]=[];
       if(placements?.items.length){
         if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
@@ -153,7 +156,7 @@ function ImportWizard() {
         const { data, error } = await supabase.from("maps").insert(row).select("id").single(); if (error) throw error; id = data.id;
       }
       if (!id) throw new Error("The map could not be saved.");
-      let missingTerrain: string[] = [];
+      let missingTerrain: string[] = [],namedSiteFailures=0;
       if (file) {
         let imagePath: string;
         try { imagePath = (await uploadMapImage(projectId, id, file)).path; }
@@ -235,7 +238,27 @@ function ImportWizard() {
               const result=await supabase.from("map_features").insert(rows);if(result.error)failedCount+=batch.length;
             }
           }
+          namedSiteFailures=failedCount;
           if(failedCount)toast.warning(failedCount+" named sites could not be imported. Check locked layers; the reviewed guided revision retains their positions.");
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
+        }
+        if(routes?.approved&&!editId&&!missingTerrain.includes("world plan")){
+          const defs=[{mode:"land",name:"Lore named roads",color:"#b08850",route:"road"},{mode:"sea",name:"Lore named sea routes",color:"#4a8fd1",route:"shipping"}] as const;
+          let failedCount=0;
+          if(namedSiteFailures)toast.warning("Named routes were not imported because some of their site markers could not be saved. The reviewed route proposals remain in the guided revision.");
+          else for(const def of defs){
+            const items=routes.items.filter(r=>r.geometry&&r.mode===def.mode);if(!items.length)continue;
+            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","infrastructure").eq("name",def.name).limit(1).maybeSingle();
+            let layer=existing.data,failed=!!existing.error;
+            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:"infrastructure",color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
+            if(!layer||layer.locked||failed){failedCount+=items.length;continue;}
+            for(let offset=0;offset<items.length;offset+=20){
+              const batch=items.slice(offset,offset+20);
+              const rows=batch.map((r,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:r.entryId,kind:"line",geometry:r.geometry! as never,label:null,note:r.reason+" Approximate "+Math.round(r.km!)+" km; "+r.days!.toFixed(1)+" travel days by "+(r.mode==="sea"?"ship":"caravan")+".",valid_from:r.from,valid_to:r.to,style:{route:def.route,named_route_version:1,route_stop_ids:r.stopIds,route_stop_indices:r.stopIndices} as never,sort:offset+i}));
+              const saved=await supabase.from("map_features").insert(rows);if(saved.error)failedCount+=batch.length;
+            }
+          }
+          if(failedCount)toast.warning(failedCount+" named routes could not be imported. Check locked layers; the saved guided revision retains them.");
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
         }
         if(placements?.items.length&&!editId&&!missingTerrain.includes("world plan")){
@@ -358,7 +381,8 @@ function ImportWizard() {
             <p><b>{name}</b> · {MAP_SCALES.find((s) => s.key === scale)?.label}</p>
             <div>{parent ? <>Inside <b>{parent.name}</b> · <Badge variant="outline">{fit.status}</Badge></> : "Top-level map"}</div>
             {gen?.worldPlan && <p>Includes planned elevation and climate settings.</p>}
-            {gen?.worldPlan?.generationOverlays?.namedSites&&<p>{gen.worldPlan.generationOverlays.namedSites.items.filter(s=>s.point).length} reviewed named sites will import as linked map markers. Unresolved sites remain in lore.</p>}
+            {gen?.worldPlan?.generationOverlays?.namedRoutes&&<p>{gen.worldPlan.generationOverlays.namedRoutes.items.filter(r=>r.geometry).length} reviewed routes will import with their linked stops and travel geometry.</p>}
+             {gen?.worldPlan?.generationOverlays?.namedSites&&<p>{gen.worldPlan.generationOverlays.namedSites.items.filter(s=>s.point).length} reviewed named sites will import as linked map markers. Unresolved sites remain in lore.</p>}
              {!!gen?.worldPlan?.generationOverlays?.lorePlacements?.items.length&&<p>{gen.worldPlan.generationOverlays.lorePlacements.items.length} linked lore placements with historical validity will be imported. Their selected world calendar must match this map.</p>}
             <p>{loreId ? `Linked to ${lore.find((e) => e.id === loreId)?.name}` : createLore ? "A new lore entry will be created" : "No lore link"}</p>
           </div>
