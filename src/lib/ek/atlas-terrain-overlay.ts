@@ -179,8 +179,10 @@ export function traceTerrainOverlay(rgba:Uint8ClampedArray,coast:ApprovedCoastli
 /** Replace only the requested unapproved layer. Never erase a previous
  * feature because the new image is missing or overlaps it. */
 export function mergeTerrainOverlay(previous:TerrainOverlay|undefined,incoming:TerrainOverlay,coast:ApprovedCoastlines,pass:TerrainPass){
- if(pass==="both"||!previous)return validateTerrainOverlay(incoming,coast);
+ if(pass==="both")return validateTerrainOverlay(incoming,coast);
  const keep=pass==="mountains"?2:1,add=pass==="mountains"?1:2;
+ if(incoming.cells.includes(String(keep))||!incoming.cells.includes(String(add)))throw Error("The incoming overlay must contain only the requested terrain layer.");
+ if(!previous)return validateTerrainOverlay(incoming,coast);
  const old=decodeTerrain(validateTerrainOverlay(previous,coast)),fresh=decodeTerrain(validateTerrainOverlay(incoming,coast));
  const cells=new Uint8Array(W*H),land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H);
  const review={...emptyTraceReview(),...incoming.traceReview};
@@ -213,8 +215,10 @@ export function terrainOverlayPrompt(entries:readonly CoastlineLoreEntry[],direc
  return [
  "Generate ONE "+(pass==="both"?"two-colour":pass==="mountains"?"red-only":"blue-only")+" terrain-marking map for the supplied fictional coastline. All references use the same 3:2 frame with a centred 2:1 map occupying the middle 75% of the height. Preserve positions and scale. The black-and-white silhouette is immutable; never draw or change coastlines.",
  hasRegions?"The second reference contains approved region colours for placement context only. Do not copy those colours into this image.":"",
- "Use only flat #D33726 (red) for narrow connected major mountain belts and #1970E1 (blue) for compact enclosed inland lake shapes. Draw each named mountain range as a coherent continuous ribbon of terrain, with separate ranges only where geography warrants them. Do not use stippling, scattered individual triangles, decorative mountain symbols, broken dashed strokes or texture. Place marks entirely on permanent land. Leave a generous inland margin (at least 3% of map height) of unmarked land between each blue lake and the coastline, polar edge or longitude seam. Prefer fewer, compact, clearly enclosed lakes to coastal lagoons. Keep blue lake shapes separate from red mountain areas. Use pure white for all remaining pixels and neutral grey padding (transparent alpha is also acceptable). Atlas removes neutral background and enforces the locked land mask itself. No labels, gradients, shading, text, borders, rivers, forests or finished artwork.",
- pass==="mountains"?"MOUNTAINS ONLY: draw red narrow mountain belts. Do not draw lakes or any blue pixels.":pass==="lakes"?"LAKES ONLY: draw blue enclosed lake shapes. Do not draw mountains or red pixels.":"",
+ pass==="both"?"Use only flat #D33726 (red) for mountain belts and #1970E1 (blue) for enclosed inland lakes.":pass==="mountains"?"MOUNTAINS ONLY: use flat #D33726 red for narrow mountain belts. Do not draw lakes or any blue pixels.":"LAKES ONLY: use flat #1970E1 blue for compact enclosed inland lake shapes. Do not draw mountains or red pixels.",
+ pass!=="lakes"?"Draw major mountain ranges as coherent, thin continuous ribbons, not filled highland areas, scattered triangles, decorative mountain symbols, stippling or texture.":"",
+ pass!=="mountains"?"Leave a generous inland margin (at least 3% of map height) between each blue lake and coast, polar edge or longitude seam. Prefer fewer compact, enclosed lakes to lagoons. Do not join lakes to the ocean.":"",
+ "All coloured marks must be entirely on permanent land. Keep red and blue shapes separate. Use pure white for unmarked pixels and neutral grey padding (transparent alpha is acceptable). Atlas removes neutral background and enforces the locked land mask itself. No labels, gradients, shading, text, borders, rivers, forests or finished artwork.",
  density==="sparse"?"SPARSE RECOVERY: use only a few narrow coherent major ranges or a few compact inland lakes, never fill a continent. Aim for under 10% of permanent land marked.":"Keep the majority of land blank. Aim for under 20% of permanent land marked, with narrow belts and compact lakes.",
  "Terrain lore only: "+entries.map(e=>e.name.slice(0,100)+": "+(e.summary??"").slice(0,230)).join("; ").slice(0,3600),
  direction?"This terrain pass only: "+direction.slice(0,500):"",
