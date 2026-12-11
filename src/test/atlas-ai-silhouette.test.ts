@@ -51,3 +51,36 @@ describe("GPT Image first-stage silhouette",()=>{
   expect(()=>decodeAtlasMaskPng(new Uint8Array(64))).toThrow(/PNG/);
  });
 });
+
+describe("provider framing recovery",()=>{
+ function framed(w:number,h:number,top:number,bottom:number){
+  const rgba=new Uint8ClampedArray(w*h*4),mapH=h-top-bottom;
+  const mask=plannedLandMask({landmasses:rings,lakes:[]},w,mapH);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const v=y<top||y>=h-bottom?224:mask[(y-top)*w+x]?0:255;
+   rgba.set([v,v,v,255],(y*w+x)*4);
+  }
+  return rgba;
+ }
+ it("removes a neutral strip left under a continuous southern continent in a 2:1 preview",()=>{
+  const crop=cropSilhouetteFrame(framed(512,256,0,15),512,256);
+  expect(crop.frameAdjusted).toBe(true);
+  expect(crop.rgba.slice(-4)).toEqual(new Uint8ClampedArray([0,0,0,255]));
+  const result=traceOriginalSilhouette(crop.rgba,crop.width,crop.height,poles,"balanced");
+  expect(result.landmasses).toBe(2);
+  expect(result.overlap).toBeGreaterThanOrEqual(.975);
+ },15000);
+ it("detects a displaced map inside the 3:2 generation frame",()=>{
+  const crop=cropSilhouetteFrame(framed(768,512,48,76),768,512);
+  expect(crop.frameAdjusted).toBe(true);
+  expect(crop.rgba.slice(-4)).toEqual(new Uint8ClampedArray([0,0,0,255]));
+  expect(traceOriginalSilhouette(crop.rgba,512,256,poles,"balanced").landmasses).toBe(2);
+ },15000);
+ it("does not treat genuine white polar ocean as neutral padding",()=>{
+  const rgba=framed(512,256,0,15);
+  rgba.fill(255,(256-15)*512*4);
+  const crop=cropSilhouetteFrame(rgba,512,256);
+  expect(crop.frameAdjusted).toBe(false);
+  expect(crop.rgba.slice(-4)).toEqual(new Uint8ClampedArray([255,255,255,255]));
+ });
+});
