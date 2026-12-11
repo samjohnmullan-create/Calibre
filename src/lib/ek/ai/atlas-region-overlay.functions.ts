@@ -36,7 +36,7 @@ export const previewAtlasEnvironment=createServerFn({method:"POST"}).middleware(
   const {atlasFinalEditRaster}=await import("./atlas-layer-image.server");
   const {encodeAtlasPng}=await import("./atlas-geography-png.server");
   const frame=atlasFinalEditRaster(row.draft.physical,data.environment);
-  return {ok:true as const,source:"data:image/png;base64,"+encodeAtlasPng(frame.width,frame.height,frame.rgba).toString("base64")};
+  return {ok:true as const,source:"data:image/png;base64,"+encodeAtlasPng(frame.width,frame.height,frame.rgba).toString("base64"),coastalSummary:frame.coastalSummary};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not preview the environment colours."};}
 });
 export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional(),terrainPass:terrainPassSchema.optional(),terrainDensity:terrainDensitySchema.optional(),environment:atlasEnvironmentStyleSchema.optional()}))
