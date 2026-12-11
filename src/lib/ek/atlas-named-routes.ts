@@ -2,7 +2,7 @@ import type {WorldPlan} from "./world-plan";
 import type {NamedGeographyExport} from "./atlas-named-geography-schema";
 import type {NamedSites,NamedSite} from "./atlas-named-sites-schema";
 import type {SiteEntry} from "./atlas-named-sites";
-import {resolveGeographicRealms,publicCanonical,permanentLocation,type LocationEdge} from "./geographic-realm";
+import {resolveGeographicRealms,publicCanonical,type LocationEdge} from "./geographic-realm";
 import {namedRegionKind} from "./atlas-named-geography";
 import {bbox,pointInPolygon,type Pt} from "./geometry";
 import {physicalGrid,plannedLandMask} from "./world-geography";
@@ -17,7 +17,7 @@ const property=(e:SiteEntry,key:string)=>String((Array.isArray(e.properties)?e.p
 const hash=(v:unknown)=>{const s=JSON.stringify(v);let a=0x811c9dc5,b=0x9e3779b9;for(let i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),0x01000193);b=Math.imul(b^s.charCodeAt(i),0x85ebca6b);}return (a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");};
 const modeFor=(e:SiteEntry,anc:SiteEntry[]):NamedRoute["mode"]=>{
  const kind=property(e,"Route kind").toLowerCase(),name=e.name.toLowerCase(),hint=[e.summary??"",kind].join(" ");
- if(anc.some(a=>a.type!=="road"&&namedRegionKind(a)==="subsurface")||/\b(underground|subsurface|tunnel)\b/i.test(hint)||/\bunder[- ]road\b/i.test(name))return "deferred";
+ if(anc.some(a=>["region","territory","kingdom"].includes(a.type)&&namedRegionKind(a)==="subsurface")||/\b(underground|subsurface|tunnel)\b/i.test(hint)||/\bunder[- ]road\b/i.test(name))return "deferred";
  if(/\b(mixed|multimodal)\b/i.test(kind)||/\bcauseways?\b/i.test(hint)&&/\bchannels?\b/i.test(hint)||/\blittle roads\b/i.test(name)||/\bminor paths, alleys\b/i.test(hint)||/\briver road\b/i.test(name))return "deferred";
  if(/\b(ship|shipping|sea|ocean|ferry|marine|naval)\b/i.test(kind)||/\b(ferry|shipping lane|sea route|ocean passage)\b/i.test(name))return "sea";
  return "land";
@@ -47,7 +47,7 @@ function orderStops(stops:Stop[],explicit:string){
  * landmarks, regions, feeder roads and reverse village access links do
  * not silently become compulsory stops. Dated links require era review. */
 export function namedRouteTargets(entries:readonly SiteEntry[],edges:readonly LocationEdge[],named:NamedGeographyExport,sites:NamedSites){
- const byId=new Map(entries.filter(publicCanonical).map(e=>[e.id,e])),resolved=resolveGeographicRealms(entries,edges),bySite=new Map(sites.items.map(s=>[s.entryId,s]));
+ const allEntries=new Map(entries.map(e=>[e.id,e])),byId=new Map(entries.filter(publicCanonical).map(e=>[e.id,e])),resolved=resolveGeographicRealms(entries,edges),bySite=new Map(sites.items.map(s=>[s.entryId,s]));
  const result:RouteTarget[]=[];
  for(const e of [...byId.values()].filter(e=>e.type==="road").sort((a,b)=>a.id.localeCompare(b.id))){
   const r=resolved.get(e.id);if(e.realm_id!==named.realmId&&r?.realmId!==named.realmId)continue;
@@ -56,7 +56,8 @@ export function namedRouteTargets(entries:readonly SiteEntry[],edges:readonly Lo
   const links=edges.filter(x=>x.source_id===e.id&&x.rel_type==="connects").sort((a,b)=>a.target_id.localeCompare(b.target_id)||(a.valid_from??-Infinity)-(b.valid_from??-Infinity)||(a.valid_to??Infinity)-(b.valid_to??Infinity));
   // Resolve public endpoints only. An inaccessible settlement link is
   // never leaked as a name or ID in the returned catalogue.
-  const stopsEdges=links.filter(l=>byId.get(l.target_id)?.type==="settlement");
+  const stopsEdges=links.filter(l=>byId.get(l.target_id)?.type==="settlement"&&resolved.get(l.target_id)?.realmId===named.realmId);
+  const unavailableStop=links.some(l=>!allEntries.has(l.target_id)||allEntries.get(l.target_id)?.type==="settlement"&&!stopsEdges.some(x=>x.target_id===l.target_id));
   const allIds=[...new Set(stopsEdges.map(l=>l.target_id))];
   const stopIds=allIds.length<=MAX_ROUTE_STOPS?allIds:[];
   const stops=stopIds.flatMap(id=>{const s=bySite.get(id);return s?.point&&s.environment==="surface"?[{...s,point:s.point}]:[];});
@@ -67,6 +68,7 @@ export function namedRouteTargets(entries:readonly SiteEntry[],edges:readonly Lo
   else if(mode==="land"&&(parents.length!==1||!rings.length))issue="A land route needs one reviewed parent continent.";
   else if(allIds.length>MAX_ROUTE_STOPS)issue="Too many linked stops for one world-scale route; split or review its authored itinerary.";
   else if(stopsEdges.some(l=>l.valid_from!=null||l.valid_to!=null))issue="Dated route connections need an explicit historical itinerary.";
+  else if(unavailableStop)issue="A route connection is unavailable, noncanonical or outside the selected world. Review its eligible stops.";
   else if(stopIds.length<2)issue="Add at least two permanent road-to-settlement connects relationships.";
   else if(stops.length!==stopIds.length||stopIds.some(id=>resolved.get(id)?.realmId!==named.realmId))issue="One or more linked settlements are unplaced, underground or outside this world.";
   else if(mode==="land"&&stops.some(s=>s.continentId!==parents[0].id))issue="A linked stop is outside the land route's parent continent.";
@@ -173,11 +175,14 @@ function fitsRoute(r:NamedRoute,t:RouteTarget,plan:WorldPlan){
 }
 export function proposeNamedRoutes(plan:WorldPlan,named:NamedGeographyExport,targets:readonly RouteTarget[],previous?:NamedRoutes){
  if(!plan.spanKm||!plan.landmasses?.length)throw Error("A calibrated world with approved land and water is required.");
- const base=physicalGrid(plan,2,true,192),old=new Map(previous?.items.map(r=>[r.entryId,r])??[]),items:NamedRoute[]=[];let vertices=0;
+ const base=physicalGrid(plan,2,true,192),old=new Map(previous?.items.map(r=>[r.entryId,r])??[]),items:NamedRoute[]=[];let vertices=0,attemptedLegs=0;
  for(const t of targets){
   const existing=old.get(t.entry.id);
   if(existing?.basis===t.basis&&existing.geometry&&fitsRoute(existing,t,plan)&&vertices+existing.geometry.length<=MAX_NAMED_ROUTE_VERTICES){items.push(existing);vertices+=existing.geometry.length;continue;}
+  if(existing?.basis===t.basis&&!existing.geometry&&existing.reason.startsWith("Deferred by the author")){items.push(existing);continue;}
   if(t.issue||t.mode==="deferred"){items.push(unresolved(t,t.issue??"Specialised route requires review."));continue;}
+  if(attemptedLegs+t.stops.length-1>96){items.push(unresolved(t,"This review pass reached its route-calculation budget. Refresh to continue remaining routes."));continue;}
+  attemptedLegs+=t.stops.length-1;
   const d=domain(plan,t.mode==="sea",t.rings),g=gridFor(base,d),geometry:Pt[]=[],indices=[0];let days=0,failure="";
   for(let i=1;i<t.stops.length;i++){
    const a=t.stops[i-1],b=t.stops[i],l=leg(g,d,a.point,b.point);
@@ -192,6 +197,10 @@ export function proposeNamedRoutes(plan:WorldPlan,named:NamedGeographyExport,tar
   items.push(row);vertices+=geometry.length;
  }
  return namedRoutesSchema.parse({realmId:named.realmId,approved:false,items});
+}
+export function deferNamedRoute(routes:NamedRoutes,entryId:string){
+ if(routes.approved||!routes.items.some(r=>r.entryId===entryId))throw Error("Reopen the named route review first.");
+ return namedRoutesSchema.parse({...routes,items:routes.items.map(r=>r.entryId===entryId?{...r,geometry:null,stopIndices:[],km:null,days:null,reason:"Deferred by the author; no route geometry will import."}:r)});
 }
 export function namedRouteChanges(routes:NamedRoutes|undefined,targets:readonly RouteTarget[],plan:WorldPlan){
  const old=new Map(routes?.items.map(r=>[r.entryId,r])??[]),ids=new Set(targets.map(t=>t.entry.id));
