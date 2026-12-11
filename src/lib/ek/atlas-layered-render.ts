@@ -4,6 +4,7 @@ import {modelOceanDepths} from "./world-geology";
 import {classifyBiome,FANTASY_BIOMES,temperatureC,bandMoisture,latAt} from "./climate";
 import {environmentalLandColor,environmentalWaterColor,visualCoastDistances,visualDepthAt,type AtlasEnvironmentStyle} from "./atlas-environment-style";
 import {pointInPolygon} from "./geometry";
+import {coastalMaterialFields,coastalMaterialColor} from "./atlas-coastal-materials";
 import {plannedBiomeAt} from "./world-plan";
 import {polarIceAt,POLAR_ICE_RGB} from "./polar-settings";
 import {isWater} from "./landmass";
@@ -13,7 +14,7 @@ import {SURFACE_RAMPS} from "./globe-survey";
 export const layeredStyles=["builtin:satellite","builtin:painted","builtin:topographic","builtin:parchment","builtin:modern","builtin:sketch"] as const;
 export type LayeredStyle=typeof layeredStyles[number];
 export function layeredStyleRef(ref:string):LayeredStyle{return layeredStyles.includes(ref as LayeredStyle)?ref as LayeredStyle:"builtin:painted";}
-export type LayeredRaster={width:number;height:number;water:Uint8ClampedArray;land:Uint8ClampedArray;mainland:Uint8Array;wet:Uint8Array;style:LayeredStyle};
+export type LayeredRaster={width:number;height:number;water:Uint8ClampedArray;land:Uint8ClampedArray;mainland:Uint8Array;wet:Uint8Array;style:LayeredStyle;shoreMaterials?:Uint8Array};
 const clamp=(v:number,a=0,b=1)=>Math.min(b,Math.max(a,v));
 type RGB=[number,number,number];
 const mix=(a:ArrayLike<number>,b:ArrayLike<number>,t:number):RGB=>[0,1,2].map(k=>a[k]*(1-t)+b[k]*t) as RGB;
@@ -41,6 +42,8 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
  const parchment=style==="builtin:parchment"||style==="builtin:sketch",topo=style==="builtin:topographic",modern=style==="builtin:modern",satellite=style==="builtin:satellite";
  const colorful=!!environment&&!parchment&&!topo&&!modern;
  const coastDistances=environment?visualCoastDistances(mainland,width,height):undefined;
+ const shores=environment&&colorful&&environment.coastalMaterials!=="off"?coastalMaterialFields(plan,mainland,width,height):undefined;
+ const shoreMaterials=shores?new Uint8Array(width*height):undefined;
  const cellKm=(plan.spanKm??40000)/width;
  const variationAt=(u:number,v:number)=>{const lat=(.5-v)*Math.PI,lon=u*2*Math.PI,c=Math.cos(lat);return textureNoise(c*Math.cos(lon)*9,c*Math.sin(lon)*9,Math.sin(lat)*9,seed+827);};
  const colors=new Map<string,RGB>();
@@ -117,8 +120,18 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
    if((!environment&&!g.land[nearest])||!wet[i])rgb=parchment?[215,199,158]:mix(rgb,[163,171,115],.28);
    const anomaly=fantasyZones.find(b=>b.color&&pointInPolygon([u,v],b.pts));
    if(anomaly?.color)rgb=mix(rgb,colorOf(anomaly.color),(parchment||topo) ? .38 : .83);
-   land.set([rgb[0]*shade,rgb[1]*shade,rgb[2]*shade,255],k);
+   let finalShade=shade;
+   // Only the land side of permanent ocean coasts receives littoral
+   // material. Keep inland lakes, custom/fantasy biomes and ice unchanged.
+   if(shores&&shoreMaterials&&environment&&wet[i]&&shores.inland[i]>0&&shores.inland[i]<=Math.max(2,5*width/1024)){
+    const nearby=[sampleDry(g.heightM,u-du,v,alt),sampleDry(g.heightM,u+du,v,alt),sampleDry(g.heightM,u,v-dv,alt),sampleDry(g.heightM,u,v+dv,alt),alt];
+    const coast=coastalMaterialColor({base:rgb,distance:shores.inland[i],width,altitude:alt,relief:Math.max(...nearby)-Math.min(...nearby),temperature:temp,rain,biome:authored?.id??biome.id,variation:variation*.75+rough*.25,mouth:shores.mouths[i],protectedBiome:!!anomaly||!!plan.customBiomes?.some(c=>c.id===authored?.id),settings:environment});
+    rgb=coast.color;shoreMaterials[i]=coast.material;
+    // Avoid losing pale sand under dark relief shading; retain texture.
+    finalShade=shade+(clamp(shade,.92,1.1)-shade)*coast.strength;
+   }
+   land.set([rgb[0]*finalShade,rgb[1]*finalShade,rgb[2]*finalShade,255],k);
   }
  }
- return {width,height,water,land,mainland,wet,style};
+ return {width,height,water,land,mainland,wet,style,...(shoreMaterials?{shoreMaterials}:{})};
 }
