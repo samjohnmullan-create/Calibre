@@ -3,6 +3,7 @@ import {AtlasNamedGeographyPanel} from "./AtlasNamedGeographyPanel";
 import {planNamedAtlasGeography} from "@/lib/ek/ai/atlas-named-geography.functions";
 import {AtlasRegionOverlayPanel} from "./AtlasRegionOverlayPanel";
 import {AtlasTerrainOverlayPanel} from "./AtlasTerrainOverlayPanel";
+import type {TerrainPass,TerrainDensity} from "@/lib/ek/atlas-terrain-overlay";
 import {generateAtlasRegionOverlay,getAtlasFinalArtwork} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {AtlasCirculationPanel} from "@/components/ek/atlas/AtlasCirculationPanel";
 import {AtlasSeasonalWaterPanel} from "@/components/ek/atlas/AtlasSeasonalWaterPanel";
@@ -147,11 +148,11 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
    accept(r.current);if(scopeRef.current===scope)setNotice("Region overlay clipped to your locked coastline and saved. Select and name areas before approving.");
   });
  }
- function runTerrainImage(direction:string){
+ function runTerrainImage(direction:string,terrainPass:TerrainPass,terrainDensity:TerrainDensity){
   if(!row||!draft||!draft.coastlineLocked||draft.regionStage==="open"||draft.planning||draft.approved.length)return;
   void work(async()=>{
-   const r=await regionImage({data:{projectId,expected:row.revision,direction,stage:"terrain"}});
-   if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current===scope){setView("elevation");setNotice("Terrain overlay and physical candidate saved. Review mountains and water.");}
+   const r=await regionImage({data:{projectId,expected:row.revision,direction,stage:"terrain",terrainPass,terrainDensity}});
+   if(!r.ok)throw Error(r.error);accept(r.current);if(scopeRef.current===scope){setView("elevation");setNotice((terrainPass==="both"?"Combined terrain":terrainPass==="mountains"?"Mountain":"Lake")+" overlay saved. Review the retained features and calculated rivers.");}
   });
  }
  function runPlan(stage?:"elevation"|"biomes"){
@@ -200,9 +201,9 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
      <p>{draft.planning.stage==="regionOverlay"?(draft.request.focusEntryId?"Geographic proposal":"Region overlay"):draft.planning.stage==="terrainOverlay"?"Mountain and lake overlay":draft.planning.stage==="finalArtwork"?"Final artwork":draft.planning.stage?atlasLayers[draft.planning.stage].label:"Combined terrain"} planning is recorded as in progress. Do not submit a duplicate paid request. Refresh to check its saved result.</p>
      {Date.now()-draft.planning.startedAt>=GUIDED_PLANNING_LEASE_MS&&<Button type="button" size="sm" variant="outline" disabled={blocked} onClick={()=>{if(window.confirm("The recorded request is old. Check your coin history first. Recover the workspace without automatically retrying the paid request?"))edit({kind:"recover"});}}>Recover interrupted planning</Button>}
     </div>:draft.coastlineLocked&&draft.regionStage!=="open"&&<>
-     {(!draft.approved.length||draft.terrainOverlay)&&<details key={"terrain:"+String(draft.approved.length===0)} open={draft.approved.length===0||undefined} className="min-w-0 rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Mountains, rivers &amp; lakes · {draft.approved.length>=2?"Reviewed":"Review terrain"}</summary><div className="mt-2"><AtlasTerrainOverlayPanel key={scope+":"+JSON.stringify(draft.request.approvedCoastlines)} coast={draft.request.approvedCoastlines} overlay={draft.terrainOverlay} physical={draft.physical} blocked={blocked} editable={!draft.approved.length} onGenerate={runTerrainImage} onApprove={()=>{if(window.confirm("Approve the reviewed mountain and lake candidate, and calculate climate and natural biomes?"))edit({kind:"approveTerrainOverlay"});}}/></div></details>}
+     {(!draft.approved.length||draft.terrainOverlay)&&<details key={"terrain:"+String(draft.approved.length===0)} open={draft.approved.length===0||undefined} className="min-w-0 rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Mountains, rivers &amp; lakes · {draft.approved.length>=2?"Reviewed":"Review terrain"}</summary><div className="mt-2"><AtlasTerrainOverlayPanel key={scope+":"+JSON.stringify(draft.request.approvedCoastlines)} coast={draft.request.approvedCoastlines} overlay={draft.terrainOverlay} physical={draft.physical} blocked={blocked} editable={!draft.approved.length} onGenerate={runTerrainImage} onCalculate={!draft.physical?()=>edit({kind:"generateLayer",layer:"elevation",seed:crypto.getRandomValues(new Uint32Array(1))[0]}):undefined} onApprove={()=>{if(window.confirm("Approve the reviewed mountain and lake candidate, and calculate climate and natural biomes?"))edit({kind:"approveTerrainOverlay"});}}/></div></details>}
      {draft.terrainOverlay&&draft.approved.length===2&&generated.length===4&&<div className="space-y-2 rounded border p-2"><p className="text-xs font-medium">Climate and natural biomes are calculated. Review their previews.</p><Button type="button" size="sm" disabled={blocked||view!=="climate"&&view!=="biomes"&&view!=="rainfall"} onClick={()=>{if(window.confirm("Approve the calculated environment? Climate and biomes remain editable through advanced layer controls."))edit({kind:"approveEnvironment"});}}>Approve environment</Button></div>}
-     <details className="space-y-2 rounded border p-2" open={!!next&&!draft.terrainOverlay&&draft.approved.length>0||undefined}><summary className="cursor-pointer text-sm font-medium">Individual physical layers · {draft.approved.length}/4 approved</summary>
+     <details className="space-y-2 rounded border p-2" open={!!next&&!draft.terrainOverlay&&(draft.approved.length>0||!!draft.physical||!!draft.error||!!error)||undefined}><summary className="cursor-pointer text-sm font-medium">Individual physical layers · {draft.approved.length}/4 approved</summary>
      {next&&<div className="space-y-2 rounded-lg border p-3">
       <h4 className="font-medium text-sm">Next · {atlasLayers[next].label}</h4>
       <p className="text-xs text-muted-foreground">{next==="elevation"?"Build connected mountain belts and relief from the approved land, or let Spark plan just the named elevation features from your lore.":next==="hydrology"?"Calculate downhill rivers and plausible inland lakes from approved elevation and preliminary rainfall. No elevation changes.":next==="climate"?"Calculate the annual temperature and rainfall fields from accepted terrain and water.": "Classify natural environments from climate, or ask Spark to propose lore-aware and fantasy biome zones."}</p>
