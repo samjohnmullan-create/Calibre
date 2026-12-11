@@ -9,6 +9,14 @@ export function artworkLandMask(rgba:Uint8ClampedArray|number[],w:number,h:numbe
  for(let i=0;i<blue.length;i++){
   const k=i*4,r=rgba[k],g=rgba[k+1],b=rgba[k+2];if(rgba[k+3]<128)continue;
   opaque++;
+  // Snow, glacier-covered terrain and cool grey rock often have a blue
+  // cast. A small RGB difference alone is not strong marine evidence.
+  // Stop both ocean seeding and flood growth through these low-chroma
+  // surfaces, independently of the approved geographic mask. Saturated
+  // turquoise shelves and darker blue water remain marine candidates.
+  const lo=Math.min(r,g,b),hi=Math.max(r,g,b),range=hi-lo;
+  const snowySurface=lo>=100&&range<=80&&range<=hi*.28&&b>=g-12;
+  if(snowySurface)continue;
   if((b>r+18&&b+10>=g)||(g>r+18&&b>r+18&&b>=g-24)){blue[i]=1;blueCount++;}
   if(g>=r+4&&b>=r-12&&b>=g-24)weak[i]=1;
  }
