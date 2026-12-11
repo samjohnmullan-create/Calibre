@@ -38,7 +38,9 @@ describe("layered Atlas image conversion",()=>{
   expect(frame.rgba.slice(0,4)).toEqual(new Uint8ClampedArray([224,224,224,255]));
   expect(terrainOverlayPrompt([],"",true)).toContain("Do not copy those colours");
   for(let y=2;y<10;y++)for(let x=5;x<18;x++)rgba.set([...TERRAIN_COLORS[1],255],(y*W+x)*4);
-  expect(()=>traceTerrainOverlay(rgba,coast)).toThrow(/misaligned/);
+  const recovered=traceTerrainOverlay(rgba,coast);
+  expect(recovered.cells.includes("1")).toBe(true);expect(recovered.cells.includes("2")).toBe(false);
+  expect(recovered.traceReview?.lakesWithheld).toBeGreaterThan(0);
  });
 });
 
@@ -122,6 +124,49 @@ describe("partial terrain recovery",()=>{
   for(let y=14;y<16;y++)for(let x=45;x<65;x++)rgba.set([...TERRAIN_COLORS[1],255],(y*W+x)*4);
   expect(()=>traceTerrainOverlay(rgba,coast)).toThrow();
  });
+ it("retains independent features when a dense mountain blob exceeds the combined budget",()=>{
+  const rgba=new Uint8ClampedArray(W*H*4);
+  const paint=(x0:number,y0:number,x1:number,y1:number,color:readonly number[])=>{
+   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)rgba.set([...color,255],(y*W+x)*4);
+  };
+  paint(20,16,150,66,TERRAIN_COLORS[0]); // dense continental blob
+  paint(95,45,103,51,TERRAIN_COLORS[1]); // separate usable lake
+  paint(70,88,100,91,TERRAIN_COLORS[0]); // narrow independent polar belt
+  const traced=traceTerrainOverlay(rgba,coast),candidate=terrainCandidateFromOverlay(request,traced,42);
+  expect(traced.traceReview?.mountainsWithheld).toBeGreaterThan(0);
+  expect(candidate.physical.lakes).toHaveLength(1);
+  expect(candidate.physical.elevation.ridges.length).toBeGreaterThan(0);
+  expect(candidate.physical.landmasses).toEqual(coast.rings);
+  for(let i=0;i<traced.cells.length;i++)if(traced.cells[i]!=="0")expect(rgba[i*4+3]).toBe(255);
+ },15000);
+ it("recognises unambiguous pure red and blue and isolates the requested colour",()=>{
+  const rgba=new Uint8ClampedArray(W*H*4);
+  for(let y=28;y<32;y++)for(let x=35;x<75;x++)rgba.set([255,0,0,255],(y*W+x)*4);
+  for(let y=45;y<51;y++)for(let x=95;x<103;x++)rgba.set([0,0,255,255],(y*W+x)*4);
+  const mountain=traceTerrainOverlay(rgba,coast,"mountains"),lake=traceTerrainOverlay(rgba,coast,"lakes");
+  expect(mountain.cells.includes("1")).toBe(true);expect(mountain.cells.includes("2")).toBe(false);
+  expect(lake.cells.includes("2")).toBe(true);expect(lake.cells.includes("1")).toBe(false);
+  expect(terrainOverlayPrompt([],"",false,"mountains","sparse")).toContain("MOUNTAINS ONLY");
+  expect(terrainOverlayPrompt([],"",false,"lakes","sparse")).toContain("SPARSE RECOVERY");
+ });
+ it("saves independent mountain and lake passes and retains the other layer exactly",()=>{
+  const rgba=fixture(),locked=changeGuidedDraft(null,{kind:"captureAndLock",request:{...request,approvedCoastlines:{...coast,proceduralSeed:42}}});
+  const skipped=changeGuidedDraft(locked,{kind:"skipRegionOverlay"});
+  const mountains=traceTerrainOverlay(rgba,coast,"mountains");
+  const first=changeGuidedDraft(skipped,{kind:"setTerrainOverlay",overlay:mountains,pass:"mountains",seed:42});
+  const lake=traceTerrainOverlay(rgba,coast,"lakes");
+  const second=changeGuidedDraft(first,{kind:"setTerrainOverlay",overlay:lake,pass:"lakes",seed:99});
+  expect(second.physical?.landmasses).toEqual(coast.rings);
+  expect(second.physical?.lakes.length).toBeGreaterThan(0);
+  expect(second.approved).toEqual([]);
+  for(let i=0;i<mountains.cells.length;i++)expect(second.terrainOverlay?.cells[i]==="1").toBe(first.terrainOverlay?.cells[i]==="1");
+  expect(second.physical?.elevation.peaks).toEqual(first.physical?.elevation.peaks);
+  const conflict=new Uint8ClampedArray(W*H*4);
+  for(let y=29;y<33;y++)for(let x=40;x<48;x++)conflict.set([...TERRAIN_COLORS[1],255],(y*W+x)*4);
+  const overlap=traceTerrainOverlay(conflict,coast,"lakes");
+  expect(()=>changeGuidedDraft(second,{kind:"setTerrainOverlay",overlay:overlap,pass:"lakes",seed:99})).toThrow(/unchanged/);
+ },20000);
+
 });
 
 
