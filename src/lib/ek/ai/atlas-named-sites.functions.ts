@@ -31,7 +31,8 @@ export const reviewNamedAtlasSites=createServerFn({method:"POST"}).middleware([r
   const changes=namedSiteChanges(draft.namedSites,targets,physical);
   const missingContinents=catalog.continents.filter(c=>!named.continents.some(a=>a.entryId===c.id)).map(c=>c.name);
   const missingAreas=catalog.regions.filter(r=>!named.areas.some(a=>a.entryId===r.entry.id)).map(r=>r.entry.name);
-  const status={...changes,unassigned,missingContinents,missingAreas};
+  const eligibleIds=targets.map(t=>t.entry.id);
+  const status={...changes,unassigned,missingContinents,missingAreas,eligibleIds};
   if(data.action.kind==="status")return {ok:true as const,status,current:null};
   let sites=draft.namedSites;
   if(data.action.kind==="refresh"){
@@ -54,6 +55,6 @@ export const reviewNamedAtlasSites=createServerFn({method:"POST"}).middleware([r
   const confirm=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
   if(confirm.error||confirm.data!==true)throw Error("Your project editing permission changed.");
   const current=await store.appendGuidedRevision(scope,row.revision,next);
-  return {ok:true as const,status:{...namedSiteChanges(sites,targets,physical),unassigned,missingContinents,missingAreas},current};
+  return {ok:true as const,status:{...namedSiteChanges(sites,targets,physical),unassigned,missingContinents,missingAreas,eligibleIds},current};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not review named geographic sites."};}
 });
