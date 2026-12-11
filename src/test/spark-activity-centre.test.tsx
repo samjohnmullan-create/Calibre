@@ -5,18 +5,18 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { SparkActivityCentre } from "@/components/ek/SparkActivityCentre";
 import { parseSparkActivity, sparkActivityImagesKey } from "@/lib/ek/spark-activity";
 
-const { list, notifyReady, notifyFailed, jobs } = vi.hoisted(() => {
+const { list, notifyReady, notifyFailed, jobs,checkAudio } = vi.hoisted(() => {
   const jobs = [
     { id: "00000000-0000-4000-8000-000000000004", entryId: "entry-a", name: "Ashkeep", model: "FLUX", status: "completed", createdAt: 3000, error: null },
     { id: "00000000-0000-4000-8000-000000000001", entryId: "entry-sheet", name: "Sablekin", model: "Tencent", status: "completed", createdAt: 2500, error: null, referenceSheet: true },
     { id: "image-b", entryId: "entry-b", name: "Beckon", model: "SDXL", status: "unknown", createdAt: 2000, error: "Confirmation pending" },
     { id: "image-c", entryId: "entry-c", name: "Cinder", model: "SDXL", status: "failed", createdAt: 1000, error: "Worker timed out" },
   ];
-  return { jobs, list: vi.fn(async ({data}: {data:{projectId:string;provider?:string}}) => jobs.filter(job => data.provider === "tencent" ? job.model === "Tencent" : job.model !== "Tencent")), notifyReady: vi.fn(), notifyFailed: vi.fn() };
+  return { jobs,checkAudio:vi.fn(async()=>({enabled:false})), list: vi.fn(async ({data}: {data:{projectId:string;provider?:string}}) => jobs.filter(job => data.provider === "tencent" ? job.model === "Tencent" : job.model !== "Tencent")), notifyReady: vi.fn(), notifyFailed: vi.fn() };
 });
 vi.mock("sonner", () => ({ toast: { success: notifyReady, error: notifyFailed } }));
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.clearAllMocks();checkAudio.mockResolvedValue({enabled:false});
   list.mockImplementation(async ({data}) => jobs.filter(job => data.provider === "tencent" ? job.model === "Tencent" : job.model !== "Tencent"));
 });
 vi.mock("@/components/ek/CharacterDraftDialog", () => ({ CharacterDraftDialog: () => null }));
@@ -28,7 +28,7 @@ vi.mock("@/lib/ek/ai/character-draft-queue.functions", () => ({
   discardCharacterDraftJob: vi.fn(),
 }));
 vi.mock("@/tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock("@/lib/ek/ai/narration.functions",()=>({backgroundAudioAvailable:async()=>({enabled:false}),listBackgroundAudio:async()=>[],getBackgroundAudio:vi.fn()}));
+vi.mock("@/lib/ek/ai/narration.functions",()=>({backgroundAudioAvailable:checkAudio,listBackgroundAudio:async()=>[],getBackgroundAudio:vi.fn()}));
 vi.mock("@/lib/ek/ai/spark-activity.functions", () => ({ listSparkImageActivity: list }));
 vi.mock("@/lib/ek/ai/atlas-map-queue.functions",()=>({listAtlasMapJobs:async()=>({enabled:false,jobs:[]}),discardAtlasMapJobs:vi.fn()}));
 vi.mock("@/components/ek/ReviewQueue", () => ({
@@ -117,3 +117,5 @@ it("announces an observed completion once while the window is closed", async () 
   await waitFor(() => expect(notifyReady).toHaveBeenCalledTimes(1));
   expect(notifyReady).toHaveBeenCalledWith("Spark result ready",expect.objectContaining({action:expect.objectContaining({label:"View activity"})}));
 });
+
+it("shows a failed audio availability check instead of silently hiding it, and refreshes it",async()=>{checkAudio.mockRejectedValueOnce(new Error("Unavailable"));renderActivity();const trigger=await screen.findByRole("button",{name:/Spark activity/i});fireEvent.click(trigger);expect(await screen.findByText(/Audio availability/)).toBeVisible();await waitFor(()=>expect(screen.getByRole("button",{name:"Refresh activity"})).not.toBeDisabled());fireEvent.click(screen.getByRole("button",{name:"Refresh activity"}));await waitFor(()=>expect(checkAudio.mock.calls.length).toBeGreaterThanOrEqual(2));});
