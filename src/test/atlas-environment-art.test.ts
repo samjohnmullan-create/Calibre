@@ -84,8 +84,15 @@ describe("Atlas beach and coastal material rendering",()=>{
   const w=256,h=128,mainland=plannedLandMask({...plan,lakes:[]},w,h);
   const {inland,mouths}=coastalMaterialFields({rivers:[{name:"Coastal river",pts:[[.25,.5],[.121,.5]]},{name:"Lake river",pts:[[.35,.53],[.405,.53]]}]},mainland,w,h);
   const pixel=(x:number,y:number)=>Math.floor(y*h)*w+Math.floor(x*w);
-  expect(inland[pixel(.121,.5)]).toBe(1);
-  expect(mouths[pixel(.121,.5)]).toBeGreaterThan(0);
+  // At this raster resolution .121 falls in the adjacent sea pixel;
+  // the first dry pixel has its centre at 31.5/256. An outlet on
+  // the sea side must still colour the neighbouring coastal land.
+  expect(inland[pixel(.121,.5)]).toBe(0);
+  expect(mouths[pixel(.121,.5)]).toBe(0);
+  const firstDry=64*w+31;
+  expect(mainland[firstDry]).toBe(1);
+  expect(inland[firstDry]).toBe(1);
+  expect(mouths[firstDry]).toBeGreaterThan(0);
   expect(inland[pixel(.405,.53)]).toBeGreaterThan(5);
   expect(mouths[pixel(.405,.53)]).toBe(0);
   const seam=Uint8Array.from([1,1,0,0,0,0,0,1]);
