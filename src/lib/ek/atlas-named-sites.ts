@@ -136,10 +136,14 @@ export function proposeNamedSites(plan:WorldPlan,named:NamedGeographyExport,targ
    kept.set(t.entry.id,{...old,...itemBase(t)});if(old.point)occupied[t.environment].add(pixel(old.point));
   }else if(old.method==="manual"){
    // Do not move an author's explicit pin because of a lore edit.
-   // Retain the point only if it still fits; otherwise mark it unresolved.
    if(old.point&&old.continentId===t.continentId&&old.environment===t.environment&&pointFitsNamedSite(t,old.point,plan)){
     kept.set(t.entry.id,{...itemBase(t),point:old.point,method:"manual",reason:"Lore changed; retained the still-compatible manual point for review."});occupied[t.environment].add(pixel(old.point));
    }else kept.set(t.entry.id,unresolved(t,"Previous manual point no longer fits changed lore. Review rather than automatically moving it."));
+  }else if(old.point&&old.continentId===t.continentId&&old.environment===t.environment&&pointFitsNamedSite(t,old.point,plan)){
+   const i=pixel(old.point);
+   if((!t.anchor||distance(old.point,t.anchor)<=t.anchorRadius)&&(!t.port||coast[i]>=1&&coast[i]<=3)&&(!t.freshwater||freshwater[i]>=0&&freshwater[i]<=5)){
+    kept.set(t.entry.id,{...old,...itemBase(t),reason:"Lore changed; retained the geographically compatible position for review."});occupied[t.environment].add(i);
+   }
   }
  }
  const continentMasks=new Map<string,Uint8Array>();
