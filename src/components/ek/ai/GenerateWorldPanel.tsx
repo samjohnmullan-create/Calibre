@@ -86,7 +86,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [startMethod,setStartMethod]=useState<"artwork"|"geography">("artwork");
   const [geographyMethod,setGeographyMethod]=useState<"gpt"|"coordinates"|"procedural"|"heightfield">("gpt");
   const [poles,setPoles]=useState<PolarSettings>({north:"ice",south:"land"});
-  const [study,setStudy]=useState<{key:string;source?:string;artwork?:boolean;error?:string;result?:ReturnType<typeof generateProceduralCoastlines>|ReturnType<typeof generateNaturalCoastlines>|ReturnType<typeof traceOriginalSilhouette>}|null>(null);
+  const [study,setStudy]=useState<{key:string;source?:string;artwork?:boolean;frameAdjusted?:boolean;freeTrace?:boolean;error?:string;result?:ReturnType<typeof generateProceduralCoastlines>|ReturnType<typeof generateNaturalCoastlines>|ReturnType<typeof traceOriginalSilhouette>}|null>(null);
   const generatingStudy=useRef<string|null>(null);
   const [silhouetteAttempt,setSilhouetteAttempt]=useState<"idle"|"running"|"failed">("idle");
   const [seedInput,setSeedInput]=useState("");
@@ -243,7 +243,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         if(!response.ok){const source="source" in response&&typeof response.source==="string"?response.source:undefined;setStudy({key:studyKey,source,error:response.error});setSilhouetteAttempt("failed");return;}
         if(!response.current)throw Error("Could not confirm the saved silhouette. Refresh saved revisions before retrying.");
         cacheGuidedRevision(response.current);
-        setStudy({key:studyKey,source:response.source,result:response.result});setSilhouetteAttempt("idle");return;
+        setStudy({key:studyKey,source:response.source,result:response.result,frameAdjusted:response.frameAdjusted});setSilhouetteAttempt("idle");return;
       }
       // Let the busy state paint before bounded geometry generation on a phone.
       await new Promise<void>(resolve=>setTimeout(resolve,0));
@@ -257,11 +257,11 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current===scope){if(started)setSilhouetteAttempt("failed");setErr(e instanceof Error?e.message:"Could not generate original continental geography.");}
     }finally{if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
   }
-  async function importSilhouette(file:File){
+  async function importSilhouette(file:File|string){
     if(busy||guidedBusy||pending||workspaceUnavailable||!useAI||generatingStudy.current===scope)return;
-    if(file.size>10*1024*1024){setErr("Use a silhouette image under 10 MB.");return;}
+    if(typeof file!=="string"&&file.size>10*1024*1024){setErr("Use a silhouette image under 10 MB.");return;}
     generatingStudy.current=scope;setBusy(true);setStage("Checking active Atlas draft…");setErr(null);
-    const url=URL.createObjectURL(file);let started=false;
+    const url=typeof file==="string"?file:URL.createObjectURL(file);let started=false,preview=typeof file==="string"?file:undefined;
     try{
       const replacement=await prepareReplacement();if(!replacement)return;
       started=true;setSilhouetteAttempt("running");setStudy(null);setStage("Tracing the existing image · free");
@@ -270,6 +270,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       canvas.width=Math.round(image.naturalWidth*scale);canvas.height=Math.round(image.naturalHeight*scale);
       const ctx=canvas.getContext("2d");if(!ctx)throw Error("Could not inspect the silhouette image.");
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      preview=canvas.toDataURL("image/png");
       const {cropSilhouetteFrame,traceOriginalSilhouette}=await import("@/lib/ek/atlas-ai-silhouette");
       const crop=cropSilhouetteFrame(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
       canvas.width=crop.width;canvas.height=crop.height;
@@ -277,9 +278,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const source=canvas.toDataURL("image/png"),result=traceOriginalSilhouette(crop.rgba,crop.width,crop.height,poles,land);
       if(scopeRef.current!==scope)return;
       await saveLocalSilhouette(replacement,result.approved);
-      if(scopeRef.current===scope){setStudy({key:studyKey,source,result});setSilhouetteAttempt("idle");}
-    }catch(e){if(scopeRef.current===scope){if(started)setSilhouetteAttempt("failed");setErr(e instanceof Error?e.message:"Could not trace the image.");}}
-    finally{URL.revokeObjectURL(url);if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
+      if(scopeRef.current===scope){setStudy({key:studyKey,source,result,frameAdjusted:crop.frameAdjusted,freeTrace:true});setSilhouetteAttempt("idle");}
+    }catch(e){if(scopeRef.current===scope){const error=e instanceof Error?e.message:"Could not trace the image.";if(started){setSilhouetteAttempt("failed");setStudy({key:studyKey,source:preview,error,freeTrace:true});}else setErr(error);}}
+    finally{if(typeof file!=="string")URL.revokeObjectURL(url);if(generatingStudy.current===scope)generatingStudy.current=null;if(scopeRef.current===scope)setBusy(false);void qc.invalidateQueries({queryKey:guidedKey});}
   }
   async function go() {
     if(busy||guidedBusy||pending||requiresCoastline&&!approvedCoastlines)return;
@@ -569,7 +570,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
           {study&&!currentStudy&&<p className="text-xs text-muted-foreground">Setup changed. Your saved outline remains available below; generate again only if you want a different coastline.</p>}
           {currentStudy&&<div className="space-y-2">
             {currentStudy.source&&<><p className="text-xs font-medium">{currentStudy.artwork?"Original native artwork":"Original silhouette image"}</p><img src={currentStudy.source} alt={currentStudy.artwork?"Original native world artwork":"Original black and white continent silhouette"} className="block w-full rounded border"/><Button asChild variant="ghost" size="sm"><a href={currentStudy.source} download={currentStudy.artwork?"atlas-original.png":"atlas-silhouette.png"}>{currentStudy.artwork?"Save original artwork":"Save original silhouette image"}</a></Button></>}
-            {currentStudy.error&&<div role="alert" className="rounded border border-destructive/40 p-2 text-xs text-destructive">{currentStudy.error} No coastline was accepted. The standard failed-generation refund path applies; check coin history if needed.</div>}
+            {currentStudy.error&&<div className="space-y-2"><div role="alert" className="rounded border border-destructive/40 p-2 text-sm text-destructive">{currentStudy.error}{!currentStudy.freeTrace&&" The failed-generation refund path applies; check coin history."}</div>{useAI&&currentStudy.source&&<Button type="button" className="w-full min-h-11 whitespace-normal" disabled={busy||guidedBusy||pending||workspaceUnavailable||!loreReady||!guidedSetup.success} onClick={()=>void importSilhouette(currentStudy.source!)}>Retry this image trace · free</Button>}</div>}
+            {currentStudy.frameAdjusted&&<p role="status" className="rounded border p-2 text-xs">Detected neutral framing outside the map. Removed only that padding and normalized the remaining world to its 2:1 projection. Review the corrected map and traced coastlines.</p>}
             {currentStudy.result&&<>{currentStudy.source&&<p className="text-xs font-medium">Validated editable coastline trace</p>}<div className="overflow-hidden rounded border"><svg viewBox="0 0 1000 500" role="img" aria-label="Approved-preview land, oceans and polar caps" className="block w-full">
              <rect width={1000} height={500} fill="white"/>
              {currentStudy.result.approved.rings.map((r,i)=><polygon key={i} points={r.map(([x,y])=>x*1000+","+y*500).join(" ")} fill="black"/>)}
