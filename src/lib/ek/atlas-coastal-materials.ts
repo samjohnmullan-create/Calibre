@@ -42,7 +42,7 @@ export function coastalMaterialFields(plan:Pick<WorldPlan,"rivers">,mainland:Uin
 export function coastalBandWidth(width:number,mode:"natural"|"visible",variation:number){
  // At least one reference pixel on appropriate low shores; the visible
  // mode is deliberately cartographic, not kilometres of actual sand.
- const scale=width/1024,span=mode==="visible"?3.2:1.8;
+ const scale=width/1024,span=mode==="visible"?5.2:1.8;
  return Math.max(1,(span+variation*1.25)*scale);
 }
 export function coastalMaterialColor(input:{
@@ -59,7 +59,8 @@ export function coastalMaterialColor(input:{
  // Use the local dry-land relief as a proxy for steepness; sea-level
  // samples are excluded by the caller. Keep high or steep shores rocky.
  const steep=Math.max(clamp((altitude-180)/530),clamp((relief-140)/450));
- const inlandFade=clamp(1-(distance-1)/Math.max(1,band));
+ const inset=mode==="visible"?Math.max(1,2*width/1024):1;
+ const inlandFade=clamp(1-Math.max(0,distance-inset)/Math.max(1,band-inset+1));
  const emphasis=mode==="visible"?1:.70;
  const v=clamp(.5+variation*.5);
  if(steep>.62){
@@ -87,6 +88,6 @@ export function coastalMaterialColor(input:{
   const redShare=settings.aridTerrain==="neutral"?0:settings.aridTerrain==="red"?.85:clamp((v-.35)/.35)*.85;
   sand=mix(pale,red,redShare);
  }
- const strength=inlandFade*emphasis*clamp(.76+suitable*.25);
+ const strength=inlandFade*emphasis*clamp(.84+suitable*.18);
  return {color:mix(base,sand,strength),material:SHORE_SAND,strength};
 }
