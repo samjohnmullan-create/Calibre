@@ -4,6 +4,7 @@ import {earthLandMask,EARTH_W,EARTH_H} from "@/lib/ek/atlas-earth-screen";
 import { describe,expect,it } from "vitest";
 import { makeWorldPlan,type WorldPlanDraft } from "@/lib/ek/world-plan";
 import { reviewWorldArtwork,riverClimb,blocksPlannedArtwork } from "@/lib/ek/world-artwork-review";
+import {plannedLandMask} from "@/lib/ek/world-geography";
 
 const width=100,height=50;
 const base:WorldPlanDraft={lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:""};
@@ -132,11 +133,13 @@ it("recognises pale floating ice beyond the schematic ice edge but does not eras
 describe("snow-aware artwork review",()=>{
  it("recognises shaded snow and glacier-covered terrain without accepting saturated shallows as land",()=>{
   const w=100,h=50,rgba=new Uint8ClampedArray(w*h*4);
-  const expected=mask((x,y)=>y>.82||(x>.25&&x<.7&&y>.15&&y<.55));
   const plan=makeWorldPlan({...base,landmasses:[
    [{x:0,y:.82},{x:1,y:.82},{x:1,y:1},{x:0,y:1}],
    [{x:.25,y:.15},{x:.7,y:.15},{x:.7,y:.55},{x:.25,y:.55}]
   ]},{north:90,south:-90},40000);
+  // Use the same pixel-centre/half-open convention as the saved plan.
+  // Strict inequalities in a hand-built mask omit boundary-centre rows.
+  const expected=plannedLandMask(plan,w,h);
   const snow=[[131,150,171],[168,186,201],[194,211,225],[140,156,153],[113,139,132]];
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
    const i=y*w+x,land=expected[i];
@@ -146,7 +149,7 @@ describe("snow-aware artwork review",()=>{
   const observed=artworkLandMask(rgba,w,h);
   expect(observed).toEqual(expected);
   const report=reviewWorldArtwork(plan,observed,w,h,true);
-  expect(report.landOverlap).toBeGreaterThanOrEqual(.99);
+  expect(report.landOverlap).toBe(1);
   expect(blocksPlannedArtwork(report,true)).toBe(false);
  });
  it("continues to reject an actual displacement of the snowy landmass",()=>{
