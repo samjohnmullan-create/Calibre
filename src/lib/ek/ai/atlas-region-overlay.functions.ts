@@ -11,6 +11,7 @@ import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
 import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,atlasFinalSeedreamTier,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
 import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
+import {atlasEnvironmentStyleSchema,DEFAULT_ATLAS_ENVIRONMENT} from "../atlas-environment-style";
 import {canRenderGuided} from "../atlas-guided-draft";
 async function finalBucket(){return (await import("@/integrations/supabase/client.server")).supabaseAdmin.storage.from("calibre-spark-atlas");}
 async function signFinal(userId:string,art:AtlasFinalArtwork){const {data,error}=await (await finalBucket()).createSignedUrl(atlasFinalPath(userId,art),300);if(error||!data)throw Error("The saved original artwork is unavailable. Reopen it from Atlas rather than generating again.");return data.signedUrl;}
@@ -24,7 +25,7 @@ export const getAtlasFinalArtwork=createServerFn({method:"POST"}).middleware([re
   return {ok:true as const,source:await signFinal(context.userId,art)};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not reopen saved artwork."};}
 });
-export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional(),terrainPass:terrainPassSchema.optional(),terrainDensity:terrainDensitySchema.optional()}))
+export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional(),terrainPass:terrainPassSchema.optional(),terrainDensity:terrainDensitySchema.optional(),environment:atlasEnvironmentStyleSchema.optional()}))
  .handler(async({data,context})=>{
   const scope={projectId:data.projectId,userId:context.userId},store=await import("./atlas-guided-draft.server");
   let reserved:GuidedRevision|null=null;
@@ -38,13 +39,14 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(stage!=="terrain"&&(data.terrainPass||data.terrainDensity))throw Error("Terrain settings apply only to terrain generation.");
    const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
-   const finalStyle=data.styleRef??request.styleRef;
+   const finalStyle=data.styleRef??request.styleRef,environment=data.environment??DEFAULT_ATLAS_ENVIRONMENT;
+   if(stage!=="final"&&data.environment)throw Error("Environment styling applies only to final artwork.");
    if(stage!=="final"&&data.styleRef)throw Error("Art styles apply only to final artwork.");
    if(stage==="final"){
     let rules:StyleRules|null=builtinStyle(finalStyle)?.rules??null;
     if(!rules){const s=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",finalStyle).maybeSingle();if(!s.error&&s.data&&isStyleRules(s.data.rules))rules=s.data.rules;}
     if(!rules)throw Error("Choose an available final map style.");
-    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined);
+    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined,environment);
    }else{
     const entries=await readResolvedAtlasLore(context.supabase,data.projectId),focus=request.focusEntryId;
     if(focus&&!entries.some(e=>e.id===focus&&e.type==="world"))throw Error("The selected world has no resolved geographic lore. Review the world links first.");
@@ -53,7 +55,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(stage==="regions"&&row.draft.namedGeography)throw Error("Use the named geography workspace or explicitly reopen the anonymous-region alternative.");
    if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false,terrainPass,terrainDensity)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
-   const references=atlasLayerReferences(row.draft,stage);
+   const references=atlasLayerReferences(row.draft,stage,stage==="final"?environment:undefined);
    if(stage==="terrain"&&terrainPass!=="both"&&row.draft.terrainOverlay){
     const {layerReference}=await import("./atlas-layer-image.server");
     const keep=terrainPass==="mountains"?2:1,pixels=terrainOverlayPixels(row.draft.terrainOverlay);
@@ -102,7 +104,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     let source:string;
     if(stage==="final"){
      const mime=info.type==="png"?"image/png":info.type==="webp"?"image/webp":info.type==="jpg"?"image/jpeg":undefined;
-     const art=atlasFinalArtworkSchema.parse({id,artist,width:info.width,height:info.height,mime,bytes:bytes.length,styleRef:finalStyle});
+     const art=atlasFinalArtworkSchema.parse({id,artist,width:info.width,height:info.height,mime,bytes:bytes.length,styleRef:finalStyle,environment});
      const path=atlasFinalPath(context.userId,art),bucket=await finalBucket();
      const uploaded=await bucket.upload(path,new Blob([bytes],{type:art.mime}),{contentType:art.mime,upsert:false,cacheControl:"0"});
      if(uploaded.error)throw Error("Could not store the native-resolution artwork. Your approved geography is unchanged.");
