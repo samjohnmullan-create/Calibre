@@ -84,27 +84,39 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
   raw[i]=v<128&&a>=240?1:0;
  }
  if(gray/raw.length>.12)throw Error("The provider returned shaded or coloured artwork instead of a simple coastline silhouette.");
- const tolerances=[.25,.38,.5,.65,.85].map(px=>px/h);
- for(const mask of [raw,smoothMask(raw,w,h)]){
-  const cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=4?1:0);
+ const tolerances=[.12,.25,.38,.5,.65,.85].map(px=>px/h);
+ let failure="The outlines could not be vectorised within the detailed tracing budget.",bestOverlap=0,bestEdge=0,validated=false;
+ // Retain even single-pixel islands when they fit the vector budget. Only
+ // discard specks if a subsequent candidate still passes BOTH fidelity checks.
+ for(const [mask,minIsland] of [[raw,1],[raw,2],[raw,4],[smoothMask(raw,w,h),4]] as const){
+  const cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=minIsland?1:0);
   let candidates:Pt[][];
   try{candidates=traceSphericalMask(clean,w,h);}catch{continue;}
-  if(!candidates.length||candidates.length>60)continue;
+  if(!candidates.length||candidates.length>60){failure="The image contains "+candidates.length+" separate outlines; the current editable limit is 60.";continue;}
   for(const tolerance of tolerances){
    const rings:Pt[][]=[];
    for(const ring of candidates){
-    const valid=loreBoundary("region",simplifySphericalRing(ring,tolerance),MAX_APPROVED_COASTLINE_VERTICES);
+    // Large continents and tiny islands need different simplification.
+    // A tiny island must not invalidate all otherwise usable outlines.
+    let valid:Pt[]|undefined;
+    for(const eps of [tolerance,Math.min(tolerance,.12/h),0]){
+     valid=loreBoundary("region",simplifySphericalRing(ring,eps),MAX_APPROVED_COASTLINE_VERTICES);
+     if(valid)break;
+    }
     if(!valid)break;
     rings.push(valid);
    }
    if(rings.length!==candidates.length||rings.reduce((n,r)=>n+r.length,0)>MAX_APPROVED_COASTLINE_TOTAL)continue;
    const check=approvedCoastlinesSchema.safeParse({version:1,rings,poles});
    if(!check.success)continue;
-   try{assertApprovedCoastlines(check.data,balance);}catch{continue;}
+   try{assertApprovedCoastlines(check.data,balance);}catch(e){if(!validated&&e instanceof Error)failure=e.message;continue;}
+   validated=true;
    const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h),quality=coastlineFidelity(raw,traced,w,h);
+   if(quality.overlap>bestOverlap||quality.overlap===bestOverlap&&quality.edgeAlignment>bestEdge){bestOverlap=quality.overlap;bestEdge=quality.edgeAlignment;}
    if(quality.overlap<MIN_COAST_AREA_ALIGNMENT||quality.edgeAlignment<MIN_COAST_EDGE_ALIGNMENT)continue;
    return {approved:check.data,...coastlineStats(rings),...quality,vertices:rings.reduce((n,r)=>n+r.length,0)};
   }
  }
- throw Error("Atlas could not preserve this silhouette's fine coastline, islands and polar continuity within the detailed tracing budget. The original image has not been approved. Try tracing a simpler silhouette or adjust the pole and land/sea settings.");
+ if(validated)failure="The closest editable outline matched "+(bestOverlap*100).toFixed(1)+"% of the land and "+(bestEdge*100).toFixed(1)+"% of the coastline. Required: 97.5% land and 95% coastline.";
+ throw Error(failure+" No coastline has been approved. Save the original image and retry tracing for free.");
 }
