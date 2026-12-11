@@ -2,6 +2,7 @@
 import {describe,it,expect} from "vitest";
 import {DEFAULT_ATLAS_ENVIRONMENT as rich,atlasEnvironmentStyleSchema,environmentalLandColor,environmentalWaterColor,visualCoastDistances,atlasEnvironmentPrompt} from "@/lib/ek/atlas-environment-style";
 import {layeredRaster} from "@/lib/ek/atlas-layered-render";
+import {artworkFinishWeights,artworkDetailLuminance,applyArtworkDetailStrip} from "@/lib/ek/atlas-artwork-finish";
 import {coastalMaterialFields,coastalMaterialColor,SHORE_NONE,SHORE_SAND,SHORE_ROCK,SHORE_ESTUARY} from "@/lib/ek/atlas-coastal-materials";
 import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
@@ -122,4 +123,42 @@ describe("Atlas beach and coastal material rendering",()=>{
   expect(p).toContain("beaches ON LAND");expect(p).toContain("No continuous halo or new land");
   expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(3500);
  });
+});
+
+describe("free final artwork coastal finishing",()=>{
+ it("protects shore bands, lakes, polar water and mismatched geography from original image texture",()=>{
+  const w=128,h=64,mainland=new Uint8Array(w*h),wet=new Uint8Array(w*h),shoreMaterials=new Uint8Array(w*h),pixels=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x,land=x>=20&&x<85&&y>=10&&y<54;
+   const lake=x>=48&&x<52&&y>=30&&y<34;
+   mainland[i]=Number(land);wet[i]=Number(land&&!lake);
+   if(x===20&&land)shoreMaterials[i]=SHORE_SAND;
+   // Deliberately invented AI island and misplaced water rectangle.
+   const observed=(land&&!lake&&!(x>=63&&x<68&&y>=28&&y<33))||(x>=100&&x<112&&y>=26&&y<40);
+   pixels.set(observed?[92,143,61,255]:[22,81,145,255],i*4);
+  }
+  const weights=artworkFinishWeights({width:w,height:h,mainland,wet,shoreMaterials},pixels,{north:"ice",south:"ocean"});
+  const at=(x:number,y:number)=>weights[y*w+x];
+  expect(at(20,24)).toBe(0);expect(at(19,24)).toBe(0);
+  expect(at(49,31)).toBe(0);expect(at(65,30)).toBe(0);
+  expect(at(104,32)).toBe(0);expect(at(30,1)).toBe(0);
+  expect(at(35,22)).toBeGreaterThan(0);expect(at(94,16)).toBeGreaterThan(0);
+ });
+ it("changes compatible native luminance but leaves protected pixels byte-identical and cannot copy AI hues",()=>{
+  const base=new Uint8ClampedArray([210,190,140,255,60,120,45,255,24,80,140,255,24,80,140,255]);
+  const original=base.slice(),source=new Uint8ClampedArray([5,100,255,255,235,235,235,255,255,0,0,255,10,20,30,0]);
+  const low=artworkDetailLuminance(new Uint8ClampedArray([80,80,80,255]));
+  applyArtworkDetailStrip(base,source,4,1,0,Uint8Array.from([0,255,255,255]),4,1,low,1,1);
+  expect(Array.from(base.slice(0,4))).toEqual(Array.from(original.slice(0,4)));
+  expect(base[5]).toBeGreaterThan(original[5]);expect(base[5]).toBeGreaterThan(base[4]);expect(base[4]).toBeGreaterThan(base[6]);
+  expect(base[10]).toBeGreaterThan(base[9]);expect(base[9]).toBeGreaterThan(base[8]);
+  expect(Array.from(base.slice(12,16))).toEqual(Array.from(original.slice(12,16)));
+ });
+ it("keeps an actual visible sandy guide even when reusing legacy artwork settings",()=>{
+  const legacy={...rich};delete legacy.coastalMaterials;
+  const world={...plan,biomes:[...plan.biomes,{kind:"tropical-forest",fantasy:false,pts:box(.12,.44,.08,.10),reason:"Tropical shore"}]};
+  const before=JSON.stringify(world),guide=atlasFinalEditRaster(world,legacy);
+  expect(guide.coastalSummary.sandPixels).toBeGreaterThan(100);
+  expect(JSON.stringify(world)).toBe(before);
+ },30000);
 });
