@@ -9,10 +9,12 @@ export const atlasEnvironmentStyleSchema=z.object({
  paletteRichness:z.enum(["low","medium","high"]),
  aridTerrain:z.enum(["neutral","mixed","red"]),
  tropicalRichness:z.enum(["low","medium","lush"]),
+ // Optional for artwork generated before coastal materials were introduced.
+ coastalMaterials:z.enum(["off","natural","visible"]).optional(),
 });
 export type AtlasEnvironmentStyle=z.infer<typeof atlasEnvironmentStyleSchema>;
 export const DEFAULT_ATLAS_ENVIRONMENT:AtlasEnvironmentStyle={
- biomeContrast:"strong",coastalWater:"vivid",paletteRichness:"high",aridTerrain:"mixed",tropicalRichness:"lush",
+ biomeContrast:"strong",coastalWater:"vivid",paletteRichness:"high",aridTerrain:"mixed",tropicalRichness:"lush",coastalMaterials:"visible",
 };
 export type ArtRGB=[number,number,number];
 const clamp=(v:number)=>Math.max(0,Math.min(1,v));
@@ -52,9 +54,9 @@ export function environmentalLandColor(id:string,base:ArtRGB,variation:number,ra
 }
 /** Exact-raster distance to permanent land. Longitude wraps; lakes do not
  * create ocean shelves. Used solely for visual colour at small islands. */
-export function visualCoastDistances(mainland:Uint8Array,width:number,height:number){
+export function visualCoastDistances(mainland:Uint8Array,width:number,height:number,source:0|1=1){
  const dist=new Int32Array(mainland.length).fill(-1),queue=new Int32Array(mainland.length);let tail=0;
- for(let i=0;i<mainland.length;i++)if(mainland[i]){dist[i]=0;queue[tail++]=i;}
+ for(let i=0;i<mainland.length;i++)if(mainland[i]===source){dist[i]=0;queue[tail++]=i;}
  for(let k=0;k<tail;k++){
   const i=queue[k],x=i%width,y=Math.floor(i/width);
   for(const j of [y*width+(x+width-1)%width,y*width+(x+1)%width,y>0?i-width:-1,y<height-1?i+width:-1])if(j>=0&&dist[j]<0){dist[j]=dist[i]+1;queue[tail++]=j;}
@@ -87,6 +89,7 @@ export function atlasEnvironmentPrompt(s:AtlasEnvironmentStyle){
   "Tropical forests: "+({low:"restrained greens",medium:"rich varied green canopy",lush:"lush emerald and varied dense green canopy"}[s.tropicalRichness])+"; fertile plains green, dry savannas golden, scrub muted olive, alpine rock grey and cold tundra/frost pale.",
   "Existing deserts only: "+({neutral:"pale sand and ochre",mixed:"regionally varied pale, ochre and iron-red sand",red:"predominantly rust-red sand and ochre"}[s.aridTerrain])+". Do not create deserts elsewhere.",
   s.coastalWater==="off"?"Keep ocean colour restrained and uniform.":s.coastalWater==="vivid"?"Vivid pale turquoise in existing shallow warm shelves, cooler blue-green shallows in cold areas, rich blue shelf slopes and dark deep ocean. Preserve shoreline, islands and lakes. No invented reefs.":"Subtle shallow-to-deep ocean colour gradients following the reference.",
+  (s.coastalMaterials??"visible")==="off"?"No added beach accents.":(s.coastalMaterials??"visible")==="visible"?"Clearly visible narrow cream-white tropical and golden/red arid beaches ON LAND, distinct from turquoise water. Follow the reference: broken sandy stretches on low gentle shores, grey rocky headlands, cold icy shores, muted wet river mouths. No continuous halo or new land.":"Subtle narrow sandy stretches on suitable low shores, rocky steep shores and muted river mouths, inside the reference coastline.",
   "Retain authored fantasy and custom biome colours. Use organic transitions, not categorical bands.",
  ].join(" ");
 }

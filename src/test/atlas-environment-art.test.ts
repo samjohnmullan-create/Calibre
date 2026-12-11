@@ -2,6 +2,7 @@
 import {describe,it,expect} from "vitest";
 import {DEFAULT_ATLAS_ENVIRONMENT as rich,atlasEnvironmentStyleSchema,environmentalLandColor,environmentalWaterColor,visualCoastDistances,atlasEnvironmentPrompt} from "@/lib/ek/atlas-environment-style";
 import {layeredRaster} from "@/lib/ek/atlas-layered-render";
+import {coastalMaterialFields,coastalMaterialColor,SHORE_NONE,SHORE_SAND,SHORE_ROCK,SHORE_ESTUARY} from "@/lib/ek/atlas-coastal-materials";
 import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {builtinStyle} from "@/lib/ek/map-styles";
@@ -62,4 +63,63 @@ describe("Atlas environmental art direction",()=>{
   expect(atlasEnvironmentStyleSchema.safeParse({...rich,coastalWater:"invalid"}).success).toBe(false);
   expect(atlasFinalArtworkSchema.parse({id:"00000000-0000-4000-8000-000000000001",artist:"gpt",width:3840,height:1920,mime:"image/webp",bytes:1234,environment:rich}).environment).toEqual(rich);
  },30000);
+});
+
+describe("Atlas beach and coastal material rendering",()=>{
+ const lowShore={base:[35,115,50] as [number,number,number],distance:1,width:1024,altitude:60,relief:45,temperature:26,rain:1900,biome:"tropical-forest",variation:.2,mouth:0,settings:rich};
+ it("uses distinct pale tropical sand, warm dry sand, cliffs and wet river mouths",()=>{
+  const beach=coastalMaterialColor(lowShore);
+  expect(beach.material).toBe(SHORE_SAND);expect(beach.color[0]).toBeGreaterThan(220);expect(beach.color[1]).toBeGreaterThan(205);
+  const red=coastalMaterialColor({...lowShore,biome:"desert",rain:150,settings:{...rich,aridTerrain:"red"}});
+  expect(red.material).toBe(SHORE_SAND);expect(red.color[0]-red.color[1]).toBeGreaterThan(beach.color[0]-beach.color[1]+25);
+  expect(coastalMaterialColor({...lowShore,altitude:950}).material).toBe(SHORE_ROCK);
+  expect(coastalMaterialColor({...lowShore,relief:600}).material).toBe(SHORE_ROCK);
+  expect(coastalMaterialColor({...lowShore,mouth:.9}).material).toBe(SHORE_ESTUARY);
+  for(const input of [{distance:0},{distance:15},{temperature:-5},{protectedBiome:true},{settings:{...rich,coastalMaterials:"off" as const}}]){
+   expect(coastalMaterialColor({...lowShore,...input}).material).toBe(SHORE_NONE);
+  }
+  expect(coastalMaterialColor({...lowShore,settings:{...rich,coastalMaterials:"natural"}}).strength).toBeLessThan(beach.strength);
+ });
+ it("distinguishes ocean shores from inland lakes and locates existing coastal river endpoints",()=>{
+  const w=256,h=128,mainland=plannedLandMask({...plan,lakes:[]},w,h);
+  const {inland,mouths}=coastalMaterialFields({rivers:[{name:"Coastal river",pts:[[.25,.5],[.121,.5]]},{name:"Lake river",pts:[[.35,.53],[.405,.53]]}]},mainland,w,h);
+  const pixel=(x:number,y:number)=>Math.floor(y*h)*w+Math.floor(x*w);
+  // At this raster resolution .121 falls in the adjacent sea pixel;
+  // the first dry pixel has its centre at 31.5/256. An outlet on
+  // the sea side must still colour the neighbouring coastal land.
+  expect(inland[pixel(.121,.5)]).toBe(0);
+  expect(mouths[pixel(.121,.5)]).toBe(0);
+  const firstDry=64*w+31;
+  expect(mainland[firstDry]).toBe(1);
+  expect(inland[firstDry]).toBe(1);
+  expect(mouths[firstDry]).toBeGreaterThan(0);
+  expect(inland[pixel(.405,.53)]).toBeGreaterThan(5);
+  expect(mouths[pixel(.405,.53)]).toBe(0);
+  const seam=Uint8Array.from([1,1,0,0,0,0,0,1]);
+  expect(visualCoastDistances(seam,8,1,0)[0]).toBe(2);
+ });
+ it("adds readable beaches solely on existing dry coastal land and leaves every ocean pixel and geographic mask unchanged",()=>{
+  const world={...plan,biomes:[...plan.biomes,{kind:"tropical-forest",fantasy:false,pts:box(.12,.44,.08,.10),reason:"Tropical shore"}]};
+  const before=JSON.stringify(world),a=layeredRaster(world,"builtin:painted",512,undefined,rich),b=layeredRaster(world,"builtin:painted",512,undefined,{...rich,coastalMaterials:"off"});
+  expect(a.mainland).toEqual(b.mainland);expect(a.wet).toEqual(b.wet);expect(Buffer.from(a.water)).toEqual(Buffer.from(b.water));
+  let sandy=0,bright=0;
+  for(let i=0;i<a.wet.length;i++){
+   const k=i*4;
+   if(a.shoreMaterials?.[i]){
+    if(!a.mainland[i]||!a.wet[i])throw Error("Coastal material painted on water");
+    if(a.shoreMaterials[i]===SHORE_SAND){sandy++;if(a.land[k]>215&&a.land[k+1]>185)bright++;}
+   }else if(a.land[k]!==b.land[k]||a.land[k+1]!==b.land[k+1]||a.land[k+2]!==b.land[k+2])throw Error("Beach style modified an unrelated inland pixel");
+  }
+  expect(sandy).toBeGreaterThan(30);expect(bright).toBeGreaterThan(10);expect(JSON.stringify(world)).toBe(before);
+ },20000);
+ it("uses beach-aware final prompting and retains old saved appearance metadata",()=>{
+  const old={...rich};delete old.coastalMaterials;
+  expect(atlasEnvironmentStyleSchema.parse(old)).toEqual(old);
+  expect(atlasEnvironmentPrompt(old)).toContain("tropical");
+  expect(atlasEnvironmentPrompt(rich)).toContain("beaches ON LAND");
+  expect(atlasEnvironmentPrompt({...rich,coastalMaterials:"off"})).toContain("No added beach accents");
+  const p=finalAtlasImagePrompt(builtinStyle("builtin:painted")!.rules,"",plan,rich);
+  expect(p).toContain("beaches ON LAND");expect(p).toContain("No continuous halo or new land");
+  expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(3500);
+ });
 });
