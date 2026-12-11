@@ -4,6 +4,7 @@ import {atlasSurvey,recordedJourney,type RoadLeg} from "./atlas-survey";
 import {contextEdgeActive,automaticContextAllowed} from "./world-context";
 import {lengthKm} from "./distance";
 import {routeStops} from "./routes";
+import {explicitNamedRouteStops,hasNamedRouteMetadata,sphericalNamedRouteKm} from "./atlas-route-stops";
 import type {MapRow,Feature,LoreEntry} from "./api";
 type MapData=Pick<MapRow,"id"|"name"|"project_id"|"parent_map_id"|"realm_id"|"lore_entry_id"|"scale"|"span_km"|"width"|"height"|"transform"|"calibration_status">;
 type Entry=Pick<LoreEntry,"id"|"project_id"|"name"|"type"|"is_secret"|"properties"|"start_year"|"end_year">;
@@ -48,6 +49,20 @@ export function crossMapNetwork(input:{projectId:string;rootId:string;mapIds:rea
   for(const p of survey.places.filter(p=>p.entry.type==="road")){
    const lines=p.features.filter(f=>f.kind==="line"&&f.geometry.length>=2);
    const ids=[...new Set(edges.filter(e=>e.source_id===p.entry.id&&e.rel_type==="connects"&&contextEdgeActive(e,projectId,year)).map(e=>e.target_id))];
+   if(lines.some(hasNamedRouteMetadata)){
+    if(lines.length!==1){incomplete++;continue;}
+    const line=lines[0],linked=survey.routeConnections.filter(e=>e.source_id===p.entry.id).map(e=>e.target_id);
+    const candidates=survey.places.flatMap(x=>x.features.filter(f=>f.kind==="marker"&&f.geometry.length===1).map(f=>({entryId:x.entry.id,point:f.geometry[0]})));
+    const stops=explicitNamedRouteStops(line,linked,candidates);
+    if(!stops){incomplete++;continue;}
+    const order=stops.map(s=>s.entryId),legs:NetworkLeg[]=[];
+    for(let i=1;i<stops.length;i++){
+     const a=stops[i-1],b=stops[i],geometry=line.geometry.slice(a.index,b.index+1),projected=geometry.map(frame.project);
+     const km=m.id===frame.root.id&&m.scale==="world"?sphericalNamedRouteKm(geometry,m.span_km,localAspect):frame.root.scale!=="world"&&rootAspect!==null&&!!frame.root.span_km&&frame.root.span_km>0?lengthKm(projected,frame.root.span_km,rootAspect):m.scale!=="world"&&!!m.span_km&&m.span_km>0&&!!m.width&&!!m.height?lengthKm(geometry,m.span_km,localAspect):null;
+     legs.push({roadId:p.entry.id,featureId:line.id,mapId,mapName:m.name,segment:i,name:p.entry.name,a:a.entryId,b:b.entryId,km,water:line.style?.route==="shipping"});
+    }
+    const list=roads.get(p.entry.id)??[];list.push({legs,order,depth:frame.chain.length});roads.set(p.entry.id,list);continue;
+   }
    if(lines.length!==1||ids.length<2||ids.length>80){incomplete++;continue;}
    const line=lines[0]!,candidates=survey.places.filter(x=>ids.includes(x.entry.id)).flatMap(x=>x.features.filter(f=>f.kind==="marker").map(f=>({...f,entryId:x.entry.id})));
    const localStops=routeStops(line.geometry,candidates,localAspect,.012);

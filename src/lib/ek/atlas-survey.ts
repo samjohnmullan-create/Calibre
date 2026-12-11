@@ -1,5 +1,6 @@
 import {automaticContextAllowed,contextEdgeActive} from "./world-context";
 import {lengthKm,TRAVEL} from "./distance";
+import {explicitNamedRouteStops,hasNamedRouteMetadata,sphericalNamedRouteKm} from "./atlas-route-stops";
 import {resourcesOf} from "./economy";
 import {economicFacts} from "./commerce-forge";
 import type {Property} from "./api";
@@ -19,7 +20,8 @@ export function atlasSurvey<T extends Entry,F extends Feature,E extends Edge>(pr
  const ecology=connections.filter(e=>["inhabits","feeds_on","pollinates","disperses_seeds_of","competes_with","symbiotic_with"].includes(e.rel_type));
  const history=places.filter(p=>p.entry.type==="event");
  const markets=places.flatMap(p=>{const facts=economicFacts(p.entry.properties),resources=resourcesOf(Array.isArray(p.entry.properties)?p.entry.properties as Property[]:[]);return facts.length||resources.length?[{...p,facts,resources}]:[];});
- return {places,trade,ecology,history,markets,connections};
+ const routeConnections=edges.filter(e=>contextEdgeActive(e,projectId,year)&&e.rel_type==="connects"&&eligible.get(e.source_id)?.type==="road"&&eligible.get(e.target_id)?.type==="settlement");
+ return {places,trade,ecology,history,markets,connections,routeConnections};
 }
 export type RoadLeg={roadId:string;featureId:string;name:string;a:string;b:string;km:number|null;water:boolean};
 export function mappedRoadLegs<T extends Entry,F extends Feature,E extends Edge>(survey:ReturnType<typeof atlasSurvey<T,F,E>>,spanKm:number|null,aspect:number,world:boolean){
@@ -28,6 +30,19 @@ export function mappedRoadLegs<T extends Entry,F extends Feature,E extends Edge>
  for(const p of survey.places.filter(p=>p.entry.type==="road")){
  const ids=[...new Set(survey.connections.filter(e=>e.source_id===p.entry.id&&e.rel_type==="connects"&&places.get(e.target_id)?.features.some(f=>f.kind==="marker")).map(e=>e.target_id))];
  const lines=p.features.filter(f=>f.kind==="line"&&f.geometry.length>=2);
+ if(lines.some(hasNamedRouteMetadata)){
+  if(lines.length!==1){incomplete++;continue;}
+  const line=lines[0],linked=survey.routeConnections.filter(e=>e.source_id===p.entry.id).map(e=>e.target_id);
+  const markers=survey.places.flatMap(x=>x.features.filter(f=>f.kind==="marker"&&f.geometry.length===1).map(f=>({entryId:x.entry.id,point:f.geometry[0]})));
+  const stops=explicitNamedRouteStops(line,linked,markers);
+  if(!stops){incomplete++;continue;}
+  for(let i=1;i<stops.length;i++){
+   const a=stops[i-1],b=stops[i],geometry=line.geometry.slice(a.index,b.index+1);
+   const km=world?sphericalNamedRouteKm(geometry,spanKm,aspect):spanKm&&spanKm>0&&Number.isFinite(aspect)&&aspect>0?lengthKm(geometry,spanKm,aspect):null;
+   legs.push({roadId:p.entry.id,featureId:line.id,name:p.entry.name,a:a.entryId,b:b.entryId,km,water:(line.style as {route?:string}|undefined)?.route==="shipping"});
+  }
+  continue;
+ }
  if(ids.length!==2||lines.length!==1){incomplete++;continue;}
  const f=lines[0]!,style=f.style as {route?:string}|null;
  // Endpoints must actually correspond to the recorded road geometry. Do not infer a connection from nearby markers alone.

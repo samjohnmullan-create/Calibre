@@ -16,7 +16,7 @@ export type Feature = Omit<T["map_features"]["Row"], "geometry" | "style" | "is_
   geometry: Pt[];
   style: FeatureStyle;
 };
-export interface FeatureStyle { inherited_from?:string; promoted_from?:string; history_group?:string; region_proposal?: boolean; marker_scale?: number; color?: string; fill?: number; width?: number; pattern?: "solid" | "stripes" | "dashed"; icon?: string; route?: string; traffic?: string; stripe2?: string; region_feature_id?: string; border?: "solid" | "dashed" | "dotted" }
+export interface FeatureStyle { inherited_from?:string; promoted_from?:string; history_group?:string; region_proposal?: boolean; marker_scale?: number; color?: string; fill?: number; width?: number; pattern?: "solid" | "stripes" | "dashed"; icon?: string; route?: string; named_route_version?:number; route_stop_ids?:string[]; route_stop_indices?:number[]; traffic?: string; stripe2?: string; region_feature_id?: string; border?: "solid" | "dashed" | "dotted" }
 export type Property = { key: string; value: string };
 
 function unwrap<R extends { data: unknown; error: { message: string } | null }>(r: R): NonNullable<R["data"]> {
