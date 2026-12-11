@@ -54,6 +54,6 @@ export const reviewNamedAtlasSites=createServerFn({method:"POST"}).middleware([r
   const confirm=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
   if(confirm.error||confirm.data!==true)throw Error("Your project editing permission changed.");
   const current=await store.appendGuidedRevision(scope,row.revision,next);
-  return {ok:true as const,status:namedSiteChanges(sites,targets,physical),current};
+  return {ok:true as const,status:{...namedSiteChanges(sites,targets,physical),unassigned,missingContinents,missingAreas},current};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not review named geographic sites."};}
 });
