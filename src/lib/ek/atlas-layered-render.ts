@@ -123,7 +123,7 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
    let finalShade=shade;
    // Only the land side of permanent ocean coasts receives littoral
    // material. Keep inland lakes, custom/fantasy biomes and ice unchanged.
-   if(shores&&shoreMaterials&&environment&&wet[i]&&shores.inland[i]>0&&shores.inland[i]<=Math.max(2,5*width/1024)){
+   if(shores&&shoreMaterials&&environment&&wet[i]&&shores.inland[i]>0&&shores.inland[i]<=Math.max(2,7*width/1024)){
     const nearby=[sampleDry(g.heightM,u-du,v,alt),sampleDry(g.heightM,u+du,v,alt),sampleDry(g.heightM,u,v-dv,alt),sampleDry(g.heightM,u,v+dv,alt),alt];
     const coast=coastalMaterialColor({base:rgb,distance:shores.inland[i],width,altitude:alt,relief:Math.max(...nearby)-Math.min(...nearby),temperature:temp,rain,biome:authored?.id??biome.id,variation:variation*.75+rough*.25,mouth:shores.mouths[i],protectedBiome:!!anomaly||!!plan.customBiomes?.some(c=>c.id===authored?.id),settings:environment});
     rgb=coast.color;shoreMaterials[i]=coast.material;
