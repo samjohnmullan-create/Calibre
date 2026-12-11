@@ -22,6 +22,8 @@ describe("free authored regional coordinate placement",()=>{
   expect(readAuthoredExtent("v1.1 map canon. X982–3564 Y1225–2100.",f).range).toEqual([982,3564,1225,2100]);
   expect(readAuthoredExtent("X982–3564 Y1225–2100; X10–20 Y30–40",f).range).toBeNull();
   expect(readAuthoredExtent("X100–5000 Y300–1000",f).range).toBeNull();
+  expect(readAuthoredExtent("Old X10–20 Y30–40.\nCurrent local anchor: below X982–3564 Y1225–2100 · Grid D3–F10\nNearby X1–2 Y3–4",f).range).toEqual([982,3564,1225,2100]);
+  expect(readAuthoredExtent("Current local anchor: X2182–2691 Y2716–2800+",f).range).toBeNull();
  });
  it("fits coastal ranges to the actual land width and clips exact geometry",()=>{
   const f=readAuthoredFrame(frame)!;
