@@ -111,6 +111,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const spanKm = WORLD_SIZES.find((w) => w.id === worldSize)?.km;
   const [originalArtwork,setOriginalArtwork]=useState<string|null>(null);
   const [nativeArtwork,setNativeArtwork]=useState<{width:number;height:number;requested:string;artist:string;artworkId?:string;adopted?:boolean}|null>(null);
+  const [finishedCoast,setFinishedCoast]=useState<{src:string;width:number;height:number}|null>(null);
   const [artworkTrace,setArtworkTrace]=useState<{src:string;artworkId:string;revision:number;result:ReturnType<typeof traceArtworkCoastline>}|null>(null);
   useEffect(()=>()=>{if(originalArtwork?.startsWith("blob:"))URL.revokeObjectURL(originalArtwork);},[originalArtwork]);
   const comparisonForm=useRef<FormData|null>(null);
@@ -383,7 +384,8 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(scopeRef.current!==scope)return;
       if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
       const {request,physical}=latest.current.draft;
-      const environment=local==="source"?latest.current.draft.sourceArtwork?.environment:local==="saved"?latest.current.draft.finalArtwork?.environment:artwork?.environment??DEFAULT_ATLAS_ENVIRONMENT;
+      const savedEnvironment=local==="source"?latest.current.draft.sourceArtwork?.environment:local==="saved"?latest.current.draft.finalArtwork?.environment:artwork?.environment;
+      const environment={...DEFAULT_ATLAS_ENVIRONMENT,...savedEnvironment,coastalMaterials:savedEnvironment?.coastalMaterials??DEFAULT_ATLAS_ENVIRONMENT.coastalMaterials};
       renderedEnvironment.current=environment;
       const selectedStyle=local==="source"?(latest.current.draft.sourceArtwork?.styleRef??request.styleRef):local==="saved"?(latest.current.draft.finalArtwork?.styleRef??request.styleRef):(artwork?.styleRef??request.styleRef);
       const placements=materializeLoreBindings(latest.current.draft);
@@ -451,15 +453,26 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     meta.styleRef=locked?(lockedStyle??"builtin:topographic"):String(comparisonForm.current?.get("style_ref")??meta.styleRef);
     setPhysical(locked);setImg(src);setReviewed(false);setReviewVersion(n=>n+1);
   }
-  async function recoverPlan(texture=false){
+  async function recoverPlan(texture=false,coastalFinish=false){
     if(!plan?.landmasses?.length||busy||guidedBusy)return;
-    setBusy(true);setStage("Compositing locked geographic layers…");
+    setBusy(true);setStage(coastalFinish?"Finishing approved beaches and compatible artwork detail…":"Compositing locked geographic layers…");
     try{
-      const [w,h]=generatedSize.split("x").map(Number),globe=isGlobeMapSize(generatedSize),style=String(comparisonForm.current?.get("style_ref")??generatedMeta.current?.styleRef??"builtin:painted");
+      let [w,h]=generatedSize.split("x").map(Number);const globe=isGlobeMapSize(generatedSize);
       const source=texture&&originalArtwork?await loadImage(originalArtwork):undefined;
-      const rendered=globe?await renderLayeredMap(plan,w,h,style,source,renderedEnvironment.current):renderPhysicalMap(plan,w,h,false);
+      let style=String(comparisonForm.current?.get("style_ref")??generatedMeta.current?.styleRef??"builtin:painted");
+      if(coastalFinish){
+        if(!globe||!source)throw Error("Open a saved 2:1 world artwork first.");
+        if(Math.abs(source.naturalWidth/source.naturalHeight-2)>.02)throw Error("The original image is not a full globe map.");
+        // Retain native GPT/4K dimensions rather than flattening to the setup size.
+        w=Math.min(4096,Math.floor(source.naturalWidth/2)*2);h=w/2;
+        if(!["builtin:painted","builtin:satellite"].includes(layeredStyleRef(style)))style="builtin:painted";
+      }
+      const environment=coastalFinish?{...DEFAULT_ATLAS_ENVIRONMENT,...renderedEnvironment.current,coastalMaterials:"visible" as const}:renderedEnvironment.current;
+      const rendered=globe?await renderLayeredMap(plan,w,h,style,source,environment,coastalFinish):renderPhysicalMap(plan,w,h,false);
       if(scopeRef.current!==scope)return;
-      chooseArtwork(rendered.toDataURL("image/png"),true,globe?layeredStyleRef(style):undefined);setErr(null);
+      const src=rendered.toDataURL("image/png");
+      setFinishedCoast(coastalFinish?{src,width:w,height:h}:null);
+      chooseArtwork(src,true,globe?layeredStyleRef(style):undefined);setErr(null);
     }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}
     finally{if(scopeRef.current===scope)setBusy(false);}
   }
@@ -600,7 +613,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {plan && <details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.landmasses?.length?Math.round((plannedLandCoverage(plan)??0)*100)+"% planned land · ":""}{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. {plan.coastlineSource==="procedural"?" Procedural coastline seed: "+plan.coastlineSeed+".":" Island preference is a planning guide, not a guaranteed count."}</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
       </div>
-      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)} onTraceArtwork={img===originalArtwork&&nativeArtwork?.artworkId&&!nativeArtwork.adopted&&isGlobeMapSize(generatedSize)?()=>void previewArtworkTrace():undefined} traceCandidate={activeArtworkTrace?.result.approved.rings} onAdoptArtwork={activeArtworkTrace?()=>void adoptArtworkTrace():undefined} onCancelTrace={activeArtworkTrace?()=>setArtworkTrace(null):undefined}/>
+      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} onFinishCoast={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true,true):undefined} finishedCoast={finishedCoast?.src===img?finishedCoast:undefined} src={img} plan={plan} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)} onTraceArtwork={img===originalArtwork&&nativeArtwork?.artworkId&&!nativeArtwork.adopted&&isGlobeMapSize(generatedSize)?()=>void previewArtworkTrace():undefined} traceCandidate={activeArtworkTrace?.result.approved.rings} onAdoptArtwork={activeArtworkTrace?()=>void adoptArtworkTrace():undefined} onCancelTrace={activeArtworkTrace?()=>setArtworkTrace(null):undefined}/>
       {comparisonForm.current&&originalArtwork&&<details className="min-w-0 rounded-lg border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced · compare artwork generators</summary><AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/></details>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}
