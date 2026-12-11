@@ -13,8 +13,8 @@ import type {NamedRegion} from "@/lib/ek/atlas-named-geography-schema";
 
 const namedKey=(a:NamedRegion)=>"named:"+namedLayerForArea(a);
 const politicalLayer=(a:NamedRegion)=>["state","political","administrative","disputed","historical"].includes(namedLayerForArea(a));
-export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, nativeArtwork,strictGeography=false,onOriginal,onTraceArtwork,traceCandidate,onAdoptArtwork,onCancelTrace }: {
-  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;onTraceArtwork?:()=>void;traceCandidate?:[number,number][][];onAdoptArtwork?:()=>void;onCancelTrace?:()=>void;
+export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onReviewed, busy, onAcceptArtwork, onAcceptPlan, physical=false, onRecover, onConstrain, onFinishCoast, finishedCoast, nativeArtwork,strictGeography=false,onOriginal,onTraceArtwork,traceCandidate,onAdoptArtwork,onCancelTrace }: {
+  src: string; plan: WorldPlan; regions?: ProposedRegion[]; globe: boolean; reviewed: boolean; onReviewed: (value: boolean) => void; busy: boolean; onAcceptArtwork:()=>void; onAcceptPlan:()=>void; physical?:boolean; onRecover?:()=>void; onConstrain?:()=>void; onFinishCoast?:()=>void; finishedCoast?:{width:number;height:number}; nativeArtwork?:{width:number;height:number;requested:string;artist:string};strictGeography?:boolean;onOriginal?:()=>void;onTraceArtwork?:()=>void;traceCandidate?:[number,number][][];onAdoptArtwork?:()=>void;onCancelTrace?:()=>void;
 }) {
   const [snapshot,setResult]=useState<{src:string;plan:WorldPlan;report:ArtworkPlanReview}|null>(null);
   const result=snapshot?.src===src&&snapshot.plan===plan?snapshot.report:null;
@@ -47,6 +47,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
   return <section className="min-w-0 space-y-3 p-3">
     <div><h3 className="font-display text-lg">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">Choose whether to keep the approved geography or start a new draft from the image.</p></div>
+    {finishedCoast&&<div className="space-y-1 rounded border p-2 text-xs"><p className="font-medium">Geography-locked coastal finish · {finishedCoast.width.toLocaleString()} × {finishedCoast.height.toLocaleString()} output pixels</p><p className="text-muted-foreground">Visible beaches and climate colours come from the approved map. Compatible local detail comes from the saved artist image; its exact painted mountains and forests are not guaranteed to be retained. The original image remains available.</p></div>}
     {nativeArtwork&&<p className="text-xs text-muted-foreground">{nativeArtwork.artist} · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels</p>}
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
@@ -68,8 +69,9 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {mismatch&&!traceCandidate&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork differs from approved geography</strong><p>{result?.earthSubstitution?"The image resembles Earth rather than the approved fictional world.":"The original image is not aligned closely enough to safely reuse the existing geographic data."} Your approved data has not changed.</p></div>}
     {!traceCandidate&&<div className="space-y-2 rounded-lg border p-3">
       <h4 className="text-sm font-medium">Keep approved geography</h4>
-      <p className="text-xs text-muted-foreground">Use the locked map to retain the existing coastlines, rivers and lore positions.</p>
-      {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
+      <p className="text-xs text-muted-foreground">Use the locked map to retain the existing coastlines, rivers and lore positions. No further AI generation is needed.</p>
+      {onFinishCoast&&<><Button type="button" className="min-h-11 w-full whitespace-normal" variant={!finishedCoast?"default":"outline"} disabled={busy||!!finishedCoast} onClick={onFinishCoast}>{finishedCoast?"Coastal finish selected":"Finish with visible beaches &amp; locked geography · free"}</Button><p className="text-xs text-muted-foreground">Rebuild the exact geography with visible land-side sand, plus compatible high-resolution light and shade from the saved artwork. Uses a colourful map style. Does not redraw or modify the original.</p></>}
+      {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant={mismatch&&!onFinishCoast?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
       {onConstrain&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
       {onOriginal&&<Button type="button" variant="ghost" className="w-full min-h-10 whitespace-normal" disabled={busy} onClick={onOriginal}>Return to original artwork</Button>}
     </div>}
