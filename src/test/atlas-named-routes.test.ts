@@ -45,7 +45,9 @@ describe("named route placement",()=>{
   const targets=namedRouteTargets(entries,edges,named,sites),routes=proposeNamedRoutes(plan,named,targets);
   const moved={...sites,items:sites.items.map(s=>s.entryId===b?{...s,point:[.36,.32] as Pt}:s)};
   const next=namedRouteTargets(entries,edges,named,moved);
-  expect(namedRouteChanges(routes,next,plan).changed.map(r=>r.entryId)).toEqual([road]);
+  // Deferred routes still depend on their linked towns. All affected records
+  // become stale; the independent ferry must retain its exact geometry.
+  expect(new Set(namedRouteChanges(routes,next,plan).changed.map(r=>r.entryId))).toEqual(new Set([road,mixed,tunnel]));
   expect(()=>validateNamedRouteLore(routes,named,plan,next)).toThrow(/changed/);
   const refreshed=proposeNamedRoutes(plan,named,next,routes);
   expect(refreshed.items.find(r=>r.entryId===ferry)).toEqual(routes.items.find(r=>r.entryId===ferry));
