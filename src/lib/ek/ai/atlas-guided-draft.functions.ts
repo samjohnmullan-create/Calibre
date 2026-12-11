@@ -1,6 +1,7 @@
 import {readNamedCatalog,recoverAuthoredNamedRegions} from "../atlas-named-geography-data";
 import {regionPayloadBytes} from "../atlas-region-vectors";
-import {validateNamedLore,missingNamedContinents,missingNamedRegions,namedGeographyContext} from "../atlas-named-geography";
+import {MAX_NAMED_AREA_BYTES,MAX_NAMED_STAGE_BYTES} from "../atlas-named-geography-schema";
+import {validateNamedLore,missingNamedContinents,missingNamedRegions,namedGeographyContext,largestMainlandReviewIssue} from "../atlas-named-geography";
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {materializeLoreBindings,validateLorePlacements} from "../atlas-lore-bindings";
 import {createServerFn} from "@tanstack/react-start";
@@ -41,13 +42,14 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
    if(next.namedGeography&&["setNamedContinents","approveNamedContinents","approveNamedRegions","restore"].includes(data.action.kind)){
     const catalog=await readNamedCatalog(context.supabase,data.projectId,next.request.focusEntryId,next.request.approvedCoastlines);
     validateNamedLore(next.namedGeography,catalog,next.request.approvedCoastlines);
+    if(data.action.kind==="approveNamedContinents"&&catalog){const issue=largestMainlandReviewIssue(catalog,next.request.approvedCoastlines,next.namedGeography.assignments);if(issue)throw Error(issue);}
     if(data.action.kind==="approveNamedContinents"&&!data.action.allowMissing&&missingNamedContinents(next.namedGeography,catalog!).length)throw Error("Some continent identities are missing. Review and explicitly approve the partial mapping.");
     if(data.action.kind==="approveNamedRegions"){
      if(catalog!.regions.length&&!next.namedGeography.areas.length)throw Error("No named regions have been placed. Place known coordinates or request Spark proposals before approval.");
      if(!data.action.allowMissing&&missingNamedRegions(next.namedGeography,catalog!).length)throw Error("Some named regions are missing. Review and explicitly approve the partial geography.");
     }
     if(data.action.kind==="approveNamedContinents"&&catalog){
-     try{const budget=Math.max(0,Math.min(155000,370000-regionPayloadBytes({...next,namedGeography:{...next.namedGeography,areas:[]}})));const placed=await recoverAuthoredNamedRegions(context.supabase,data.projectId,next.namedGeography,catalog,next.request.approvedCoastlines,budget);next={...next,namedGeography:placed.next};}catch{next={...next,error:"Continent identities were approved. Authored placement could not be completed; use Place known coordinates to try the free recovery."};}
+     try{const budget=Math.max(0,Math.min(MAX_NAMED_AREA_BYTES,MAX_NAMED_STAGE_BYTES-regionPayloadBytes({...next,namedGeography:{...next.namedGeography,areas:[]}})));const placed=await recoverAuthoredNamedRegions(context.supabase,data.projectId,next.namedGeography,catalog,next.request.approvedCoastlines,budget);next={...next,namedGeography:placed.next};}catch{next={...next,error:"Continent identities were approved. Authored placement could not be completed; use Place known coordinates to try the free recovery."};}
     }
    }
    if(next.loreBindings){
