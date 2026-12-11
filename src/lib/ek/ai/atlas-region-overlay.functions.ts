@@ -53,7 +53,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    if(stage!=="terrain"&&(data.terrainPass||data.terrainDensity))throw Error("Terrain settings apply only to terrain generation.");
    const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
-   const finalStyle=data.styleRef??request.styleRef,environment=data.environment??DEFAULT_ATLAS_ENVIRONMENT;
+   const finalStyle=data.styleRef??request.styleRef,environment=atlasEnvironmentStyleSchema.parse({...DEFAULT_ATLAS_ENVIRONMENT,...data.environment,coastalMaterials:data.environment?.coastalMaterials??DEFAULT_ATLAS_ENVIRONMENT.coastalMaterials});
    if(stage!=="final"&&data.environment)throw Error("Environment styling applies only to final artwork.");
    if(stage!=="final"&&data.styleRef)throw Error("Art styles apply only to final artwork.");
    if(stage==="final"){
