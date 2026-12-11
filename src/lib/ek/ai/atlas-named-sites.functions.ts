@@ -50,7 +50,7 @@ export const reviewNamedAtlasSites=createServerFn({method:"POST"}).middleware([r
     }
    }
   }
-  const next=guidedDraftSchema.parse({...draft,namedSites:sites,error:null});
+  const next=guidedDraftSchema.parse({...draft,namedSites:sites,...(draft.namedRoutes&&data.action.kind!=="approve"?{namedRoutes:{...draft.namedRoutes,approved:false}}:{}),error:null});
   if(regionPayloadBytes(next)>500000)throw Error("This named-site catalogue exceeds the remaining saved-draft storage budget. Existing geography and positions are unchanged.");
   const confirm=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
   if(confirm.error||confirm.data!==true)throw Error("Your project editing permission changed.");
