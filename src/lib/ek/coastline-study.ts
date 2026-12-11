@@ -7,7 +7,7 @@ import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
 import {landBalanceDirection,worldLandBalanceTarget,landBalanceSchema,type LandBalance} from "./world-land-balance";
 import {polarDirection,polarSettingsSchema,type PolarSettings} from "./polar-settings";
-import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,type ApprovedCoastlines} from "./approved-coastlines";
+import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_RINGS,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,type ApprovedCoastlines} from "./approved-coastlines";
 export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
@@ -92,7 +92,7 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
   const cc=sphericalComponents(mask,w,h,false),clean=mask.map((v,i)=>v&&cc.parts[cc.labels[i]].n>=minIsland?1:0);
   let candidates:Pt[][];
   try{candidates=traceSphericalMask(clean,w,h);}catch{continue;}
-  if(!candidates.length||candidates.length>60){failure="The image contains "+candidates.length+" separate outlines; the current editable limit is 60.";continue;}
+  if(!candidates.length||candidates.length>MAX_APPROVED_COASTLINE_RINGS){if(!validated)failure="The image contains "+candidates.length+" separate outlines; the editable limit is "+MAX_APPROVED_COASTLINE_RINGS+". This includes small islands, not just major continents.";continue;}
   for(const tolerance of tolerances){
    const rings:Pt[][]=[];
    for(const ring of candidates){
