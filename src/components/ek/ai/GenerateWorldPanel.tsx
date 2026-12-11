@@ -15,7 +15,8 @@ import {canRenderGuided,guidedRequestSchema,guidedSilhouetteSetupSchema,guidedPr
 import {getGuidedAtlasDraft,changeGuidedAtlasDraft} from "@/lib/ek/ai/atlas-guided-draft.functions";
 import {generateAtlasRegionOverlay} from "@/lib/ek/ai/atlas-region-overlay.functions";
 import {getAtlasFinalArtwork} from "@/lib/ek/ai/atlas-region-overlay.functions";
-import {atlasFinalLabel,atlasFinalRequestLabel,type AtlasFinalArtist} from "@/lib/ek/atlas-final-artwork";
+import {atlasFinalLabel,atlasFinalRequestLabel,type AtlasFinalArtist,type AtlasFinalRenderSettings} from "@/lib/ek/atlas-final-artwork";
+import {DEFAULT_ATLAS_ENVIRONMENT,type AtlasEnvironmentStyle} from "@/lib/ek/atlas-environment-style";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { GLOBE_MAP_SIZES, isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { LAT_PRESETS } from "@/lib/ek/climate";
@@ -113,6 +114,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   const [artworkTrace,setArtworkTrace]=useState<{src:string;artworkId:string;revision:number;result:ReturnType<typeof traceArtworkCoastline>}|null>(null);
   useEffect(()=>()=>{if(originalArtwork?.startsWith("blob:"))URL.revokeObjectURL(originalArtwork);},[originalArtwork]);
   const comparisonForm=useRef<FormData|null>(null);
+  const renderedEnvironment=useRef<AtlasEnvironmentStyle|undefined>(undefined);
   const [physical,setPhysical]=useState(false);
   const [reviewVersion,setReviewVersion]=useState(0);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
@@ -285,7 +287,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
   async function go() {
     if(busy||guidedBusy||pending||requiresCoastline&&!approvedCoastlines)return;
     setTracked(null);opened.current=null;
-    setBusy(true); setErr(null); setQueueNotice(""); setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
+    setBusy(true); setErr(null); setQueueNotice(""); setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;renderedEnvironment.current=undefined;setImg(null); setFinal(false); setPlan(null); setRegions([]); setReviewed(false);setGeneratedSize(size);setGeneration(n=>n+1);generatedMeta.current = null; setStage("Spark is planning…");
     try {
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", mode === "sketch" ? "sketch" : "world");
@@ -372,15 +374,17 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     else if(activeJob.status==="failed"||activeJob.status==="expired"){setErr(activeJob.error??"Map generation could not finish.");setQueueNotice("");setTracked(null);}
   },[activeId,activeJob,busy]);
   useEffect(()=>{if(img&&final&&plan&&scrollToReview.current){scrollToReview.current=false;reviewRef.current?.scrollIntoView({block:"start",behavior:"smooth"});}},[generation,img,final,plan]);
-  async function renderGuided(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:{styleRef:string;direction:string}){
+  async function renderGuided(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:AtlasFinalRenderSettings){
     if(busy||guidedBusy||pending||!canRenderGuided(revision.draft)||revision.draft.request.projectId!==projectId)return;
-    setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
+    setTracked(null);opened.current=null;setBusy(true);setErr(null);setQueueNotice("");setPhysical(false);setOriginalArtwork(null);setNativeArtwork(null);comparisonForm.current=null;renderedEnvironment.current=undefined;setImg(null);setFinal(false);setPlan(null);setRegions([]);setReviewed(false);setGeneratedSize(revision.draft.request.size);setGeneration(n=>n+1);generatedMeta.current=null;
     try{
       setStage("Checking saved approvals…");
       const latest=await getGuided({data:{projectId}});
       if(scopeRef.current!==scope)return;
       if(latest.current?.revision!==revision.revision||!canRenderGuided(latest.current.draft))throw Error("The saved workspace changed. Refresh and review its approvals before rendering.");
       const {request,physical}=latest.current.draft;
+      const environment=local==="source"?latest.current.draft.sourceArtwork?.environment:local==="saved"?latest.current.draft.finalArtwork?.environment:artwork?.environment??DEFAULT_ATLAS_ENVIRONMENT;
+      renderedEnvironment.current=environment;
       const selectedStyle=local==="source"?(latest.current.draft.sourceArtwork?.styleRef??request.styleRef):local==="saved"?(latest.current.draft.finalArtwork?.styleRef??request.styleRef):(artwork?.styleRef??request.styleRef);
       const placements=materializeLoreBindings(latest.current.draft);
       if(placements?.items.length){
@@ -402,7 +406,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(typeof local==="string"){
         setStage(local==="source"||local==="saved"?"Opening saved original artwork…":atlasFinalLabel(local)+" · native high-resolution artwork…");
         let generated;
-        try{generated=local==="saved"||local==="source"?await getFinalArtwork({data:{projectId,expected:latest.current.revision,sourceArtwork:local==="source"}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:artwork?.direction??"",stage:"final",artist:local,styleRef:selectedStyle}});}
+        try{generated=local==="saved"||local==="source"?await getFinalArtwork({data:{projectId,expected:latest.current.revision,sourceArtwork:local==="source"}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:artwork?.direction??"",stage:"final",artist:local,styleRef:selectedStyle,environment}});}
         finally{void qc.invalidateQueries({queryKey:[ "atlas-guided-workspace",owner,projectId]});}
         if(!generated.ok)throw Error(generated.error);
         if(scopeRef.current!==scope)return;
@@ -425,7 +429,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(local===true){
         setStage("Rendering approved geography…");
         await new Promise<void>(resolve=>setTimeout(resolve,0));
-        const src=(await renderLayeredMap(approved,w,h,selectedStyle)).toDataURL("image/png");
+        const src=(await renderLayeredMap(approved,w,h,selectedStyle,undefined,environment)).toDataURL("image/png");
         if(scopeRef.current!==scope)return;setPhysical(true);setImg(src);setFinal(true);scrollToReview.current=true;return;
       }
       if(canQueue&&background){
@@ -453,7 +457,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     try{
       const [w,h]=generatedSize.split("x").map(Number),globe=isGlobeMapSize(generatedSize),style=String(comparisonForm.current?.get("style_ref")??generatedMeta.current?.styleRef??"builtin:painted");
       const source=texture&&originalArtwork?await loadImage(originalArtwork):undefined;
-      const rendered=globe?await renderLayeredMap(plan,w,h,style,source):renderPhysicalMap(plan,w,h,false);
+      const rendered=globe?await renderLayeredMap(plan,w,h,style,source,renderedEnvironment.current):renderPhysicalMap(plan,w,h,false);
       if(scopeRef.current!==scope)return;
       chooseArtwork(rendered.toDataURL("image/png"),true,globe?layeredStyleRef(style):undefined);setErr(null);
     }catch(e){if(scopeRef.current===scope)setErr(e instanceof Error?e.message:"The physical map could not be rendered.");}

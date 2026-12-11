@@ -1,23 +1,24 @@
 import type {WorldPlan} from "../world-plan";
 import type {Pt} from "../geometry";
+import type {AtlasEnvironmentStyle} from "../atlas-environment-style";
 import {layeredStyleRef,type LayeredRaster} from "../atlas-layered-render";
-function rasterize(plan:WorldPlan,styleRef:string,texture?:Uint8ClampedArray):Promise<LayeredRaster>{
+function rasterize(plan:WorldPlan,styleRef:string,texture?:Uint8ClampedArray,environment?:AtlasEnvironmentStyle):Promise<LayeredRaster>{
  return new Promise((resolve,reject)=>{
   let worker:Worker;try{worker=new Worker(new URL("../atlas-layered-render.worker.ts",import.meta.url),{type:"module"});}catch{reject(Error("Could not start the terrain renderer."));return;}
   const finish=()=>{clearTimeout(timer);worker.terminate();};
   const timer=setTimeout(()=>{finish();reject(Error("Layered terrain exceeded the preview limit."));},45000);
   worker.onmessage=e=>{finish();if(e.data?.ok)resolve(e.data.result);else reject(Error(e.data?.error??"Layered terrain failed."));};
   worker.onerror=()=>{finish();reject(Error("Layered terrain renderer failed."));};
-  worker.postMessage({plan,styleRef,texture});
+  worker.postMessage({plan,styleRef,texture,environment});
  });
 }
 /** Final composite: water -> masked land/biome/relief -> exact shore ink,
  * lakes and river courses. The artist can never move the canonical mask. */
-export async function renderLayeredMap(plan:WorldPlan,width:number,height:number,styleRef:string,texture?:HTMLImageElement):Promise<HTMLCanvasElement>{
+export async function renderLayeredMap(plan:WorldPlan,width:number,height:number,styleRef:string,texture?:HTMLImageElement,environment?:AtlasEnvironmentStyle):Promise<HTMLCanvasElement>{
  if(!plan.landmasses?.length||!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width>4096||height>2048||width!==2*height)throw Error("A 2:1 globe with approved geography is required.");
  let texturePixels:Uint8ClampedArray|undefined;
  if(texture){const c=document.createElement("canvas");c.width=1024;c.height=512;const ctx=c.getContext("2d");if(ctx){ctx.drawImage(texture,0,0,1024,512);texturePixels=ctx.getImageData(0,0,1024,512).data;}}
- const raster=await rasterize(plan,styleRef,texturePixels);
+ const raster=await rasterize(plan,styleRef,texturePixels,environment);
  const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;const ctx=canvas.getContext("2d");if(!ctx)throw Error("Could not composite world layers.");
  const image=(pixels:Uint8ClampedArray)=>{const c=document.createElement("canvas");c.width=raster.width;c.height=raster.height;const g=c.getContext("2d");if(!g)throw Error("Could not prepare terrain layer.");const d=g.createImageData(c.width,c.height);d.data.set(pixels);g.putImageData(d,0,0);return c;};
  const append=(pts:Pt[],close:boolean)=>{for(let i=0;i<pts.length;i++){const [x,y]=pts[i];if(i)ctx.lineTo(x*width,y*height);else ctx.moveTo(x*width,y*height);}if(close)ctx.closePath();};
