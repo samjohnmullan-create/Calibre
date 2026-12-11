@@ -253,7 +253,7 @@ export function mergeContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastli
   const e=catalog.continents[m.lore];
   if(!allowed.has(m.lore)||!e||occupied.has(m.anchor)||!validNamedContinentAnchor(e,m.anchor,coast))continue;
   const role=landmassRole(e);
-  if(largest&&(e.id===largest.entry.id?!largest.anchors.includes(m.anchor):largest.anchors.includes(m.anchor)))continue;
+  if(largest&&(e.id===largest.entry.id?!largest.anchors.includes(m.anchor):!assigned.has(largest.entry.id)&&largest.anchors.includes(m.anchor)))continue;
   // Only a named island chain may acquire multiple new outlines in one
   // automated match. Existing manual multi-outline choices remain intact.
   if(assigned.has(e.id)&&(role!=="islands"||!usedNew.has(m.lore)))continue;
