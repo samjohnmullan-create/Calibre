@@ -56,7 +56,8 @@ describe("named route placement",()=>{
 });
 describe("reviewed multi-stop roads in journey tools",()=>{
  const p="project",m="map",rs=[a,b,c],positions:Pt[]=[[.1,.5],[.2,.5],[.3,.5]];
- const ents=[...rs.map((id,i)=>({...e(id,"settlement",String(i)),project_id:p,start_year:null,end_year:null})),{...e(road,"road","Road"),project_id:p,start_year:null,end_year:null}];
+ const entry=(id:string,type:string,name:string)=>({id,project_id:p,type,name,is_secret:false,properties:[],start_year:null,end_year:null});
+ const ents=[...rs.map((id,i)=>entry(id,"settlement",String(i))),entry(road,"road","Road")];
  const feature=(id:string,lore_entry_id:string,kind:string,geometry:Pt[],style:Feature["style"]={})=>({id,project_id:p,map_id:m,lore_entry_id,kind,geometry,style,layer_id:null,valid_from:null,valid_to:null}) as Feature;
  const features=[...rs.map((id,i)=>feature(id,id,"marker",[positions[i]])),feature(road,road,"line",positions,{route:"road",named_route_version:1,route_stop_ids:rs,route_stop_indices:[0,1,2]})];
  const links=rs.map(id=>({...link(road,id,"connects"),project_id:p}));
