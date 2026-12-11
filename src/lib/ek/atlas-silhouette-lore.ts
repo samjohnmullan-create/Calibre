@@ -38,6 +38,12 @@ export function landmassRole(entry:CoastlineLoreEntry):LandmassRole{
  if(/^(a |an |the )?(volcanic )?(island (arc|chain|group)|archipelago)(?:\s|$|[.,])/.test(description))return "islands";
  return "major";
 }
+/** An explicit rank is a canon constraint, never inferred from a name. */
+export function landmassSizeRank(entry:CoastlineLoreEntry):number|null{
+ const props=Array.isArray(entry.properties)?entry.properties:[];
+ const raw=props.find(p=>p&&typeof p.key==="string"&&/^(landmass size rank|mainland size rank)$/i.test(p.key.trim()))?.value;
+ const rank=Number(raw);return Number.isInteger(rank)&&rank>=1&&rank<=24?rank:null;
+}
 export function coastlineLandmassCounts(entries:readonly CoastlineLoreEntry[],poles:PolarSettings){
  const continents=entries.filter(e=>e.type==="continent"),roles=continents.map(landmassRole);
  const mainland=roles.filter(r=>r==="major").length,polar=roles.filter(r=>r==="northPole"||r==="southPole").length,islands=roles.filter(r=>r==="islands").length;
@@ -45,5 +51,5 @@ export function coastlineLandmassCounts(entries:readonly CoastlineLoreEntry[],po
  return {entries:continents.length,mainland,polar,islands,landPoles,major:Math.max(1,mainland+landPoles)};
 }
 export function coastlineRoleText(entries:readonly CoastlineLoreEntry[]){
- return entries.filter(e=>e.type==="continent").map(e=>e.name.slice(0,100)+": "+({major:"major continental mainland",northPole:"north polar record; follow selected north pole type",southPole:"south polar record; follow selected south pole type",islands:"secondary island chain, not a separate major mainland"})[landmassRole(e)]).join("; ");
+ return entries.filter(e=>e.type==="continent").map(e=>e.name.slice(0,100)+": "+({major:"major continental mainland",northPole:"north polar record; follow selected north pole type",southPole:"south polar record; follow selected south pole type",islands:"secondary island chain, not a separate major mainland"})[landmassRole(e)]+(landmassRole(e)==="major"&&landmassSizeRank(e)===1?"; MUST be the largest non-polar mainland by spherical surface area":landmassRole(e)==="major"&&landmassSizeRank(e)!==null?"; relative mainland size rank "+landmassSizeRank(e):"")).join("; ");
 }
