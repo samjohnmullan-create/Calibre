@@ -10,7 +10,7 @@ import { polygonArea } from "./landmass";
 import {clipBiomeProposalToDryLand,MAX_BIOME_ZONE_VERTICES,MAX_BIOME_ZONE_TOTAL} from "./map-biome-clipping";
 import {polarSettingsSchema,type PolarSettings} from "./polar-settings";
 import {terrainDetailSchema} from "./terrain-detail";
-import {MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,PROCEDURAL_COASTLINE_VERTICES} from "./approved-coastlines";
+import {MAX_APPROVED_COASTLINE_RINGS,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,PROCEDURAL_COASTLINE_VERTICES} from "./approved-coastlines";
 
 const point = z.object({ x: z.number(), y: z.number() });
 const geographyVariationSchema = z.object({ landShares: z.array(z.number().positive()).min(1).max(99), layoutSeed: z.number().int().nonnegative() });
@@ -138,7 +138,7 @@ const tuplePoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
 export const worldPlanInputSchema = z.object({
   layerBasis:atlasLayerBasisSchema.optional(),generationOverlays:generationOverlaysSchema.optional(),seasonalClimate:seasonalClimateSettingsSchema.optional(),climateFeedback:z.literal("circulation-v1").optional(),
   sourceImagePath: z.string().optional(),
-  landmasses: z.array(landRing).min(1).max(100).refine(rings=>rings.every(r=>r.length<=PROCEDURAL_COASTLINE_VERTICES)||rings.reduce((n,r)=>n+r.length,0)<=MAX_APPROVED_COASTLINE_TOTAL,"Detailed coastline vertex budget exceeded.").optional(),
+  landmasses: z.array(landRing).min(1).max(MAX_APPROVED_COASTLINE_RINGS).refine(rings=>rings.every(r=>r.length<=PROCEDURAL_COASTLINE_VERTICES)||rings.reduce((n,r)=>n+r.length,0)<=MAX_APPROVED_COASTLINE_TOTAL,"Detailed coastline vertex budget exceeded.").optional(),
   requestedBiomes: requestedBiomesSchema.optional(),
   biomeZoneReview:biomeZoneReviewSchema.optional(),
   customBiomes: z.array(z.object({ id: z.string().regex(LORE_BIOME_ID), entryId: z.string().uuid(), name: z.string().max(80), kind: z.string().max(80), fantasy: z.boolean(), color: z.string().refine(isHexColor), analogue: z.string().max(40).optional(), look: z.string().max(300) })).max(20).optional(),

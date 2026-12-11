@@ -1,7 +1,7 @@
 import type {Pt} from "./geometry";
 import {sphericalMask,traceSphericalMask,simplifySphericalRing,sphericalComponents} from "./spherical-crust";
 import {plannedLandMask} from "./world-geography";
-import {approvedCoastlinesSchema,PROCEDURAL_COASTLINE_VERTICES,PROCEDURAL_COASTLINE_TOTAL} from "./approved-coastlines";
+import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_RINGS,PROCEDURAL_COASTLINE_VERTICES,PROCEDURAL_COASTLINE_TOTAL} from "./approved-coastlines";
 import {assertApprovedCoastlines,coastlineStats} from "./coastline-study";
 import {loreBoundary} from "./lore-drafts";
 import type {ProceduralCoastlineSettings} from "./procedural-coastlines";
@@ -30,7 +30,7 @@ export function generateNaturalCoastlines(settings:ProceduralCoastlineSettings){
 function candidate(settings:ProceduralCoastlineSettings,requestedSeed:number){
  const sample=sphericalMask(settings,W,H);
  const raw=traceSphericalMask(sample.mask,W,H);
- if(!raw.length||raw.length>60)throw Error("Too many disconnected coastline fragments.");
+ if(!raw.length||raw.length>MAX_APPROVED_COASTLINE_RINGS)throw Error("Too many disconnected coastline fragments.");
  for(const base of [.0018,.0028,.0045,.007]){
   const rings:Pt[][]=[];
   for(const ring of raw){
