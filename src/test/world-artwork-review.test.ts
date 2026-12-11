@@ -4,6 +4,7 @@ import {earthLandMask,EARTH_W,EARTH_H} from "@/lib/ek/atlas-earth-screen";
 import { describe,expect,it } from "vitest";
 import { makeWorldPlan,type WorldPlanDraft } from "@/lib/ek/world-plan";
 import { reviewWorldArtwork,riverClimb,blocksPlannedArtwork } from "@/lib/ek/world-artwork-review";
+import {plannedLandMask} from "@/lib/ek/world-geography";
 
 const width=100,height=50;
 const base:WorldPlanDraft={lowlandM:80,peaks:[],ridges:[],plateaus:[],rivers:[],lakes:[],biomes:[],notes:""};
@@ -126,4 +127,52 @@ it("recognises pale floating ice beyond the schematic ice edge but does not eras
  rgba.set([216,188,112,255],(9*w+3)*4);
  correctFloatingPolarIce(mask,rgba,w,h,land,{north:"ice",south:"land"},(_,y)=>y<.075);
  expect(mask[9*w+1]).toBe(0);expect(mask[9*w+2]).toBe(1);expect(mask[9*w+3]).toBe(1);expect(mask[25*w+1]).toBe(1);expect(mask[99*w+1]).toBe(1);
+});
+
+
+describe("snow-aware artwork review",()=>{
+ it("recognises shaded snow and glacier-covered terrain without accepting saturated shallows as land",()=>{
+  const w=100,h=50,rgba=new Uint8ClampedArray(w*h*4);
+  const plan=makeWorldPlan({...base,landmasses:[
+   [{x:0,y:.82},{x:1,y:.82},{x:1,y:1},{x:0,y:1}],
+   [{x:.25,y:.15},{x:.7,y:.15},{x:.7,y:.55},{x:.25,y:.55}]
+  ]},{north:90,south:-90},40000);
+  // Use the same pixel-centre/half-open convention as the saved plan.
+  // Strict inequalities in a hand-built mask omit boundary-centre rows.
+  const expected=plannedLandMask(plan,w,h);
+  const snow=[[131,150,171],[168,186,201],[194,211,225],[140,156,153],[113,139,132]];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x,land=expected[i];
+   const color=land?(y>=41||y<15?snow[(x+y)%snow.length]:[140,153,83]):y>=39?[65,187,181]:[24,82,132];
+   rgba.set([...color,255],i*4);
+  }
+  const observed=artworkLandMask(rgba,w,h);
+  expect(observed).toEqual(expected);
+  const report=reviewWorldArtwork(plan,observed,w,h,true);
+  expect(report.landOverlap).toBe(1);
+  expect(blocksPlannedArtwork(report,true)).toBe(false);
+ });
+ it("continues to reject an actual displacement of the snowy landmass",()=>{
+  const w=100,h=50,rgba=new Uint8ClampedArray(w*h*4);
+  const plan=makeWorldPlan({...base,landmasses:[[{x:.1,y:.1},{x:.4,y:.1},{x:.4,y:.45},{x:.1,y:.45}]]},{north:90,south:-90},40000);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   rgba.set(x>=65&&x<95&&y>=5&&y<22?[168,186,201,255]:[20,75,125,255],(y*w+x)*4);
+  }
+  const report=reviewWorldArtwork(plan,artworkLandMask(rgba,w,h),w,h,true);
+  expect(report.landOverlap).toBe(0);
+  expect(blocksPlannedArtwork(report,true)).toBe(true);
+ });
+ it("does not let pale permanent land defeat floating sea-ice correction",()=>{
+  const w=100,h=50,rgba=new Uint8ClampedArray(w*h*4),mainland=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x;
+   if(y>=42)mainland[i]=1;
+   rgba.set(y<3||mainland[i]?[180,200,214,255]:[25,85,135,255],i*4);
+  }
+  const observed=artworkLandMask(rgba,w,h);
+  expect(observed[1*w+5]).toBe(1);
+  correctFloatingPolarIce(observed,rgba,w,h,mainland,{north:"ice",south:"land"},(_,y)=>y<.075);
+  expect(observed[1*w+5]).toBe(0);
+  expect(observed[48*w+5]).toBe(1);
+ });
 });
