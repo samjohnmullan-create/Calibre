@@ -4,6 +4,7 @@ import {toast} from "sonner";
 import { withWakeLock } from "@/lib/ek/wake-lock";
 
 export async function imageResponseError(response: Response): Promise<string> {
+  if(response.status===413)return "The image request exceeds the server upload limit. Use fewer or smaller references. No automatic retry was sent.";
   const fallback = `Spark image generation failed (${response.status}).`;
   const contentType = response.headers.get("Content-Type") ?? "";
   if (/html/i.test(contentType)) return fallback + " The server returned an error page.";
@@ -59,7 +60,8 @@ async function runStream(
   }
 
   if (/html/i.test(res.headers.get("Content-Type") ?? "")) throw new Error("Spark returned a web page instead of an image. Please try again.");
-  const noReplay = endpoint === "/api/generate-figure" || endpoint === "/api/generate-clothing";
+  // Every generation endpoint may already have charged or submitted a job.
+  // An empty response is ambiguous, never consent for a second paid request.
   let sawCompleted = false;
   const format = res.headers.get("X-Image-Format");
   const imageType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
@@ -116,18 +118,7 @@ async function runStream(
   }
   signal?.throwIfAborted();
   if (streamError) throw new Error(streamError);
-  if (!sawAnyEvent) {
-    if (noReplay || res.headers.get("X-Image-Replay") === "disabled") throw new Error("Spark image generation did not finish. No automatic retry was sent.");
-    const replay = await send(false);
-    if (!replay.ok) {
-      throw new Error(await imageResponseError(replay));
-    }
-    const json = (await replay.json()) as { data?: { b64_json?: string }[] };
-    const b64 = json.data?.[0]?.b64_json;
-    if (!b64) throw new Error("Image generation returned no image");
-    onFrame(`data:image/png;base64,${b64}`, true);
-    return;
-  }
+  if(!sawAnyEvent)throw new Error("Spark image generation did not finish. No automatic retry was sent. Check Activity before trying again.");
   if (!sawCompleted) throw new Error("Image stream ended without a completed event");
   if(res.headers.get("X-Spark-Prompt-Mode")==="compact")toast.info("Spark used a compact image brief", {description:"The selected engine needs shorter prompts. Optional lore was condensed; your saved lore is unchanged."});
 }

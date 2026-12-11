@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { sparkCatalogue, sparkImageTrial, sparkRunpodTrial, sparkModelLibrary, sparkModelLibraryAction } from "@/lib/ek/ai/spark-admin.functions";
+import { sparkCatalogue, sparkRuntimeReadiness,sparkImageTrial, sparkRunpodTrial, sparkModelLibrary, sparkModelLibraryAction } from "@/lib/ek/ai/spark-admin.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -122,6 +122,12 @@ function PriceRow({ label, coins, onSave }: { label: string; coins: number; onSa
   );
 }
 
+function SparkRuntimePanel(){
+ const load=useServerFn(sparkRuntimeReadiness),[open,setOpen]=useState(false),q=useQuery({queryKey:["admin","spark-runtime-readiness"],queryFn:()=>load(),enabled:open,staleTime:60000,retry:false});
+ const labels={listed:"Listed",missing:"Not available / listed",unknown:"Not verified",configured:"Configured",disabled:"Disabled",ready:"Check passed",attention:"Needs attention"};
+ return <details className="rounded-lg border p-3 space-y-2" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary className="cursor-pointer font-medium">Spark runtime readiness · free checks</summary><p className="text-xs text-muted-foreground">Checks the deployed account, current model catalogues, coin prices, queue flags and Runpod worker health. No prompts, artwork, recordings or paid jobs are sent. A listed model or enabled queue is not proof that inference succeeds.</p>{open&&(q.isPending?<p className="text-xs">Checking deployed configuration…</p>:q.isError?<p role="alert" className="text-sm text-destructive">Readiness check could not be completed.</p>:<div className="divide-y">{q.data.checks.map(c=><div key={c.label} className="py-2 space-y-1"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">{c.label}</span><span className="text-xs text-muted-foreground">{labels[c.status]}</span></div><p className="text-xs break-words text-muted-foreground">{c.detail}</p></div>)}</div>)}{open&&<Button size="sm" variant="outline" disabled={q.isFetching} onClick={()=>void q.refetch()}>Refresh readiness</Button>}</details>;
+}
+
 function SparkControlCentre() {
   const load = useServerFn(sparkCatalogue);
   const [search, setSearch] = useState("");
@@ -131,6 +137,7 @@ function SparkControlCentre() {
   const price = (v: string) => v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? "$" + (Number(v) * 1000000).toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—";
   return <section className="space-y-4 rounded-xl border bg-card p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Spark Control Centre</h2><p className="text-sm text-muted-foreground">Primary provider: OpenRouter</p></div><Button onClick={() => catalogue.refetch()} disabled={catalogue.isFetching}>{catalogue.isFetching ? "Checking…" : "Refresh models"}</Button></div>
+    <SparkRuntimePanel/>
     {catalogue.data?.connected && <p role="status" className="text-sm">OpenRouter connected · {catalogue.data.models.length} models found</p>}
     {catalogue.data?.error && catalogue.data.connected && <p role="status" className="text-sm text-muted-foreground">{catalogue.data.error}</p>}
     {catalogue.isError && <p role="alert" className="text-sm text-destructive">Connection check failed. Please retry.</p>}
@@ -225,7 +232,7 @@ function ImageLab({ models, runpodConfigured, loading, imageError }: {
     <h3 className="text-lg font-semibold">Spark Image Lab</h3>
     <p className="text-sm text-muted-foreground">Compare up to three image models with the same prompt. A new Runpod checkpoint may need several minutes to load.</p>
     {loading && <p role="status" className="text-sm text-muted-foreground">Checking image providers…</p>}
-    {runpodConfigured === false && <p role="status" className="text-sm text-muted-foreground">To enable Runpod, add <code>RUNPOD_API_KEY</code> to the Calibre Node.js app in cPanel and restart it.</p>}
+    {runpodConfigured === false && <p role="status" className="text-sm text-muted-foreground">To enable Runpod, configure <code>RUNPOD_API_KEY</code> in the production server environment and redeploy.</p>}
     {imageError && <p role="status" className="text-sm text-muted-foreground">{imageError}</p>}
     {!loading && !imageError && models.length === 0 && <p className="text-sm text-muted-foreground">OpenRouter returned no text-to-image models.</p>}
     <fieldset disabled={busy} className="space-y-3">

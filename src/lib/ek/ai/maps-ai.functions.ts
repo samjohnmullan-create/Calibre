@@ -5,6 +5,7 @@ import type { StyleRules } from "@/lib/ek/map-styles";
 import { z } from "zod";
 import { cleanRing, MAP_AREA_TYPES, roughBoundary } from "@/lib/ek/lore-drafts";
 import { pointInPolygon, type Pt } from "@/lib/ek/geometry";
+import {scopedAtlasLore,validSparkPoint,validatedSparkRoute} from "@/lib/ek/atlas-spark-validation";
 import { resolveGridPoint } from "@/lib/ek/map-grid";
 
 const checkImage = (u: unknown) => typeof u === "string" && u.startsWith("data:image/") && u.length < 3_000_000;
@@ -13,9 +14,11 @@ const checkImage = (u: unknown) => typeof u === "string" && u.startsWith("data:i
 export const deriveStyle = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { mapId: string; imageDataUrl: string }) => { if (!checkImage(d.imageDataUrl)) throw new Error("Bad image"); return d; })
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "text", async (mode) => {
-    const { data: map } = await context.supabase.from("maps").select("id, name").eq("id", data.mapId).maybeSingle();
-    if (!map) return { ok: false as const, error: "Map not found." };
+  .handler(async ({ data, context }) => {
+    const {editableSparkMap}=await import("./map-context.server");
+    const map=await editableSparkMap(context.supabase,data.mapId);
+    if(!map)return {ok:false as const,error:"Map unavailable or editor access required."};
+    return (await import("./coins.server")).charged(context.userId, "text", async(mode)=>{
     const { runStructured, GatewayError } = await import("./seed.server");
     const schema = z.object({
       palette: z.object({ land: z.string(), water: z.string(), ink: z.string(), accent: z.string(), paper: z.string() }),
@@ -30,16 +33,20 @@ export const deriveStyle = createServerFn({ method: "POST" })
       const rules: StyleRules = { ...r, typography: "none" };
       return { ok: true as const, rules };
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Couldn't study that map." }; }
-  }));
+    });
+  });
 
 /** After generation, propose places visible on the new map, as drafts for review. */
 export const suggestPlaces = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { mapId: string; imageDataUrl: string; existing: string[] }) => { if (!checkImage(d.imageDataUrl)) throw new Error("Bad image"); return { ...d, existing: (d.existing ?? []).slice(0, 60) }; })
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "text", async (mode) => {
-    const { data: map } = await context.supabase.from("maps").select("id, name, scale, project_id").eq("id", data.mapId).maybeSingle();
-    if (!map) return { ok: false as const, error: "Map not found." };
-    const { data: names } = await context.supabase.from("lore_entries").select("name").eq("project_id", map.project_id).limit(80);
+  .handler(async ({ data, context }) => {
+    const {editableSparkMap}=await import("./map-context.server");
+    const map=await editableSparkMap(context.supabase,data.mapId);
+    if(!map)return {ok:false as const,error:"Map unavailable or editor access required."};
+    return (await import("./coins.server")).charged(context.userId, "text", async(mode)=>{
+    const { data: nameRows,error:nameError } = await context.supabase.from("lore_entries").select("name,realm_id,is_secret,properties").eq("project_id", map.project_id).eq("is_secret",false).limit(200);
+    if(nameError)return {ok:false as const,error:"Could not read map lore."};const names=scopedAtlasLore(nameRows??[],map.realm_id).slice(0,80);
     const { runStructured, GatewayError } = await import("./seed.server");
     const schema = z.object({ places: z.array(z.object({ name: z.string(), kind: z.enum(["town", "poi", "district", "landmark"]), x: z.number(), y: z.number(), summary: z.string() })) });
     try {
@@ -49,7 +56,8 @@ export const suggestPlaces = createServerFn({ method: "POST" })
         `Map: ${map.name} (${map.scale}). Already placed here: ${data.existing.join(", ") || "nothing"}. Existing lore names: ${(names ?? []).map((n) => n.name).join(", ")}`, data.imageDataUrl, modelFor("vision", mode), effortFor(mode));
       return { ok: true as const, places: r.places.filter((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1).slice(0, 8) };
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Couldn't study the map." }; }
-  }));
+    });
+  });
 
 const gridInput = z.object({ cols: z.number().int().min(1).max(26), rows: z.number().int().min(1).max(26) });
 const ring = z.array(z.tuple([z.number(), z.number()])).min(3).max(400);
@@ -68,13 +76,15 @@ const placeInput = z.object({
 export const placeExistingLore = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => { const v = placeInput.parse(d); return { ...v, entryIds: [...new Set(v.entryIds)].slice(0, 40) }; })
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "text", async (mode) => {
-    const { data: map } = await context.supabase.from("maps").select("id, name, scale, project_id").eq("id", data.mapId).maybeSingle();
-    if (!map) return { ok: false as const, error: "Map not found." };
+  .handler(async ({ data, context }) => {
+    const {editableSparkMap}=await import("./map-context.server");
+    const map=await editableSparkMap(context.supabase,data.mapId);
+    if(!map)return {ok:false as const,error:"Map unavailable or editor access required."};
+    return (await import("./coins.server")).charged(context.userId, "text", async(mode)=>{
     if (!data.entryIds.length) return { ok: true as const, places: [] };
-    const { data: rows, error } = await context.supabase.from("lore_entries").select("id, name, type, summary, properties").eq("project_id", map.project_id).in("id", data.entryIds);
+    const { data: rows, error } = await context.supabase.from("lore_entries").select("id, name, type, summary, properties, realm_id, is_secret").eq("project_id", map.project_id).eq("is_secret",false).in("id", data.entryIds);
     if (error) return { ok: false as const, error: "Couldn't read your places." };
-    const entries = rows ?? [];
+    const entries = scopedAtlasLore(rows??[],map.realm_id);
     if (!entries.length) return { ok: true as const, places: [] };
     const { runStructured, GatewayError } = await import("./seed.server");
     const { readLatitudes, geoFacts, mapReadingGuide, REAL_WORLD_NOTE } = await import("./map-context.server");
@@ -82,8 +92,8 @@ export const placeExistingLore = createServerFn({ method: "POST" })
     if (linkError) return { ok: false as const, error: "Couldn't read your place relationships." };
     const parents = data.parents.flatMap((a) => { const geometry = cleanRing(a.geometry); return geometry ? [{ ...a, geometry }] : []; });
     const parentIds = [...new Set([...(links ?? []).map((l) => l.target_id), ...parents.map((a) => a.entryId)])].filter((id) => !entries.some((e) => e.id === id));
-    const { data: parentRows } = parentIds.length ? await context.supabase.from("lore_entries").select("id, name, type").eq("project_id", map.project_id).in("id", parentIds) : { data: [] };
-    const nameOf = (id: string) => entries.find((e) => e.id === id)?.name ?? parentRows?.find((e) => e.id === id)?.name;
+    const { data: parentRows } = parentIds.length ? await context.supabase.from("lore_entries").select("id, name, type, realm_id, is_secret, properties").eq("project_id", map.project_id).eq("is_secret",false).in("id", parentIds) : { data: [] };
+    const nameOf = (id: string) => entries.find((e) => e.id === id)?.name ?? scopedAtlasLore(parentRows??[],map.realm_id).find((e) => e.id === id)?.name;
     const parentOf = (id: string) => (links ?? []).filter((l) => l.source_id === id).map((l) => l.target_id);
     const latitudes = await readLatitudes(context.supabase, map.project_id, map.id);
     const schema = z.object({ places: z.array(z.object({ ref: z.number(), cell: z.string(), x: z.number(), y: z.number(), reason: z.string(), outline: z.array(z.object({ x: z.number(), y: z.number() })) })).max(40) });
@@ -113,7 +123,7 @@ export const placeExistingLore = createServerFn({ method: "POST" })
         seen.add(e.id);
         const area = MAP_AREA_TYPES.includes(e.type);
         let geometry = area ? roughBoundary(e.type, p.outline.map((v): Pt => [v.x, v.y])) : undefined;
-        const parent = parents.find((a) => parentOf(e.id).includes(a.entryId));
+        const parent = parents.find((a) => !!nameOf(a.entryId)&&parentOf(e.id).includes(a.entryId));
         const parentName = parent ? nameOf(parent.entryId) ?? "its parent" : "";
         let warning: string | undefined;
         if (parent && !pointInPolygon(at, parent.geometry)) {
@@ -137,19 +147,22 @@ export const placeExistingLore = createServerFn({ method: "POST" })
       });
       return { ok: true as const, places };
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Couldn't study the map." }; }
-  }));
+    });
+  });
 
 /** Trace a route across the map image between the user's points, following terrain sensibly. */
 export const traceRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { mapId: string; imageDataUrl: string; points: [number, number][]; routeHint: string; water: boolean }) => {
     if (!checkImage(d.imageDataUrl)) throw new Error("Bad image");
-    if (!Array.isArray(d.points) || d.points.length < 2 || d.points.length > 40) throw new Error("A route needs 2–40 points");
+    if (!Array.isArray(d.points) || d.points.length < 2 || d.points.length > 40 || !d.points.every(validSparkPoint)) throw new Error("A route needs 2–40 points");
     return { ...d, routeHint: String(d.routeHint).slice(0, 200), points: d.points.map(([x, y]) => [Number(x), Number(y)] as [number, number]) };
   })
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "text", async (mode) => {
-    const { data: map } = await context.supabase.from("maps").select("id, name, scale").eq("id", data.mapId).maybeSingle();
-    if (!map) return { ok: false as const, error: "Map not found." };
+  .handler(async ({ data, context }) => {
+    const {editableSparkMap}=await import("./map-context.server");
+    const map=await editableSparkMap(context.supabase,data.mapId);
+    if(!map)return {ok:false as const,error:"Map unavailable or editor access required."};
+    return (await import("./coins.server")).charged(context.userId, "text", async(mode)=>{
     const { runStructured, GatewayError } = await import("./seed.server");
     const schema = z.object({ points: z.array(z.object({ x: z.number(), y: z.number() })) });
     const fmt = (p: [number, number]) => `(${p[0].toFixed(3)}, ${p[1].toFixed(3)})`;
@@ -161,12 +174,12 @@ export const traceRoute = createServerFn({ method: "POST" })
           ? "This is a water route: stay entirely on sea, lake or navigable river; hug coasts where sensible and round headlands; never cross land."
           : "This is a land route: follow valleys, coasts and passes; avoid crossing mountains, open water and dense swamp; cross rivers at narrow points or fords; gentle natural curves, no zig-zags."),
         `Map: ${map.name} (${map.scale}). Route type: ${data.routeHint}. Given points in order: ${data.points.map(fmt).join(" → ")}`, data.imageDataUrl, modelFor("vision", mode), effortFor(mode));
-      const pts = r.points.map((p) => [Math.min(1, Math.max(0, p.x)), Math.min(1, Math.max(0, p.y))] as [number, number]);
-      if (pts.length < 2) return { ok: false as const, error: "Spark couldn't find a route." };
-      pts[0] = data.points[0]; pts[pts.length - 1] = data.points[data.points.length - 1];
-      return { ok: true as const, points: pts.slice(0, 60) };
+      const pts=validatedSparkRoute(r.points.map(p=>[p.x,p.y]),data.points);
+      if(!pts)return {ok:false as const,error:"Spark could not retain every route waypoint in order. The original route is unchanged; try the terrain planner."};
+      return {ok:true as const,points:pts};
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Couldn't trace the route." }; }
-  }));
+    });
+  });
 
 const matchInput = z.object({
   mapId: z.string().uuid(), imageDataUrl: imageInput, grid: gridInput,
@@ -183,27 +196,30 @@ const matchInput = z.object({
 export const matchContinents = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => matchInput.parse(d))
-  .handler(async ({ data, context }) => (await import("./coins.server")).charged(context.userId, "quick", async (mode) => {
-    const { data: map } = await context.supabase.from("maps").select("id, name, scale, project_id").eq("id", data.mapId).maybeSingle();
-    if (!map) return { ok: false as const, error: "Map not found." };
+  .handler(async ({ data, context }) => {
+    const {editableSparkMap}=await import("./map-context.server");
+    const map=await editableSparkMap(context.supabase,data.mapId);
+    if(!map)return {ok:false as const,error:"Map unavailable or editor access required."};
+    return (await import("./coins.server")).charged(context.userId, "quick", async(mode)=>{
     const ids = [...new Set(data.entryIds)];
     const { data: rows, error } = ids.length
-      ? await context.supabase.from("lore_entries").select("id, name, summary, properties").eq("project_id", map.project_id).eq("type", "continent").in("id", ids)
+      ? await context.supabase.from("lore_entries").select("id, name, summary, properties, realm_id, is_secret").eq("project_id", map.project_id).eq("is_secret",false).eq("type", "continent").in("id", ids)
       : { data: [], error: null };
     if (error) return { ok: false as const, error: "Couldn't read your continents." };
-    const continents = rows ?? [];
+    const continents = scopedAtlasLore(rows??[],map.realm_id);
     if (!continents.length && !data.wantNames) return { ok: true as const, matches: [] };
     const { data: inside } = continents.length
       ? await context.supabase.from("entity_relationships").select("source_id, target_id").eq("project_id", map.project_id).eq("rel_type", "located_within").in("target_id", continents.map((c) => c.id)).limit(200)
       : { data: [] };
     const insideIds = [...new Set((inside ?? []).map((l) => l.source_id))].slice(0, 120);
-    const { data: insideRows } = insideIds.length ? await context.supabase.from("lore_entries").select("id, name, type").eq("project_id", map.project_id).in("id", insideIds) : { data: [] };
-    const { data: tone } = await context.supabase.from("lore_entries").select("name, type").eq("project_id", map.project_id).eq("is_secret", false).limit(80);
+    const { data: insideRows } = insideIds.length ? await context.supabase.from("lore_entries").select("id, name, type, realm_id, is_secret, properties").eq("project_id", map.project_id).eq("is_secret",false).in("id", insideIds) : { data: [] };
+    const {data:toneRows,error:toneError}=await context.supabase.from("lore_entries").select("name,type,realm_id,is_secret,properties").eq("project_id",map.project_id).eq("is_secret",false).limit(200);
+    if(toneError)return {ok:false as const,error:"Could not read map naming context."};const tone=scopedAtlasLore(toneRows??[],map.realm_id).slice(0,80);
     const { runStructured, GatewayError } = await import("./seed.server");
     const { readLatitudes, geoFacts, mapReadingGuide, REAL_WORLD_NOTE } = await import("./map-context.server");
     const latitudes = await readLatitudes(context.supabase, map.project_id, map.id);
     const list = continents.map((c, i) => {
-      const holds = (inside ?? []).filter((l) => l.target_id === c.id).map((l) => insideRows?.find((e) => e.id === l.source_id)).filter((e): e is NonNullable<typeof e> => !!e).slice(0, 10).map((e) => `${e.name} (${e.type})`);
+      const holds = (inside ?? []).filter((l) => l.target_id === c.id).map((l) => scopedAtlasLore(insideRows??[],map.realm_id).find((e) => e.id === l.source_id)).filter((e): e is NonNullable<typeof e> => !!e).slice(0, 10).map((e) => `${e.name} (${e.type})`);
       const facts = geoFacts(c.properties);
       return `${i + 1}. ${c.name}${c.summary ? ` — ${String(c.summary).slice(0, 220)}` : ""}${facts ? ` [${facts}]` : ""}${holds.length ? ` Contains: ${holds.join(", ")}.` : ""}`;
     }).join("\n");
@@ -229,14 +245,16 @@ export const matchContinents = createServerFn({ method: "POST" })
         const found = l.continents.flatMap((c) => {
           const entry = Number.isInteger(c.ref) ? continents[c.ref - 1] : undefined;
           if (!entry || used.has(entry.id)) return [];
-          used.add(entry.id);
           const at = resolveGridPoint(data.grid, c.cell, c.x, c.y);
+          if(!at)return [];
+          used.add(entry.id);
           const geometry = roughBoundary("continent", c.outline.map((v): Pt => [v.x, v.y]));
-          return [{ entryId: entry.id, x: at?.[0] ?? 0.5, y: at?.[1] ?? 0.5, ...(geometry ? { geometry } : {}) }];
+          return [{ entryId: entry.id, x: at[0], y: at[1], ...(geometry ? { geometry } : {}) }];
         });
         const name = l.name.trim().slice(0, 60);
         return [{ n: l.n, continents: found, reason: l.reason.trim().slice(0, 160), ...(data.wantNames && !found.length && name && !taken.has(name.toLowerCase()) ? { name } : {}) }];
       });
       return { ok: true as const, matches };
     } catch (e) { return { ok: false as const, error: e instanceof GatewayError ? e.message : "Couldn't read the continents on this map." }; }
-  }));
+    });
+  });

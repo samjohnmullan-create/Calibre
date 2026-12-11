@@ -32,3 +32,27 @@ export function mapReadingGuide(grid: MapGrid, latitudes: Latitudes | null): str
 
 /** Maps may be invented or real; real coastlines and names should be placed where they truly are. */
 export const REAL_WORLD_NOTE = "The map may be an invented world or real-world geography. If the coastlines and the author's names match real places, put each where it truly is; otherwise rely on the artwork, the lore and the relationships given. The grid, numbers and name tags were added for you and are not part of the map.";
+
+/** Check project-editor access before a legacy map Spark action reserves
+ * coins. Resolve inherited realm from scoped ancestors, never another project. */
+export async function editableSparkMap(db:Client,id:string){
+ const r=await db.from("maps").select("id,name,description,scale,project_id,lore_entry_id,realm_id,parent_map_id").eq("id",id).maybeSingle();
+ if(r.error||!r.data)return null;
+ const map=r.data,access=await db.rpc("can_edit_project",{_project:map.project_id});if(access.error||!access.data)return null;
+ if(map.realm_id)return map;
+ let current:typeof map|null=map;const seen=new Set<string>();
+ while(current&&!seen.has(current.id)&&seen.size<20){
+  seen.add(current.id);
+  if(current.realm_id)return {...map,realm_id:current.realm_id};
+  if(current.lore_entry_id){
+   const linked=await db.from("lore_entries").select("realm_id").eq("project_id",map.project_id).eq("id",current.lore_entry_id).maybeSingle();
+   if(linked.error)return null;if(linked.data?.realm_id)return {...map,realm_id:linked.data.realm_id};
+  }
+  if(!current.parent_map_id)break;
+  const parent=await db.from("maps").select("id,name,description,scale,project_id,lore_entry_id,realm_id,parent_map_id").eq("project_id",map.project_id).eq("id",current.parent_map_id).maybeSingle();
+  if(parent.error||!parent.data)return null;current=parent.data;
+ }
+ const realms=await db.from("realms").select("id").eq("project_id",map.project_id).limit(2);
+ if(realms.error)return null;
+ return {...map,realm_id:realms.data?.length===1?realms.data[0].id:null};
+}

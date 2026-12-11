@@ -179,3 +179,5 @@ it("retires unconstrained AI silhouette generation before charging or calling a 
   expect(refund).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
 });
+
+it("returns an actionable failure when coin reservation is unavailable, without calling an image provider",async()=>{reserve.mockRejectedValueOnce(new Error("ledger unavailable"));const provider=vi.fn();vi.stubGlobal("fetch",provider);const response=await handleMapArtworkRequest(request("world","1536x1024"));expect(response.status).toBe(503);expect(await response.text()).toMatch(/coin accounting/);expect(provider).not.toHaveBeenCalled();});
