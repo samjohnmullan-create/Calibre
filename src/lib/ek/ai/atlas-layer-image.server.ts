@@ -1,5 +1,6 @@
 import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {layeredRaster} from "../atlas-layered-render";
+import {SHORE_SAND,SHORE_ESTUARY} from "../atlas-coastal-materials";
 import {atlasEnvironmentPrompt,DEFAULT_ATLAS_ENVIRONMENT,type AtlasEnvironmentStyle} from "../atlas-environment-style";
 import {paddedRegionReference,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
 import type {GuidedDraft} from "../atlas-guided-draft";
@@ -29,7 +30,7 @@ export function layerReference(frame:{width:number;height:number;rgba:Uint8Clamp
  * terrain. The guide is not the final output and is never imported instead
  * of the native AI result. All artists see the same source and orientation. */
 export function atlasFinalEditRaster(plan:WorldPlan,environment:AtlasEnvironmentStyle=DEFAULT_ATLAS_ENVIRONMENT){
- const {width,height,land,water,mainland,wet}=layeredRaster(plan,"builtin:painted",1024,undefined,environment);
+ const {width,height,land,water,mainland,wet,shoreMaterials}=layeredRaster(plan,"builtin:painted",1024,undefined,environment);
  const rgba=water.slice();
  for(let i=0;i<wet.length;i++){
   if(wet[i])rgba.set(land.subarray(i*4,i*4+4),i*4);
@@ -41,7 +42,9 @@ export function atlasFinalEditRaster(plan:WorldPlan,environment:AtlasEnvironment
   const i=y*width+x;
   if(!wet[i])continue;
   if(wet[y*width+(x+width-1)%width]&&wet[y*width+(x+1)%width]&&(y===0||wet[i-width])&&(y===height-1||wet[i+width]))continue;
-  for(let c=0;c<3;c++)rgba[i*4+c]=Math.round(rgba[i*4+c]*.68+[62,55,40][c]*.32);
+  // Do not bury a beach beneath an equally wide dark ink stroke.
+  const material=shoreMaterials?.[i],ink=material===SHORE_SAND?.04:material===SHORE_ESTUARY?.13:.32;
+  for(let c=0;c<3;c++)rgba[i*4+c]=Math.round(rgba[i*4+c]*(1-ink)+[62,55,40][c]*ink);
  }
  // Keep river lines in the registered guide, at their approved locations.
  // Do not put political, regional, grid or annotation marks in the image.
@@ -58,7 +61,7 @@ export function atlasFinalEditRaster(plan:WorldPlan,environment:AtlasEnvironment
 export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"|"final",environment?:AtlasEnvironmentStyle){
  if(stage==="final"){
   if(!draft.physical)throw Error("Approved terrain missing.");
-  return [layerReference(atlasFinalEditRaster(draft.physical,environment),"atlas-final-edit","The approved world with its climate-specific land materials and modelled coastal depths; preserve its geography and local environments")];
+  return [layerReference(atlasFinalEditRaster(draft.physical,environment),"atlas-final-edit","The approved world with climate-specific land materials, coastal sand and modelled water depths; preserve its geography and local environments")];
  }
  const refs=[layerReference(paddedRegionReference(draft.request.approvedCoastlines),"atlas-coastline","Immutable coastline reference")];
  if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(draft.regionOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
