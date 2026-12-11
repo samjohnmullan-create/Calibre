@@ -37,27 +37,55 @@ export function blankSilhouetteFrame(){
  }
  return {width,height,rgba};
 }
-/** Accept the padded native 3:2 frame (or a genuine 2:1 result). Reject
- * content in the padding, rather than cropping off the poles silently. */
+/** Detect only clearly neutral, uniform framing bands. White ocean is not
+ * padding. Work in the original raster before reducing it to tracing size.
+ * Some providers shift the rectangle or leave a grey strip within a 2:1 result.
+ * Removing verified framing normalizes the projection; it never cuts land.
+ */
+function neutralFrameRows(rgba:Uint8ClampedArray,w:number,h:number,reverse=false){
+ const limit=Math.floor(h*.24);let n=0;
+ for(;n<limit;n++){
+  const y=reverse?h-1-n:n;let neutral=0,min=255,max=0;
+  for(let x=0;x<w;x++){
+   const i=(y*w+x)*4,r=rgba[i],g=rgba[i+1],b=rgba[i+2],v=(r+g+b)/3;
+   if(rgba[i+3]>=240&&v>=175&&v<=242&&Math.max(r,g,b)-Math.min(r,g,b)<=18)neutral++;
+   min=Math.min(min,v);max=Math.max(max,v);
+  }
+  if(neutral<w*.985||max-min>30)break;
+ }
+ // Never infer the frame of an entirely grey or ambiguous image.
+ return n>=2&&n<limit?n:0;
+}
 export function cropSilhouetteFrame(rgba:Uint8ClampedArray,w:number,h:number){
  if(rgba.length!==w*h*4||w<64||h<32||w*h>4194304)throw Error("The silhouette image has invalid dimensions.");
  const ratio=w/h,full=Math.abs(ratio-2)<=.025,padded=Math.abs(ratio-1.5)<=.025;
  if(!full&&!padded)throw Error("GPT Image returned an unexpected projection. Use a 2:1 world in the supplied 3:2 frame.");
- const mapH=full?h:Math.round(w/2),top=full?0:Math.floor((h-mapH)/2);
- if(padded){
-  let total=0,bad=0;
-  for(let y=0;y<h;y++)if(y<top||y>=top+mapH)for(let x=0;x<w;x++){
+ const expectedH=full?h:Math.round(w/2),expectedTop=full?0:Math.floor((h-expectedH)/2);
+ let top=expectedTop,bottom=expectedTop+expectedH;
+ const northPad=neutralFrameRows(rgba,w,h),southPad=neutralFrameRows(rgba,w,h,true);
+ const visibleH=h-northPad-southPad,visibleRatio=w/visibleH;
+ // Accept moderate framing drift only when the visible map is still near
+ // 2:1 and every removed row is explicitly identified as neutral padding.
+ if((northPad||southPad)&&(!padded||northPad>0&&southPad>0)&&visibleRatio>=1.8&&visibleRatio<=2.2){
+  top=northPad;bottom=h-southPad;
+ }
+ // Check all excluded pixels, including the original nominal frame, for
+ // land or opaque marks. Never silently crop off a real continent.
+ if(top>0||bottom<h){
+  let total=0,bad=0,dark=0;
+  for(let y=0;y<h;y++)if(y<top||y>=bottom)for(let x=0;x<w;x++){
    const i=(y*w+x)*4,r=rgba[i],g=rgba[i+1],b=rgba[i+2];total++;
+   if(Math.max(r,g,b)<128&&rgba[i+3]>=240)dark++;
    if(rgba[i+3]<240||Math.min(r,g,b)<175||Math.max(r,g,b)-Math.min(r,g,b)>35)bad++;
   }
-  if(bad/Math.max(1,total)>.05)throw Error("The silhouette extends into the framing bands; its polar regions cannot be cropped safely.");
+  if(dark||bad/Math.max(1,total)>.05)throw Error("The silhouette extends into the framing bands; its polar regions cannot be cropped safely. Save the image and correct its frame before tracing again.");
  }
- const width=512,height=256,out=new Uint8ClampedArray(width*height*4);
+ const mapH=bottom-top,width=512,height=256,out=new Uint8ClampedArray(width*height*4);
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
   const ix=Math.min(w-1,Math.floor((x+.5)*w/width)),iy=top+Math.min(mapH-1,Math.floor((y+.5)*mapH/height));
   out.set(rgba.subarray((iy*w+ix)*4,(iy*w+ix)*4+4),(y*width+x)*4);
  }
- return {width,height,rgba:out};
+ return {width,height,rgba:out,frameAdjusted:top!==expectedTop||mapH!==expectedH};
 }
 export function traceOriginalSilhouette(rgba:Uint8ClampedArray,w:number,h:number,poles:PolarSettings,balance:LandBalance){
  const raw=Uint8Array.from({length:w*h},(_,i)=>Number((rgba[i*4]+rgba[i*4+1]+rgba[i*4+2])/3<128&&rgba[i*4+3]>=240));
