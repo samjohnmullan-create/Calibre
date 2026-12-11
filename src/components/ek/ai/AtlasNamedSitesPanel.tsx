@@ -13,7 +13,7 @@ export function AtlasNamedSitesPanel({projectId,revision,draft,disabled,onReview
  const query=useQuery({queryKey:["atlas-named-site-status",projectId,revision,lore.dataUpdatedAt,relationships.dataUpdatedAt],enabled:!disabled,queryFn:async()=>{const r=await inspect({data:{projectId,expected:revision,action:{kind:"status"}}});if(!r.ok)throw Error(r.error);return r.status;},retry:false,refetchOnWindowFocus:true,refetchInterval:60000});
  const [search,setSearch]=useState(""),[onlyMissing,setOnlyMissing]=useState(false),[selected,setSelected]=useState(""),[picked,setPicked]=useState<{entryId:string;point:Pt}|null>(null);
  const sites=draft.namedSites,status=query.data;
- const freshIds=useMemo(()=>new Set((lore.data??[]).filter(e=>!e.is_secret).map(e=>e.id)),[lore.data]);
+ const freshIds=useMemo(()=>new Set(status?.eligibleIds??[]),[status?.eligibleIds]);
  const items=(sites?.items??[]).filter(i=>freshIds.has(i.entryId)),visible=items.filter(i=>(!onlyMissing||!i.point)&&i.name.toLowerCase().includes(search.toLowerCase()));
  const active=items.find(i=>i.entryId===selected),pending=!!status&&(status.added.length+status.changed.length+status.removed>0);
  const missing=items.filter(i=>!i.point).length,placed=items.length-missing,ready=!!status&&!query.isError&&!query.isFetching&&!pending;
