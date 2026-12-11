@@ -2,8 +2,8 @@
 import {describe,it,expect} from "vitest";
 import type {Pt} from "@/lib/ek/geometry";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
-import {namedGeographySchema,compactContinentSuggestionSchema,namedGeographyExportSchema,namedContinentAssignmentsSchema} from "@/lib/ek/atlas-named-geography-schema";
-import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions} from "@/lib/ek/atlas-named-geography";
+import {MAX_NAMED_AREAS,namedGeographySchema,compactContinentSuggestionSchema,namedGeographyExportSchema,namedContinentAssignmentsSchema} from "@/lib/ek/atlas-named-geography-schema";
+import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions,sphericalOutlineArea,largestMainlandReviewIssue} from "@/lib/ek/atlas-named-geography";
 import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
 import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -129,5 +129,67 @@ describe("island-rich continent assignment capacity",()=>{
   const exported=materializeNamedGeography({...g,assignments,approved:true},richCoast,c)!;
   expect(namedGeographyExportSchema.parse(exported).continents.find(a=>a.anchor===99)?.geometry).toEqual(richCoast.rings[99]);
   expect(()=>compactContinentSuggestionSchema.parse({matches:[{lore,anchor:100}]})).toThrow();
+ });
+});
+
+describe("large lore-driven geography and ocean basins",()=>{
+ const classified=(id:string,name:string,layer:string,kind:string)=>({...make(id,"region",name),properties:[{key:"Atlas layer",value:layer},{key:"Region kind",value:kind}]});
+ it("supports Annwn-sized catalogues beyond 80 without allowing unbounded counts or duplicate identities",()=>{
+  const large=Array.from({length:120},(_,i)=>({entryId:uid(300+i),parentEntryId:main,kind:"land" as const,layer:"landform" as const,name:"Feature "+i,geometry:square(.12,.25,.05),note:"Independent geographic layer"}));
+  const expanded=namedGeographySchema.parse({...g,areas:large});
+  expect(expanded.areas).toHaveLength(120);
+  expect(namedGeographyExportSchema.parse({worldEntryId:world,realmId:realm,continents:[{entryId:main,anchor:0,name:"Mainland",geometry:coast.rings[0]}],areas:large}).areas).toHaveLength(120);
+  expect(()=>namedGeographySchema.parse({...g,areas:[...large,large[0]]})).toThrow();
+  expect(()=>namedGeographySchema.parse({...g,areas:Array.from({length:MAX_NAMED_AREAS+1},(_,i)=>({...large[0],entryId:uid(900+i)}))})).toThrow();
+ });
+ it("retains more than 80 reviewed entries across successive batches",()=>{
+  const targets=Array.from({length:82},(_,i)=>classified(uid(600+i),"Feature "+i,"landform","land"));
+  const c=namedCatalog([...entries,...targets],[...edges,...targets.map(e=>link(e.id,main))],world,coast)!;
+  let draft=g;
+  for(let start=0;start<targets.length;start+=20){
+   const batch=targets.slice(start,start+20).map(e=>c.regions.find(t=>t.entry.id===e.id)!);
+   const result=mergeNamedRegionBatch(draft,batch,batch.map(t=>({entryId:t.entry.id,geometry:square(.15,.25,.08),reason:"Independent feature"})),coast,220000);
+   expect(result.recovered).toBe(batch.length);draft=result.next;
+  }
+  expect(draft.areas).toHaveLength(82);
+  expect(draft.issues).toHaveLength(0);
+  expect(validateNamedLore({...draft,approved:true},c,coast).areas).toHaveLength(82);
+ });
+ it("classifies named ocean basins independently of seas and keeps their geometry in water",()=>{
+  const ocean=classified(uid(500),"The Long Deep","ocean","marine");
+  const c=namedCatalog([...entries,ocean],[...edges,link(ocean.id,world)],world,coast)!;
+  const target=c.regions.find(t=>t.entry.id===ocean.id)!;
+  expect(namedAreaLayer(ocean)).toBe("ocean");
+  expect(namedRegionKind(ocean)).toBe("marine");
+  expect(target.group).toBe("marine");expect(target.parentEntryId).toBeNull();
+  expect(namedAreaLayer(gulf)).toBe("marine");
+  const basin=recoverNamedRegion(target,square(.1,.75,.4,.18),"Reviewed open water core",g,coast);
+  expect(basin?.layer).toBe("ocean");expect(waterOnly(basin!.geometry,coast)).toBe(true);
+  expect(recoverNamedRegion(target,square(.2,.25,.1),"Wrongly on land",g,coast)).toBeNull();
+  expect(validateNamedLore({...g,areas:[basin!],approved:true},c,coast).areas[0].layer).toBe("ocean");
+ });
+});
+describe("explicit largest mainland constraint",()=>{
+ const ranked={...entries.find(e=>e.id===main)!,properties:[{key:"Landmass size rank",value:"1"}]};
+ const polar=make(uid(700),"continent","South Pole","The South Pole of the world");
+ const polarCoast=approvedCoastlinesSchema.parse({...coast,rings:[...coast.rings,square(0,.85,1,.15)],poles:{north:"ice",south:"land"}});
+ const c=namedCatalog([...entries.filter(e=>e.id!==main),ranked,polar],[...edges,link(polar.id,world)],world,polarCoast)!;
+ it("reserves the largest non-polar outline from explicit lore without a model call",()=>{
+  const plan=prepareContinentMatches(c,polarCoast,[]);
+  expect(plan.fixed).toContainEqual({entryId:main,anchor:0});
+  expect(plan.fixed).toContainEqual({entryId:polar.id,anchor:2});
+  expect(largestMainlandReviewIssue(c,polarCoast,plan.fixed)).toBeNull();
+  expect(plan.summary[0].surfaceArea).toBeGreaterThan(plan.summary[1].surfaceArea);
+ });
+ it("never silently changes manual identities, but flags a wrong largest-mainland mapping",()=>{
+  const manual=[{entryId:main,anchor:1},{entryId:other,anchor:0}];
+  const plan=prepareContinentMatches(c,polarCoast,manual);
+  expect(plan.fixed).toEqual([...manual,{entryId:polar.id,anchor:2}]);
+  expect(largestMainlandReviewIssue(c,polarCoast,plan.fixed)).toContain("#1");
+  expect(manual).toEqual([{entryId:main,anchor:1},{entryId:other,anchor:0}]);
+ });
+ it("uses physical surface area rather than a distorted polar map rectangle",()=>{
+  expect(sphericalOutlineArea(square(0,0,1,.1))).toBeLessThan(sphericalOutlineArea(square(.3,.35,.3,.3)));
+  expect(sphericalOutlineArea(square(0,0,1,1))).toBeCloseTo(1,10);
  });
 });
