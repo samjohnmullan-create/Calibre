@@ -2,7 +2,7 @@
 import {describe,it,expect} from "vitest";
 import type {Pt} from "@/lib/ek/geometry";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
-import {namedGeographySchema} from "@/lib/ek/atlas-named-geography-schema";
+import {namedGeographySchema,compactContinentSuggestionSchema,namedGeographyExportSchema,namedContinentAssignmentsSchema} from "@/lib/ek/atlas-named-geography-schema";
 import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions} from "@/lib/ek/atlas-named-geography";
 import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
 import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
@@ -112,5 +112,22 @@ describe("classified Atlas layers",()=>{
   expect(result.next.areas.find(a=>a.entryId===s.id)?.geometry).toEqual(placed[3].geometry);
   expect(()=>validateNamedLore({...result.next,approved:true},c,coast)).not.toThrow();
   expect(draft.areas).toEqual(placed);
+ });
+});
+
+describe("island-rich continent assignment capacity",()=>{
+ it("keeps high outline indices valid through Spark matching and export",()=>{
+  const islands=Array.from({length:98},(_,i)=>square(.02+(i%14)*.068,.02+Math.floor(i/14)*.015,.004,.004));
+  const richCoast=approvedCoastlinesSchema.parse({...coast,rings:[...coast.rings,...islands]});
+  const island=make(uid(200),"continent","Far Isles","An archipelago");
+  const c=namedCatalog([...entries,island],[...edges,link(island.id,world)],world,richCoast)!;
+  const plan=prepareContinentMatches(c,richCoast,g.assignments);
+  const lore=c.continents.findIndex(e=>e.id===island.id);
+  const suggestions=compactContinentSuggestionSchema.parse({matches:[{lore,anchor:99}]});
+  const assignments=namedContinentAssignmentsSchema.parse(mergeContinentMatches(c,richCoast,plan,suggestions.matches));
+  expect(assignments).toContainEqual({entryId:island.id,anchor:99});
+  const exported=materializeNamedGeography({...g,assignments,approved:true},richCoast,c)!;
+  expect(namedGeographyExportSchema.parse(exported).continents.find(a=>a.anchor===99)?.geometry).toEqual(richCoast.rings[99]);
+  expect(()=>compactContinentSuggestionSchema.parse({matches:[{lore,anchor:100}]})).toThrow();
  });
 });
