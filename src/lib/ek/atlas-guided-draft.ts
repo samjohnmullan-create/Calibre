@@ -15,7 +15,7 @@ import {proposeWorldRegions} from "./world-regions";
 import {seasonalClimateSettingsSchema} from "./atlas-seasonal-climate";
 import {regionOverlaySchema,validateRegionOverlay,vectorizeRegionOverlay,regionTraceReviewSchema} from "./atlas-region-overlay";
 import {regionPayloadBytes} from "./atlas-region-vectors";
-import {terrainOverlaySchema,validateTerrainOverlay,terrainCandidateFromOverlay} from "./atlas-terrain-overlay";
+import {terrainOverlaySchema,validateTerrainOverlay,terrainCandidateFromOverlay,terrainPassSchema,mergeTerrainOverlay} from "./atlas-terrain-overlay";
 import {atlasFinalArtworkSchema} from "./atlas-final-artwork";
 import {namedGeographySchema,namedContinentAssignmentsSchema} from "./atlas-named-geography-schema";
 import {validateNamedGeometry} from "./atlas-named-geography";
@@ -91,7 +91,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("setRegionOverlay"),overlay:regionOverlaySchema}),
  z.object({kind:z.literal("approveRegionOverlay")}),
  z.object({kind:z.literal("skipRegionOverlay")}),
- z.object({kind:z.literal("setTerrainOverlay"),overlay:terrainOverlaySchema,seed:z.number().int().min(0).max(4294967295)}),
+ z.object({kind:z.literal("setTerrainOverlay"),overlay:terrainOverlaySchema,seed:z.number().int().min(0).max(4294967295),pass:terrainPassSchema.optional()}),
  z.object({kind:z.literal("approveTerrainOverlay")}),
  z.object({kind:z.literal("approveEnvironment")}),
  z.object({kind:z.literal("generateNaturalRegions")}),
@@ -222,7 +222,17 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   }
   case "setTerrainOverlay":{
    if(!current.coastlineLocked||current.regionStage==="open"||current.approved.length)throw Error("Review the regions and reopen elevation before replacing terrain.");
-   const {overlay,physical}=terrainCandidateFromOverlay(current.request,action.overlay,action.seed);
+   const pass=action.pass??"both",coast=current.request.approvedCoastlines;
+   const combined=mergeTerrainOverlay(current.terrainOverlay,action.overlay,coast,pass);
+   const seed=pass!=="both"&&current.terrainOverlay?current.physical?.elevation.detail?.seed??action.seed:action.seed;
+   const {overlay,physical}=terrainCandidateFromOverlay(current.request,combined,seed);
+   // A partial replacement must survive vector conversion and preserve the
+   // other reviewed candidate exactly at the mask level, or save nothing.
+   if(pass!=="both"){
+    const add=pass==="mountains"?"1":"2",keep=pass==="mountains"?"2":"1";
+    if(!overlay.cells.includes(add))throw Error("No usable "+pass+" survived terrain conversion. The previous draft is unchanged.");
+    if(current.terrainOverlay&&Array.from(current.terrainOverlay.cells).some((v,i)=>(v===keep)!==(overlay.cells[i]===keep)))throw Error("The proposed "+pass+" would change the retained terrain layer. The previous draft is unchanged.");
+   }
    next={...current,terrainOverlay:overlay,physical,generated:["elevation","hydrology"],regions:undefined,regionTraceReview:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null};break;
   }
   case "approveTerrainOverlay":{
