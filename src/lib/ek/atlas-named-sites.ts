@@ -208,3 +208,14 @@ export function reviseNamedSite(sites:NamedSites,targets:readonly SiteTarget[],p
  if(p&&!pointFitsNamedSite(target,p,plan))throw Error(target.issue??"Choose a dry location inside all of the site's reviewed geographic parents.");
  return namedSitesSchema.parse({...sites,items:sites.items.map(s=>s.entryId===entryId?p?{...itemBase(target),point:p,method:"manual",reason:"Author-reviewed manual position inside the accepted parent areas."}:unresolved(target,"Deferred by the author; no pin will be imported."):s)});
 }
+
+/** Existing optional manually linked markers may represent another era,
+ * but two overlapping placements of the same named site must not be
+ * silently imported as duplicate pins. */
+export function assertNoDuplicateSiteBindings(sites:NamedSites|undefined,bindings:import("./atlas-lore-binding-schema").LorePlacementSet|undefined){
+ if(!sites?.approved||!bindings)return;
+ for(const site of sites.items){
+  if(!site.point)continue;
+  if(bindings.items.some(b=>b.entryId===site.entryId&&["settlement","resource"].includes(b.kind)&&(site.from??-Infinity)<=(b.to??Infinity)&&(b.from??-Infinity)<=(site.to??Infinity)))throw Error(site.name+" already has an overlapping optional lore marker. Defer the named site or remove the duplicate optional binding before import.");
+ }
+}
