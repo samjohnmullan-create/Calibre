@@ -54,3 +54,20 @@ describe("Atlas coastline-first studies",()=>{
   expect(Array.from(raster.rgba.slice(south,south+3))).not.toEqual([...POLAR_ICE_RGB]);
  });
 });
+
+describe("detailed coastline recovery",()=>{
+ it("keeps tiny isolated islands if they fit the existing editable budget",()=>{
+  const w=256,h=128,mask=plannedLandMask({landmasses:rings,lakes:[]},w,h),rgba=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<8;i++)mask[(12+i%2*4)*w+24+i*22]=1;
+  for(let i=0;i<mask.length;i++)rgba.set(mask[i]?[0,0,0,255]:[255,255,255,255],i*4);
+  const study=traceCoastlineStudy(rgba,w,h,poles,"balanced");
+  expect(study.landmasses).toBe(10);
+  expect(study.overlap).toBeGreaterThanOrEqual(.975);
+  expect(study.edgeAlignment).toBeGreaterThanOrEqual(.95);
+ });
+ it("reports the actual pole mismatch rather than blaming coastline complexity",()=>{
+  const w=128,h=64,mask=plannedLandMask({landmasses:[rings[0]],lakes:[]},w,h),rgba=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<mask.length;i++)rgba.set(mask[i]?[0,0,0,255]:[255,255,255,255],i*4);
+  expect(()=>traceCoastlineStudy(rgba,w,h,poles,"balanced")).toThrow(/south pole must be continuous land/);
+ });
+});
