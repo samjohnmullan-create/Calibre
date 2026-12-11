@@ -39,7 +39,19 @@ export const generateAtlasSilhouetteImage=createServerFn({method:"POST"}).middle
     const response=await generateOpenRouterArtwork(key,prompt,"1536x1024",false,[{path:"atlas-empty-frame",label:"Empty projection guide, no land shapes",image:reference}],undefined,undefined,{legacyModel:"openai/gpt-image-2.6-flare",map:true,binary:true});
     if(!response.ok)throw Error("GPT Image could not generate a silhouette.");
     const decoded=decodeAtlasMaskPng(new Uint8Array(await response.arrayBuffer()));
-    const image=cropSilhouetteFrame(decoded.rgba,decoded.width,decoded.height);
+    let image:ReturnType<typeof cropSilhouetteFrame>;
+    try{image=cropSilhouetteFrame(decoded.rgba,decoded.width,decoded.height);}
+    catch(e){
+     // Return a bounded preview of the failed provider frame, so the author
+     // can save or retry it without paying for a new image. Never save a draft.
+     const scale=Math.min(1,768/Math.max(decoded.width,decoded.height)),w=Math.max(1,Math.round(decoded.width*scale)),h=Math.max(1,Math.round(decoded.height*scale));
+     const pixels=new Uint8ClampedArray(w*h*4);
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(Math.min(decoded.height-1,Math.floor((y+.5)*decoded.height/h))*decoded.width+Math.min(decoded.width-1,Math.floor((x+.5)*decoded.width/w)))*4;
+      pixels.set(decoded.rgba.subarray(i,i+4),(y*w+x)*4);
+     }
+     return {ok:false as const,error:e instanceof Error?e.message:"The silhouette frame could not be read.",source:"data:image/png;base64,"+encodeAtlasPng(w,h,pixels).toString("base64")};
+    }
     const source="data:image/png;base64,"+encodeAtlasPng(image.width,image.height,image.rgba).toString("base64");
     // Geometry, Earth rejection and image/trace correspondence are checked
     // before this paid call is considered successful. Failures use refundCoins.
@@ -50,7 +62,7 @@ export const generateAtlasSilhouetteImage=createServerFn({method:"POST"}).middle
      // Commit the validated trace before reporting a successful generation.
      // Failure or a conflicting revision never silently replaces old work.
      const current=workspace?await store.appendGuidedRevision(scope,workspace.expected,changeGuidedDraft(before?.draft??null,{kind:"replaceSilhouette",request:guidedRequestSchema.parse({...workspace.setup,approvedCoastlines:result.approved})})):null;
-     return {ok:true as const,source,result,current};
+     return {ok:true as const,source,result,current,frameAdjusted:image.frameAdjusted};
     }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not validate the silhouette.",source};}
    });
   }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not generate the AI silhouette."};}
