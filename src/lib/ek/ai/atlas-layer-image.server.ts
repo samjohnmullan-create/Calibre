@@ -1,5 +1,6 @@
 import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {layeredRaster} from "../atlas-layered-render";
+import {atlasEnvironmentPrompt,DEFAULT_ATLAS_ENVIRONMENT,type AtlasEnvironmentStyle} from "../atlas-environment-style";
 import {paddedRegionReference,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
 import type {GuidedDraft} from "../atlas-guided-draft";
 import type {LoadedReference} from "./artwork-reference.server";
@@ -27,8 +28,8 @@ export function layerReference(frame:{width:number;height:number;rgba:Uint8Clamp
  * Exact pixel-centre land/lake masks are composited with smoothly shaded
  * terrain. The guide is not the final output and is never imported instead
  * of the native AI result. All artists see the same source and orientation. */
-export function atlasFinalEditRaster(plan:WorldPlan){
- const {width,height,land,water,mainland,wet}=layeredRaster(plan,"builtin:painted",1024);
+export function atlasFinalEditRaster(plan:WorldPlan,environment:AtlasEnvironmentStyle=DEFAULT_ATLAS_ENVIRONMENT){
+ const {width,height,land,water,mainland,wet}=layeredRaster(plan,"builtin:painted",1024,undefined,environment);
  const rgba=water.slice();
  for(let i=0;i<wet.length;i++){
   if(wet[i])rgba.set(land.subarray(i*4,i*4+4),i*4);
@@ -54,10 +55,10 @@ export function atlasFinalEditRaster(plan:WorldPlan){
  }
  return {width,height,rgba};
 }
-export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"|"final"){
+export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"|"final",environment?:AtlasEnvironmentStyle){
  if(stage==="final"){
   if(!draft.physical)throw Error("Approved terrain missing.");
-  return [layerReference(atlasFinalEditRaster(draft.physical),"atlas-final-edit","The actual approved world map to repaint; preserve its exact geography")];
+  return [layerReference(atlasFinalEditRaster(draft.physical,environment),"atlas-final-edit","The approved world with its climate-specific land materials and modelled coastal depths; preserve its geography and local environments")];
  }
  const refs=[layerReference(paddedRegionReference(draft.request.approvedCoastlines),"atlas-coastline","Immutable coastline reference")];
  if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(draft.regionOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
@@ -72,16 +73,26 @@ function bounded(value:string,max:number){
  for(const c of value){const n=encoder.encode(c).length;if(bytes+n>max)break;out+=c;bytes+=n;}
  return out;
 }
-export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:WorldPlan){
+export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:WorldPlan,environment:AtlasEnvironmentStyle=DEFAULT_ATLAS_ENVIRONMENT){
  const coverage=plan?plannedLandCoverage(plan):null;
- return [
+ // Treat the palette as anchors rather than forcing one colour for all land.
+ const paletteRules=rulesToPrompt(rules).replace(/MUST use this palette: ([^\n]*)/, "Use these style palette anchors, with local environmental colours and tones from the reference rather than uniform land/water fills: $1");
+ const authored=(plan?.customBiomes??[]).filter(b=>plan?.biomes.some(zone=>zone.kind===b.id)).map(b=>b.name+": "+b.color+(b.look?" "+b.look:"")).join("; ");
+ const core=[
  "IMAGE EDIT. Repaint the ONE attached image. It is the actual approved map of a fictional planet, not an example or style reference. Preserve the position, shape, size, orientation and complete silhouette of EVERY continent, island, peninsula, bay and inland lake in that image. Preserve the exact ocean gaps and river courses, and keep terrain features and vegetation in their existing locations. Change visual treatment only. Do not create a different map, move land, rotate, mirror, resize or redraw coastlines. Never substitute Earth's continents, familiar world geography or another planet.",
  "Output a polished, high-detail cartographic illustration, not a coloured diagram or height map. Use the same full-frame 2:1 equirectangular projection edge to edge, with no padding, border or cropping. The left and right edges are the same meridian. Preserve the visible sea/land boundary even if a style instruction conflicts.",
  plan?("Retain all "+(plan.landmasses?.length??0)+" source land outlines"+(coverage===null?"":", about "+Math.round(coverage*100)+"% land in the rectangular frame")+". These numbers are verification hints only; follow the attached image."):"",
  plan?.polarSettings?polarDirection(plan.polarSettings)+" Keep existing sea ice floating over water, not as new land.":"",
  "Render the existing mountains as fine continuous ridgelines, natural valleys and foothills; refine vegetation and habitat transitions organically without creating new features. No labels, grids, political or region borders, text, markers, symbols, legend or compass. Use detailed native artwork, not flat planning colours.",
- bounded(rulesToPrompt(rules),1500),
- direction?"Styling only, never new geography: "+bounded(direction,300):"",
- "Final check before output: the new image must match the attached world's coastlines and inland water at the same coordinates. Do not output a generic world map."
+ atlasEnvironmentPrompt(environment),
+ "Respect the requested art medium. For intentionally monochrome or muted styles, express regional differences through tonal values and texture instead of saturation. The reference controls where climates and materials occur.",
+ "Final check: preserve exact land/water boundaries and local environments. Do not output a generic world map."
  ].filter(Boolean).join("\n");
+ const extra=direction?"Styling only, never new geography: "+bounded(direction,250):"";
+ const lore=authored?"Authored biome appearances: "+bounded(authored,200):"";
+ // Keep the full prompt within the strictest supported artist's app budget.
+ const bytes=(v:string)=>new TextEncoder().encode(v).length;
+ const rest=[extra,lore].filter(Boolean).join("\n");
+ const available=Math.max(0,3500-bytes(core)-bytes(rest)-3);
+ return [core,bounded(paletteRules,available),rest].filter(Boolean).join("\n");
 }
