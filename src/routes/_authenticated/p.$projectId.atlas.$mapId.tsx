@@ -177,7 +177,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<GlobePanel>(null);
   const [globeDisplayHost,setGlobeDisplayHost]=useState<HTMLDivElement|null>(null);
-  const { data: savedFeatures = [], isLoading: featsLoading } = useFeatures(map.id);
+  const { data: savedFeatures = [], isLoading: featsLoading, isError: featsError } = useFeatures(map.id);
   const features = useMemo(() => withRegionBoundaries(savedFeatures), [savedFeatures]);
   const { data: layers = [], isLoading: layersLoading, isError: layersError } = useLayers(projectId);
   const { data: lore = [], isLoading: loreLoading, isError: loreError } = useLoreIndex(projectId);
@@ -317,12 +317,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   // Fresh from the Spark map maker (?seed): divide continents and place existing lore as one reviewable list, then clear the flag so refreshes don't re-run.
   const seeded = useRef(false);
   useEffect(() => {
-    if (!seed || seeded.current || !url || featsLoading || loreLoading || layersLoading || loreError || !canReadSecrets) return;
+    if (!seed || seeded.current || !url || featsLoading || featsError || loreLoading || layersLoading || layersError || loreError || !canReadSecrets || mode !== "edit" || (year !== null && !chronologyReady)) return;
     seeded.current = true;
     navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: map.id }, search: { focus, terrain,year:year??undefined }, replace: true });
     void sugg.seedAll(draftContext());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seed, url, featsLoading, loreLoading, layersLoading, loreError, canReadSecrets]);
+  }, [seed, url, featsLoading, featsError, loreLoading, layersLoading, layersError, loreError, canReadSecrets, mode, year, chronologyReady]);
   const spanKm = spanOf(map.id, maps);
   const [mapView, setMapView] = useMapView();
   const reducedMotion = usePrefersReducedMotion();
@@ -652,7 +652,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function chooseGlobePanel(panel:GlobePanel){setGlobePanel(panel);setCommandsOpen(false);setDisplayOpen(false);}
   function showSurfaceSettings(){setDisplayTab("personal");setDisplayOpen(true);setCommandsOpen(false);}
-  const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!loreLoading&&!loreError;
+  const surveyReady=!layersLoading&&!layersError&&!featsLoading&&!featsError&&!loreLoading&&!loreError;
+  const sparkMapReady=surveyReady&&!!url&&(year===null||chronologyReady);
   function openAtlasTask(action:AtlasTaskAction){
     if(workspaceBlocked){toast.info("Finish or cancel the current map edit or review first.");return;}
     if(action.kind==="habitat"){if(!canReadSecrets||mode!=="edit"||!surveyReady)return;setGlobeOpen(false);setGlobePanel(null);setCommandsOpen(false);setHabitatOpen(true);return;}
@@ -1154,7 +1155,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               {!globeOpen&&group === "place" && <>
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 <details className="w-full rounded border p-2"><summary className="cursor-pointer min-h-9 flex items-center text-sm font-medium">Create new lore or annotation</summary><div className="flex flex-wrap gap-1">{PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}{(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}</div></details>
-                <div className="w-full flex flex-wrap gap-1.5">{unplaced.length>0&&<SparkButton actions={["text"]} size="sm" variant="outline" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.placeLore(draftContext());}}>Suggest placements ({unplaced.length})</SparkButton>}<Button variant="outline" size="sm" onClick={()=>openAtlasTask({kind:"habitat"})}>Habitat placement</Button></div><ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!lore.find(l=>l.id===e.id)?.realm_id||lore.find(l=>l.id===e.id)?.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
+                <div className="w-full flex flex-wrap gap-1.5">{unplaced.length>0&&<SparkButton actions={["text"]} size="sm" variant="outline" disabled={sugg.busy||!sparkMapReady} onClick={()=>{setCommandsOpen(false);void sugg.placeLore(draftContext());}}>Suggest placements ({unplaced.length})</SparkButton>}<Button variant="outline" size="sm" onClick={()=>openAtlasTask({kind:"habitat"})}>Habitat placement</Button></div><ContentBrowser projectId={projectId} entries={permittedLore.filter(e=>featureAtDate({lore_entry_id:e.id})&&(!mapRealm||!lore.find(l=>l.id===e.id)?.realm_id||lore.find(l=>l.id===e.id)?.realm_id===mapRealm))} features={features} canReadSecrets={canReadSecrets} state={contentNavigation} setState={setContentNavigation} loading={loreLoading} error={loreError} onPlace={canReadSecrets ? chooseLibraryEntry : undefined} onCreateToken={canReadSecrets ? (entry) => void navigate({
                   to: "/p/$projectId/lore/$entryId", params: { projectId, entryId: entry.id }, search: { spark: "token" },
                 }) : undefined} />
               </>}
@@ -1175,8 +1176,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               {!globeOpen&&group === "spark" && <>
                 <div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Select an existing area to develop its lore or generate a registered detail map. For a new area, choose a crop below.</p><div className="grid grid-cols-2 gap-1.5"><SubTool on={tool==="ai"} onClick={()=>setTool("ai")}>Develop new area</SubTool><SubTool on={tool==="detail"} onClick={()=>setTool("detail")}>Generate custom crop</SubTool></div>
                 <Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setArtworkReviewOpen(true);}}>Map artwork &amp; consistency</Button>{parent&&<Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setParentReviewOpen(true);}}>Reconcile with parent</Button>}
-                <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer py-1 text-sm font-medium">Map-wide &amp; import tools</summary><p className="text-xs text-muted-foreground">Use these for whole-map suggestions or imported geography. Accepted terrain and existing lore are retained.</p><SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={()=>{setCommandsOpen(false);sugg.run();}} className="min-h-11">Suggest new places</SparkButton>
-                {isWorldMap&&<><SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext());}} className="min-h-11">Review unassigned continents</SparkButton>{linkedContinents>0&&<SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext(),true);}} className="min-h-11">Review continent links</SparkButton>}</>}
+                <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer py-1 text-sm font-medium">Map-wide &amp; import tools</summary><p className="text-xs text-muted-foreground">Use these for whole-map suggestions or imported geography. Accepted terrain and existing lore are retained.</p><SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy||!sparkMapReady} onClick={()=>{setCommandsOpen(false);void sugg.run();}} className="min-h-11">Suggest new places</SparkButton>
+                {isWorldMap&&<><SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!sparkMapReady} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext());}} className="min-h-11">Review unassigned continents</SparkButton>{linkedContinents>0&&<SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!sparkMapReady} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext(),true);}} className="min-h-11">Review continent links</SparkButton>}</>}
                 {url&&<Button variant="outline" size="sm" className="min-h-11" onClick={()=>{setCommandsOpen(false);outlineLand().catch(e=>toast.error((e as Error).message));}}>Restore or trace missing outlines</Button>}</details></div>
               </>}
             </div>
@@ -1200,8 +1201,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {detail && url && (
           <DetailRegionPanel projectId={projectId} parent={map} parentUrl={url} rect={detail.rect} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onClose={() => setDetail(null)} />
         )}
-        {sugg.drafts.length > 0 && !detail && (
-          <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />
+        {(sugg.drafts.length > 0 || sugg.busy) && !detail && (
+          <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} generating={sugg.busy} />
         )}
         {tool === "ai" && draft.length > 0 && (
           <AiSeedPanel projectId={projectId} map={map} imageUrl={url} geom={draft} layers={layers} featureCount={features.length} run={run}
