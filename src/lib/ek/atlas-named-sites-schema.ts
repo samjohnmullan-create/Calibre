@@ -5,6 +5,7 @@ const year=z.number().int().min(-1000000000).max(1000000000).nullable();
 export const namedSiteSchema=z.object({
  entryId:id,name:z.string().min(1).max(120),continentId:id.nullable(),type:z.enum(["settlement","landmark"]),
  environment:z.enum(["surface","subsurface"]),point:point.nullable(),
+ basis:z.string().regex(/^[a-f0-9]{16}$/).optional(),
  method:z.enum(["authored","terrain","manual","unresolved"]),reason:z.string().min(1).max(240),
  from:year,to:year
 }).refine(s=>(s.method==="unresolved")===(s.point===null)&&(!s.point||!!s.continentId)&&(s.from===null||s.to===null||s.from<=s.to),"Invalid named site or chronology.");
