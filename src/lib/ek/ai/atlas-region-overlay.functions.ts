@@ -6,7 +6,7 @@ import {z} from "zod";
 import {requireSupabaseAuth} from "@/integrations/supabase/auth-middleware";
 import {startGuidedRegionPlanning,finishGuidedRegionPlanning,startGuidedImagePlanning,finishGuidedImagePlanning,changeGuidedDraft,type GuidedRevision} from "../atlas-guided-draft";
 import {regionLoreScope,regionOverlayPrompt,traceRegionOverlay,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
-import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlayPixels} from "../atlas-terrain-overlay";
+import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlayPixels,terrainPassSchema,terrainDensitySchema} from "../atlas-terrain-overlay";
 import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
 import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,atlasFinalSeedreamTier,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
@@ -24,7 +24,7 @@ export const getAtlasFinalArtwork=createServerFn({method:"POST"}).middleware([re
   return {ok:true as const,source:await signFinal(context.userId,art)};
  }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not reopen saved artwork."};}
 });
-export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional()}))
+export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(z.object({projectId:z.string().uuid(),expected:z.number().int().positive(),direction:z.string().max(500),stage:z.enum(["regions","terrain","final"]).optional(),artist:atlasFinalArtistSchema.optional(),styleRef:z.string().min(1).max(128).optional(),terrainPass:terrainPassSchema.optional(),terrainDensity:terrainDensitySchema.optional()}))
  .handler(async({data,context})=>{
   const scope={projectId:data.projectId,userId:context.userId},store=await import("./atlas-guided-draft.server");
   let reserved:GuidedRevision|null=null;
@@ -34,7 +34,8 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    const row=await store.readGuidedRevision(scope);
    if(!row||row.revision!==data.expected)throw Error("Saved world changed. Refresh before generating.");
    const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw Error("OpenRouter image generation is not configured.");
-   const request=row.draft.request,stage=data.stage??"regions",artist=data.artist??"gpt",seedreamTier=atlasFinalSeedreamTier(artist);
+   const request=row.draft.request,stage=data.stage??"regions",artist=data.artist??"gpt",seedreamTier=atlasFinalSeedreamTier(artist),terrainPass=data.terrainPass??"both",terrainDensity=data.terrainDensity??"normal";
+   if(stage!=="terrain"&&(data.terrainPass||data.terrainDensity))throw Error("Terrain settings apply only to terrain generation.");
    const {atlasLayerReferences,finalAtlasImagePrompt,padAtlasRaster}=await import("./atlas-layer-image.server");
    let prompt:string;
    const finalStyle=data.styleRef??request.styleRef;
@@ -47,12 +48,19 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    }else{
     const entries=await readResolvedAtlasLore(context.supabase,data.projectId),focus=request.focusEntryId;
     if(focus&&!entries.some(e=>e.id===focus&&e.type==="world"))throw Error("The selected world has no resolved geographic lore. Review the world links first.");
-    prompt=stage==="regions"?regionOverlayPrompt(regionLoreScope(entries,focus),data.direction,request.regionDensity):terrainOverlayPrompt(terrainLoreScope(entries,focus),data.direction,row.draft.regionStage==="approved"&&!!row.draft.regionOverlay);
+    prompt=stage==="regions"?regionOverlayPrompt(regionLoreScope(entries,focus),data.direction,request.regionDensity):terrainOverlayPrompt(terrainLoreScope(entries,focus),data.direction,row.draft.regionStage==="approved"&&!!row.draft.regionOverlay,terrainPass,terrainDensity);
    }
    if(stage==="regions"&&row.draft.namedGeography)throw Error("Use the named geography workspace or explicitly reopen the anonymous-region alternative.");
-   if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
+   if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false,terrainPass,terrainDensity)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
    const references=atlasLayerReferences(row.draft,stage);
+   if(stage==="terrain"&&terrainPass!=="both"&&row.draft.terrainOverlay){
+    const {layerReference}=await import("./atlas-layer-image.server");
+    const keep=terrainPass==="mountains"?2:1,pixels=terrainOverlayPixels(row.draft.terrainOverlay);
+    for(let i=0;i<row.draft.terrainOverlay.cells.length;i++)if(Number(row.draft.terrainOverlay.cells[i])!==keep)pixels.fill(0,i*4,i*4+4);
+    references.push(layerReference(padAtlasRaster(pixels,REGION_WIDTH,REGION_HEIGHT),"atlas-retained-terrain","Existing "+(keep===1?"mountains":"lakes")+" to avoid"));
+    prompt+="\nThe retained terrain reference shows existing "+(keep===1?"mountains":"lakes")+". Do not reproduce these marks or place the new marks over them. Return only the requested new colour layer.";
+   }
    // For artwork-led drafts, use the retained original as a positional
    // reference for physical features, not as a replacement for the coastline.
    if(stage==="terrain"&&row.draft.sourceArtwork){
@@ -69,7 +77,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     }else{
      references.push({path:"atlas-source-artwork",label,image:new Blob([original],{type:art.mime})});
     }
-    prompt+="\nUse the original world artwork reference to locate depicted mountain ranges and enclosed inland lakes. Preserve their positions within the locked land boundary. The first coastline reference defines the exact map frame and land ownership. Do not reproduce the artwork itself; produce only the requested categorical terrain layer. Ignore decorative texture, clouds and floating sea ice.";
+    prompt+="\nUse the original world artwork reference to locate "+(terrainPass==="mountains"?"depicted mountain ranges":terrainPass==="lakes"?"depicted inland lakes":"depicted mountain ranges and enclosed inland lakes")+". Preserve their positions within the locked land boundary. The first coastline reference defines the exact map frame and land ownership. Do not reproduce the artwork itself; produce only the requested categorical terrain layer. Ignore decorative texture, clouds and floating sea ice.";
     const {checkArtworkReferences}=await import("./openrouter-artwork.server");
     checkArtworkReferences(references);
    }
@@ -113,8 +121,8 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
       finished=changeGuidedDraft(finished,{kind:"setRegionOverlay",overlay});
       pixels=regionOverlayPixels(overlay);
      }else{
-      const overlay=traceTerrainOverlay(rgba,request.approvedCoastlines);
-      finished=changeGuidedDraft(finished,{kind:"setTerrainOverlay",overlay,seed:crypto.getRandomValues(new Uint32Array(1))[0]});
+      const overlay=traceTerrainOverlay(rgba,request.approvedCoastlines,terrainPass);
+      finished=changeGuidedDraft(finished,{kind:"setTerrainOverlay",overlay,pass:terrainPass,seed:crypto.getRandomValues(new Uint32Array(1))[0]});
       pixels=terrainOverlayPixels(finished.terrainOverlay??overlay);
      }
      // Return a clean, registered transparent raster, never provider matte.
