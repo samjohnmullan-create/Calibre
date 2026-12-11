@@ -5,9 +5,9 @@ import {loreBoundary} from "./lore-drafts";
 import {regionBoundaryWithin,regionPayloadBytes} from "./atlas-region-vectors";
 import {clipBiomeProposalToDryLand} from "./map-biome-clipping";
 import {effectiveAtlasLore,atlasGeographicScope,resolveGeographicRealms,type GeographicEntry,type LocationEdge} from "./geographic-realm";
-import {landmassRole} from "./atlas-silhouette-lore";
+import {landmassRole,landmassSizeRank} from "./atlas-silhouette-lore";
 import type {ApprovedCoastlines} from "./approved-coastlines";
-import {namedAreaLayerSchema,namedGeographyExportSchema,namedGeographySchema,type NamedAreaLayer,type NamedGeography,type NamedGeographyExport,type NamedRegion,type NamedRegionKind} from "./atlas-named-geography-schema";
+import {MAX_NAMED_AREAS,MAX_NAMED_AREA_VERTICES,namedAreaLayerSchema,namedGeographyExportSchema,namedGeographySchema,type NamedAreaLayer,type NamedGeography,type NamedGeographyExport,type NamedRegion,type NamedRegionKind} from "./atlas-named-geography-schema";
 
 export type NamedRegionTarget={entry:GeographicEntry;kind:NamedRegionKind;parentEntryId:string|null;parentIds:string[];group:string|null};
 export type NamedCatalog={world:GeographicEntry;continents:GeographicEntry[];regions:NamedRegionTarget[]};
@@ -20,6 +20,7 @@ export function namedRegionKind(entry:GeographicEntry):NamedRegionKind{
  if(/^(marine|ocean|sea|strait|gulf|water)$/.test(explicit))return "marine";
  if(/^(subsurface|underground|subterranean)$/.test(explicit))return "subsurface";
  if(/^(land|terrestrial|surface)$/.test(explicit))return "land";
+ if(props.some(p=>p&&typeof p.key==="string"&&p.key.trim().toLowerCase()==="atlas layer"&&String(p.value??"").trim().toLowerCase()==="ocean"))return "marine";
  // Use an explicit feature heading, not an incidental mention of a sea.
  const summary=(entry.summary??"").trim(),heading=summary.split(/[—:]/)[0].trim();
  if(/\b(sea|ocean|strait|gulf|channel)\b$/i.test(heading)||/\b(sea|ocean|strait|gulf)\b$/i.test(entry.name))return "marine";
@@ -32,12 +33,13 @@ export function namedAreaLayer(entry:GeographicEntry):NamedAreaLayer{
  const props=Array.isArray(entry.properties)?entry.properties:[];
  const explicit=namedAreaLayerSchema.safeParse(String(props.find(p=>p&&typeof p.key==="string"&&p.key.trim().toLowerCase()==="atlas layer")?.value??"").trim().toLowerCase());
  if(explicit.success)return explicit.data;
+ if(namedRegionKind(entry)==="marine"&&props.some(p=>p&&typeof p.key==="string"&&/^(marine feature|waterbody type)$/i.test(p.key.trim())&&/^ocean(?: basin)?$/i.test(String(p.value??"").trim())))return "ocean";
  if(entry.type==="kingdom")return "state";
  if(entry.type==="territory")return "political";
  const kind=namedRegionKind(entry);
  return kind==="land"?"unclassified":kind;
 }
-export const namedAreaLayerLabels:Record<NamedAreaLayer,string>={unclassified:"Unclassified areas",region:"Principal surface regions",landform:"Landforms & mountains",coast:"Coastal features",hydrology:"River basins & watersheds",corridor:"Transport corridors",frontier:"Frontier areas",marine:"Seas & straits",subsurface:"Underground geography",state:"Sovereign states",political:"Political jurisdictions",administrative:"Administrative territories",disputed:"Disputed claims",historical:"Historical borders"};
+export const namedAreaLayerLabels:Record<NamedAreaLayer,string>={unclassified:"Unclassified areas",region:"Principal surface regions",landform:"Landforms & mountains",coast:"Coastal features",hydrology:"River basins & watersheds",corridor:"Transport corridors",frontier:"Frontier areas",ocean:"Ocean basins",marine:"Seas & straits",subsurface:"Underground geography",state:"Sovereign states",political:"Political jurisdictions",administrative:"Administrative territories",disputed:"Disputed claims",historical:"Historical borders"};
 export function namedLayerForArea(a:NamedRegion,catalog?:NamedCatalog|null):NamedAreaLayer{
  const target=catalog?.regions.find(t=>t.entry.id===a.entryId);
  return target?namedAreaLayer(target.entry):a.layer??(a.kind==="land"?"unclassified":a.kind);
@@ -135,8 +137,8 @@ export function reconcileNamedRegions(g:NamedGeography,catalog:NamedCatalog,coas
  }
  const byId=new Map(retained.map(a=>[a.entryId,a]));
  const areas=classified.flatMap(a=>a.layer==="region"?(byId.has(a.entryId)?[byId.get(a.entryId)!]:[]):[a]);
- if(areas.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(areas)>maxBytes)throw Error("Refined outlines exceed the saved geometry budget. Review smaller candidates individually.");
- const next=namedGeographySchema.parse({...g,areas,issues:[...issues].map(([entryId,reason])=>({entryId,reason})).slice(0,80),approved:false});
+ if(areas.reduce((n,a)=>n+a.geometry.length,0)>MAX_NAMED_AREA_VERTICES||regionPayloadBytes(areas)>maxBytes)throw Error("Refined outlines exceed the saved geometry budget. Review smaller candidates individually.");
+ const next=namedGeographySchema.parse({...g,areas,issues:[...issues].map(([entryId,reason])=>({entryId,reason})).slice(0,MAX_NAMED_AREAS),approved:false});
  validateNamedLore(next,catalog,coast);
  if(primaryRegionConflicts(next,catalog).length)throw Error("Some principal region intersections could not be resolved.");
  return {next,refined,unresolved};
@@ -162,10 +164,10 @@ export function mergeNamedRegionBatch(g:NamedGeography,targets:NamedRegionTarget
   const rows=proposals.filter(p=>p.entryId===target.entry.id),candidate=rows.length===1?recoverNamedRegion(target,rows[0].geometry,rows[0].reason,g,coast,maxVertices):null;
   if(!candidate){issues.push({entryId:target.entry.id,reason:rows.length===1?"Proposed outline did not fit its permitted parent/water geometry.":rows.length?"Duplicate proposals; review again.":"Spark omitted this region."});continue;}
   const next=[...areas.filter(a=>a.entryId!==candidate.entryId),candidate];
-  if(next.length>80||next.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(next)>maxBytes){issues.push({entryId:target.entry.id,reason:"Saved geometry budget reached. Remove an unnecessary proposal or use a smaller outline."});continue;}
+  if(next.length>MAX_NAMED_AREAS||next.reduce((n,a)=>n+a.geometry.length,0)>MAX_NAMED_AREA_VERTICES||regionPayloadBytes(next)>maxBytes){issues.push({entryId:target.entry.id,reason:"Saved geometry budget reached. Remove an unnecessary proposal or use a smaller outline."});continue;}
   areas.splice(0,areas.length,...next);recovered++;
  }
- return {next:namedGeographySchema.parse({...g,areas,issues:issues.slice(0,80),approved:false}),recovered};
+ return {next:namedGeographySchema.parse({...g,areas,issues:issues.slice(0,MAX_NAMED_AREAS),approved:false}),recovered};
 }
 export function materializeNamedGeography(g:NamedGeography|undefined,coast:ApprovedCoastlines,catalog:NamedCatalog|null):NamedGeographyExport|undefined{
  if(!g?.approved)return undefined;
@@ -186,6 +188,38 @@ export function namedGeographyContext(g:NamedGeography|undefined,coast:ApprovedC
  return "\nReviewed named geography; global normalized bounding boxes [west,north,east,south]. Layers distinguish landscape, physical features and political claims; a bounding box is not a surveyed border. Preserve the reviewed positions. "+g.assignments.map(a=>(names.get(a.entryId)??a.entryId)+" landmass "+(a.anchor+1)+" ["+bounds(coast.rings[a.anchor])+"]").join("; ")+". Regions: "+g.areas.map(a=>a.name+" ("+(a.layer??a.kind)+") ["+bounds(a.geometry)+"]").join("; ")+". Do not render region labels or boundaries into base artwork.";
 }
 
+/** Exact surface-area integral for straight edges in the accepted
+ * equirectangular frame. Longitude edges are not wrapped: the saved
+ * rings already split at the seam. Avoid mistaking a wide polar band
+ * for the largest physical mainland. Returns a fraction of a sphere. */
+export function sphericalOutlineArea(ring:Pt[]){
+ let sum=0;
+ for(let i=0;i<ring.length;i++){
+  const [x,y]=ring[i],[u,v]=ring[(i+1)%ring.length],dy=v-y;
+  const mean=Math.abs(dy)<1e-10?Math.cos(Math.PI*(y+v)/2):(Math.sin(Math.PI*v)-Math.sin(Math.PI*y))/(Math.PI*dy);
+  sum+=(u-x)*mean;
+ }
+ return Math.min(1,Math.abs(sum)/2);
+}
+function requiredLargest(catalog:NamedCatalog,coast:ApprovedCoastlines){
+ const ranked=catalog.continents.filter(e=>landmassRole(e)==="major"&&landmassSizeRank(e)===1);
+ if(ranked.length!==1)return null;
+ const eligible=coast.rings.flatMap((ring,anchor)=>{
+  const polar=(coast.poles.north==="land"&&ring.some(p=>p[1]===0))||(coast.poles.south==="land"&&ring.some(p=>p[1]===1));
+  return polar?[]:[{anchor,area:sphericalOutlineArea(ring)}];
+ }).sort((a,b)=>b.area-a.area||a.anchor-b.anchor);
+ const largest=eligible[0]?.area??0;
+ return {entry:ranked[0],anchors:eligible.filter(r=>largest>0&&largest-r.area<=1e-10).map(r=>r.anchor)};
+}
+/** Only check at new continent approval. Existing approved revisions
+ * are still readable, and manual assignments are never silently moved. */
+export function largestMainlandReviewIssue(catalog:NamedCatalog,coast:ApprovedCoastlines,assignments:NamedGeography["assignments"]){
+ const rule=requiredLargest(catalog,coast);if(!rule)return null;
+ if(assignments.some(a=>a.entryId===rule.entry.id&&rule.anchors.includes(a.anchor)))return null;
+ if(!rule.anchors.length)return rule.entry.name+" requires a non-polar mainland, but none is available.";
+ return rule.entry.name+" must include the largest non-polar mainland (outline "+rule.anchors.map(i=>"#"+(i+1)).join(" or ")+"). Adjust the saved identity before approving; no coastline will move.";
+}
+
 // The user owns all saved identities. Clear deterministic polar proposals
 // can be added, but the AI only receives unmatched lore as writable targets.
 export function prepareContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastlines,existing:NamedGeography["assignments"]){
@@ -197,20 +231,29 @@ export function prepareContinentMatches(catalog:NamedCatalog,coast:ApprovedCoast
   if(anchors.length!==1)continue;
   fixed.push({entryId:e.id,anchor:anchors[0]});occupied.add(anchors[0]);assigned.add(e.id);
  }
+ // Reserve the explicit rank-one mainland before asking a model. If an
+ // author already assigned it or occupied its outline, keep the saved
+ // matches and let the review explain the conflict instead of remapping.
+ const largest=requiredLargest(catalog,coast);
+ if(largest&&!assigned.has(largest.entry.id)){
+  const anchor=largest.anchors.find(i=>!occupied.has(i));
+  if(anchor!==undefined){fixed.push({entryId:largest.entry.id,anchor});occupied.add(anchor);assigned.add(largest.entry.id);}
+ }
  const missing=catalog.continents.flatMap((entry,lore)=>assigned.has(entry.id)?[]:[{entry,lore}]);
  const summary=coast.rings.map((ring,anchor)=>{
   const b=bbox(ring),owner=fixed.find(a=>a.anchor===anchor),round=(n:number)=>Math.round(n*10000)/10000;
-  return {anchor,mapNumber:anchor+1,area:round(polygonArea(ring)),bounds:[b.x0,b.y0,b.x1,b.y1].map(round),northPole:ring.some(p=>p[1]===0),southPole:ring.some(p=>p[1]===1),fixedLore:owner?catalog.continents.findIndex(e=>e.id===owner.entryId):null};
+  return {anchor,mapNumber:anchor+1,area:round(polygonArea(ring)),surfaceArea:round(sphericalOutlineArea(ring)),bounds:[b.x0,b.y0,b.x1,b.y1].map(round),northPole:ring.some(p=>p[1]===0),southPole:ring.some(p=>p[1]===1),fixedLore:owner?catalog.continents.findIndex(e=>e.id===owner.entryId):null};
  });
  return {fixed,missing,summary};
 }
 export function mergeContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastlines,plan:ReturnType<typeof prepareContinentMatches>,matches:readonly {lore:number;anchor:number}[]){
  const fixed=[...plan.fixed],occupied=new Set(fixed.map(a=>a.anchor)),assigned=new Set(fixed.map(a=>a.entryId)),allowed=new Set(plan.missing.map(m=>m.lore));
- const usedNew=new Set<number>();
+ const usedNew=new Set<number>(),largest=requiredLargest(catalog,coast);
  for(const m of matches){
   const e=catalog.continents[m.lore];
   if(!allowed.has(m.lore)||!e||occupied.has(m.anchor)||!validNamedContinentAnchor(e,m.anchor,coast))continue;
   const role=landmassRole(e);
+  if(largest&&(e.id===largest.entry.id?!largest.anchors.includes(m.anchor):!assigned.has(largest.entry.id)&&largest.anchors.includes(m.anchor)))continue;
   // Only a named island chain may acquire multiple new outlines in one
   // automated match. Existing manual multi-outline choices remain intact.
   if(assigned.has(e.id)&&(role!=="islands"||!usedNew.has(m.lore)))continue;

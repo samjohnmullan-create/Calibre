@@ -35,6 +35,6 @@ describe("Atlas named image overlays",()=>{
  it("does not paint existing exclusive areas and plans overlapping features singly",()=>{
   const g=makeNamedImageGuide([parent],[parent],[rect(.35,.2,.1,.5)],false,256,128);
   expect(g.eligible.reduce((a,b)=>a+b,0)).toBeLessThan(makeNamedImageGuide([parent],[parent],[],false,256,128).eligible.reduce((a,b)=>a+b,0));
-  expect(namedImageBatchLimit("region")).toBe(6);expect(namedImageBatchLimit("state")).toBe(6);expect(namedImageBatchLimit("political")).toBe(1);
+  expect(namedImageBatchLimit("region")).toBe(6);expect(namedImageBatchLimit("state")).toBe(6);expect(namedImageBatchLimit("political")).toBe(1);expect(namedImageBatchLimit("ocean")).toBe(6);
  });
 });

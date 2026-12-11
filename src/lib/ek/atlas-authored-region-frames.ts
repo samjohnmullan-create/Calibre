@@ -3,7 +3,7 @@ import {polygonArea} from "./landmass";
 import {clipBiomeProposalToDryLand} from "./map-biome-clipping";
 import {regionBoundaryWithin,regionPayloadBytes} from "./atlas-region-vectors";
 import {eligibleNamedTarget,namedAreaLayer,namedParentRings,validateNamedLore,type NamedCatalog} from "./atlas-named-geography";
-import {namedGeographySchema,type NamedGeography,type NamedRegion} from "./atlas-named-geography-schema";
+import {MAX_NAMED_AREAS,MAX_NAMED_AREA_VERTICES,namedGeographySchema,type NamedGeography,type NamedRegion} from "./atlas-named-geography-schema";
 import type {ApprovedCoastlines} from "./approved-coastlines";
 export type AuthoredFrame={width:number;height:number};
 type Range=[number,number,number,number];
@@ -16,7 +16,13 @@ export function readAuthoredFrame(body:string):AuthoredFrame|null{
 }
 /** Use current body coordinates, not obsolete summary coordinates. */
 export function readAuthoredExtent(body:string,frame:AuthoredFrame):{range:Range|null;issue:string|null}{
- const ranges=[...body.matchAll(/\bX\s*([\d,]+(?:\.\d+)?)\s*[-–—]\s*([\d,]+(?:\.\d+)?)\s+Y\s*([\d,]+(?:\.\d+)?)\s*[-–—]\s*([\d,]+(?:\.\d+)?)/gi)].map(m=>m.slice(1,5).map(num) as Range);
+ // The atlas reconciliation stores a labelled current locator. Other
+ // mentions in prose may be neighbouring features or superseded ranges.
+ const current=[...body.matchAll(/^Current local anchor:\s*([^\n]+)$/gim)];
+ if(current.length>1&&new Set(current.map(m=>m[1].trim())).size!==1)return {range:null,issue:"Conflicting current local anchors."};
+ const text=current.length?current[0][1]:body;
+ if(current.length&&/\d\s*\+/.test(text))return {range:null,issue:"The current local anchor extends beyond the parent frame; use the image overlay for this feature."};
+ const ranges=[...text.matchAll(/\bX\s*([\d,]+(?:\.\d+)?)\s*[-–—]\s*([\d,]+(?:\.\d+)?)\s+Y\s*([\d,]+(?:\.\d+)?)\s*[-–—]\s*([\d,]+(?:\.\d+)?)/gi)].map(m=>m.slice(1,5).map(num) as Range);
  if(!ranges.length)return {range:null,issue:null};
  if(new Set(ranges.map(r=>JSON.stringify(r))).size!==1)return {range:null,issue:"Conflicting authored coordinate ranges in the current region description."};
  const [x0,x1,y0,y1]=ranges[0];
@@ -67,8 +73,10 @@ export function proposeAuthoredRegions(g:NamedGeography,catalog:NamedCatalog,coa
   const id=target.entry.id,parent=target.parentEntryId;
   if(areas.some(a=>a.entryId===id)||target.kind==="marine"||!parent||!eligibleNamedTarget(g,target,coast))continue;
   const layer=namedAreaLayer(target.entry);
-  // Explicit feature/corridor/jurisdiction extents are location hints, not polygons.
-  if(layer!=="region"&&layer!=="unclassified")continue;
+  // A compatible authored envelope can seed independent terrain, water,
+  // coastal and subsurface review layers. Political borders and transport
+  // corridors still require their own review, not an inferred rectangle.
+  if(!["region","unclassified","landform","coast","hydrology","subsurface","frontier"].includes(layer))continue;
   if(!frames.has(parent))frames.set(parent,readAuthoredFrame(bodies.get(parent)??""));
   const frame=frames.get(parent),rings=namedParentRings(g,parent,coast);
   if(!frame||rings.length!==1)continue;
@@ -80,10 +88,10 @@ export function proposeAuthoredRegions(g:NamedGeography,catalog:NamedCatalog,coa
   const [x0,x1,y0,y1]=range;
   const area:NamedRegion={entryId:id,parentEntryId:parent,kind:target.kind,layer,name:target.entry.name.slice(0,120),geometry:placed.geometry,note:("Authored body-text extent X"+x0+"–"+x1+" Y"+y0+"–"+y1+" in "+frame.width+" × "+frame.height+" km frame. "+placed.method+" to the accepted coastline; largest valid connected piece ("+Math.round(placed.fit*100)+"% of fitted area). Approximate boundary for review, not an exact survey.").slice(0,320)};
   const next=[...areas,area];
-  if(next.length>80||next.reduce((n,a)=>n+a.geometry.length,0)>4000||regionPayloadBytes(next)>maxBytes){issues.set(id,"Named geography geometry budget reached; review smaller outlines.");continue;}
+  if(next.length>MAX_NAMED_AREAS||next.reduce((n,a)=>n+a.geometry.length,0)>MAX_NAMED_AREA_VERTICES||regionPayloadBytes(next)>maxBytes){issues.set(id,"Named geography geometry budget reached; review smaller outlines.");continue;}
   areas.push(area);issues.delete(id);recovered++;
  }
- const next=namedGeographySchema.parse({...g,areas,issues:[...issues].map(([entryId,reason])=>({entryId,reason})).slice(0,80),approved:false});
+ const next=namedGeographySchema.parse({...g,areas,issues:[...issues].map(([entryId,reason])=>({entryId,reason})).slice(0,MAX_NAMED_AREAS),approved:false});
  validateNamedLore(next,catalog,coast);
  return {next,recovered,recognized};
 }

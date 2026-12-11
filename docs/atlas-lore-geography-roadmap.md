@@ -1,0 +1,39 @@
+# Atlas: lore-driven geography roadmap
+
+Approved direction: retain the geography-first, image-overlay workflow. Existing lore identities and approved physical geography are authoritative. The final painter must not change either.
+
+## Phase 1 — geographic foundation
+- Separate landmasses, ocean basins, seas/straits, surface regions, states, independent landforms, watersheds, corridors, coastal features and subsurface areas.
+- Reserve explicit rank-one mainland identity for the largest non-polar outline by spherical surface area; preserve manual matches for review. Do not hard-code Annwn or a particular outline index.
+- Increase named area capacity to 160 and vertex capacity to 8,000 while preserving the independent serialized draft budget and existing database payload limit.
+- Use compatible current local anchors for free approximate region fitting; leave contradictory frames unresolved. Keep image tracing and exact coast clipping.
+- Named ocean polygons are reviewed open-water core areas, not a complete spherical partition. Add multipart marine geometry later if needed.
+
+## Phase 2 — existing lore placement
+- Read canonical public lore and permanent containment relationships in the selected world. Resolve transitive continent, region, state and settlement ancestors; do not use display names as identity.
+- Build a placement manifest containing every eligible settlement, landmark, route and habitat reference with stable entry IDs, source evidence, layer, geographic parent, chronology and status. Support hundreds of records via bounded batches rather than the legacy 40-item optional binding workflow.
+- Fit explicit local anchors to the accepted parent outline. Score unknown positions by parent geometry, water, relief, coast, climate, relative location and access. Never invent fixed coordinates from an earlier map.
+- Keep surface, underground and marine placements distinct. A hidden/unknown site needs a review state, not a false public pin.
+- Preserve locked manual placements; report unresolved entries. Require review, then import the accepted links and features idempotently.
+- Test using a synthetic multi-continent world with at least Annwn's current 98 settlements and all area layers. Keep unrelated realm entries excluded.
+
+## Phase 3 — transport, hydrology and economy
+- Use existing named route endpoints and settlement relationships before proposing anonymous infrastructure.
+- Connect routes through viable land or water; account for passes, seasonal rivers, ferries, ports, straits, subsurface access and currents. A route crossing land or sea inappropriately is unresolved, not silently repaired.
+- Record measured distance and duration estimates in the map's current spherical/continental scale; distinguish generated suggestions from approved canon. Feed route results to writing and travel context.
+- Place named physical features and resources based on the accepted physical and climate layers. Do not claim rivers or lakes exist solely because a marker names one.
+
+## Phase 4 — living geography
+- Read habitats, migration and cultural relationships as non-exclusive ranges. Preserve geography, chronology, canon status and privacy.
+- Extend ocean basin models into currents, seasonal ice, depth and marine habitats. Treat sea/strait names and ocean identities as separate editable layers.
+- Feed ecological, economic, culture and place context to Spark, writing and other studios. Avoid inventing ethnic borders.
+
+## Phase 5 — World Inspector
+- Report catalogue coverage, duplicates, conflicting ancestors, impossible positions, unlinked features and route discontinuities, with explicit missing counts per continent and layer.
+- Corrections are scoped and reviewable; no destructive automated lore rewrite or silent omission.
+- Verify the new workflow on old draft compatibility, large maps, mobile, polar worlds and multiple worlds. Approval reports every unresolved entry.
+
+## Phase 6 — artwork and production validation
+- Use the approved geography, terrain and environmental artwork direction. Keep named pins and labels independent of the painted base.
+- Verify the actual generated artwork and coastline classification. Do not charge for deterministic placement, re-opening saved maps or validation.
+- Merge tested batches to calibre-import for Vercel production. Do not change existing imported map geometry merely by adding lore.
