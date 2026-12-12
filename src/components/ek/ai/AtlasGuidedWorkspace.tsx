@@ -3,6 +3,7 @@ import {AtlasNamedSitesPanel,type SiteReviewAction} from "./AtlasNamedSitesPanel
 import {AtlasNamedRoutesPanel,type RouteReviewAction} from "./AtlasNamedRoutesPanel";
 import {AtlasNamedWaterPanel,type WaterReviewAction} from "./AtlasNamedWaterPanel";
 import {AtlasPhysicalConsistencyPanel} from "./AtlasPhysicalConsistencyPanel";
+import {AtlasLivingGeographyPanel} from "./AtlasLivingGeographyPanel";
 import {reviewNamedAtlasWater} from "@/lib/ek/ai/atlas-named-water.functions";
 import {reviewNamedAtlasRoutes} from "@/lib/ek/ai/atlas-named-routes.functions";
 import {reviewNamedAtlasSites} from "@/lib/ek/ai/atlas-named-sites.functions";
@@ -275,6 +276,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
      {draft.approved.length===4&&draft.namedGeography?.approved&&draft.namedSites?.approved&&draft.physical&&!draft.planning&&<AtlasNamedRoutesPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked} onReview={runRouteReview}/>}
      {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} revision={row.revision} projectId={projectId} disabled={blocked} onChange={edit}/>}
      {draft.approved.length===4&&draft.namedGeography?.approved&&draft.physical&&!draft.planning&&<AtlasPhysicalConsistencyPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} disabled={blocked}/>}
+     {draft.approved.length===4&&draft.namedGeography?.approved&&draft.physical&&!draft.planning&&<AtlasLivingGeographyPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked}/>}
      {canRenderGuided(draft)&&<div className="space-y-2 rounded border p-2">
       <p className="text-xs font-medium">Approved geography ready. No further terrain planning charge is needed.</p>
       <h4 className="font-medium text-sm">Artwork &amp; import</h4>
