@@ -7,6 +7,7 @@ import {reviewNamedAtlasRoutes} from "@/lib/ek/ai/atlas-named-routes.functions";
 import type {GuidedDraft} from "@/lib/ek/atlas-guided-draft";
 import type {Pt} from "@/lib/ek/geometry";
 import {fmtDist,fmtDays} from "@/lib/ek/distance";
+import {AtlasNamedRouteSeasonalPanel} from "./AtlasNamedRouteSeasonalPanel";
 export type RouteReviewAction={kind:"refresh"}|{kind:"reopen"}|{kind:"approve";allowUnresolved:boolean}|{kind:"defer";entryId:string};
 const points=(ring:Pt[])=>ring.map(([x,y])=>x*1000+","+y*500).join(" ");
 export function AtlasNamedRoutesPanel({projectId,revision,draft,disabled,onReview}:{projectId:string;revision:number;draft:GuidedDraft;disabled:boolean;onReview:(action:RouteReviewAction)=>void}){
@@ -33,6 +34,7 @@ export function AtlasNamedRoutesPanel({projectId,revision,draft,disabled,onRevie
   <div className="flex flex-wrap items-center gap-2"><input aria-label="Find named route" placeholder="Search routes" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={search} onChange={e=>setSearch(e.target.value)}/><label className="text-xs flex items-center gap-1"><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/> Unresolved only</label></div>
   <div className="max-h-72 overflow-auto space-y-1">{visible.map(r=><div key={r.entryId} className={"rounded border p-2 text-xs "+(selected===r.entryId?"border-primary":"")}><button type="button" className="block w-full text-left" onClick={()=>setSelected(r.entryId)}><b>{r.name}</b><span className="block text-muted-foreground">{r.geometry?r.mode==="sea"?"Open-water proposal":"Dry-land proposal":"Unresolved"}{r.km!==null&&r.days!==null?" · "+fmtDist(r.km)+" · approx. "+fmtDays(r.days)+" by "+(r.mode==="sea"?"ship":"caravan"):""}</span><span className="block">{r.stopIds.map(id=>names.get(id)??"Unplaced stop").join(r.geometry?" → ":"; ")}</span><span className="block text-muted-foreground">{r.reason}</span></button>{!routes.approved&&ready&&r.geometry&&<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={()=>onReview({kind:"defer",entryId:r.entryId})}>Defer this route</Button>}</div>)}</div>
   {routes.approved?<Button type="button" variant="outline" disabled={disabled||!ready} onClick={()=>onReview({kind:"reopen"})}>Reopen routes</Button>:<Button type="button" className="min-h-11 w-full whitespace-normal" disabled={disabled||!ready} onClick={()=>{if(!missing||window.confirm("Approve "+placed+" routes and defer "+missing+" unresolved routes? Only reviewed viable lines will import."))onReview({kind:"approve",allowUnresolved:missing>0});}}>Approve {placed} routes {missing?"· defer "+missing:""}</Button>}
+  {routes.approved&&ready&&draft.physical&&<AtlasNamedRouteSeasonalPanel plan={draft.physical} routes={items}/>}
   <p className="text-xs text-muted-foreground">Travel estimates use the world's scale and terrain. These are not surveyed bridges, verified navigable channels, seasonal forecasts or an invented historical itinerary. To set an authored stop order, add a Route stop order property containing the linked settlement names separated by semicolons.</p></>}
  </section>;
 }
