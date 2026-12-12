@@ -84,6 +84,39 @@ function samples(line:Pt[]){
  return out;
 }
 const inside=(p:Pt,rings:Pt[][])=>rings.some(r=>pointInPolygon(p,r));
+/** Exact boundary-crossing intervals, so a line with inland vertices
+ * cannot secretly cross a narrow strait between them. Only the final
+ * outlet segment may leave its own mainland, once, near the shore. */
+function riverInsideCoast(geometry:Pt[],parents:Pt[][],land:Pt[][]){
+ if(geometry.length<2||!inside(geometry[0],parents)||geometry.some(p=>p.some(v=>!Number.isFinite(v)||v<0||v>1)))return false;
+ const others=land.filter(r=>!parents.some(s=>JSON.stringify(s)===JSON.stringify(r)));
+ const cross=(a:number,b:number,c:number,d:number)=>a*d-b*c;
+ for(let i=1;i<geometry.length;i++){
+  const a=geometry[i-1],b=geometry[i],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy,ts=[0,1];
+  if(Math.abs(dx)>.5)return false;
+  if(d2<1e-24)continue;
+  for(const ring of [...parents,...others]){
+   const box=bbox(ring);
+   if(Math.max(a[0],b[0])<box.x0||Math.min(a[0],b[0])>box.x1||Math.max(a[1],b[1])<box.y0||Math.min(a[1],b[1])>box.y1)continue;
+   for(let j=0;j<ring.length;j++){
+    const p=ring[j],q=ring[(j+1)%ring.length],ux=q[0]-p[0],uy=q[1]-p[1],vx=p[0]-a[0],vy=p[1]-a[1],den=cross(dx,dy,ux,uy);
+    if(Math.abs(den)>1e-15){const t=cross(vx,vy,ux,uy)/den,v=cross(vx,vy,dx,dy)/den;if(t>0&&t<1&&v>=-1e-10&&v<=1+1e-10)ts.push(t);}
+    else if(Math.abs(cross(vx,vy,dx,dy))<1e-14)for(const k of [p,q]){const t=((k[0]-a[0])*dx+(k[1]-a[1])*dy)/d2;if(t>0&&t<1)ts.push(t);}
+   }
+  }
+  ts.sort((a,b)=>a-b);let left=false,outside=0;
+  for(let k=1;k<ts.length;k++){
+   const width=ts[k]-ts[k-1];if(width<=1e-10)continue;
+   const t=(ts[k]+ts[k-1])/2,p:Pt=[a[0]+dx*t,a[1]+dy*t];
+   if(inside(p,others))return false;
+   if(inside(p,parents)){if(left)return false;}
+   else{if(i!==geometry.length-1)return false;left=true;outside+=width*pointDistance(a,b);}
+  }
+  if(outside>.015)return false;
+ }
+ return !inside(geometry.at(-1)!,others);
+}
+
 /** Review identities only: a candidate retains the exact accepted
  * water shape, never an invented river, relocated lake or survey claim.
  * A strong authored locator or an exact existing name is required for
@@ -96,11 +129,9 @@ export function waterCandidates(t:WaterTarget,plan:WorldPlan):WaterCandidate[]{
   if(t.kind==="lake"){
    if(!t.rings.some(r=>regionBoundaryWithin(geometry,r)))return [];
   }else{
-   if(geometry.length<2||!inside(geometry[0],t.rings)||!geometry.slice(0,-1).every(p=>inside(p,t.rings)))return [];
-   // A downstream mouth may enter coastal water once, but never a
-   // different continent. Generated stream order is source -> mouth.
-   const otherLand=(plan.landmasses??[]).filter(r=>!t.rings.some(s=>JSON.stringify(s)===JSON.stringify(r)));
-   if(samples(geometry).some(p=>inside(p,otherLand)))return [];
+   // Generated stream order is source -> mouth. A river may pass
+   // through accepted lakes, but not across a strait or foreign mainland.
+   if(!riverInsideCoast(geometry,t.rings,plan.landmasses??[]))return [];
   }
   const exact=t.aliases.includes(norm(shape.name));
   const regionFit=t.parents.length?(t.kind==="lake"?Math.min(...t.parents.map(p=>overlap(geometry,p))):Math.min(...t.parents.map(p=>{const ps=samples(geometry);return ps.filter(q=>pointInPolygon(q,p)).length/Math.max(1,ps.length);})):0;
