@@ -3,7 +3,7 @@ import {describe,it,expect} from "vitest";
 import type {Pt} from "@/lib/ek/geometry";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
 import {MAX_NAMED_AREAS,namedGeographySchema,compactContinentSuggestionSchema,namedGeographyExportSchema,namedContinentAssignmentsSchema} from "@/lib/ek/atlas-named-geography-schema";
-import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions,sphericalOutlineArea,largestMainlandReviewIssue} from "@/lib/ek/atlas-named-geography";
+import {namedCatalog,mergeNamedRegionBatch,recoverNamedRegion,validateNamedLore,validateNamedExport,materializeNamedGeography,missingNamedRegions,namedRegionKind,waterOnly,prepareContinentMatches,mergeContinentMatches,namedAreaLayer,primaryRegionConflicts,reconcileNamedRegions,sphericalOutlineArea,largestMainlandReviewIssue,repairRequiredContinentMatches,validNamedContinentAnchor} from "@/lib/ek/atlas-named-geography";
 import {regionBoundaryWithin} from "@/lib/ek/atlas-region-vectors";
 import {changeGuidedDraft,guidedRequestSchema,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -191,5 +191,42 @@ describe("explicit largest mainland constraint",()=>{
  it("uses physical surface area rather than a distorted polar map rectangle",()=>{
   expect(sphericalOutlineArea(square(0,0,1,.1))).toBeLessThan(sphericalOutlineArea(square(.3,.35,.3,.3)));
   expect(sphericalOutlineArea(square(0,0,1,1))).toBeCloseTo(1,10);
+ });
+});
+
+describe("explicit repair of legacy continent assignments",()=>{
+ const ranked={...entries.find(e=>e.id===main)!,properties:[{key:"Landmass size rank",value:"1"}]};
+ const north={...make(uid(801),"continent","North Pole","The North Pole of Annwn"),properties:[{key:"Landmass type",value:"north pole"},{key:"Polar surface",value:"ice"}]};
+ const south={...make(uid(802),"continent","South Pole","The South Pole of Annwn"),properties:[{key:"Landmass type",value:"south pole"},{key:"Polar surface",value:"land"}]};
+ const islands={...make(uid(803),"continent","Archipelago"),properties:[{key:"Landmass type",value:"island arc"}]};
+ const legacyCoast=approvedCoastlinesSchema.parse({...coast,rings:[...coast.rings,square(0,0,1,.08),square(0,.85,1,.15),square(.61,.72,.025)],poles:{north:"land",south:"land"}});
+ const es=[...entries.filter(e=>e.id!==main),ranked,north,south,islands],ls=[...edges,link(north.id,world),link(south.id,world),link(islands.id,world)];
+ const c=namedCatalog(es,ls,world,legacyCoast)!;
+ it("repairs a misplaced Great Land and occupied largest mainland without moving the silhouette or guessing a displaced identity",()=>{
+  const legacy=[{entryId:main,anchor:3},{entryId:other,anchor:0},{entryId:north.id,anchor:2},{entryId:islands.id,anchor:4}];
+  const before=JSON.stringify({legacy,legacyCoast});
+  expect(validNamedContinentAnchor(ranked,3,legacyCoast)).toBe(false);
+  expect(()=>validateNamedLore({...g,assignments:legacy},c,legacyCoast)).toThrow(/polar or non-polar/);
+  const repair=repairRequiredContinentMatches(c,legacyCoast,legacy);
+  expect(repair.removed).toEqual(legacy.slice(0,2));
+  expect(repair.added).toEqual(expect.arrayContaining([{entryId:main,anchor:0},{entryId:south.id,anchor:3}]));
+  expect(repair.next).toContainEqual({entryId:islands.id,anchor:4});
+  expect(repair.next.some(a=>a.entryId===other)).toBe(false);
+  expect(largestMainlandReviewIssue(c,legacyCoast,repair.next)).toBeNull();
+  expect(()=>validateNamedLore({...g,assignments:repair.next},c,legacyCoast)).not.toThrow();
+  expect(JSON.stringify({legacy,legacyCoast})).toBe(before);
+ });
+ it("preserves additional reviewed island outlines on the correctly ranked mainland",()=>{
+  const manual=[{entryId:main,anchor:0},{entryId:main,anchor:4},{entryId:other,anchor:1},{entryId:north.id,anchor:2},{entryId:south.id,anchor:3}];
+  const repair=repairRequiredContinentMatches(c,legacyCoast,manual);
+  expect(repair.next).toEqual(manual);
+  expect(repair.removed).toEqual([]);
+ });
+ it("warns about the authored floating northern pole even when the saved silhouette uses land",()=>{
+  expect(c.polarIssues).toHaveLength(1);
+  expect(c.polarIssues![0]).toContain("North Pole lore specifies floating sea ice");
+  const corrected=namedCatalog(es,ls,world,{...legacyCoast,poles:{north:"ice",south:"land"}})!;
+  expect(corrected.polarIssues).toEqual([]);
+  expect(corrected.continents.some(e=>e.id===north.id)).toBe(false);
  });
 });
