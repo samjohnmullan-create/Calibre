@@ -15,7 +15,11 @@ export const proposedDevelopmentFeatureSchema=z.object({layer:developmentLayerSc
 });
 export type ProposedDevelopmentFeature=z.infer<typeof proposedDevelopmentFeatureSchema>;
 const proposals=z.array(proposedDevelopmentFeatureSchema).max(40).refine(items=>items.reduce((n,f)=>n+f.geometry.length,0)<=3200,"Too many route vertices.");
-export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:proposals.optional(),lorePlacements:lorePlacementSetSchema.optional(),namedGeography:namedGeographyExportSchema.optional(),namedSites:namedSitesExportSchema.optional(),namedRoutes:namedRoutesExportSchema.optional(),namedWater:namedWaterExportSchema.optional()});
+// Each reviewed development layer already has its own 40-feature and
+// 3,200-vertex budget. Exporting several approved layers together must
+// not accidentally impose a single layer's cap on the entire world.
+const exportedDevelopment=z.array(proposedDevelopmentFeatureSchema).max(120).refine(items=>developmentLayers.every(layer=>{const selected=items.filter(f=>f.layer===layer);return selected.length<=40&&selected.reduce((n,f)=>n+f.geometry.length,0)<=3200;}),"A development layer exceeds its reviewed feature or geometry budget.");
+export const generationOverlaysSchema=z.object({regions:proposedNaturalRegionsSchema.optional(),development:exportedDevelopment.optional(),lorePlacements:lorePlacementSetSchema.optional(),namedGeography:namedGeographyExportSchema.optional(),namedSites:namedSitesExportSchema.optional(),namedRoutes:namedRoutesExportSchema.optional(),namedWater:namedWaterExportSchema.optional()});
 export type GenerationOverlays=z.infer<typeof generationOverlaysSchema>;
 export const guidedDevelopmentSchema=z.object({
  resources:proposals.optional(),settlements:proposals.optional(),infrastructure:proposals.optional(),approved:z.array(developmentLayerSchema).max(3)
