@@ -81,7 +81,7 @@ describe("complete named world transfer",()=>{
   expect(result.linkedIdentities).toBe(4);
  });
  it("imports accepted named biome zones as separate linked features, not anonymous climate colours",()=>{
-  const p=transferPlan(),zone=box(.15,.38,.04,.06),biome={id:"lore:"+forest,entryId:forest,name:"Named Forest",kind:"temperate_forest",fantasy:false,color:"#73956b"};
+  const p=transferPlan(),zone=box(.15,.38,.04,.06),biome={id:"lore:"+forest,entryId:forest,name:"Named Forest",kind:"temperate_forest",fantasy:false,color:"#73956b",look:"Reviewed forest appearance"};
   const accepted={...p,customBiomes:[biome],biomes:[{kind:biome.id,fantasy:false,pts:zone,reason:"Reviewed authored biome"},{kind:"grassland",fantasy:false,pts:box(.68,.28,.03,.05),reason:"Climate class"}]};
   const result=compileNamedWorldImport(accepted,entries,edges,bodies),f=result.layers.find(l=>l.name==="Lore named biomes")!;
   expect(f.features.map(f=>f.entryId)).toEqual([forest]);expect(f.features[0].geometry).toEqual(zone);
