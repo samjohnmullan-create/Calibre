@@ -66,7 +66,10 @@ export function namedCatalog(entries:readonly GeographicEntry[],edges:readonly L
 }
 export function validNamedContinentAnchor(entry:GeographicEntry,anchor:number,coast:ApprovedCoastlines){
  const ring=coast.rings[anchor];if(!ring)return false;const role=landmassRole(entry);
- return role==="northPole"?ring.some(p=>p[1]===0):role==="southPole"?ring.some(p=>p[1]===1):true;
+ const north=coast.poles.north==="land"&&ring.some(p=>p[1]===0),south=coast.poles.south==="land"&&ring.some(p=>p[1]===1);
+ // A permanent polar outline is not an ordinary mainland or island.
+ // Keep this rule in the identity validator as well as the AI matcher.
+ return role==="northPole"?north&&!south:role==="southPole"?south&&!north:!north&&!south;
 }
 export function namedParentRings(g:NamedGeography,parentId:string|null,coast:ApprovedCoastlines){
  return parentId?g.assignments.filter(a=>a.entryId===parentId).map(a=>coast.rings[a.anchor]).filter(Boolean):[];
@@ -98,7 +101,7 @@ export function validateNamedLore(g:NamedGeography,catalog:NamedCatalog|null,coa
  if(!catalog||catalog.world.id!==g.worldEntryId||catalog.world.realm_id!==g.realmId)throw Error("The selected world or its lore has changed.");
  const continents=new Set(catalog.continents.map(e=>e.id)),regions=new Map(catalog.regions.map(r=>[r.entry.id,r]));
  if(g.assignments.some(a=>!continents.has(a.entryId)))throw Error("A continent identity is no longer eligible in this world.");
- for(const a of g.assignments)if(!validNamedContinentAnchor(catalog.continents.find(e=>e.id===a.entryId)!,a.anchor,coast))throw Error("A permanent polar continent must match an outline touching its selected pole.");
+ for(const a of g.assignments)if(!validNamedContinentAnchor(catalog.continents.find(e=>e.id===a.entryId)!,a.anchor,coast))throw Error("A continent identity does not match its selected polar or non-polar outline. Repair required identities in the continent review.");
  for(const r of g.areas){
   const target=regions.get(r.entryId);
   if(!target||!target.group||r.kind!==target.kind||r.parentEntryId!==target.parentEntryId)throw Error("A named region's lore or parent continent has changed. Review the region placement again.");
@@ -218,6 +221,37 @@ export function largestMainlandReviewIssue(catalog:NamedCatalog,coast:ApprovedCo
  if(assignments.some(a=>a.entryId===rule.entry.id&&rule.anchors.includes(a.anchor)))return null;
  if(!rule.anchors.length)return rule.entry.name+" requires a non-polar mainland, but none is available.";
  return rule.entry.name+" must include the largest non-polar mainland (outline "+rule.anchors.map(i=>"#"+(i+1)).join(" or ")+"). Adjust the saved identity before approving; no coastline will move.";
+}
+
+/** Explicit user-invoked repair of identities only. Never move coastlines,
+ * guess the identity of a displaced continent, or discard compatible
+ * manual assignments. Ambiguous pole outlines remain unassigned. */
+export function repairRequiredContinentMatches(catalog:NamedCatalog,coast:ApprovedCoastlines,existing:NamedGeography["assignments"]){
+ const entries=new Map(catalog.continents.map(e=>[e.id,e]));
+ const largest=requiredLargest(catalog,coast);
+ const required:NamedGeography["assignments"]=[];
+ for(const role of ["northPole","southPole"] as const){
+  const candidates=catalog.continents.filter(e=>landmassRole(e)===role);
+  if(candidates.length!==1)continue;
+  const entry=candidates[0],anchors=coast.rings.map((_,i)=>i).filter(i=>validNamedContinentAnchor(entry,i,coast));
+  if(anchors.length===1)required.push({entryId:entry.id,anchor:anchors[0]});
+ }
+ if(largest?.anchors.length){
+  const retained=existing.find(a=>a.entryId===largest.entry.id&&largest.anchors.includes(a.anchor));
+  if(retained||largest.anchors.length===1)required.push(retained??{entryId:largest.entry.id,anchor:largest.anchors[0]});
+ }
+ const byAnchor=new Map(required.map(a=>[a.anchor,a.entryId]));
+ const byEntry=new Map(required.map(a=>[a.entryId,a.anchor]));
+ const retained=existing.filter(a=>{
+  const entry=entries.get(a.entryId);
+  return !!entry&&validNamedContinentAnchor(entry,a.anchor,coast)&&
+    (!byAnchor.has(a.anchor)||byAnchor.get(a.anchor)===a.entryId)&&
+    (!byEntry.has(a.entryId)||byEntry.get(a.entryId)===a.anchor);
+ });
+ const next=[...retained,...required.filter(a=>!retained.some(r=>r.anchor===a.anchor&&r.entryId===a.entryId))];
+ const removed=existing.filter(a=>!next.some(n=>n.anchor===a.anchor&&n.entryId===a.entryId));
+ const added=next.filter(a=>!existing.some(n=>n.anchor===a.anchor&&n.entryId===a.entryId));
+ return {next,removed,added};
 }
 
 // The user owns all saved identities. Clear deterministic polar proposals
