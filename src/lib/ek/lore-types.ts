@@ -99,6 +99,7 @@ export const REL_TYPES: RelTypeDef[] = [
   { key: "symbiotic_with", label: "symbiotic with", inverse: "symbiotic with" },
   { key: "owns", label: "owns", inverse: "owned by" },
   { key: "inhabits", label: "inhabits", inverse: "inhabited by" },
+  { key: "migrates_along", label: "migrates along", inverse: "migration route of" },
   { key: "trades_with", label: "trades with", inverse: "trades with" },
   { key: "connects", label: "connects", inverse: "reached by" },
   { key: "supplies", label: "supplies", inverse: "supplied by" },
