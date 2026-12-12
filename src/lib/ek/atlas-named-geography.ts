@@ -173,7 +173,7 @@ export function materializeNamedGeography(g:NamedGeography|undefined,coast:Appro
  if(!g?.approved)return undefined;
  validateNamedLore(g,catalog,coast);
  const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));
- return namedGeographyExportSchema.parse({worldEntryId:g.worldEntryId,realmId:g.realmId,continents:g.assignments.map(a=>({...a,name:names.get(a.entryId)!.slice(0,120),geometry:coast.rings[a.anchor]})),areas:g.areas.map(a=>({...a,layer:namedLayerForArea(a,catalog)}))});
+ return namedGeographyExportSchema.parse({worldEntryId:g.worldEntryId,realmId:g.realmId,continents:g.assignments.map(a=>({...a,name:names.get(a.entryId)!.slice(0,120),geometry:coast.rings[a.anchor]})),areas:g.areas.map(a=>({...a,name:catalog!.regions.find(t=>t.entry.id===a.entryId)!.entry.name.slice(0,120),layer:namedLayerForArea(a,catalog)}))});
 }
 export function validateNamedExport(value:NamedGeographyExport,coast:ApprovedCoastlines,catalog:NamedCatalog|null){
  const v=namedGeographyExportSchema.parse(value);

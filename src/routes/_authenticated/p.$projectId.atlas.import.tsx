@@ -1,12 +1,7 @@
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
-import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
-import {readNamedWaterCatalogue} from "@/lib/ek/atlas-named-water-data";
-import {validateNamedWaterLore,assertNoDuplicateWaterBindings,applyReviewedWaterNames} from "@/lib/ek/atlas-named-water";
-import {readNamedSiteCatalogue} from "@/lib/ek/atlas-named-sites-data";
-import {readNamedRouteCatalogue} from "@/lib/ek/atlas-named-routes-data";
-import {validateNamedRouteLore,assertNoDuplicateRouteBindings} from "@/lib/ek/atlas-named-routes";
-import {validateNamedSiteLore,assertNoDuplicateSiteBindings} from "@/lib/ek/atlas-named-sites";
-import {validateNamedExport} from "@/lib/ek/atlas-named-geography";
+import {applyReviewedWaterNames} from "@/lib/ek/atlas-named-water";
+import {readNamedWorldImport,prepareNamedImportLayers,saveNamedWorldFeatures} from "@/lib/ek/atlas-named-world-import-data";
+import {assertNamedWorldTarget,type NamedWorldImport} from "@/lib/ek/atlas-named-world-import";
 import {loreOverlayDefinitions,loreOverlayKinds,validateLorePlacements,bindableLore,type BindableLore} from "@/lib/ek/atlas-lore-bindings";
 import {acceptedPhysicalBasis} from "@/lib/ek/atlas-layer-model";
 import { cleanLatitudes, climatePath } from "@/lib/ek/climate";
@@ -70,7 +65,8 @@ function ImportWizard() {
   const [createLore, setCreateLore] = useState(true);
   const [busy, setBusy] = useState(false);
   const [gen, setGen] = useState<{ styleRef: string; brief: string; spanKm?: number; landmasses?: [number, number][][]; regions?: ProposedRegion[]; latitudes?: { north: number; south: number }; worldPlan?: WorldPlan } | null>(null);
-  const loaded = useRef(false);
+  const loaded = useRef(false),finishing=useRef(false);
+  const namedWorld=gen?.worldPlan?.generationOverlays?.namedGeography;
 
   const { data: editUrl } = useSignedUrl(editing?.image_path);
   useEffect(() => {
@@ -110,23 +106,30 @@ function ImportWizard() {
       if (meta?.loreEntryId) useExistingLore(meta.loreEntryId);
       else if (!name) setName(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "));
       const linked=meta?.worldPlan?.generationOverlays?.lorePlacements,named=meta?.worldPlan?.generationOverlays?.namedGeography,linkedRealm=named?.realmId??(linked?.items.length?linked.realmId:undefined);
-      if(linkedRealm){setRealmId(linkedRealm);setScale("world");setParentId("none");const existing=lore.find(e=>e.id===meta?.loreEntryId&&e.type==="world"&&bindableLore(e,linkedRealm));if(!existing){setLoreId(null);setCreateLore(false);}}
+      if(linkedRealm){setRealmId(linkedRealm);setScale("world");setParentId("none");if(named){setLoreId(named.worldEntryId);setCreateLore(false);const existing=lore.find(e=>e.id===named.worldEntryId);if(existing)setName(existing.name);else setName(f.name.replace(/\.[^.]+$/,""));}else{const existing=lore.find(e=>e.id===meta?.loreEntryId&&e.type==="world"&&bindableLore(e,linkedRealm));if(!existing){setLoreId(null);setCreateLore(false);}}}
       if (!editId || !editing?.image_path) setStep(1);
     } catch (e) { toast.error((e as Error).message); }
   }
 
   async function finish(quick = false) {
     if (!name.trim()) return toast.error("Give the map a name.");
-    setBusy(true);
+    if(finishing.current)return;
+    finishing.current=true;setBusy(true);
+    let createdNamedMap:string|null=null;
+    const createdPaths:string[]=[];
     try {
       let realm = realmId || null;
       const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography,sites=gen?.worldPlan?.generationOverlays?.namedSites,routes=gen?.worldPlan?.generationOverlays?.namedRoutes,water=gen?.worldPlan?.generationOverlays?.namedWater;
-      if(named){const plan=gen?.worldPlan;if(!plan?.landmasses?.length||!plan.polarSettings||realm!==named.realmId||parentId!=="none"||scale!=="world"||loreId&&loreId!==named.worldEntryId)throw Error("Import named geography as a top-level map in its reviewed world.");const coast={version:1 as const,rings:plan.landmasses,poles:plan.polarSettings};validateNamedExport(named,coast,await readNamedCatalog(supabase,projectId,named.worldEntryId,coast));}
-      if(sites){if(!named||!gen?.worldPlan||!sites.approved||realm!==sites.realmId)throw Error("Review and approve the named site catalogue in its selected world.");const {targets}=await readNamedSiteCatalogue(supabase,projectId,named);validateNamedSiteLore(sites,named,gen.worldPlan,targets);assertNoDuplicateSiteBindings(sites,placements);}
-      if(routes){if(!named||!sites?.approved||!routes.approved||!gen?.worldPlan||realm!==routes.realmId)throw Error("Approve named routes and their underlying site catalogue in this world.");const {targets}=await readNamedRouteCatalogue(supabase,projectId,named,sites,gen.worldPlan);validateNamedRouteLore(routes,named,gen.worldPlan,targets);assertNoDuplicateRouteBindings(routes,placements);}
-      if(water){if(!named||!gen?.worldPlan||!water.approved||realm!==water.realmId)throw Error("Approve named water identities in the reviewed world.");const {targets}=await readNamedWaterCatalogue(supabase,projectId,named);validateNamedWaterLore(water,named.realmId,gen.worldPlan,targets);assertNoDuplicateWaterBindings(water,sites,placements);}
+      let manifest:NamedWorldImport|undefined,preparedLayers:Map<string,string>|undefined;
+      if(named&&gen?.worldPlan){
+        if(!file||!dims||Math.abs(dims.w/dims.h-2)>.02)throw Error("Named worlds require their reviewed 2:1 globe artwork.");
+        assertNamedWorldTarget(gen.worldPlan,{realmId:realm,worldEntryId:loreId,scale,parentId:parentId==="none"?null:parentId,editing:!!editId});
+        manifest=await readNamedWorldImport(supabase,projectId,gen.worldPlan);
+        if(manifest.omitted.length&&!window.confirm(manifest.linkedIdentities+" named lore identities will be linked, but "+manifest.omitted.length+" geographic records have no reviewed imported geometry. They remain in lore. Finish with these omissions, or cancel and return to the World Inspector?")){setBusy(false);return;}
+        preparedLayers=await prepareNamedImportLayers(supabase,projectId,manifest);
+      }else if(sites||routes||water)throw Error("Named places, routes and waters require their reviewed named world.");
       let placementEntries:BindableLore[]=[];
-      if(placements?.items.length){
+      if(!manifest&&placements?.items.length){
         if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
         const ids=[...new Set([...placements.items.map(i=>i.entryId),...(loreId?[loreId]:[])])];
         placementEntries=(await readResolvedAtlasLore(supabase,projectId,true)).filter(e=>ids.includes(e.id));
@@ -159,11 +162,14 @@ function ImportWizard() {
         const { data, error } = await supabase.from("maps").insert(row).select("id").single(); if (error) throw error; id = data.id;
       }
       if (!id) throw new Error("The map could not be saved.");
-      let missingTerrain: string[] = [],namedSiteFailures=0;
+      if(manifest)createdNamedMap=id;
+      let missingTerrain: string[] = [];
       if (file) {
         let imagePath: string;
+        if(manifest){const ext=file.type.split("/")[1].replace("svg+xml","svg").replace("jpeg","jpg");createdPaths.push(projectId+"/maps/"+id+"/v1."+ext);}
         try { imagePath = (await uploadMapImage(projectId, id, file)).path; }
-        catch (e) { if (!editId) await supabase.from("maps").delete().eq("id", id); throw e; }
+        catch (e) { if (!editId&&!manifest) await supabase.from("maps").delete().eq("id", id); throw e; }
+        if(manifest&&!createdPaths.includes(imagePath))createdPaths.push(imagePath);
         if (gen && !editId) {
           const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
           const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
@@ -174,14 +180,20 @@ function ImportWizard() {
             { label: "world plan", path: worldPlanPath(projectId, id), key: "world-plan", value: acceptedPlan && { ...acceptedPlan, ...(layerBasis?{layerBasis}:{}) } },
             { label: "elevation", path: elevationPath(projectId, id), key: "elevation", value: elevation },
           ].filter(({ value }) => value != null);
+          if(manifest)createdPaths.push(...writes.map(w=>w.path));
           const results = await Promise.allSettled(writes.map(async ({ path, key, value }) => {
             const saved = await supabase.storage.from("project-files").upload(path, new Blob([JSON.stringify(value)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
             if (saved.error) throw saved.error;
             qc.setQueryData([key, path], value);
           }));
           missingTerrain = writes.filter((_, index) => results[index].status === "rejected").map(({ label }) => label);
+          if(manifest&&missingTerrain.length)throw Error("Could not save required physical data: "+missingTerrain.join(", ")+".");
         }
-        if (gen?.worldPlan && gen.regions?.length && !editId && !missingTerrain.includes("world plan")) {
+        if(manifest&&preparedLayers){
+          await saveNamedWorldFeatures(supabase,projectId,id!,manifest,preparedLayers);
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
+        }
+        if (!manifest&&gen?.worldPlan && gen.regions?.length && !editId && !missingTerrain.includes("world plan")) {
           const layerQuery = await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","natural").eq("name","Proposed regions").limit(1).maybeSingle();
           let regionLayer=layerQuery.data;
           let failed=!!layerQuery.error;
@@ -197,7 +209,7 @@ function ImportWizard() {
           }else failed=true;
           if(failed)toast.warning("Map saved, but proposed regions could not be saved. Check whether the regions layer is locked.");
         }
-        if(gen?.worldPlan?.generationOverlays?.development?.length&&!editId&&!missingTerrain.includes("world plan")){
+        if(!manifest&&gen?.worldPlan?.generationOverlays?.development?.length&&!editId&&!missingTerrain.includes("world plan")){
           const defs=[{id:"resources",category:"economy",name:"Proposed resources",color:"#c9a227"},{id:"settlements",category:"settlements",name:"Proposed settlement sites",color:"#d4a24c"},{id:"infrastructure",category:"infrastructure",name:"Proposed trade routes",color:"#b07a3c"}] as const;
           for(const def of defs){
             const proposals=gen.worldPlan.generationOverlays.development.filter(f=>f.layer===def.id);if(!proposals.length)continue;
@@ -209,78 +221,7 @@ function ImportWizard() {
           }
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
         }
-        if(named&&!editId&&!missingTerrain.includes("world plan")){
-          const defs=[{kind:"continent",category:"landmass",name:"Lore continents",color:"#a08c5b"},{kind:"unclassified",category:"natural",name:"Lore named regions",color:"#73956b"},{kind:"region",category:"natural",name:"Lore principal regions",color:"#73956b"},{kind:"landform",category:"natural",name:"Lore landforms",color:"#99734c"},{kind:"coast",category:"natural",name:"Lore coastal features",color:"#bfa273"},{kind:"hydrology",category:"natural",name:"Lore river basins",color:"#427c9c"},{kind:"corridor",category:"infrastructure",name:"Lore transport corridors",color:"#b07a3c"},{kind:"frontier",category:"influence",name:"Lore frontier areas",color:"#bd9552"},{kind:"ocean",category:"natural",name:"Lore ocean basins",color:"#285fa0"},{kind:"marine",category:"natural",name:"Lore seas & straits",color:"#368db9"},{kind:"subsurface",category:"natural",name:"Lore subsurface regions",color:"#9270ba"},{kind:"state",category:"political",name:"Lore sovereign states",color:"#c0504d"},{kind:"political",category:"political",name:"Lore political jurisdictions",color:"#a65c65"},{kind:"administrative",category:"political",name:"Lore administrative territories",color:"#d58d55"},{kind:"disputed",category:"influence",name:"Lore disputed claims",color:"#a0566f"},{kind:"historical",category:"influence",name:"Lore historical borders",color:"#8b8480"}] as const;
-          let failedCount=0;
-          for(const def of defs){
-            const items=def.kind==="continent"?named.continents:named.areas.filter(a=>(a.layer??(a.kind==="land"?"unclassified":a.kind))===def.kind);if(!items.length)continue;
-            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category",def.category).eq("name",def.name).limit(1).maybeSingle();
-            let layer=existing.data,failed=!!existing.error;
-            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:def.category,color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
-            if(layer&&!layer.locked&&!failed){
-              const rows=items.map((a,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:a.entryId,kind:"area",geometry:a.geometry as never,label:null,note:"Reviewed named area; "+def.name+"; existing lore relationship retained.",style:{fill:def.kind==="continent" ? .04 : .12,border:["subsurface","disputed","frontier","historical","corridor"].includes(def.kind)?"dashed":"solid"} as never,sort:i}));
-              const written=await supabase.from("map_features").insert(rows);failed=!!written.error;
-            }else failed=true;
-            if(failed)failedCount+=items.length;
-          }
-          if(failedCount)toast.warning(failedCount+" named geography placements could not be imported. Check locked layers; the saved draft retains them.");
-          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
-        }
-        if(water?.approved&&gen?.worldPlan&&!editId&&!missingTerrain.includes("world plan")){
-          const defs=[{kind:"lake",name:"Lore named lakes",color:"#368db9",shape:"area"},{kind:"river",name:"Lore named rivers",color:"#368db9",shape:"line"}] as const;
-          let failures=0;
-          for(const def of defs){
-            const items=water.items.filter(i=>i.kind===def.kind&&i.shapes.length);if(!items.length)continue;
-            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","natural").eq("name",def.name).limit(1).maybeSingle();
-            let layer=existing.data,failed=!!existing.error;
-            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:"natural",color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
-            const shapes=def.kind==="lake"?gen.worldPlan.lakes:gen.worldPlan.rivers;
-            const rows=items.flatMap(i=>i.shapes.map(s=>({project_id:projectId,map_id:id!,layer_id:layer?.id??null,lore_entry_id:i.entryId,kind:def.shape,geometry:shapes[s.index].pts as never,label:null,note:"Reviewed identity of an accepted physical water shape. "+i.reason,valid_from:i.from,valid_to:i.to,style:(def.kind==="lake"?{fill:.12}:{color:def.color,width:1.5}) as never}))).map((r,sort)=>({...r,sort}));
-            if(!layer||layer.locked||failed){failures+=rows.length;continue;}
-            for(let offset=0;offset<rows.length;offset+=40){const batch=rows.slice(offset,offset+40),saved=await supabase.from("map_features").insert(batch);if(saved.error)failures+=batch.length;}
-          }
-          if(failures)toast.warning(failures+" named water links could not be imported. Check locked layers; the reviewed revision retains their identities.");
-          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
-        }
-        if(sites?.approved&&!editId&&!missingTerrain.includes("world plan")){
-          const defs=[{key:"surface:settlement",name:"Lore named settlements",color:"#d4a24c"},{key:"surface:landmark",name:"Lore named landmarks",color:"#8c9c6c"},{key:"subsurface",name:"Lore underground sites",color:"#9270ba"}] as const;
-          let failedCount=0;
-          for(const def of defs){
-            const items=sites.items.filter(s=>s.point&&(s.environment==="subsurface"?"subsurface":s.environment+":"+s.type)===def.key);if(!items.length)continue;
-            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","settlements").eq("name",def.name).limit(1).maybeSingle();
-            let layer=existing.data,failed=!!existing.error;
-            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:"settlements",color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
-            if(!layer||layer.locked||failed){failedCount+=items.length;continue;}
-            for(let offset=0;offset<items.length;offset+=50){
-              const batch=items.slice(offset,offset+50);
-              const rows=batch.map((s,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:s.entryId,kind:"marker",geometry:[s.point!] as never,label:null,note:s.reason,valid_from:s.from,valid_to:s.to,style:{} as never,sort:offset+i}));
-              const result=await supabase.from("map_features").insert(rows);if(result.error)failedCount+=batch.length;
-            }
-          }
-          namedSiteFailures=failedCount;
-          if(failedCount)toast.warning(failedCount+" named sites could not be imported. Check locked layers; the reviewed guided revision retains their positions.");
-          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
-        }
-        if(routes?.approved&&!editId&&!missingTerrain.includes("world plan")){
-          const defs=[{mode:"land",name:"Lore named roads",color:"#b08850",route:"road"},{mode:"sea",name:"Lore named sea routes",color:"#4a8fd1",route:"shipping"}] as const;
-          let failedCount=0;
-          if(namedSiteFailures)toast.warning("Named routes were not imported because some of their site markers could not be saved. The reviewed route proposals remain in the guided revision.");
-          else for(const def of defs){
-            const items=routes.items.filter(r=>r.geometry&&r.mode===def.mode);if(!items.length)continue;
-            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","infrastructure").eq("name",def.name).limit(1).maybeSingle();
-            let layer=existing.data,failed=!!existing.error;
-            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:"infrastructure",color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
-            if(!layer||layer.locked||failed){failedCount+=items.length;continue;}
-            for(let offset=0;offset<items.length;offset+=20){
-              const batch=items.slice(offset,offset+20);
-              const rows=batch.map((r,i)=>({project_id:projectId,map_id:id!,layer_id:layer!.id,lore_entry_id:r.entryId,kind:"line",geometry:r.geometry! as never,label:null,note:r.reason+" Approximate "+Math.round(r.km!)+" km; "+r.days!.toFixed(1)+" travel days by "+(r.mode==="sea"?"ship":"caravan")+".",valid_from:r.from,valid_to:r.to,style:{route:def.route,named_route_version:1,route_stop_ids:r.stopIds,route_stop_indices:r.stopIndices} as never,sort:offset+i}));
-              const saved=await supabase.from("map_features").insert(rows);if(saved.error)failedCount+=batch.length;
-            }
-          }
-          if(failedCount)toast.warning(failedCount+" named routes could not be imported. Check locked layers; the saved guided revision retains them.");
-          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
-        }
-        if(placements?.items.length&&!editId&&!missingTerrain.includes("world plan")){
+        if(!manifest&&placements?.items.length&&!editId&&!missingTerrain.includes("world plan")){
           let failedCount=0;
           for(const kind of loreOverlayKinds){
             const def=loreOverlayDefinitions[kind],items=placements.items.filter(i=>i.kind===kind);if(!items.length)continue;
@@ -304,7 +245,7 @@ function ImportWizard() {
             if (le) toast.error("The land outlines could not be saved."); else qc.invalidateQueries({ queryKey: qk.layers(projectId) });
           }
         }
-        if (gen) await supabase.from("map_generations").insert({ project_id: projectId, map_id: id!, kind: "world", style_ref: gen.styleRef, brief: gen.brief });
+        if (gen) {const generation=await supabase.from("map_generations").insert({ project_id: projectId, map_id: id!, kind: "world", style_ref: gen.styleRef, brief: gen.brief });if(generation.error&&manifest)toast.warning("Map features and terrain saved; the generation history entry could not be recorded.");}
       }
       if (pid && !quick) {
         await supabase.from("map_anchors").delete().eq("map_id", id!);
@@ -312,9 +253,22 @@ function ImportWizard() {
       }
       qc.invalidateQueries({ queryKey: qk.maps(projectId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) }); qc.invalidateQueries({ queryKey: qk.rels(projectId) });
       if (missingTerrain.length) toast.warning(`Map saved. Could not save ${missingTerrain.join(", ")}. Open Terrain to recover what’s missing.`);
-      else toast.success(gen?.worldPlan ? "Map and terrain saved" : gen ? "Artwork saved without proposed terrain" : editId ? "Map updated" : "Map imported");
+      else toast.success(manifest?manifest.featureCount+" reviewed map features saved and verified"+(manifest.omitted.length?"; "+manifest.omitted.length+" unplaced lore records retained":""):gen?.worldPlan ? "Map and terrain saved" : gen ? "Artwork saved without proposed terrain" : editId ? "Map updated" : "Map imported");
+      createdNamedMap=null;
       navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: id! }, search: { focus: undefined, ...(gen && !editId ? missingTerrain.length ? { terrain: true } : gen.worldPlan ? { seed: true } : {} : {}) } });
-    } catch (e) { toast.error((e as Error).message); setBusy(false); }
+    } catch (e) {
+      let recovery="";
+      if(createdNamedMap){
+        // Only compensate for this new, failed import. Existing maps, lore,
+        // and project layers are never deleted or changed here.
+        try{const removed=await supabase.from("maps").delete().eq("project_id",projectId).eq("id",createdNamedMap).select("id");
+          if(removed.error||removed.data?.length!==1)recovery=" A new incomplete map may remain ("+createdNamedMap+"). Inspect it before retrying.";
+          else{const paths=[...new Set(createdPaths)];const cleanup=paths.length?await supabase.storage.from("project-files").remove(paths):null;recovery=" The failed new map was removed; your reviewed draft remains saved."+ (cleanup?.error?" Some new upload files could not be cleaned up.":"");}
+        }catch{recovery=" The import could not be fully cleaned up. Inspect the new map ("+createdNamedMap+") before retrying.";}
+        qc.invalidateQueries({queryKey:qk.maps(projectId)});qc.invalidateQueries({queryKey:qk.layers(projectId)});
+      }
+      toast.error((e instanceof Error?e.message:"Map import failed.")+recovery);setBusy(false);
+    }finally{finishing.current=false;}
   }
 
   const next = () => setStep((s) => (s === 1 && parentId === "none" ? 4 : s + 1));
@@ -352,19 +306,19 @@ function ImportWizard() {
           <div className="grid gap-6 md:grid-cols-[1fr_1fr]">
             <div className="overflow-hidden rounded-xl border bg-canvas">{imgUrl && <img src={imgUrl} alt="Map preview" className="max-h-[50vh] w-full object-contain" />}</div>
             <div className="space-y-4">
-              <div className="space-y-1.5"><Label htmlFor="identify-lore-world">World from lore</Label><Select value={lore.find((e) => e.id === loreId)?.type === "world" ? loreId ?? "none" : "none"} onValueChange={(id) => { if (id === "none") { setLoreId(null); setCreateLore(true); } else useExistingLore(id); }}><SelectTrigger id="identify-lore-world" aria-label="World from lore"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">New world / no existing world</SelectItem>{lore.filter((e) => e.type === "world").map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-1.5"><Label htmlFor="identify-lore-world">World from lore</Label><Select disabled={!!namedWorld} value={namedWorld?.worldEntryId??(lore.find((e) => e.id === loreId)?.type === "world" ? loreId ?? "none" : "none")} onValueChange={(id) => { if (id === "none") { setLoreId(null); setCreateLore(true); } else useExistingLore(id); }}><SelectTrigger id="identify-lore-world" aria-label="World from lore"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">New world / no existing world</SelectItem>{lore.filter((e) => e.type === "world").map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div>
               {editId && <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-primary"><Upload className="h-4 w-4" />Replace image (overlays are kept)<input type="file" hidden accept={ALLOWED_IMAGE_TYPES.join(",")} onChange={(e) => pick(e.target.files?.[0])} /></label>}
               <div className="space-y-1.5"><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} className="h-11" /></div>
               <div className="space-y-1.5"><Label>Scale</Label>
-                <Select value={scale} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
+                <Select disabled={!!namedWorld} value={scale} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-1.5"><Label>World / plane</Label>
                 {realms.length ? (
-                  <Select value={realmId || "none"} onValueChange={(v) => setRealmId(v === "none" ? "" : v)}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+                  <Select disabled={!!namedWorld} value={realmId || "none"} onValueChange={(v) => setRealmId(v === "none" ? "" : v)}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="none">Unassigned</SelectItem>{realms.map((r) => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent></Select>
                 ) : <Input placeholder="Name a world, e.g. Asterra" value={newRealm} onChange={(e) => setNewRealm(e.target.value)} className="h-11" />}
               </div>
               <div className="space-y-1.5"><Label>Inside which map?</Label>
-                <Select value={parentId} onValueChange={setParentId}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+                <Select disabled={!!namedWorld} value={parentId} onValueChange={setParentId}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="none">None — this is a top-level map</SelectItem>{maps.filter((m) => !blocked.has(m.id)).map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-1.5"><Label>Description <span className="text-muted-foreground">(optional)</span></Label><Textarea value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
             </div>
@@ -384,7 +338,7 @@ function ImportWizard() {
           <div className="max-w-lg space-y-4">
             <p className="text-sm text-muted-foreground">Which place does this map show? Linking it means the place has one identity across every map.</p>
             {loreId ? (
-              <div className="flex items-center justify-between rounded-lg border bg-card p-3"><span>{lore.find((e) => e.id === loreId)?.name}</span><Button size="sm" variant="ghost" onClick={() => setLoreId(null)}><X className="h-4 w-4" /></Button></div>
+              <div className="flex items-center justify-between rounded-lg border bg-card p-3"><span>{lore.find((e) => e.id === loreId)?.name}</span>{!namedWorld&&<Button size="sm" variant="ghost" onClick={() => setLoreId(null)}><X className="h-4 w-4" /></Button>}</div>
             ) : (
               <>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={createLore} onChange={(e) => setCreateLore(e.target.checked)} />Create a new lore entry called “{name}”</label>
@@ -400,6 +354,7 @@ function ImportWizard() {
             <p><b>{name}</b> · {MAP_SCALES.find((s) => s.key === scale)?.label}</p>
             <div>{parent ? <>Inside <b>{parent.name}</b> · <Badge variant="outline">{fit.status}</Badge></> : "Top-level map"}</div>
             {gen?.worldPlan && <p>Includes planned elevation and climate settings.</p>}
+            {namedWorld&&<p className="rounded border p-2 text-xs text-muted-foreground">The original reviewed world identity is locked. The final import checks current lore and every required overlay layer, preserves all accepted coastlines, and reports unplaced geographic records before saving.</p>}
             {gen?.worldPlan?.generationOverlays?.namedWater&&<p>{gen.worldPlan.generationOverlays.namedWater.items.filter(i=>i.shapes.length).length} reviewed water identities will link to the accepted physical rivers and lakes.</p>}
              {gen?.worldPlan?.generationOverlays?.namedRoutes&&<p>{gen.worldPlan.generationOverlays.namedRoutes.items.filter(r=>r.geometry).length} reviewed routes will import with their linked stops and travel geometry.</p>}
              {gen?.worldPlan?.generationOverlays?.namedSites&&<p>{gen.worldPlan.generationOverlays.namedSites.items.filter(s=>s.point).length} reviewed named sites will import as linked map markers. Unresolved sites remain in lore.</p>}
@@ -412,7 +367,7 @@ function ImportWizard() {
       {step > 0 && (
         <div className="sticky bottom-0 mt-8 flex flex-wrap items-center gap-2 border-t bg-background py-3">
           {step > (editId ? 1 : 0) && <Button variant="ghost" onClick={back}>Back</Button>}
-          {step === 1 && editId == null && <Button variant="outline" disabled={busy} onClick={() => finish(true)}>Quick finish</Button>}
+          {step === 1 && editId == null && !namedWorld && <Button variant="outline" disabled={busy} onClick={() => finish(true)}>Quick finish</Button>}
           <div className="flex-1" />
           {step < 5 ? <Button onClick={next} disabled={step === 1 && !name.trim()}>{step === 3 && !anchors.length ? "Skip" : "Continue"}</Button>
             : <Button onClick={() => finish(false)} disabled={busy}>{busy ? "Saving…" : editId ? "Save map" : "Finish import"}</Button>}
