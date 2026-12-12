@@ -23,10 +23,11 @@ describe("geographic world membership",()=>{
   for(const id of ["dated","cycle1","cycle2","child"])expect(resolved.get(id)?.realmId).toBeNull();
   expect(effectiveAtlasLore(entries,edges).map(e=>e.id)).toEqual(["a","b"]);
  });
- it("counts polar land only when selected and never treats an island arc as a major mainland",()=>{
+ it("counts polar land separately and never treats an island arc as a major mainland",()=>{
   const rows=[...Array.from({length:7},(_,i)=>entry("mainland"+i,"continent","a","A continent with islands.")),entry("north","continent","a","The North Pole of a world — frozen ocean and islands."),entry("south","continent","a","The South Pole of a world — ice and rock."),entry("west","continent","a","The Western Isles — a volcanic island arc far west.")];
-  expect(coastlineLandmassCounts(rows,{north:"ice",south:"land"})).toEqual({entries:10,mainland:7,polar:2,islands:1,landPoles:1,major:8});
+  expect(coastlineLandmassCounts(rows,{north:"ice",south:"land"})).toEqual({entries:10,mainland:7,polar:2,islands:1,landPoles:1,major:7});
   expect(coastlineLandmassCounts(rows,{north:"ocean",south:"ocean"}).major).toBe(7);
+  expect(coastlineLandmassCounts(rows,{north:"land",south:"land"})).toMatchObject({major:7,landPoles:2});
   expect(landmassRole({...rows[9],properties:[{key:"Landmass type",value:"major continent"}]})).toBe("major");
  });
 });

@@ -11,7 +11,7 @@ function noise(x:number,y:number,z:number,s:number){const a=Math.floor(x),b=Math
  return mix(mix(mix(hash(a,b,c,s),hash(a+1,b,c,s),u),mix(hash(a,b+1,c,s),hash(a+1,b+1,c,s),u),v),mix(mix(hash(a,b,c+1,s),hash(a+1,b,c+1,s),u),mix(hash(a,b+1,c+1,s),hash(a+1,b+1,c+1,s),u),v),w);}
 export function sphericalCrust(settings:ProceduralCoastlineSettings,w=384,h=192){
  const {seed,count,composition,poles}=settings,rng=random(seed),out=new Float32Array(w*h);
- const f=.78+Math.sqrt(Math.max(1,count-Number(poles.north==="land")-Number(poles.south==="land")))*.51;
+ const f=.78+Math.sqrt(Math.max(1,count))*.51;
  const phi=rng()*Math.PI*2,tilt=(rng()-.5)*1.1;
  for(let y=0;y<h;y++){const lat=(.5-(y+.5)/h)*Math.PI,z=Math.sin(lat),r=Math.cos(lat);
  for(let x=0;x<w;x++){const lon=((x+.5)/w-.5)*Math.PI*2,xx=r*Math.cos(lon+phi),yy=r*Math.sin(lon+phi),zz=z;
@@ -37,6 +37,18 @@ export function sphericalComponents(mask:Uint8Array,w:number,h:number,wrap=true)
  parts.push({id,n:end,first:i});
  }
  return {labels,parts};
+}
+/** A spherical connected landmass touching either actual pole is polar
+ * geography, not a mainland or island. Seam-connected pieces count once.
+ * A landmass joining both poles is one polar component, two land poles. */
+export function sphericalLandmassCounts(mask:Uint8Array,w:number,h:number,requestedCount?:number){
+ const cc=sphericalComponents(mask,w,h,true),poleIds=new Set<number>();
+ for(let x=0;x<w;x++){if(cc.labels[x]>=0)poleIds.add(cc.labels[x]);const south=cc.labels[(h-1)*w+x];if(south>=0)poleIds.add(south);}
+ const nonPolar=cc.parts.filter(p=>!poleIds.has(p.id));
+ const landPixels=cc.parts.reduce((n,p)=>n+p.n,0);
+ const minMajor=Math.max(w*h*.012,requestedCount?landPixels/(Math.max(1,requestedCount)*5):0);
+ const majorCount=nonPolar.filter(p=>p.n>=minMajor).length;
+ return {polarCount:poleIds.size,nonPolarCount:nonPolar.length,majorCount,secondaryCount:nonPolar.length-majorCount};
 }
 export function sphericalMask(settings:ProceduralCoastlineSettings,w=384,h=192){
  const values=sphericalCrust(settings,w,h),sorted=Array.from(values).sort((a,b)=>a-b),aim=settings.balance==="mostly ocean with islands" ? .17 : settings.balance==="mostly land with inland seas" ? .68 : .35;
@@ -65,8 +77,8 @@ export function sphericalMask(settings:ProceduralCoastlineSettings,w=384,h=192){
  for(let y=0;y<h;y++){outside.add(water.labels[y*w]);outside.add(water.labels[y*w+w-1]);}
  for(let x=0;x<w;x++){outside.add(water.labels[x]);outside.add(water.labels[(h-1)*w+x]);}
  for(let i=0;i<rotated.length;i++)if(!rotated[i]&&!outside.has(water.labels[i]))rotated[i]=1;
- const cc2=sphericalComponents(rotated,w,h),coverage=rotated.reduce((a,b)=>a+b,0)/rotated.length,major=cc2.parts.filter(p=>p.n>=w*h*Math.max(.012,coverage/(Math.max(1,settings.count)*5))),largest=cc2.parts.reduce((n,p)=>Math.max(n,p.n),0);
- return {mask:rotated,majorCount:major.length,secondaryCount:cc2.parts.length-major.length,coverage,largestShare:largest/(w*h*coverage||1),seam};
+ const cc2=sphericalComponents(rotated,w,h),coverage=rotated.reduce((a,b)=>a+b,0)/rotated.length,counts=sphericalLandmassCounts(rotated,w,h,settings.count),largest=cc2.parts.reduce((n,p)=>Math.max(n,p.n),0);
+ return {mask:rotated,...counts,coverage,largestShare:largest/(w*h*coverage||1),seam};
 }
 const signedArea=(r:Pt[])=>r.reduce((a,p,i)=>{const q=r[(i+1)%r.length];return a+p[0]*q[1]-q[0]*p[1]},0)/2;
 const same=(a:Pt,b:Pt)=>a[0]===b[0]&&a[1]===b[1];

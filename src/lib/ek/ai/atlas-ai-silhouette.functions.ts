@@ -93,7 +93,7 @@ export const generateAtlasArtworkFirst=createServerFn({method:"POST"}).middlewar
   const prompt=[
    "Create an original high-detail fantasy WORLD MAP, not an edit or a copy of Earth. Full 2:1 equirectangular projection, edge-to-edge, north at top, south at bottom, left and right edges join at the same longitude. No border, labels, symbols, grid, political lines, clouds, fog, compass or text.",
    "Use clearly distinct blue/cyan ocean and inland lakes versus green, ochre or stone land. Do not use white clouds, pale foam islands, ambiguous coloured seas or heavy vignettes. Mountains as fine coherent ridgelines, natural connected valleys, rivers and lakes. Large irregular continents and secondary island chains, not equal-sized islands. Keep the seam in open ocean except for continuous polar land.",
-   "Approximately "+setup.continentCount+" major continents. "+landBalanceDirection(setup.landBalance)+" "+polarDirection(data.poles)+" Floating sea ice is not land.",
+   "Approximately "+setup.continentCount+" non-polar major continents, plus any permanent land poles separately. Polar caps and island chains never consume the requested mainland count. "+landBalanceDirection(setup.landBalance)+" "+polarDirection(data.poles)+" Floating sea ice is not land.",
    "World direction: "+setup.brief.slice(0,700),
    "World and continent roles: "+coastlineRoleText(entries).slice(0,900),
    "Scoped geographic lore: "+silhouetteLoreText(entries).slice(0,1800),

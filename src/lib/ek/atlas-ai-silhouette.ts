@@ -8,7 +8,7 @@ import {assertNotEarthSilhouette,assertOriginalImageCoastline} from "./atlas-ear
 export const silhouetteImageSettingsSchema=z.object({
  count:z.number().int().min(1).max(24),balance:landBalanceSchema,poles:polarSettingsSchema,
  composition:z.enum(["organic","central","asymmetric","hemispheres"]),islands:z.enum(["lore","sparse","archipelago"]),
-}).refine(s=>s.count>=Number(s.poles.north==="land")+Number(s.poles.south==="land"),"Land poles count toward the requested continents.");
+});
 export type SilhouetteImageSettings=z.infer<typeof silhouetteImageSettingsSchema>;
 export const silhouetteImageRequestSchema=z.object({projectId:z.string().uuid(),focusEntryId:z.string().uuid().nullable(),brief:z.string().max(1000),settings:silhouetteImageSettingsSchema});
 
@@ -18,7 +18,7 @@ export function aiSilhouettePrompt(settings:SilhouetteImageSettings,lore:readonl
  return [
   "Generate ONE original fictional planet's continental silhouette as a black-and-white IMAGE. The supplied blank frame is only a projection guide, NOT a coastline. Invent the shapes yourself from the geographic lore.",
   "Keep the 3:2 outer frame unchanged. Its central white 2:1 rectangle, from 12.5% to 87.5% of frame height, is the entire equirectangular world. Keep both neutral grey padding bands blank. Inside the world, use pure black #000000 permanent land and pure white #FFFFFF ocean, opaque pixels only. North pole is the map's top edge, south pole its bottom edge. Left/right edges join; keep an open-ocean seam except continuous polar land.",
-  "Approximately "+settings.count+" major continents including land poles. "+arrangement+". Broad connected irregular silhouettes, bays, peninsulas, varied sizes. "+(settings.islands==="sparse"?"Few secondary islands.":settings.islands==="archipelago"?"Some secondary island chains.":"Follow the lore for islands."),
+  "Approximately "+settings.count+" non-polar major continents, PLUS each selected permanent land pole as a separate polar cap. Do not count either pole or secondary islands toward the requested mainland count. "+arrangement+". Broad connected irregular silhouettes, bays, peninsulas, varied sizes. "+(settings.islands==="sparse"?"Few secondary islands.":settings.islands==="archipelago"?"Some secondary island chains.":"Follow the lore for islands."),
   target?"Target "+Math.round(target.aim*100)+"% land; acceptable "+Math.round(target.min*100)+"–"+Math.round(target.max*100)+"% of the map rectangle.":"Use the land/ocean balance specified by the lore.",
   polarDirection(settings.poles),
   "Do not reproduce Earth or recognizable real continents. Avoid generic Earth-shaped arrangements, repeated oval islands, corner clusters or a grid. No inland lakes, rivers, mountains, ice, regions, labels, borders, grids, texture, shading, typography or final artwork. This stage is continental shape only.",

@@ -13,7 +13,7 @@ export const silhouetteSettingsSchema=z.object({
  count:z.number().int().min(1).max(24),balance:z.enum(["mostly ocean with islands","balanced","mostly land with inland seas"]),
  poles:z.object({north:explicitPole,south:explicitPole}),composition:z.enum(["organic","central","asymmetric","hemispheres"]),islands:z.enum(["lore","sparse","archipelago"]),
 });
-export const silhouetteSuggestionSchema=silhouetteSettingsSchema.extend({reason:z.string().max(400)}).refine(v=>v.count>=Number(v.poles.north==="land")+Number(v.poles.south==="land"),"Land poles count as continents.");
+export const silhouetteSuggestionSchema=silhouetteSettingsSchema.extend({reason:z.string().max(400)});
 export function silhouetteLoreText(entries:readonly CoastlineLoreEntry[]){
  return entries.map(e=>{
   const props=(Array.isArray(e.properties)?e.properties:[]).filter(p=>p&&typeof p.key==="string"&&/continent|landmass|geograph|coast|island|ocean|sea|pole|hemisphere|latitude|location|border|size|shape|position/i.test(p.key)).slice(0,6).map(p=>String(p.key).slice(0,80)+": "+String(p.value??"").slice(0,140));
@@ -48,8 +48,8 @@ export function coastlineLandmassCounts(entries:readonly CoastlineLoreEntry[],po
  const continents=entries.filter(e=>e.type==="continent"),roles=continents.map(landmassRole);
  const mainland=roles.filter(r=>r==="major").length,polar=roles.filter(r=>r==="northPole"||r==="southPole").length,islands=roles.filter(r=>r==="islands").length;
  const landPoles=Number(poles.north==="land")+Number(poles.south==="land");
- return {entries:continents.length,mainland,polar,islands,landPoles,major:Math.max(1,mainland+landPoles)};
+ return {entries:continents.length,mainland,polar,islands,landPoles,major:Math.max(1,mainland)};
 }
 export function coastlineRoleText(entries:readonly CoastlineLoreEntry[]){
- return entries.filter(e=>e.type==="continent").map(e=>e.name.slice(0,100)+": "+({major:"major continental mainland",northPole:"north polar record; follow selected north pole type",southPole:"south polar record; follow selected south pole type",islands:"secondary island chain, not a separate major mainland"})[landmassRole(e)]+(landmassRole(e)==="major"&&landmassSizeRank(e)===1?"; MUST be the largest non-polar mainland by spherical surface area":landmassRole(e)==="major"&&landmassSizeRank(e)!==null?"; relative mainland size rank "+landmassSizeRank(e):"")).join("; ");
+ return entries.filter(e=>e.type==="continent").map(e=>e.name.slice(0,100)+": "+({major:"major continental mainland",northPole:"north polar record; separate from mainland count; follow selected north pole type",southPole:"south polar record; separate from mainland count; follow selected south pole type",islands:"secondary island chain, not a separate major mainland"})[landmassRole(e)]+(landmassRole(e)==="major"&&landmassSizeRank(e)===1?"; MUST be the largest non-polar mainland by spherical surface area":landmassRole(e)==="major"&&landmassSizeRank(e)!==null?"; relative mainland size rank "+landmassSizeRank(e):"")).join("; ");
 }

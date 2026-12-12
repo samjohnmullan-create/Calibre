@@ -159,29 +159,27 @@ export function generateProceduralCoastlines(settings:ProceduralCoastlineSetting
  if(poles.north==="lore"||poles.south==="lore")throw Error("Choose an explicit north and south pole type for procedural geography.");
  const target=worldLandBalanceTarget(balance);
  if(!target)throw Error("Choose an explicit land/sea balance for procedural geography.");
- const capCount=Number(poles.north==="land")+Number(poles.south==="land"),n=count-capCount;
- if(n<0)throw Error("Each land pole counts as a continent. Increase the continent count or change a pole to ocean.");
+ const capCount=Number(poles.north==="land")+Number(poles.south==="land"),n=count;
  const rng=random(settings.seed);
  // Leave a small land budget margin below the target for later inland lakes.
  // Dense worlds are generated at the target, not by accepting an undersized layout.
  for(let retry=0;retry<4;retry++){
-  const fill=target.aim,depth=n===0?fill/capCount:Math.min(.11,fill*.22/Math.max(1,capCount)),polar:Pt[][]=[];
+  const fill=target.aim,depth=Math.min(.11,fill*.22/Math.max(1,capCount)),polar:Pt[][]=[];
   const available=1-depth*capCount;
   if(poles.north==="land")polar.push(cap(depth,false,rng,available));
   if(poles.south==="land")polar.push(cap(depth,true,rng,available));
   const north=polar.find(r=>r[0][1]===0),south=polar.find(r=>r[0][1]===1);
   const lo=north?bbox(north).y1+.008:.012,hi=south?bbox(south).y0-.008:.988,rest=fill-polar.reduce((a,r)=>a+polygonArea(r),0);
-  let method:"organic"|"dense"|"polar"="organic",layout:Layout|null;
-  if(!n){layout={major:[],secondary:[]};method="polar";}
-  else if(rest<=0||hi<=lo)continue;
-  else {layout=fill<=.48?local(rest,n,lo,hi,polar,composition,islands,rng):null;if(!layout){layout=dense(rest,n,lo,hi,composition,rng);method="dense";}}
+  let method:"organic"|"dense"="organic",layout:Layout|null;
+  if(rest<=0||hi<=lo)continue;
+  layout=fill<=.48?local(rest,n,lo,hi,polar,composition,islands,rng):null;if(!layout){layout=dense(rest,n,lo,hi,composition,rng);method="dense";}
   if(!layout)continue;
   const rings=[...polar,...layout.major,...layout.secondary].map(r=>r.map(([x,y]):Pt=>[Math.round(x*1000000)/1000000,Math.round(y*1000000)/1000000]));
   try{
    const approved=approvedCoastlinesSchema.parse({version:1,rings,poles,proceduralSeed:settings.seed});
    const coverage=assertApprovedCoastlines(approved,balance),stats=coastlineStats(rings);
-   if(Math.abs(coverage-fill)>.035||polar.length+layout.major.length!==count)continue;
-   return {approved,...stats,majorCount:count,secondaryCount:layout.secondary.length,method};
+   if(Math.abs(coverage-fill)>.035||layout.major.length!==count||polar.length!==capCount)continue;
+   return {approved,...stats,majorCount:count,secondaryCount:layout.secondary.length,polarCount:capCount,method};
   }catch{/* The caller receives only a fully validated coastline. */}
  }
  throw Error("No valid procedural layout fit these settings. Try another seed or change the continent count and polar settings.");

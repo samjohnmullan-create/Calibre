@@ -1,5 +1,5 @@
 import type {Pt} from "./geometry";
-import {sphericalMask,traceSphericalMask,simplifySphericalRing,sphericalComponents} from "./spherical-crust";
+import {sphericalMask,traceSphericalMask,simplifySphericalRing,sphericalComponents,sphericalLandmassCounts} from "./spherical-crust";
 import {plannedLandMask} from "./world-geography";
 import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_RINGS,PROCEDURAL_COASTLINE_VERTICES,PROCEDURAL_COASTLINE_TOTAL} from "./approved-coastlines";
 import {assertApprovedCoastlines,coastlineStats} from "./coastline-study";
@@ -10,7 +10,6 @@ export function generateNaturalCoastlines(settings:ProceduralCoastlineSettings){
  if(!Number.isInteger(settings.seed)||settings.seed<0||settings.seed>4294967295)throw Error("Use a valid unsigned 32-bit seed.");
  if(!Number.isInteger(settings.count)||settings.count<1||settings.count>24)throw Error("Choose 1–24 requested major continents.");
  if(settings.balance==="lore"||settings.poles.north==="lore"||settings.poles.south==="lore")throw Error("Choose an explicit land/sea balance and both pole types for natural geography.");
- if(settings.count<Number(settings.poles.north==="land")+Number(settings.poles.south==="land"))throw Error("Land poles count as continents. Increase the requested count or change a pole.");
  let best:ReturnType<typeof candidate>|undefined,bestScore=Infinity;
  // A handful of bounded candidates. Exact count is a preference for
  // continuous geography; rejecting all but a forced count causes packing artifacts.
@@ -53,9 +52,9 @@ function candidate(settings:ProceduralCoastlineSettings,requestedSeed:number){
   for(let i=0;i<trace.length;i++){if(trace[i]&&sample.mask[i])intersection++;if(trace[i]||sample.mask[i])union++;}
   if(!union||intersection/union<.92)continue;
   const cc=sphericalComponents(trace,W,H),coverage=trace.reduce((a,b)=>a+b,0)/trace.length;
-  const majorCount=cc.parts.filter(p=>p.n>=trace.length*Math.max(.012,coverage/(settings.count*5))).length;
+  const counts=sphericalLandmassCounts(trace,W,H,settings.count);
   const largest=cc.parts.reduce((a,b)=>Math.max(a,b.n),0);
-  return {approved:parsed.data,...coastlineStats(rings),coverage,majorCount,secondaryCount:cc.parts.length-majorCount,largestShare:largest/(trace.length*coverage||1),overlap:intersection/union,method:"heightfield" as const};
+  return {approved:parsed.data,...coastlineStats(rings),coverage,...counts,largestShare:largest/(trace.length*coverage||1),overlap:intersection/union,method:"heightfield" as const};
  }
  throw Error("The heightfield could not be traced faithfully.");
 }
