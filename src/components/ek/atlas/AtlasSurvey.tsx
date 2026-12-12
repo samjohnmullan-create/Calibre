@@ -6,6 +6,7 @@ import type {ReactNode} from "react";
 import {JourneyWorkspace} from "./JourneyWorkspace";
 import {LivingGeographyView} from "./LivingGeographyView";
 import {buildLivingGeography,mappedLivingAnchors} from "@/lib/ek/atlas-living-geography";
+import {publicCanonical,resolveGeographicRealms} from "@/lib/ek/geographic-realm";
 import {Link} from "@tanstack/react-router";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -22,7 +23,9 @@ export function AtlasSurvey({projectId,map,entries,features,relationships,year,c
  const living=useMemo(()=>{
   if(tab!=="ecology"||map.scale!=="world"||!map.lore_entry_id)return null;
   const scoped=entries.filter(e=>e.project_id===projectId),fs=features.filter(f=>f.project_id===projectId&&f.map_id===map.id&&!f.is_secret),world=scoped.find(e=>e.id===map.lore_entry_id&&e.type==="world");
-  return {report:buildLivingGeography(scoped,relationships.filter(e=>e.project_id===projectId),mappedLivingAnchors(scoped,fs),map.lore_entry_id,livingRealmId??map.realm_id??world?.realm_id??null,year),coasts:fs.filter(f=>f.kind==="area"&&scoped.some(e=>e.id===f.lore_entry_id&&e.type==="continent"&&!e.is_secret)).map(f=>f.geometry)};
+  const realm=livingRealmId??map.realm_id??world?.realm_id??null,links=relationships.filter(e=>e.project_id===projectId),resolved=resolveGeographicRealms(scoped,links);
+  const coasts=fs.filter(f=>f.kind==="area"&&scoped.some(e=>e.id===f.lore_entry_id&&e.type==="continent"&&publicCanonical(e)&&resolved.get(e.id)?.realmId===realm&&resolved.get(e.id)?.ancestors.has(map.lore_entry_id!))).map(f=>f.geometry);
+  return {report:buildLivingGeography(scoped,links,mappedLivingAnchors(scoped,fs),map.lore_entry_id,realm,year),coasts};
  },[tab,map.id,map.scale,map.lore_entry_id,map.realm_id,livingRealmId,entries,features,relationships,projectId,year]);
  const names=new Map(survey.places.map(p=>[p.entry.id,p.entry.name])),route=recordedJourney(network.legs.filter(l=>uniqueIds.has(l.a)&&uniqueIds.has(l.b)),start,end,mode);
 
