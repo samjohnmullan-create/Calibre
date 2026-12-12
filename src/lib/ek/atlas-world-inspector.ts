@@ -7,7 +7,7 @@ import type {NamedWater} from "./atlas-named-water-schema";
 import type {LorePlacementSet,BindableLore} from "./atlas-lore-binding-schema";
 import {isGeographicLore,publicCanonical,permanentLocation,resolveGeographicRealms,type LocationEdge} from "./geographic-realm";
 import {namedCatalog,namedAreaLayer,namedAreaLayerLabels,namedRegionKind,materializeNamedGeography,validNamedContinentAnchor,largestMainlandReviewIssue,primaryRegionConflicts} from "./atlas-named-geography";
-import {landmassRole} from "./atlas-silhouette-lore";
+import {landmassRole,landmassSizeRank} from "./atlas-silhouette-lore";
 import {namedSiteTargets,namedSiteChanges,assertNoDuplicateSiteBindings,type SiteEntry} from "./atlas-named-sites";
 import {namedRouteTargets,namedRouteChanges,assertNoDuplicateRouteBindings} from "./atlas-named-routes";
 import {waterFeatureKind,namedWaterTargets,namedWaterChanges,assertNoDuplicateWaterBindings} from "./atlas-named-water";
@@ -33,7 +33,7 @@ const groupBy=<T,>(items:readonly T[],key:(v:T)=>string)=>{const result=new Map<
  * geographic entries, with worlds treated as roots. */
 export function inspectWorldGraph(entries:readonly SiteEntry[],edges:readonly LocationEdge[],worldId:string,realmId:string){
  const safe=entries.filter(publicCanonical),byId=new Map(safe.map(e=>[e.id,e])),geo=safe.filter(e=>isGeographicLore(e.type)),resolved=resolveGeographicRealms(entries,edges);
- const scoped=geo.filter(e=>e.realm_id===realmId||resolved.get(e.id)?.realms.includes(realmId));
+ const scoped=geo.filter(e=>e.realm_id===realmId||e.realm_id===null&&resolved.get(e.id)?.realms.includes(realmId));
  const parents=new Map<string,string[]>();
  for(const l of edges){
   const a=byId.get(l.source_id),b=byId.get(l.target_id);
@@ -91,19 +91,20 @@ export function buildWorldInspector(input:InspectorInput,entries:readonly SiteEn
  };
  const row=(e:SiteEntry,category:string,stage:InspectorStage,state:InspectorState,detail:string)=>{
   const conflict=graph.conflicts.has(e.id);
-  rows.push({entryId:e.id,name:e.name,category,stage,...groupFor(e),state:conflict?"conflict":state,detail:conflict?"Resolve geographic identity or containment conflicts in lore.":detail});
+  rows.push({entryId:e.id,name:e.name,category,stage:conflict?"lore":stage,...groupFor(e),state:conflict?"conflict":state,detail:conflict?"Resolve geographic identity or containment conflicts in lore.":detail});
  };
  const geoScoped=graph.scoped.filter(e=>e.type!=="world");
  const continents=new Map(catalog.continents.map(e=>[e.id,e])),areas=new Map(catalog.regions.map(t=>[t.entry.id,t]));
  const assignments=g?.assignments??[],savedAreas=new Map(g?.areas.map(a=>[a.entryId,a])??[]);
- const matchedCoasts=new Set<number>(),eligibleGeo=g?.worldEntryId===world.id&&g.realmId===realmId;
+ const matchedCoasts=new Set<number>(),eligibleGeo=g?.worldEntryId===world.id&&g.realmId===realmId,overlapIds=new Set<string>();
+ let rankIssue:string|null=null;
  let named:NamedGeographyExport|undefined;
  if(g&&!eligibleGeo)add("geography-world","geography","Saved named identities belong to a different world. Review the named geography.","conflict");
  if(g&&eligibleGeo){
-  const rank=largestMainlandReviewIssue(catalog,input.coast,g.assignments);
-  if(rank)add("mainland-size","geography",rank);
+  rankIssue=largestMainlandReviewIssue(catalog,input.coast,g.assignments);
+  if(rankIssue)add("mainland-size","geography",rankIssue);
   const overlap=primaryRegionConflicts(g,catalog);
-  if(overlap.length)add("principal-overlap","geography",overlap.length+" pair(s) of principal surface regions overlap. Refine those outlines; independent physical and political layers may overlap.","conflict");
+  if(overlap.length){for(const p of overlap){overlapIds.add(p.a.entryId);overlapIds.add(p.b.entryId);}add("principal-overlap","geography",overlap.length+" pair(s) of principal surface regions overlap. Refine those outlines; independent physical and political layers may overlap.","conflict");}
   if(g.approved){try{named=materializeNamedGeography(g,input.coast,catalog);}catch{add("named-geography-stale","geography","Saved named geography no longer validates against current lore. Reconcile its identities or parent outlines before trusting dependent placements.","conflict");}}
  }
  const ready=!!named&&!!plan&&input.physicalApproved;
@@ -115,9 +116,10 @@ export function buildWorldInspector(input:InspectorInput,entries:readonly SiteEn
     const role=landmassRole(e),polar=role==="northPole"&&input.coast.poles.north!=="land"||role==="southPole"&&input.coast.poles.south!=="land";
     row(e,"Continents","geography",polar?"not-required":"conflict",polar?"Selected pole is water or floating ice, not permanent land.":"Not currently eligible for this world's continent catalogue.");continue;
    }
+   const rankConflict=!!rankIssue&&landmassRole(e)==="major"&&landmassSizeRank(e)===1;
    const valid=matches.length>0&&matches.every(a=>validNamedContinentAnchor(target,a.anchor,input.coast));
    if(valid&&!graph.conflicts.has(e.id))for(const m of matches)matchedCoasts.add(m.anchor);
-   row(e,"Continents","geography",!input.coastlineLocked?"waiting":!matches.length?"missing":!valid?"stale":g?.continentsApproved?"reviewed":"proposed",!input.coastlineLocked?phaseWaiting:!matches.length?"No assigned permanent landmass outline.":!valid?"The assigned coastline no longer matches the continent's geographic role.":matches.length+" matching coastline outline(s).");
+   row(e,"Continents","geography",!input.coastlineLocked?"waiting":!matches.length?"missing":rankConflict?"conflict":!valid?"stale":g?.continentsApproved?"reviewed":"proposed",!input.coastlineLocked?phaseWaiting:!matches.length?"No assigned permanent landmass outline.":rankConflict?"Assigned identity does not satisfy the authored largest-mainland rule.":!valid?"The assigned coastline no longer matches the continent's geographic role.":matches.length+" matching coastline outline(s).");
    continue;
   }
   if(areaTypes.has(e.type)){
@@ -127,7 +129,7 @@ export function buildWorldInspector(input:InspectorInput,entries:readonly SiteEn
    if(!input.coastlineLocked||!g?.continentsApproved){row(e,category,"geography","waiting",!input.coastlineLocked?phaseWaiting:"Approve continent identities before reviewing their regions.");continue;}
    if(!saved){row(e,category,"geography","missing",g.issues.find(i=>i.entryId===e.id)?.reason??"No reviewed outline for this named area.");continue;}
    const stale=saved.kind!==target.kind||saved.parentEntryId!==target.parentEntryId||saved.layer!==undefined&&saved.layer!==layer||saved.name!==e.name.slice(0,120);
-   row(e,category,"geography",stale?"stale":g.approved?"reviewed":"proposed",stale?"Area name, classification or parent changed. Reconcile named geography.":"Existing named outline; independent layers retain their own boundaries.");
+   row(e,category,"geography",overlapIds.has(e.id)?"conflict":stale?"stale":g.approved?"reviewed":"proposed",overlapIds.has(e.id)?"Principal surface region overlaps another principal surface region. Refine its outline.":stale?"Area name, classification or parent changed. Reconcile named geography.":"Existing named outline; independent layers retain their own boundaries.");
    continue;
   }
   if(e.type==="biome"){
@@ -197,7 +199,8 @@ export function buildWorldInspector(input:InspectorInput,entries:readonly SiteEn
    if(valid.items.length&&!input.bindingsApproved)add("optional-unapproved","bindings",valid.items.length+" optional lore placements are awaiting approval.","info");
   }catch{add("optional-bindings","bindings","Optional lore placements need review for identity, dates, geometry or duplicate named bindings.","conflict");}
  }
- const physical=ready&&named&&plan?physicalConsistencyReport(plan,named,usableWater,entries,edges):null;
+ let physical:ReturnType<typeof physicalConsistencyReport>|null=null;
+ if(ready&&named&&plan){try{physical=physicalConsistencyReport(plan,named,usableWater,entries,edges);}catch{add("physical-check-unavailable","terrain","Physical consistency checks could not complete. Review accepted physical layers before relying on relief or drainage evidence.");}}
  const anchors=ready&&plan&&named?guidedLivingAnchors(plan,named,usableSites,usableRoutes,usableWater).filter(a=>!graph.conflicts.has(a.entryId)):[];
  const living=buildLivingGeography(entries,edges,anchors,world.id,realmId);
  const localities=living.subjects.flatMap(s=>s.associations);
