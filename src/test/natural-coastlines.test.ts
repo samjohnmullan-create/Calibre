@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
 import {generateNaturalCoastlines} from "@/lib/ek/natural-coastlines";
-import {sphericalMask,sphericalComponents,traceSphericalMask,simplifySphericalRing} from "@/lib/ek/spherical-crust";
+import {sphericalMask,sphericalComponents,sphericalLandmassCounts,traceSphericalMask,simplifySphericalRing} from "@/lib/ek/spherical-crust";
 import {assertApprovedCoastlines} from "@/lib/ek/coastline-study";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import type {ProceduralCoastlineSettings} from "@/lib/ek/procedural-coastlines";
@@ -17,7 +17,7 @@ describe("natural spherical coastline candidates",()=>{
   const m=plannedLandMask({landmasses:a.approved.rings,lakes:[]},256,128);
   expect(m.slice(0,256).every(v=>v===0)).toBe(true);
   expect(m.slice(-256).every(v=>v===1)).toBe(true);
-  expect(a.majorCount).toBeGreaterThan(1);
+  expect(a.majorCount).toBeGreaterThanOrEqual(1);expect(a.polarCount).toBe(1);
   expect(a.largestShare).toBeGreaterThan(.18);
   expect(generateNaturalCoastlines(settings)).toEqual(a);
  },60000);
@@ -36,6 +36,7 @@ describe("natural spherical coastline candidates",()=>{
   for(let y=27;y<h;y++)mask.fill(1,y*w,(y+1)*w);
   expect(sphericalComponents(mask,w,h,true).parts).toHaveLength(2);
   expect(sphericalComponents(mask,w,h,false).parts).toHaveLength(3);
+  expect(sphericalLandmassCounts(mask,w,h)).toEqual({majorCount:1,secondaryCount:0,nonPolarCount:1,polarCount:1});
   const rings=traceSphericalMask(mask,w,h).map(r=>simplifySphericalRing(r,.002));
   expect(rings).toHaveLength(3);
   const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h);

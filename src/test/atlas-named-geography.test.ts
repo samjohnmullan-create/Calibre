@@ -84,6 +84,10 @@ describe("compact missing-continent matching",()=>{
   const c=namedCatalog([...entries,polar],[...edges,link(polar.id,world)],world,polarCoast)!;
   const plan=prepareContinentMatches(c,polarCoast,[{entryId:main,anchor:0}]);
   expect(plan.fixed).toContainEqual({entryId:polar.id,anchor:2});
+  const noPolar=namedCatalog(entries,edges,world,polarCoast)!;
+  const withoutPole=prepareContinentMatches(noPolar,polarCoast,[]);
+  const mainIndex=noPolar.continents.findIndex(e=>e.id===main);
+  expect(mergeContinentMatches(noPolar,polarCoast,withoutPole,[{lore:mainIndex,anchor:2}])).not.toContainEqual({entryId:main,anchor:2});
   expect(plan.missing.map(m=>m.entry.id)).toEqual([other]);
  });
 });

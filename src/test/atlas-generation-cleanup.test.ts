@@ -31,7 +31,10 @@ describe("silhouette lore isolation",()=>{
   const prompt=silhouetteLoreText(selected);expect(prompt).toContain("Broken bays");expect(prompt).not.toContain("Unrelated ritual");expect(prompt).not.toContain("Other mainland");
   expect(coastlineLoreScope(entries,null)).toEqual([]);
  });
- it("requires explicit valid poles and land-pole continent counts",()=>{
-  expect(silhouetteSuggestionSchema.safeParse({count:1,balance:"balanced",poles:{north:"land",south:"land"},composition:"organic",islands:"sparse",reason:"test"}).success).toBe(false);
+ it("requires explicit valid poles but excludes them from the continent count",()=>{
+  const settings={count:1,balance:"balanced",poles:{north:"land",south:"land"},composition:"organic",islands:"sparse",reason:"test"};
+  expect(silhouetteSuggestionSchema.safeParse(settings).success).toBe(true);
+  expect(silhouetteSuggestionSchema.safeParse({...settings,poles:{north:"lore",south:"land"}}).success).toBe(false);
+  expect(silhouetteSuggestionSchema.safeParse({...settings,count:0}).success).toBe(false);
  });
 });

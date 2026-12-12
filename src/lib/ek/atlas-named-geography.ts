@@ -66,7 +66,8 @@ export function namedCatalog(entries:readonly GeographicEntry[],edges:readonly L
 }
 export function validNamedContinentAnchor(entry:GeographicEntry,anchor:number,coast:ApprovedCoastlines){
  const ring=coast.rings[anchor];if(!ring)return false;const role=landmassRole(entry);
- return role==="northPole"?ring.some(p=>p[1]===0):role==="southPole"?ring.some(p=>p[1]===1):true;
+ const north=ring.some(p=>p[1]===0),south=ring.some(p=>p[1]===1);
+ return role==="northPole"?north:role==="southPole"?south:!north&&!south;
 }
 export function namedParentRings(g:NamedGeography,parentId:string|null,coast:ApprovedCoastlines){
  return parentId?g.assignments.filter(a=>a.entryId===parentId).map(a=>coast.rings[a.anchor]).filter(Boolean):[];
@@ -98,7 +99,7 @@ export function validateNamedLore(g:NamedGeography,catalog:NamedCatalog|null,coa
  if(!catalog||catalog.world.id!==g.worldEntryId||catalog.world.realm_id!==g.realmId)throw Error("The selected world or its lore has changed.");
  const continents=new Set(catalog.continents.map(e=>e.id)),regions=new Map(catalog.regions.map(r=>[r.entry.id,r]));
  if(g.assignments.some(a=>!continents.has(a.entryId)))throw Error("A continent identity is no longer eligible in this world.");
- for(const a of g.assignments)if(!validNamedContinentAnchor(catalog.continents.find(e=>e.id===a.entryId)!,a.anchor,coast))throw Error("A permanent polar continent must match an outline touching its selected pole.");
+ for(const a of g.assignments)if(!validNamedContinentAnchor(catalog.continents.find(e=>e.id===a.entryId)!,a.anchor,coast))throw Error("A polar identity must match its pole; ordinary mainland and island identities cannot occupy a polar cap.");
  for(const r of g.areas){
   const target=regions.get(r.entryId);
   if(!target||!target.group||r.kind!==target.kind||r.parentEntryId!==target.parentEntryId)throw Error("A named region's lore or parent continent has changed. Review the region placement again.");
@@ -205,7 +206,7 @@ function requiredLargest(catalog:NamedCatalog,coast:ApprovedCoastlines){
  const ranked=catalog.continents.filter(e=>landmassRole(e)==="major"&&landmassSizeRank(e)===1);
  if(ranked.length!==1)return null;
  const eligible=coast.rings.flatMap((ring,anchor)=>{
-  const polar=(coast.poles.north==="land"&&ring.some(p=>p[1]===0))||(coast.poles.south==="land"&&ring.some(p=>p[1]===1));
+  const polar=ring.some(p=>p[1]===0||p[1]===1);
   return polar?[]:[{anchor,area:sphericalOutlineArea(ring)}];
  }).sort((a,b)=>b.area-a.area||a.anchor-b.anchor);
  const largest=eligible[0]?.area??0;

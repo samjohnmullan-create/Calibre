@@ -32,7 +32,8 @@ describe("GPT Image first-stage silhouette",()=>{
   expect(frame.rgba.slice(0,4)).toEqual(new Uint8ClampedArray([224,224,224,255]));
   expect(frame.rgba.slice((64*768)*4,(64*768)*4+4)).toEqual(new Uint8ClampedArray([255,255,255,255]));
   const prompt=aiSilhouettePrompt(settings,[{id:"a",type:"continent",name:"Vast northern mainland",realm_id:"world",summary:"Deep bays"}],"A broken coast");
-  expect(prompt).toContain("Vast northern mainland");expect(prompt).toContain("A broken coast");expect(prompt).toContain("Do not reproduce Earth");expect(prompt).toContain("No inland lakes, rivers, mountains");
+  expect(prompt).toContain("Vast northern mainland");expect(prompt).toContain("A broken coast");expect(prompt).toContain("Do not reproduce Earth");expect(prompt).toContain("No inland lakes, rivers, mountains");expect(prompt).toContain("non-polar major continents");
+  expect(silhouetteImageSettingsSchema.safeParse({...settings,count:1,poles:{north:"land",south:"land"}}).success).toBe(true);
  });
  it("validates and traces the original generated image after decoding the native frame",()=>{
   const frame=originalFrame(),decoded=decodeAtlasMaskPng(encodeAtlasPng(frame.width,frame.height,frame.rgba));

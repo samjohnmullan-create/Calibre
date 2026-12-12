@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {type Pt} from "./geometry";
 import {polygonArea,smoothMask} from "./landmass";
-import {traceSphericalMask,simplifySphericalRing,sphericalComponents} from "./spherical-crust";
+import {traceSphericalMask,simplifySphericalRing,sphericalComponents,sphericalLandmassCounts} from "./spherical-crust";
 import {loreBoundary} from "./lore-drafts";
 import {ringsMeet} from "./world-geology";
 import {plannedLandMask} from "./world-geography";
@@ -11,7 +11,7 @@ import {approvedCoastlinesSchema,MAX_APPROVED_COASTLINE_RINGS,MAX_APPROVED_COAST
 export const coastlineStudyRequestSchema=z.object({brief:z.string().max(2000),context:z.string().max(1900),count:z.number().int().min(1).max(99),balance:landBalanceSchema,composition:z.string().max(200),poles:polarSettingsSchema});
 export function coastlineStudyPrompt(input:{brief:string;context:string;count:number;balance:LandBalance;composition:string;poles:PolarSettings}){
  return ["Create a pure BLACK AND WHITE land mask of an original fictional planet, not Earth. Exactly one seamless rectangular 2:1 equirectangular globe texture, north pole along top, south pole along bottom, equator halfway down. PURE BLACK (#000000) is permanent land. PURE WHITE (#ffffff) is ocean. No other colors, grayscale shading, textures, labels, borders, decorations, ice, mountains, rivers, inland lakes or grid.",
-  "Create approximately "+input.count+" major continental landmasses, including any polar continent, with authored geography taking precedence. Make broad connected continents with deep bays, irregular peninsulas and unequal sizes. Small islands are secondary. Avoid equally sized islands, rows, ovals, regular gutters and clusters in corners. Never reproduce any real planet.",
+  "Create approximately "+input.count+" non-polar major continental landmasses, plus separately selected polar land caps. Do not include the poles or minor islands in the mainland count. Follow authored geography. Make broad connected continents with deep bays, irregular peninsulas and unequal sizes. Small islands are secondary. Avoid equally sized islands, rows, ovals, regular gutters and clusters in corners. Never reproduce any real planet.",
   landBalanceDirection(input.balance),
   "Layout: "+input.composition.slice(0,200)+".",
   polarDirection(input.poles),
@@ -114,7 +114,8 @@ export function traceCoastlineStudy(rgba:Uint8ClampedArray,w:number,h:number,pol
    const traced=plannedLandMask({landmasses:rings,lakes:[]},w,h),quality=coastlineFidelity(raw,traced,w,h);
    if(quality.overlap>bestOverlap||quality.overlap===bestOverlap&&quality.edgeAlignment>bestEdge){bestOverlap=quality.overlap;bestEdge=quality.edgeAlignment;}
    if(quality.overlap<MIN_COAST_AREA_ALIGNMENT||quality.edgeAlignment<MIN_COAST_EDGE_ALIGNMENT)continue;
-   return {approved:check.data,...coastlineStats(rings),...quality,vertices:rings.reduce((n,r)=>n+r.length,0)};
+   const {polarCount,nonPolarCount}=sphericalLandmassCounts(traced,w,h);
+   return {approved:check.data,...coastlineStats(rings),polarCount,nonPolarCount,...quality,vertices:rings.reduce((n,r)=>n+r.length,0)};
   }
  }
  if(validated)failure="The closest editable outline matched "+(bestOverlap*100).toFixed(1)+"% of the land and "+(bestEdge*100).toFixed(1)+"% of the coastline. Required: 97.5% land and 95% coastline.";

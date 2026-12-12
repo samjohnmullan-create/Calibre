@@ -7,6 +7,7 @@ import {bbox,type Pt} from "@/lib/ek/geometry";
 import {polygonArea} from "@/lib/ek/landmass";
 import {namedImageBatchLimit} from "@/lib/ek/atlas-named-image-regions";
 import {mapCoinActions} from "@/lib/ek/coins";
+import {landmassRole} from "@/lib/ek/atlas-silhouette-lore";
 import type {NamedAreaLayer} from "@/lib/ek/atlas-named-geography-schema";
 import type {GuidedDraft,GuidedChange} from "@/lib/ek/atlas-guided-draft";
 const points=(p:Pt[])=>p.map(([x,y])=>x*1000+","+y*500).join(" ");
@@ -23,6 +24,8 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
  if(!lore.data||!relationships.data||lore.isError||relationships.isError)return <p className="rounded border p-3 text-xs">Loading named geographic lore and relationships. Refresh if they cannot be read.</p>;
  if(!catalog||!catalog.continents.length)return null;
  const missingContinents=g?missingNamedContinents(g,catalog):catalog.continents,missingRegions=g?missingNamedRegions(g,catalog):catalog.regions;
+ const mainland=catalog.continents.filter(e=>landmassRole(e)==="major"),polar=catalog.continents.filter(e=>landmassRole(e)==="northPole"||landmassRole(e)==="southPole"),islands=catalog.continents.filter(e=>landmassRole(e)==="islands");
+ const assignedCount=(entries:typeof mainland)=>entries.filter(e=>assignments.some(a=>a.entryId===e.id)).length;
  const layers=[...new Set(catalog.regions.map(t=>namedAreaLayer(t.entry)))],activeLayer=layer&&layers.includes(layer)?layer:layers.includes("region")?"region":layers[0]??"unclassified";
  const layerTargets=catalog.regions.filter(t=>namedAreaLayer(t.entry)===activeLayer),targetGroups=[...new Set(layerTargets.flatMap(r=>r.group?[r.group]:[]))],activeGroup=targetGroups.includes(group)?group:targetGroups[0]??"";
  const groupTargets=layerTargets.filter(t=>t.group===activeGroup),eligible=g?groupTargets.filter(t=>eligibleNamedTarget(g,t,coast)):[];
@@ -42,7 +45,7 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
  }
  return <section className="min-w-0 max-w-full space-y-3 rounded-lg border p-2 sm:p-3" aria-label="Named geography from lore">
   <h4 className="font-medium">{g?.approved?"Geography approved":g?.continentsApproved?"Draw named regions":"Match continents"}</h4>
-  <p className="text-xs text-muted-foreground">{catalog.world.name} · {catalog.continents.length-missingContinents.length}/{catalog.continents.length} continents · {catalog.regions.length-missingRegions.length}/{catalog.regions.length} areas</p>
+  <p className="text-xs text-muted-foreground">{catalog.world.name} · {assignedCount(mainland)}/{mainland.length} continents{polar.length?` · ${assignedCount(polar)}/${polar.length} land poles`:""}{islands.length?` · ${assignedCount(islands)}/${islands.length} island chains`:""} · {catalog.regions.length-missingRegions.length}/{catalog.regions.length} areas</p>
   {g?.continentsApproved&&bounds&&<Button type="button" variant="outline" size="sm" onClick={()=>setZoomParent(v=>!v)}>{zoomParent?"Show whole world":"Zoom to continent"}</Button>}
   <div className="relative min-w-0 w-full overflow-hidden rounded border bg-[#dae9f2]" style={{aspectRatio:g?.continentsApproved&&zoomParent&&bounds?"4 / 3":"2 / 1"}}>
    <svg viewBox={viewBox} className="block h-full max-w-full w-full" role="img" aria-label="Numbered coastline and named geography">
@@ -60,7 +63,7 @@ export function AtlasNamedGeographyPanel({draft,projectId,blocked,onChange,onPla
    <label className="block text-xs">Continent identity<select className={field} value={continent} disabled={blocked} onChange={e=>setContinent(e.target.value)}><option value="">Unassigned</option>{catalog.continents.filter(c=>validNamedContinentAnchor(c,anchor,coast)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" disabled={blocked||!catalog.continents.some(c=>c.id===continent&&validNamedContinentAnchor(c,anchor,coast))} onClick={()=>setIdentity(continent)}>Save identity</Button><Button type="button" size="sm" variant="outline" disabled={blocked||!assignments.some(a=>a.anchor===anchor)} onClick={()=>{setContinent("");setIdentity(null);}}>Unassign outline</Button></div>
    <div className="space-y-1 text-xs max-h-52 overflow-auto">{catalog.continents.map(c=><div key={c.id} className="flex items-start justify-between gap-2 border-b pb-1"><span className="break-words">{c.name}</span><span>{assignments.filter(a=>a.entryId===c.id).map(a=>"#"+(a.anchor+1)).join(", ")||"Unmatched"}</span></div>)}</div></details>
-   <Button type="button" className="w-full min-h-11 whitespace-normal h-auto" disabled={blocked||!assignments.length||!!sizeIssue} onClick={()=>{if(!missingContinents.length||window.confirm(missingContinents.length+" continent identities remain unmatched: "+missingContinents.map(c=>c.name).join(", ")+". Continue with the reviewed assignments only?"))onChange({kind:"approveNamedContinents",allowMissing:!!missingContinents.length});}}>Approve continent identities · {catalog.continents.length-missingContinents.length}/{catalog.continents.length}</Button>
+   <Button type="button" className="w-full min-h-11 whitespace-normal h-auto" disabled={blocked||!assignments.length||!!sizeIssue} onClick={()=>{if(!missingContinents.length||window.confirm(missingContinents.length+" continent identities remain unmatched: "+missingContinents.map(c=>c.name).join(", ")+". Continue with the reviewed assignments only?"))onChange({kind:"approveNamedContinents",allowMissing:!!missingContinents.length});}}>Approve landmass identities · {catalog.continents.length-missingContinents.length}/{catalog.continents.length}</Button>
   </>}
   {g?.continentsApproved&&<>
    <p className="text-xs text-muted-foreground">Generate a colour overlay for one continent and layer. Atlas traces the image and links each colour to its lore entry.</p>

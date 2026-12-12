@@ -19,7 +19,7 @@ describe("original procedural coastline previews",()=>{
   for(const count of [3,5,9,16])for(const seed of [1,42,108]){
    const a=generateProceduralCoastlines({...base,count,seed});
    expect(a.majorCount).toBe(count);
-   expect(a.approved.rings).toHaveLength(count);
+   expect(a.approved.rings).toHaveLength(count+1);expect(a.polarCount).toBe(1);
    expect(a.largestShare).toBeGreaterThan(.27);
    expect(assertApprovedCoastlines(a.approved,"balanced")).toBeGreaterThan(.32);
    expect(a.coverage).toBeLessThan(.38);
@@ -29,17 +29,17 @@ describe("original procedural coastline previews",()=>{
  it("generates mostly-land and ocean-rich worlds with both polar landmasses",()=>{
   for(const balance of ["mostly ocean with islands","mostly land with inland seas"] as const)for(const count of [3,5,9]){
    const a=generateProceduralCoastlines({...base,balance,count,poles:{north:"land",south:"land"}});
-   expect(a.majorCount).toBe(count);expect(a.approved.rings).toHaveLength(count);
+   expect(a.majorCount).toBe(count);expect(a.approved.rings).toHaveLength(count+2);expect(a.polarCount).toBe(2);
    const mask=plannedLandMask({landmasses:a.approved.rings,lakes:[]},256,128);
    expect(mask.slice(0,256).every(v=>v===1)).toBe(true);
    expect(mask.slice(-256).every(v=>v===1)).toBe(true);
    expect(assertApprovedCoastlines(a.approved,balance)).toBeCloseTo(balance==="mostly land with inland seas" ? .68 : .17,1);
   }
  });
- it("keeps frozen oceans separate from permanent land and supports a single polar continent",()=>{
+ it("keeps frozen oceans separate from permanent land and supports a single ordinary continent plus polar land",()=>{
   const a=generateProceduralCoastlines({...base,count:1,balance:"mostly land with inland seas"});
   const mask=plannedLandMask({landmasses:a.approved.rings,lakes:[]},256,128);
-  expect(a.approved.rings).toHaveLength(1);
+  expect(a.approved.rings).toHaveLength(2);expect(a.majorCount).toBe(1);expect(a.polarCount).toBe(1);
   expect(mask.slice(0,256).every(v=>v===0)).toBe(true);
   expect(mask.slice(-256).every(v=>v===1)).toBe(true);
   expect(a.coverage).toBeCloseTo(.68,2);
@@ -47,12 +47,13 @@ describe("original procedural coastline previews",()=>{
  it("adds minor islands only as space permits, without changing major count",()=>{
   const a=generateProceduralCoastlines({...base,count:5,islands:"archipelago"});
   expect(a.majorCount).toBe(5);expect(a.secondaryCount).toBeGreaterThan(0);
-  expect(a.approved.rings).toHaveLength(5+a.secondaryCount);
-  expect(a.approved.rings.slice(5).every(r=>polygonArea(r)<.015)).toBe(true);
+  expect(a.approved.rings).toHaveLength(6+a.secondaryCount);
+  expect(a.approved.rings.slice(6).every(r=>polygonArea(r)<.015)).toBe(true);
   expect(()=>assertApprovedCoastlines(a.approved,"balanced")).not.toThrow();
  });
  it("explains incompatible settings without silently substituting geography",()=>{
-  expect(()=>generateProceduralCoastlines({...base,count:1,poles:{north:"land",south:"land"}})).toThrow(/land pole counts/);
+  const one=generateProceduralCoastlines({...base,count:1,poles:{north:"land",south:"land"}});
+  expect(one.majorCount).toBe(1);expect(one.polarCount).toBe(2);expect(one.approved.rings).toHaveLength(3);
   expect(()=>generateProceduralCoastlines({...base,balance:"lore"})).toThrow(/explicit land/);
   expect(()=>generateProceduralCoastlines({...base,poles:{north:"lore",south:"land"}})).toThrow(/explicit north/);
   expect(()=>generateProceduralCoastlines({...base,count:25})).toThrow(/1–24/);

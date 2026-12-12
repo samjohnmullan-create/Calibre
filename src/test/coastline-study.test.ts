@@ -17,7 +17,7 @@ describe("Atlas coastline-first studies",()=>{
   const w=256,h=128,mask=plannedLandMask({landmasses:rings,lakes:[]},w,h),rgba=new Uint8ClampedArray(w*h*4);
   for(let i=0;i<mask.length;i++)rgba.set(mask[i]?[0,0,0,255]:[255,255,255,255],i*4);
   const study=traceCoastlineStudy(rgba,w,h,poles,"balanced");
-  expect(study.landmasses).toBe(2);
+  expect(study.landmasses).toBe(2);expect(study.nonPolarCount).toBe(1);expect(study.polarCount).toBe(1);
   expect(study.overlap).toBeGreaterThanOrEqual(.9);
   expect(study.largestShare).toBeGreaterThan(.6);
   expect(()=>assertApprovedCoastlines(study.approved,"balanced")).not.toThrow();
@@ -40,7 +40,7 @@ describe("Atlas coastline-first studies",()=>{
  it("includes both pole choices and does not request an existing Earth map",()=>{
   const prompt=coastlineStudyPrompt({brief:"An invented world",context:"",count:3,balance:"balanced",composition:"Dominant mainland",poles});
   expect(prompt).toContain("north pole: ocean");
-  expect(prompt).toContain("south pole: continuous permanent land");
+  expect(prompt).toContain("south pole: continuous permanent land");expect(prompt).toContain("non-polar major continental landmasses");
   expect(prompt).toContain("not Earth");
  });
  it("renders sea ice separately from the permanent land mask and persists the approved metadata",()=>{
