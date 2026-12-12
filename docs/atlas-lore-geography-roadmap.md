@@ -3,6 +3,7 @@
 Approved direction: retain the geography-first, image-overlay workflow. Existing lore identities and approved physical geography are authoritative. The final painter must not change either.
 
 ## Phase 1 — geographic foundation
+- Legacy draft recovery: after the real Annwn revision 198 audit, distinguish actual permanent polar outlines from ordinary mainland identities in the validation and manual selector. Offer an explicit free repair preview after reopening continent review: reserve unambiguous polar identities and the explicit largest non-polar mainland; retain compatible assignments, leave displaced identities unmatched, and never modify the coastline. Repeat rank validation on later named-region approval. Polar surface = ice/land/ocean is an authored expectation, not permission to turn land into water; report discrepancies with the locked silhouette. Annwn's two pole records now have structured values matching their existing summaries (north ice, south land). Revision 198 itself is unchanged.
 - Separate landmasses, ocean basins, seas/straits, surface regions, states, independent landforms, watersheds, corridors, coastal features and subsurface areas.
 - Reserve explicit rank-one mainland identity for the largest non-polar outline by spherical surface area; preserve manual matches for review. Do not hard-code Annwn or a particular outline index.
 - Increase named area capacity to 160 and vertex capacity to 8,000 while preserving the independent serialized draft budget and existing database payload limit.
