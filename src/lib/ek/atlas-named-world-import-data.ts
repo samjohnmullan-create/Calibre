@@ -5,7 +5,7 @@ import {readGeographicRealmData} from "./geographic-realm-data";
 import {readNamedBodies} from "./atlas-named-geography-data";
 import {readAllPages} from "./pagination";
 import {isGeographicLore,publicCanonical,resolveGeographicRealms} from "./geographic-realm";
-import {compileNamedWorldImport,type NamedWorldImport} from "./atlas-named-world-import";
+import {compileNamedWorldImport,verifyNamedImportFeatures,type NamedWorldImport} from "./atlas-named-world-import";
 type DB=SupabaseClient<Database>;
 /** Fresh, complete lore and relationships for the final transfer.
  * Never trust the cached catalogue from the initial artwork review. */
@@ -62,6 +62,9 @@ export async function saveNamedWorldFeatures(db:DB,projectId:string,mapId:string
  if(current.error||current.data?.length!==layerIds.length||current.data.some(l=>l.locked))throw Error("A required layer was locked or removed during import.");
  const saved=await db.from("map_features").insert(rows);
  if(saved.error)throw Error("Could not save the complete reviewed map features: "+saved.error.message);
- const verified=await db.from("map_features").select("id",{count:"exact",head:true}).eq("project_id",projectId).eq("map_id",mapId);
- if(verified.error||verified.count!==rows.length)throw Error("Could not verify every reviewed feature in the imported map.");
+ const verified=await readAllPages(async(offset,size)=>{
+  const r=await db.from("map_features").select("layer_id,lore_entry_id,kind,geometry,label,note,valid_from,valid_to,style").eq("project_id",projectId).eq("map_id",mapId).order("id").range(offset,offset+size-1);
+  if(r.error)throw Error("Could not read back the imported map features.");return r.data??[];
+ });
+ if(!verifyNamedImportFeatures(manifest,layers,verified))throw Error("Could not verify every reviewed feature, geometry and route stop in the imported map.");
 }
