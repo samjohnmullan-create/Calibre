@@ -1,0 +1,45 @@
+import {useMemo,useState} from "react";
+import {useQuery} from "@tanstack/react-query";
+import {useServerFn} from "@tanstack/react-start";
+import {Button} from "@/components/ui/button";
+import {useLoreIndex,useRelationships} from "@/lib/ek/api";
+import {reviewNamedAtlasWater} from "@/lib/ek/ai/atlas-named-water.functions";
+import type {GuidedDraft} from "@/lib/ek/atlas-guided-draft";
+import type {Pt} from "@/lib/ek/geometry";
+export type WaterReviewAction={kind:"refresh"}|{kind:"reopen"}|{kind:"approve";allowUnresolved:boolean}|{kind:"assign";entryId:string;indices:number[]};
+const points=(ring:Pt[])=>ring.map(([x,y])=>x*1000+","+y*500).join(" ");
+export function AtlasNamedWaterPanel({projectId,revision,draft,disabled,onReview}:{projectId:string;revision:number;draft:GuidedDraft;disabled:boolean;onReview:(action:WaterReviewAction)=>void}){
+ const inspect=useServerFn(reviewNamedAtlasWater),lore=useLoreIndex(projectId),relationships=useRelationships(projectId);
+ const query=useQuery({queryKey:["atlas-named-water-status",projectId,revision,lore.dataUpdatedAt,relationships.dataUpdatedAt],enabled:!disabled,queryFn:async()=>{const r=await inspect({data:{projectId,expected:revision,action:{kind:"status"}}});if(!r.ok)throw Error(r.error);return r.status;},retry:false,refetchOnWindowFocus:true,refetchInterval:60000});
+ const [search,setSearch]=useState(""),[onlyMissing,setOnlyMissing]=useState(false),[selection,setSelection]=useState<{entryId:string;indices:number[];revision:number}|null>(null);
+ const water=draft.namedWater,status=query.data,eligible=useMemo(()=>new Set(status?.eligibleIds??[]),[status?.eligibleIds]);
+ const items=(water?.items??[]).filter(i=>eligible.has(i.entryId)),visible=items.filter(i=>(!onlyMissing||!i.shapes.length)&&i.name.toLowerCase().includes(search.toLowerCase()));
+ const active=items.find(i=>i.entryId===selection?.entryId),pending=!!status&&(status.added.length+status.changed.length+status.removed>0),ready=!!status&&!query.isError&&!query.isFetching&&!pending;
+ const edit=!!water&&!water.approved&&ready&&!disabled;
+ const indices=active&&selection?.revision===revision?selection.indices:active?.shapes.map(s=>s.index)??[];
+ const candidates=status?.candidates.find(c=>c.entryId===active?.entryId)?.items??[];
+ const assigned=new Map(items.flatMap(i=>i.shapes.map(s=>[i.kind+":"+s.index,i.entryId] as const)));
+ const missing=items.filter(i=>!i.shapes.length).length,matched=items.length-missing;
+ function toggle(index:number){
+  if(!active||!edit||!candidates.some(c=>c.index===index)||assigned.has(active.kind+":"+index)&&assigned.get(active.kind+":"+index)!==active.entryId)return;
+  setSelection({entryId:active.entryId,revision,indices:active.multipart?indices.includes(index)?indices.filter(i=>i!==index):[...indices,index].slice(0,20):[index]});
+ }
+ const colour=(kind:string,index:number)=>active?.kind===kind&&indices.includes(index)?"#fff1af":assigned.has(kind+":"+index)?"#167ca9":active?.kind===kind&&candidates.some(c=>c.index===index)?"#42acd6":"#92bbd4";
+ const canSave=!!active&&(active.multipart?indices.length>=2:indices.length===1);
+ return <section className="space-y-3 rounded border p-2 sm:p-3" aria-label="Named rivers and lakes">
+  <h4 className="text-sm font-medium">Named rivers &amp; lakes · {water?.approved&&!pending?"Reviewed":water?"Review":"Ready to match"}</h4>
+  <p className="text-xs text-muted-foreground">Identify the already approved water shapes using current lore, parent geography and local source coordinates. Lake groups may use several physical lakes. Names are separate from geometry; matching is free and does not redraw your world.</p>
+  {query.isError?<p role="alert" className="text-xs text-destructive">{query.error instanceof Error?query.error.message:"Could not check current water lore."}</p>:status?<div className="space-y-1 text-xs"><p><b>{status.total}</b> named water records · {matched} matched · {missing} unresolved · {draft.physical?.rivers.length??0} physical rivers · {draft.physical?.lakes.length??0} physical lakes</p>{pending&&<details className="rounded border p-2"><summary>{status.added.length} new · {status.changed.length} changed · {status.removed} no longer eligible</summary><p>Refresh the review. Existing compatible identities remain linked to their exact water geometry.</p>{[...status.added,...status.changed].map(i=><p key={i.entryId}>{i.name}</p>)}</details>}{status.unassigned>0&&<p>{status.unassigned} water record(s) need a world or geographic parent.</p>}</div>:<p className="text-xs text-muted-foreground">Reading live water lore…</p>}
+  <div className="flex flex-wrap gap-2"><Button type="button" className="min-h-11 whitespace-normal flex-1" disabled={disabled||query.isError||!status||query.isFetching} onClick={()=>onReview({kind:"refresh"})}>{water?"Refresh named waters · free":"Match named waters · free"}</Button><Button type="button" size="sm" variant="outline" disabled={disabled||query.isFetching} onClick={()=>void query.refetch()}>Check changes</Button></div>
+  {water&&<><div className="rounded border overflow-hidden bg-[#dae9f2]"><svg viewBox="0 0 1000 500" preserveAspectRatio="none" className="block w-full aspect-[2/1]" aria-label="Accepted physical water features">
+   {draft.request.approvedCoastlines.rings.map((ring,i)=><polygon key={i} points={points(ring)} fill="#a6b18c" stroke="#64734e" strokeWidth=".7"/>)}
+   {draft.physical?.lakes.map((l,i)=><polygon key={"l"+i} points={points(l.pts)} fill={colour("lake",i)} stroke="#356989" strokeWidth=".8" onClick={()=>{if(active?.kind==="lake")toggle(i);}}><title>{l.name} · lake {i+1}</title></polygon>)}
+   {draft.physical?.rivers.map((r,i)=><polyline key={"r"+i} points={points(r.pts)} stroke={colour("river",i)} fill="none" strokeWidth={active?.kind==="river"&&indices.includes(i)?3:1.8} vectorEffect="non-scaling-stroke" onClick={()=>{if(active?.kind==="river")toggle(i);}}><title>{r.name} · river {i+1}</title></polyline>)}
+  </svg></div>
+  <div className="flex flex-wrap items-center gap-2"><input aria-label="Find named water" placeholder="Search water lore" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={search} onChange={e=>setSearch(e.target.value)}/><label className="text-xs flex items-center gap-1"><input type="checkbox" checked={onlyMissing} onChange={e=>setOnlyMissing(e.target.checked)}/> Unresolved only</label></div>
+  <div className="max-h-60 overflow-auto space-y-1">{visible.map(i=><button type="button" key={i.entryId} onClick={()=>setSelection({entryId:i.entryId,revision,indices:i.shapes.map(s=>s.index)})} className={"block w-full text-left rounded border p-2 text-xs "+(i.entryId===active?.entryId?"border-primary":"")}><b>{i.name}</b><span className="block text-muted-foreground">{i.multipart?"Lake group":i.kind==="lake"?"Lake":"River"} · {i.shapes.length?"Matched to "+i.shapes.map(s=>i.kind+" "+(s.index+1)).join(", "):"Unresolved"} · {i.reason}</span></button>)}{!visible.length&&<p className="text-xs">No matching water lore.</p>}</div>
+  {active&&edit&&<div className="space-y-2 rounded border p-2 text-xs"><p><b>{active.name}</b> · choose {active.multipart?"at least two compatible lakes":"one compatible water shape"}.</p>{!candidates.length&&<p className="text-muted-foreground">No compatible accepted water shapes. Defer this record; review physical hydrology if the water is missing.</p>}{candidates.map(c=>{const occupied=assigned.has(active.kind+":"+c.index)&&assigned.get(active.kind+":"+c.index)!==active.entryId;return <label key={c.index} className="flex items-start gap-2 py-1"><input type={active.multipart?"checkbox":"radio"} name={"water-"+active.entryId} checked={indices.includes(c.index)} disabled={occupied} onChange={()=>toggle(c.index)}/><span>{active.kind} {c.index+1} · {c.name}<span className="block text-muted-foreground">{occupied?"Already assigned to another name.":c.reason}</span></span></label>;})}<div className="flex flex-wrap gap-2"><Button type="button" size="sm" disabled={!canSave} onClick={()=>onReview({kind:"assign",entryId:active.entryId,indices})}>Save identity</Button><Button type="button" size="sm" variant="outline" onClick={()=>onReview({kind:"assign",entryId:active.entryId,indices:[]})}>Defer this water</Button></div></div>}
+  {water.approved?<Button type="button" variant="outline" disabled={disabled||!ready} onClick={()=>onReview({kind:"reopen"})}>Reopen water identities</Button>:<Button type="button" className="w-full min-h-11 whitespace-normal" disabled={disabled||!ready} onClick={()=>{if(!missing||window.confirm("Approve "+matched+" water identities and explicitly defer "+missing+" unresolved records? No missing waterways will be invented."))onReview({kind:"approve",allowUnresolved:missing>0});}}>Approve {matched} water identities {missing?"· defer "+missing:""}</Button>}
+  <p className="text-xs text-muted-foreground">This matches identities, not surveyed flow direction, depth or tributary connectivity. Unmatched water remains physically intact; missing waterways require a separate terrain review.</p></>}
+ </section>;
+}
