@@ -81,6 +81,7 @@ export function buildWorldInspector(input:InspectorInput,entries:readonly SiteEn
  const realmId=world.realm_id,graph=inspectWorldGraph(entries,edges,world.id,realmId),catalog=namedCatalog(entries,edges,world.id,input.coast);
  if(!catalog)throw Error("The selected world's geographic catalogue is unavailable.");
  const g=input.geography,plan=input.physical,issues=[...graph.issues],rows:InspectorRow[]=[];
+ for(const [index,detail] of (catalog.polarIssues??[]).entries())issues.push({key:"polar-surface:"+index,severity:"review",stage:"geography",detail});
  const add=(key:string,stage:InspectorStage,detail:string,severity:InspectorIssue["severity"]="review")=>issues.push({key,stage,detail,severity});
  const groupFor=(e:SiteEntry)=>{
   const parentIds=[...(graph.resolved.get(e.id)?.ancestors??[])].filter(id=>graph.byId.get(id)?.type==="continent");
