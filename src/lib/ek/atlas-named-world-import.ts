@@ -1,4 +1,4 @@
-import type {WorldPlan} from "./world-plan";
+import {worldPlanInputSchema,type WorldPlan} from "./world-plan";
 import type {Pt} from "./geometry";
 import type {SiteEntry} from "./atlas-named-sites";
 import {namedSiteTargets,validateNamedSiteLore,assertNoDuplicateSiteBindings} from "./atlas-named-sites";
@@ -55,6 +55,8 @@ export function assertNamedWorldTarget(plan:WorldPlan,target:{realmId:string|nul
  * exact accepted shapes, and separately approved proposals become rows.
  * Omitted lore remains visible in the report instead of gaining fake pins. */
 export function compileNamedWorldImport(plan:WorldPlan,entries:readonly SiteEntry[],edges:readonly LocationEdge[],bodies:ReadonlyMap<string,string>){
+ const parsed=worldPlanInputSchema.safeParse(plan);
+ if(!parsed.success)throw Error("The reviewed world transfer exceeds its supported geometry or data limits, or contains invalid data. No map was written.");
  const overlay=plan.generationOverlays,named=overlay?.namedGeography;
  if(!named||!plan.landmasses?.length||!plan.polarSettings||!plan.spanKm||plan.latitudes.north!==90||plan.latitudes.south!==-90)throw Error("A calibrated named world and its accepted physical plan are required.");
  const coast={version:1 as const,rings:plan.landmasses,poles:plan.polarSettings},catalog=namedCatalog(entries,edges,named.worldEntryId,coast);
