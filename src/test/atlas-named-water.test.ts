@@ -4,7 +4,7 @@ import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
 import type {Pt} from "@/lib/ek/geometry";
 import type {SiteEntry} from "@/lib/ek/atlas-named-sites";
 import {namedGeographyExportSchema} from "@/lib/ek/atlas-named-geography-schema";
-import {namedWaterTargets,waterCandidates,proposeNamedWater,waterGeometryKey} from "@/lib/ek/atlas-named-water";
+import {namedWaterTargets,waterCandidates,proposeNamedWater,waterGeometryKey,refreshNamedWater,reviseNamedWater,namedWaterChanges,validateNamedWaterLore,applyReviewedWaterNames,namedLakeTerrainContext} from "@/lib/ek/atlas-named-water";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const world=uid(1),realm=uid(2),land=uid(3),region=uid(4),lake=uid(5),river=uid(6),other=uid(7);
 const box=(x:number,y:number,w:number,h:number):Pt[]=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
@@ -39,7 +39,8 @@ describe("named water identity proposals",()=>{
   const group=water(uid(10),"Black Lakes","Lake",{summary:"The Black Lakes. A group of basins."});
   const targets=namedWaterTargets([...entries,group],[...links,link(group.id,region)],named,new Map([[land,bodies.get(land)!]]));
   expect(proposeNamedWater(plan,targets).find(x=>x.entryId===lake)?.index).toBeNull();
-  expect(targets.find(x=>x.entry.id===group.id)?.issue).toMatch(/multipart/);
+  expect(targets.find(x=>x.entry.id===group.id)?.multipart).toBe(true);
+  expect(proposeNamedWater(plan,targets).find(x=>x.entryId===group.id)?.reason).toMatch(/Lake group/);
  });
  it("excludes secret records and rejects invalid local coordinates",()=>{
   const hidden=water(uid(11),"Hidden Lake","Lake",{is_secret:true});
@@ -47,5 +48,57 @@ describe("named water identity proposals",()=>{
   const targets=namedWaterTargets([...entries,hidden],[...links,link(hidden.id,region)],named,invalid);
   expect(targets.map(t=>t.entry.id)).not.toContain(hidden.id);
   expect(waterCandidates(targets.find(t=>t.entry.id===river)!,plan)).toEqual([]);
+ });
+});
+
+describe("named water review and import",()=>{
+ it("keeps compatible reviewed identities when new lore claims the same lake, and detects stale catalogues",()=>{
+  const targets=namedWaterTargets(entries,links,named,bodies);
+  const saved={...refreshNamedWater(plan,realm,targets),approved:true};
+  const extra=water(uid(20),"Another Name","Lake");
+  const changed=namedWaterTargets([...entries,extra],[...links,link(extra.id,region)],named,new Map([...bodies,[extra.id,bodies.get(lake)!]]));
+  expect(namedWaterChanges(saved,changed,plan).added.map(i=>i.entryId)).toEqual([extra.id]);
+  expect(()=>validateNamedWaterLore(saved,realm,plan,changed)).toThrow(/catalogue changed/);
+  const refreshed=refreshNamedWater(plan,realm,changed,saved);
+  expect(refreshed.items.find(i=>i.entryId===lake)?.shapes).toEqual(saved.items.find(i=>i.entryId===lake)?.shapes);
+  expect(refreshed.items.find(i=>i.entryId===extra.id)?.shapes).toEqual([]);
+  expect(()=>reviseNamedWater(refreshed,changed,plan,extra.id,[0])).toThrow(/already has another identity/);
+ });
+ it("preserves geometry-key identity when arrays are reordered and refuses stale shape indices",()=>{
+  const targets=namedWaterTargets(entries,links,named,bodies),saved={...refreshNamedWater(plan,realm,targets),approved:true};
+  const reordered={...plan,lakes:[plan.lakes[1],plan.lakes[0],plan.lakes[2]]};
+  expect(()=>validateNamedWaterLore(saved,realm,reordered,targets)).toThrow(/physical water shape changed/);
+  const refreshed=refreshNamedWater(reordered,realm,targets,saved);
+  expect(refreshed.items.find(i=>i.entryId===lake)?.shapes).toEqual([{index:1,key:waterGeometryKey("lake",plan.lakes[0].pts)}]);
+  const approved={...refreshed,approved:true};
+  expect(validateNamedWaterLore(approved,realm,reordered,targets)).toBeTruthy();
+  const before=JSON.stringify(reordered),namedPlan=applyReviewedWaterNames(reordered,approved);
+  expect(namedPlan.lakes[1].name).toBe("Mirror Lake");
+  expect(namedPlan.rivers[0].name).toBe("Great River");
+  expect(namedPlan.lakes.map(l=>l.pts)).toEqual(reordered.lakes.map(l=>l.pts));
+  expect(namedPlan.rivers.map(r=>r.pts)).toEqual(reordered.rivers.map(r=>r.pts));
+  expect(namedPlan.elevation).toEqual(reordered.elevation);
+  expect(JSON.stringify(reordered)).toBe(before);
+ });
+ it("requires explicit multipart review and keeps all accepted lake polygons separate",()=>{
+  const group=water(uid(21),"Black Lakes","Lake",{summary:"The Black Lakes. A group of basins."});
+  const es=[...entries.filter(e=>e.id!==lake),group],ls=[...links.filter(e=>e.source_id!==lake),link(group.id,region)];
+  const targets=namedWaterTargets(es,ls,named,new Map([[land,bodies.get(land)!],[river,bodies.get(river)!]]));
+  const open=refreshNamedWater(plan,realm,targets);
+  expect(open.items.find(i=>i.entryId===group.id)?.shapes).toEqual([]);
+  expect(()=>reviseNamedWater(open,targets,plan,group.id,[0])).toThrow(/at least two/);
+  expect(()=>reviseNamedWater(open,targets,plan,group.id,[0,2])).toThrow(/outside the compatible/);
+  const reviewed=reviseNamedWater(open,targets,plan,group.id,[0,1]);
+  const renamed=applyReviewedWaterNames(plan,{...reviewed,approved:true});
+  expect(renamed.lakes.slice(0,2).map(l=>l.name)).toEqual(["Black Lakes","Black Lakes"]);
+  expect(renamed.lakes.map(l=>l.pts)).toEqual(plan.lakes.map(l=>l.pts));
+ });
+ it("supplies current fitted lake locators to the image pass without requesting invented terrain",()=>{
+  const targets=namedWaterTargets(entries,links,named,bodies),context=namedLakeTerrainContext(targets);
+  expect(context).toContain("Mirror Lake");
+  expect(context).toContain("authored lake envelope");
+  expect(context).toContain("inner 2:1 map");
+  expect(context).toContain("no new land");
+  expect(context).not.toContain("Great River");
  });
 });
