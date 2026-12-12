@@ -22,7 +22,8 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const planReady=physical||!!result&&!mismatch;
   const [error,setError]=useState("");
   const [layers,setLayers]=useState<string[]>([]);
-  const named=plan.generationOverlays?.namedGeography,sites=plan.generationOverlays?.namedSites,routes=plan.generationOverlays?.namedRoutes;
+  const named=plan.generationOverlays?.namedGeography,sites=plan.generationOverlays?.namedSites,routes=plan.generationOverlays?.namedRoutes,water=plan.generationOverlays?.namedWater;
+  const matchedWater=water?.items.filter(i=>i.shapes.length)??[];
   const routeLines=routes?.items.filter(r=>r.geometry)??[];
   const placed=sites?.items.filter(s=>s.point)??[];
   const items:AtlasVisibilityItem[]=[];
@@ -37,6 +38,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   if(placed.some(s=>s.environment==="subsurface"))items.push({id:"sites:subsurface",label:"Underground sites",group:"Named places",color:"#d8b4fe",count:placed.filter(s=>s.environment==="subsurface").length});
   if(routeLines.some(r=>r.mode==="land"))items.push({id:"routes:land",label:"Named roads",group:"Named places",color:"#b08850",count:routeLines.filter(r=>r.mode==="land").length});
   if(routeLines.some(r=>r.mode==="sea"))items.push({id:"routes:sea",label:"Named sea routes",group:"Named places",color:"#4a8fd1",count:routeLines.filter(r=>r.mode==="sea").length});
+  if(matchedWater.length)items.push({id:"named:water",label:"Named rivers & lakes",group:"Named geography",color:"#38bdf8",count:matchedWater.length});
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     let live=true;
@@ -57,6 +59,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Proposed terrain overlay">
+        {layers.includes("named:water")&&matchedWater.flatMap(i=>i.shapes.map(s=>{const shape=(i.kind==="lake"?plan.lakes:plan.rivers)[s.index];if(!shape)return null;return i.kind==="lake"?<polygon key={i.entryId+":"+s.index} points={points(shape.pts)} fill="#38bdf833" stroke="#bae6fd" strokeWidth={2} vectorEffect="non-scaling-stroke"><title>{i.name}</title></polygon>:<polyline key={i.entryId+":"+s.index} points={points(shape.pts)} fill="none" stroke="#7dd3fc" strokeWidth={2.5} vectorEffect="non-scaling-stroke"><title>{i.name}</title></polyline>;}))}
         {routeLines.filter(r=>layers.includes("routes:"+r.mode)).map(r=><polyline key={r.entryId} points={points(r.geometry!)} fill="none" stroke={r.mode==="sea"?"#60a5fa":"#d6ac6a"} strokeWidth={1.5} strokeDasharray={r.mode==="sea"?"5 3":undefined} vectorEffect="non-scaling-stroke"><title>{r.name}</title></polyline>)}
         {placed.filter(s=>layers.includes("sites:"+s.environment)).map(s=><circle key={s.entryId} cx={s.point![0]*1000} cy={s.point![1]*1000} r={3} fill={s.environment==="surface"?"#e3b057":"#d8b4fe"} stroke="#17232d" strokeWidth={1} vectorEffect="non-scaling-stroke"><title>{s.name}</title></circle>)}
         {layers.includes("named:continents")&&plan.generationOverlays?.namedGeography?.continents.map(c=><polygon key={"nc"+c.anchor} points={points(c.geometry)} fill="none" stroke="#ffe9b0" strokeWidth={2} vectorEffect="non-scaling-stroke"/>)}
@@ -85,6 +88,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {physical&&<p className="text-xs text-muted-foreground">Rendered from the saved geographic plan, not a newly drawn coastline.</p>}
     <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">These overlays are approved or proposed data, not measurements of the painted terrain.</p><Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     {plan.generationOverlays?.namedGeography&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.namedGeography.continents.length} reviewed continent outlines and {plan.generationOverlays.namedGeography.areas.length} named geographic regions will import as separate lore-linked features, including marine and subsurface regions. They are not painted into the base artwork.</p>}
+    {water&&<p className="text-xs text-muted-foreground">{matchedWater.length} reviewed water identities will be saved on the exact accepted river and lake shapes, including multipart groups. {water.items.length-matchedWater.length} unresolved records remain in lore.</p>}
     {routes&&<p className="text-xs text-muted-foreground">{routeLines.length} reviewed named routes will import as separate linked lines; {routes.items.length-routeLines.length} unresolved routes remain in lore.</p>}
     {sites&&<p className="text-xs text-muted-foreground">{placed.length} reviewed named sites will import as linked markers; {sites.items.length-placed.length} unresolved sites remain in lore without pins. No places are painted into the base image.</p>}
     {!!plan.generationOverlays?.lorePlacements?.items.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.lorePlacements.items.length} approved existing-lore placements, including local-year validity, will be saved independently of the artwork.</p>}

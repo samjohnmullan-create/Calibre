@@ -67,7 +67,7 @@ export function namedSiteTargets(entries:readonly SiteEntry[],edges:readonly Loc
   if(!rings.length){finish("Parent continent has no approved outline.");continue;}
   if(!anc.some(a=>a.id===named.worldEntryId)){finish("No permanent containment path to this world.");continue;}
   if(/\b(?:exact (?:gate |site |location )?coordinates? (?:and routes? )?(?:remain |are )?undisclosed|do not (?:map|pin)|not a (?:single )?map (?:pin|point))\b/i.test(body+" "+property(e,"Map scope"))){finish("Exact position intentionally undisclosed or not a single map site.");continue;}
-  if(e.type==="landmark"&&/^(river|lake|natural feature|watercourse|mountain|mountain range)$/i.test(feature.trim())){finish("Link this named physical feature to reviewed terrain or hydrology, not an arbitrary site pin.");continue;}
+  if(e.type==="landmark"&&/^(river|lake|lakes|lake group|lake system|natural feature|watercourse|mountain|mountain range)$/i.test(feature.trim())){finish("Link this named physical feature to reviewed terrain or hydrology, not an arbitrary site pin.");continue;}
   if(relatedAreas.some(a=>namedRegionKind(a)==="marine")){finish("Marine site needs a dedicated water placement review.");continue;}
   if(anc.some(a=>a.type==="settlement"||a.type==="landmark")){finish("Nested local site needs a reviewed parent settlement or local map.");continue;}
   const missing=relatedAreas.filter(a=>!areasById.has(a.id));

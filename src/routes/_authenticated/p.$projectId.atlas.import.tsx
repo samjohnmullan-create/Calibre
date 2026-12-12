@@ -1,5 +1,7 @@
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
+import {readNamedWaterCatalogue} from "@/lib/ek/atlas-named-water-data";
+import {validateNamedWaterLore,assertNoDuplicateWaterBindings,applyReviewedWaterNames} from "@/lib/ek/atlas-named-water";
 import {readNamedSiteCatalogue} from "@/lib/ek/atlas-named-sites-data";
 import {readNamedRouteCatalogue} from "@/lib/ek/atlas-named-routes-data";
 import {validateNamedRouteLore,assertNoDuplicateRouteBindings} from "@/lib/ek/atlas-named-routes";
@@ -118,10 +120,11 @@ function ImportWizard() {
     setBusy(true);
     try {
       let realm = realmId || null;
-      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography,sites=gen?.worldPlan?.generationOverlays?.namedSites,routes=gen?.worldPlan?.generationOverlays?.namedRoutes;
+      const placements=gen?.worldPlan?.generationOverlays?.lorePlacements,named=gen?.worldPlan?.generationOverlays?.namedGeography,sites=gen?.worldPlan?.generationOverlays?.namedSites,routes=gen?.worldPlan?.generationOverlays?.namedRoutes,water=gen?.worldPlan?.generationOverlays?.namedWater;
       if(named){const plan=gen?.worldPlan;if(!plan?.landmasses?.length||!plan.polarSettings||realm!==named.realmId||parentId!=="none"||scale!=="world"||loreId&&loreId!==named.worldEntryId)throw Error("Import named geography as a top-level map in its reviewed world.");const coast={version:1 as const,rings:plan.landmasses,poles:plan.polarSettings};validateNamedExport(named,coast,await readNamedCatalog(supabase,projectId,named.worldEntryId,coast));}
       if(sites){if(!named||!gen?.worldPlan||!sites.approved||realm!==sites.realmId)throw Error("Review and approve the named site catalogue in its selected world.");const {targets}=await readNamedSiteCatalogue(supabase,projectId,named);validateNamedSiteLore(sites,named,gen.worldPlan,targets);assertNoDuplicateSiteBindings(sites,placements);}
       if(routes){if(!named||!sites?.approved||!routes.approved||!gen?.worldPlan||realm!==routes.realmId)throw Error("Approve named routes and their underlying site catalogue in this world.");const {targets}=await readNamedRouteCatalogue(supabase,projectId,named,sites,gen.worldPlan);validateNamedRouteLore(routes,named,gen.worldPlan,targets);assertNoDuplicateRouteBindings(routes,placements);}
+      if(water){if(!named||!gen?.worldPlan||!water.approved||realm!==water.realmId)throw Error("Approve named water identities in the reviewed world.");const {targets}=await readNamedWaterCatalogue(supabase,projectId,named);validateNamedWaterLore(water,named.realmId,gen.worldPlan,targets);assertNoDuplicateWaterBindings(water,sites,placements);}
       let placementEntries:BindableLore[]=[];
       if(placements?.items.length){
         if(realm!==placements.realmId||parentId!=="none"||scale!=="world")throw Error("Import the linked placements as a top-level world map in their selected world calendar.");
@@ -164,7 +167,7 @@ function ImportWizard() {
         if (gen && !editId) {
           const lat = gen.latitudes ? cleanLatitudes(gen.latitudes) : null;
           const elevation = gen.worldPlan ? { ...gen.worldPlan.elevation, sourceImagePath: imagePath } : null;
-          const acceptedPlan=gen.worldPlan&&elevation?{...gen.worldPlan,generationOverlays:undefined,sourceImagePath:imagePath,elevation}:null;
+          const acceptedPlan=gen.worldPlan&&elevation?{...(water?.approved?applyReviewedWaterNames(gen.worldPlan,water):gen.worldPlan),generationOverlays:undefined,sourceImagePath:imagePath,elevation}:null;
           const layerBasis=acceptedPlan&&dims&&dims.w>0&&dims.h>0?acceptedPhysicalBasis(acceptedPlan,dims.w/dims.h,imagePath):undefined;
           const writes = [
             { label: "latitude", path: climatePath(projectId, id), key: "climate-lat", value: lat },
@@ -221,6 +224,22 @@ function ImportWizard() {
             if(failed)failedCount+=items.length;
           }
           if(failedCount)toast.warning(failedCount+" named geography placements could not be imported. Check locked layers; the saved draft retains them.");
+          qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
+        }
+        if(water?.approved&&gen?.worldPlan&&!editId&&!missingTerrain.includes("world plan")){
+          const defs=[{kind:"lake",name:"Lore named lakes",color:"#368db9",shape:"area"},{kind:"river",name:"Lore named rivers",color:"#368db9",shape:"line"}] as const;
+          let failures=0;
+          for(const def of defs){
+            const items=water.items.filter(i=>i.kind===def.kind&&i.shapes.length);if(!items.length)continue;
+            const existing=await supabase.from("overlay_layers").select("id,locked").eq("project_id",projectId).eq("category","natural").eq("name",def.name).limit(1).maybeSingle();
+            let layer=existing.data,failed=!!existing.error;
+            if(!layer&&!failed){const created=await supabase.from("overlay_layers").insert({project_id:projectId,name:def.name,category:"natural",color:def.color}).select("id,locked").single();layer=created.data;failed=!!created.error;}
+            const shapes=def.kind==="lake"?gen.worldPlan.lakes:gen.worldPlan.rivers;
+            const rows=items.flatMap(i=>i.shapes.map(s=>({project_id:projectId,map_id:id!,layer_id:layer?.id??null,lore_entry_id:i.entryId,kind:def.shape,geometry:shapes[s.index].pts as never,label:null,note:"Reviewed identity of an accepted physical water shape. "+i.reason,valid_from:i.from,valid_to:i.to,style:(def.kind==="lake"?{fill:.12}:{color:def.color,width:1.5}) as never}))).map((r,sort)=>({...r,sort}));
+            if(!layer||layer.locked||failed){failures+=rows.length;continue;}
+            for(let offset=0;offset<rows.length;offset+=40){const batch=rows.slice(offset,offset+40),saved=await supabase.from("map_features").insert(batch);if(saved.error)failures+=batch.length;}
+          }
+          if(failures)toast.warning(failures+" named water links could not be imported. Check locked layers; the reviewed revision retains their identities.");
           qc.invalidateQueries({queryKey:qk.features(id)});qc.invalidateQueries({queryKey:qk.layers(projectId)});qc.invalidateQueries({predicate:q=>q.queryKey[0]==="entryFeatures"});
         }
         if(sites?.approved&&!editId&&!missingTerrain.includes("world plan")){
@@ -381,7 +400,8 @@ function ImportWizard() {
             <p><b>{name}</b> · {MAP_SCALES.find((s) => s.key === scale)?.label}</p>
             <div>{parent ? <>Inside <b>{parent.name}</b> · <Badge variant="outline">{fit.status}</Badge></> : "Top-level map"}</div>
             {gen?.worldPlan && <p>Includes planned elevation and climate settings.</p>}
-            {gen?.worldPlan?.generationOverlays?.namedRoutes&&<p>{gen.worldPlan.generationOverlays.namedRoutes.items.filter(r=>r.geometry).length} reviewed routes will import with their linked stops and travel geometry.</p>}
+            {gen?.worldPlan?.generationOverlays?.namedWater&&<p>{gen.worldPlan.generationOverlays.namedWater.items.filter(i=>i.shapes.length).length} reviewed water identities will link to the accepted physical rivers and lakes.</p>}
+             {gen?.worldPlan?.generationOverlays?.namedRoutes&&<p>{gen.worldPlan.generationOverlays.namedRoutes.items.filter(r=>r.geometry).length} reviewed routes will import with their linked stops and travel geometry.</p>}
              {gen?.worldPlan?.generationOverlays?.namedSites&&<p>{gen.worldPlan.generationOverlays.namedSites.items.filter(s=>s.point).length} reviewed named sites will import as linked map markers. Unresolved sites remain in lore.</p>}
              {!!gen?.worldPlan?.generationOverlays?.lorePlacements?.items.length&&<p>{gen.worldPlan.generationOverlays.lorePlacements.items.length} linked lore placements with historical validity will be imported. Their selected world calendar must match this map.</p>}
             <p>{loreId ? `Linked to ${lore.find((e) => e.id === loreId)?.name}` : createLore ? "A new lore entry will be created" : "No lore link"}</p>

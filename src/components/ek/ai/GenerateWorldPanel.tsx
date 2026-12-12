@@ -1,4 +1,6 @@
 import {readNamedCatalog} from "@/lib/ek/atlas-named-geography-data";
+import {readNamedWaterCatalogue} from "@/lib/ek/atlas-named-water-data";
+import {validateNamedWaterLore,assertNoDuplicateWaterBindings} from "@/lib/ek/atlas-named-water";
 import {readNamedSiteCatalogue} from "@/lib/ek/atlas-named-sites-data";
 import {readNamedRouteCatalogue} from "@/lib/ek/atlas-named-routes-data";
 import {validateNamedRouteLore,assertNoDuplicateRouteBindings} from "@/lib/ek/atlas-named-routes";
@@ -405,7 +407,10 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       const routes=latest.current.draft.namedRoutes;
       if(routes){if(!named||!sites?.approved||!routes.approved)throw Error("Approve the current named route review before opening artwork for import.");const {targets}=await readNamedRouteCatalogue(supabase,projectId,named,sites,physical);validateNamedRouteLore(routes,named,physical,targets);assertNoDuplicateRouteBindings(routes,placements);}
       if(scopeRef.current!==scope)return;
-      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:(request.regionDensity==="off"||named)?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(sites?.approved?{namedSites:sites}:{}),...(routes?.approved?{namedRoutes:routes}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
+      const water=latest.current.draft.namedWater;
+      if(water){if(!named||!water.approved)throw Error("Approve named water identities before opening artwork for import.");const {targets}=await readNamedWaterCatalogue(supabase,projectId,named);validateNamedWaterLore(water,named.realmId,physical,targets);assertNoDuplicateWaterBindings(water,sites,placements);}
+      if(scopeRef.current!==scope)return;
+      const approved:WorldPlan={...physical,generationOverlays:{...(latest.current.draft.regionsApproved?{regions:latest.current.draft.regions}:(request.regionDensity==="off"||named)?{regions:[]}:{}),development:unboundDevelopment(latest.current.draft),...(named?{namedGeography:named}:{}),...(sites?.approved?{namedSites:sites}:{}),...(routes?.approved?{namedRoutes:routes}:{}),...(water?.approved?{namedWater:water}:{}),...(placements?.items.length?{lorePlacements:placements}:{})}};
       setMode("lore");
       const [w,h]=request.size.split("x").map(Number);
       const proposed=latest.current.draft.regionsApproved?latest.current.draft.regions??[]:named?[]:proposeWorldRegions(approved,request.regionDensity,w/h,true);

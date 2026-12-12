@@ -1,5 +1,7 @@
 import {readNamedCatalog} from "../atlas-named-geography-data";
-import {validateNamedLore,namedGeographyContext} from "../atlas-named-geography";
+import {readNamedWaterCatalogue} from "../atlas-named-water-data";
+import {namedLakeTerrainContext} from "../atlas-named-water";
+import {validateNamedLore,namedGeographyContext,materializeNamedGeography} from "../atlas-named-geography";
 import {readResolvedAtlasLore} from "../geographic-realm-data";
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
@@ -68,6 +70,11 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
    }
    if(stage==="regions"&&row.draft.namedGeography)throw Error("Use the named geography workspace or explicitly reopen the anonymous-region alternative.");
    if(row.draft.namedGeography?.approved){const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);validateNamedLore(row.draft.namedGeography,catalog,request.approvedCoastlines);if(stage==="terrain"){const names=new Map(catalog!.continents.map(e=>[e.id,e.name]));const scoped=terrainLoreScope(await readResolvedAtlasLore(context.supabase,data.projectId),request.focusEntryId);prompt=terrainOverlayPrompt(scoped.map(e=>({...e,summary:e.summary?.slice(0,110)})).slice(0,10),data.direction,false,terrainPass,terrainDensity)+namedGeographyContext(row.draft.namedGeography,request.approvedCoastlines,names);}}
+   if(stage==="terrain"&&terrainPass!=="mountains"&&row.draft.namedGeography?.approved){
+    const catalog=await readNamedCatalog(context.supabase,data.projectId,request.focusEntryId,request.approvedCoastlines);
+    const named=materializeNamedGeography(row.draft.namedGeography,request.approvedCoastlines,catalog);
+    if(named){const {targets}=await readNamedWaterCatalogue(context.supabase,data.projectId,named);prompt+=namedLakeTerrainContext(targets);}
+   }
    const id=crypto.randomUUID(),next=stage==="regions"?startGuidedRegionPlanning(row.draft,id):startGuidedImagePlanning(row.draft,id,stage==="terrain"?"terrainOverlay":"finalArtwork");
    const references=atlasLayerReferences(row.draft,stage,stage==="final"?environment:undefined);
    if(stage==="terrain"&&terrainPass!=="both"&&row.draft.terrainOverlay){

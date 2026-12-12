@@ -20,6 +20,8 @@ import {atlasFinalArtworkSchema} from "./atlas-final-artwork";
 import {namedGeographySchema,namedContinentAssignmentsSchema} from "./atlas-named-geography-schema";
 import {namedSitesSchema} from "./atlas-named-sites-schema";
 import {namedRoutesSchema} from "./atlas-named-routes-schema";
+import {namedWaterSchema} from "./atlas-named-water-schema";
+import {validateNamedWaterGeometry} from "./atlas-named-water";
 import {validateNamedSiteGeometry} from "./atlas-named-sites";
 import {validateNamedGeometry} from "./atlas-named-geography";
 export const guidedPhysicalLayers=["elevation","hydrology","climate","biomes"] as const;
@@ -42,7 +44,7 @@ export const guidedDraftSchema=z.object({
  // Legacy combined plans have no generated prefix and remain readable.
  generated:z.array(layer).max(4).optional(),regions:proposedNaturalRegionsSchema.optional(),regionTraceReview:regionTraceReviewSchema.optional(),regionsApproved:z.boolean().optional(),development:guidedDevelopmentSchema.optional(),loreBindings:loreBindingsSchema.optional(),
  planning:z.object({id:z.string().uuid(),startedAt:z.number().int().nonnegative(),stage:z.enum(["elevation","biomes","regionOverlay","terrainOverlay","finalArtwork"]).optional()}).nullable(),
- namedGeography:namedGeographySchema.optional(),namedSites:namedSitesSchema.optional(),namedRoutes:namedRoutesSchema.optional(),
+ namedGeography:namedGeographySchema.optional(),namedSites:namedSitesSchema.optional(),namedRoutes:namedRoutesSchema.optional(),namedWater:namedWaterSchema.optional(),
  finalArtwork:atlasFinalArtworkSchema.optional(),
  // Original provider artwork adopted as a reference; downstream edits may invalidate
  // finalArtwork, but must never discard the artwork that started this draft.
@@ -68,6 +70,7 @@ export const guidedDraftSchema=z.object({
     (draft.development!==undefined&&(draft.approved.length!==4||(draft.request.regionDensity!=="off"&&!draft.regionsApproved&&!draft.namedGeography?.approved)))||
     (draft.loreBindings!==undefined&&draft.approved.length!==4)||
     (!!draft.namedSites&&(!draft.namedGeography?.approved||!draft.physical||draft.approved.length!==4))||
+    (!!draft.namedWater&&(!draft.namedGeography?.approved||!draft.physical||draft.approved.length!==4))||
     (!!draft.namedRoutes&&(!draft.namedSites||draft.namedRoutes.realmId!==draft.namedSites.realmId||draft.namedRoutes.approved&&!draft.namedSites.approved))||
     (draft.physical&&!matchesGuidedCoast(draft.request,draft.physical))){
    ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid guided layer approvals or physical geography."});
@@ -75,6 +78,7 @@ export const guidedDraftSchema=z.object({
   if(draft.namedGeography){try{validateNamedGeometry(draft.namedGeography,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid named geographic placement."});}}
   if(draft.regionOverlay){try{validateRegionOverlay(draft.regionOverlay,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid saved region overlay."});}}
   if(draft.terrainOverlay){try{validateTerrainOverlay(draft.terrainOverlay,draft.request.approvedCoastlines);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid saved terrain overlay."});}}
+  if(draft.namedWater&&draft.namedGeography&&draft.physical){try{validateNamedWaterGeometry(draft.namedWater,draft.namedGeography.realmId,draft.physical);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid named water identity assignment."});}}
   if(draft.namedSites&&draft.namedGeography&&draft.physical){try{validateNamedSiteGeometry(draft.namedSites,{realmId:draft.namedGeography.realmId,continents:draft.namedGeography.assignments.map(a=>({...a,name:"",geometry:draft.request.approvedCoastlines.rings[a.anchor]}))},draft.physical);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid named site geography."});}}
   if(draft.loreBindings){try{materializeLoreBindings(draft,true);}catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:"Invalid or unavailable lore binding anchors."});}}
  }
@@ -142,7 +146,7 @@ export function setGuidedPhysicalLayer(draft:GuidedDraft,layer:GuidedPhysicalLay
  if(layer!=="elevation"&&old&&old.climateFeedback!==physical.climateFeedback)throw Error("A layer generator cannot change the saved annual climate model.");
  if(layer!=="elevation"&&old&&JSON.stringify(old.elevation)!==JSON.stringify(physical.elevation))throw Error("A downstream layer cannot change approved elevation.");
  if((layer==="climate"||layer==="biomes")&&old&&(JSON.stringify(old.rivers)!==JSON.stringify(physical.rivers)||JSON.stringify(old.lakes)!==JSON.stringify(physical.lakes)))throw Error("A downstream layer cannot change approved water.");
- return guidedDraftSchema.parse({...draft,physical,namedSites:undefined,namedRoutes:undefined,finalArtwork:undefined,...(layer==="elevation"||layer==="hydrology"?{terrainOverlay:undefined}:{}),generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionTraceReview:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null});
+ return guidedDraftSchema.parse({...draft,physical,namedSites:undefined,namedRoutes:undefined,namedWater:undefined,finalArtwork:undefined,...(layer==="elevation"||layer==="hydrology"?{terrainOverlay:undefined}:{}),generated:guidedPhysicalLayers.slice(0,guidedPhysicalLayers.indexOf(layer)+1),regions:undefined,regionTraceReview:undefined,regionsApproved:undefined,development:undefined,loreBindings:undefined,error:null});
 }
 export function matchesGuidedCoast(request:GuidedRequest,plan:WorldPlan){
  const coast=request.approvedCoastlines;
@@ -347,7 +351,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
  }
  // Saved artwork belongs to this approved revision; an edited plan must
  // be rendered again. History still retains its original image reference.
- return guidedDraftSchema.parse({...next,...(next.physical!==current.physical||next.namedGeography!==current.namedGeography||next.approved.length!==4?{namedSites:undefined,namedRoutes:undefined}:{}),finalArtwork:undefined});
+ return guidedDraftSchema.parse({...next,...(next.physical!==current.physical||next.namedGeography!==current.namedGeography||next.approved.length!==4?{namedSites:undefined,namedRoutes:undefined,namedWater:undefined}:{}),finalArtwork:undefined});
 }
 export function startGuidedPlanning(current:GuidedDraft,id:string,now=Date.now()){
  if(current.regionStage==="open")throw Error("Approve or explicitly skip the region overlay first.");

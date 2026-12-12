@@ -1,6 +1,8 @@
 import {AtlasLorePlacementPanel} from "./AtlasLorePlacementPanel";
 import {AtlasNamedSitesPanel,type SiteReviewAction} from "./AtlasNamedSitesPanel";
 import {AtlasNamedRoutesPanel,type RouteReviewAction} from "./AtlasNamedRoutesPanel";
+import {AtlasNamedWaterPanel,type WaterReviewAction} from "./AtlasNamedWaterPanel";
+import {reviewNamedAtlasWater} from "@/lib/ek/ai/atlas-named-water.functions";
 import {reviewNamedAtlasRoutes} from "@/lib/ek/ai/atlas-named-routes.functions";
 import {reviewNamedAtlasSites} from "@/lib/ek/ai/atlas-named-sites.functions";
 import {AtlasNamedGeographyPanel} from "./AtlasNamedGeographyPanel";
@@ -128,7 +130,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
   if(!row||!canRenderGuided(row.draft))return;
   void work(async()=>{const r=await previewEnvironment({data:{projectId,expected:row.revision,environment}});if(!r.ok)throw Error(r.error);if(scopeRef.current===scope)setColourGuide({key:colourKey,source:r.source});});
  }
- const reviewSites=useServerFn(reviewNamedAtlasSites),reviewRoutes=useServerFn(reviewNamedAtlasRoutes);
+ const reviewSites=useServerFn(reviewNamedAtlasSites),reviewRoutes=useServerFn(reviewNamedAtlasRoutes),reviewWater=useServerFn(reviewNamedAtlasWater);
  const working=useRef(false),currentScope=useRef(scope);
  useEffect(()=>{if(currentScope.current!==scope){currentScope.current=scope;setBusy(false);setNotice("");setError("");setView("coastlines");setArtistChoice(null);setStyleChoice(null);setArtDirection("");setEnvironmentChoice(null);setColourGuide(null);working.current=false;}},[scope]);
  useEffect(()=>{if(!draft?.physical)setView("coastlines");},[!!draft?.physical]);
@@ -154,6 +156,10 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
  function runSiteReview(action:SiteReviewAction){
   if(!row||!draft?.namedGeography?.approved||draft.approved.length!==4||draft.planning)return;
   void work(async()=>{const r=await reviewSites({data:{projectId,expected:row.revision,action}});if(!r.ok)throw Error(r.error);if(!r.current)throw Error("Site review was not saved.");accept(r.current);if(scopeRef.current===scope)setNotice(action.kind==="refresh"?"Live named places refreshed. Compatible existing positions retained; review the new and changed sites.":action.kind==="approve"?"Named site positions approved. The original artwork remains reusable.":"Named site review saved.");});
+ }
+ function runWaterReview(action:WaterReviewAction){
+  if(!row||!draft?.namedGeography?.approved||draft.approved.length!==4||draft.planning)return;
+  void work(async()=>{const r=await reviewWater({data:{projectId,expected:row.revision,action}});if(!r.ok)throw Error(r.error);if(!r.current)throw Error("Named water review was not saved.");accept(r.current);if(scopeRef.current===scope)setNotice(action.kind==="refresh"?"Named water identities matched against accepted geography. Review ambiguous or missing waters.":action.kind==="approve"?"Named water identities approved. Physical geography and saved artwork are unchanged.":"Named water review saved.");});
  }
  function runRouteReview(action:RouteReviewAction){
   if(!row||!draft?.namedGeography?.approved||!draft.namedSites?.approved||draft.approved.length!==4||draft.planning)return;
@@ -263,6 +269,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
       })}
       <p className="text-xs text-muted-foreground">Political boundaries and cultural claims must be established from lore and history. Use the existing-lore placement step below or edit the political and influence layers after import rather than treating geographic suitability as ownership.</p>
      </details>}
+     {draft.approved.length===4&&draft.namedGeography?.approved&&draft.physical&&!draft.planning&&<AtlasNamedWaterPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked} onReview={runWaterReview}/>}
      {draft.approved.length===4&&draft.namedGeography?.approved&&draft.physical&&!draft.planning&&<AtlasNamedSitesPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked} onReview={runSiteReview}/>}
      {draft.approved.length===4&&draft.namedGeography?.approved&&draft.namedSites?.approved&&draft.physical&&!draft.planning&&<AtlasNamedRoutesPanel key={scope+":"+draft.namedGeography.worldEntryId} projectId={projectId} revision={row.revision} draft={draft} disabled={blocked} onReview={runRouteReview}/>}
      {draft.approved.length===4&&<AtlasLorePlacementPanel key={draft.loreBindings?.realmId??"unassigned"} draft={draft} revision={row.revision} projectId={projectId} disabled={blocked} onChange={edit}/>}
