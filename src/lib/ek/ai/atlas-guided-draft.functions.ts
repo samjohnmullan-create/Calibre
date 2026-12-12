@@ -42,7 +42,7 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
    if(next.namedGeography&&["setNamedContinents","approveNamedContinents","approveNamedRegions","restore"].includes(data.action.kind)){
     const catalog=await readNamedCatalog(context.supabase,data.projectId,next.request.focusEntryId,next.request.approvedCoastlines);
     validateNamedLore(next.namedGeography,catalog,next.request.approvedCoastlines);
-    if(data.action.kind==="approveNamedContinents"&&catalog){const issue=largestMainlandReviewIssue(catalog,next.request.approvedCoastlines,next.namedGeography.assignments);if(issue)throw Error(issue);}
+    if((data.action.kind==="approveNamedContinents"||data.action.kind==="approveNamedRegions")&&catalog){const issue=largestMainlandReviewIssue(catalog,next.request.approvedCoastlines,next.namedGeography.assignments);if(issue)throw Error(issue);}
     if(data.action.kind==="approveNamedContinents"&&!data.action.allowMissing&&missingNamedContinents(next.namedGeography,catalog!).length)throw Error("Some continent identities are missing. Review and explicitly approve the partial mapping.");
     if(data.action.kind==="approveNamedRegions"){
      if(catalog!.regions.length&&!next.namedGeography.areas.length)throw Error("No named regions have been placed. Place known coordinates or request Spark proposals before approval.");
