@@ -315,7 +315,7 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    }
    if(developmentLayers[d.approved.length]!==action.layer)throw Error("Approve the preceding development layers first.");
    if(action.kind==="generateDevelopment"){
-    const development={...d,[action.layer]:proposeDevelopment(current.physical,action.layer,d)};
+    const development={...d,[action.layer]:proposeDevelopment(current.physical,action.layer,d,current.namedGeography)};
     for(const id of developmentLayers.slice(index+1))delete development[id];
     next={...current,development,loreBindings:retainLoreBindings(current.loreBindings,action.layer==="resources"?["resource","settlement","route"]:action.layer==="settlements"?["settlement","route"]:["route"])};break;
    }
