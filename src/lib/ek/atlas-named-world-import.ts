@@ -4,10 +4,10 @@ import type {SiteEntry} from "./atlas-named-sites";
 import {namedSiteTargets,validateNamedSiteLore,assertNoDuplicateSiteBindings} from "./atlas-named-sites";
 import {namedRouteTargets,validateNamedRouteLore,assertNoDuplicateRouteBindings} from "./atlas-named-routes";
 import {namedWaterTargets,validateNamedWaterLore,assertNoDuplicateWaterBindings} from "./atlas-named-water";
-import {namedCatalog,validateNamedExport,largestMainlandReviewIssue,namedLayerForArea,namedAreaLayer, type NamedCatalog} from "./atlas-named-geography";
+import {namedCatalog,validateNamedExport,largestMainlandReviewIssue,namedLayerForArea,namedAreaLayer} from "./atlas-named-geography";
 import type {NamedAreaLayer} from "./atlas-named-geography-schema";
 import {landmassRole} from "./atlas-silhouette-lore";
-import {effectiveAtlasLore,publicCanonical,type LocationEdge} from "./geographic-realm";
+import {effectiveAtlasLore,type LocationEdge} from "./geographic-realm";
 import {inspectWorldGraph} from "./atlas-world-inspector";
 import {loreOverlayKinds,loreOverlayDefinitions,validateLorePlacements,type BindableLore} from "./atlas-lore-bindings";
 import {regionBoundaryWithin} from "./atlas-region-vectors";
@@ -148,3 +148,28 @@ export function compileNamedWorldImport(plan:WorldPlan,entries:readonly SiteEntr
  return {worldEntryId:named.worldEntryId,realmId:named.realmId,worldName:catalog.world.name,layers:result,featureCount,linkedFeatures:linked.length,linkedIdentities:covered.size,omitted,unassignedOutlines:plan.landmasses.length-assigned.size};
 }
 export type NamedWorldImport=ReturnType<typeof compileNamedWorldImport>;
+/** Verify the actual returned database geometry, linked identity, layer,
+ * time and route stop metadata. Match a multiset rather than relying on
+ * insertion order or a count-only check. Postgres JSON object key order
+ * is not significant. */
+type StoredFeature={layer_id:string|null;lore_entry_id:string|null;kind:string;geometry:unknown;label:string|null;note?:string|null;valid_from:number|null;valid_to:number|null;style:unknown};
+function stable(value:unknown):string{
+ if(Array.isArray(value))return "["+value.map(stable).join(",")+"]";
+ if(value!==null&&typeof value==="object")return "{"+Object.entries(value as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>JSON.stringify(k)+":"+stable(v)).join(",")+"}";
+ return JSON.stringify(value??null);
+}
+const featureKey=(f:StoredFeature)=>stable([f.layer_id,f.lore_entry_id,f.kind,f.geometry,f.label,f.note??null,f.valid_from,f.valid_to,f.style]);
+export function verifyNamedImportFeatures(manifest:NamedWorldImport,layers:ReadonlyMap<string,string>,stored:readonly StoredFeature[]){
+ if(stored.length!==manifest.featureCount)return false;
+ const counts=new Map<string,number>();
+ for(const l of manifest.layers){
+  const id=layers.get(l.key);if(!id)return false;
+  for(const f of l.features){
+   const key=featureKey({layer_id:id,lore_entry_id:f.entryId,kind:f.kind,geometry:f.geometry,label:f.label,note:f.note,valid_from:f.from,valid_to:f.to,style:f.style});
+   counts.set(key,(counts.get(key)??0)+1);
+  }
+ }
+ for(const row of stored){const k=featureKey(row),n=counts.get(k)??0;if(n===0)return false;if(n===1)counts.delete(k);else counts.set(k,n-1);}
+ return counts.size===0;
+}
+
