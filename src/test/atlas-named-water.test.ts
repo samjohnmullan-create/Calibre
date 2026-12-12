@@ -102,3 +102,10 @@ describe("named water review and import",()=>{
   expect(context).not.toContain("Great River");
  });
 });
+
+it("does not match a river whose inland vertices hide a narrow open-water crossing",()=>{
+ const shapes=[box(.1,.2,.22,.6),box(.321,.2,.179,.6)];
+ const target={...namedWaterTargets(entries,links,named,bodies).find(t=>t.entry.id===river)!,rings:shapes,anchor:null,extent:null,parents:[],aliases:["great river"]};
+ const split={...plan,landmasses:[...shapes,foreign],rivers:[{name:"Great River",pts:[[.29,.35],[.34,.4],[.40,.5]] as Pt[]}]};
+ expect(waterCandidates(target,split)).toEqual([]);
+});
