@@ -10,7 +10,7 @@ import type {ApprovedCoastlines} from "./approved-coastlines";
 import {MAX_NAMED_AREAS,MAX_NAMED_AREA_VERTICES,namedAreaLayerSchema,namedGeographyExportSchema,namedGeographySchema,type NamedAreaLayer,type NamedGeography,type NamedGeographyExport,type NamedRegion,type NamedRegionKind} from "./atlas-named-geography-schema";
 
 export type NamedRegionTarget={entry:GeographicEntry;kind:NamedRegionKind;parentEntryId:string|null;parentIds:string[];group:string|null};
-export type NamedCatalog={world:GeographicEntry;continents:GeographicEntry[];regions:NamedRegionTarget[]};
+export type NamedCatalog={world:GeographicEntry;continents:GeographicEntry[];regions:NamedRegionTarget[];polarIssues?:string[]};
 const whole:Pt[]=[[0,0],[1,0],[1,1],[0,1]];
 const close=(p:Pt[]):Pt[]=>[...p,p[0]];
 const area=(p:Pt[][][])=>p.reduce((sum,poly)=>sum+polygonArea(poly[0])-poly.slice(1).reduce((n,h)=>n+polygonArea(h),0),0);
@@ -62,7 +62,16 @@ export function namedCatalog(entries:readonly GeographicEntry[],edges:readonly L
   const group=kind==="marine"?(parentIds.length===0||parentEntryId&&eligible.has(parentEntryId)?"marine":null):(parentEntryId&&eligible.has(parentEntryId)?parentEntryId:null);
   return {entry,kind,parentEntryId,parentIds,group};
  });
- return {world,continents,regions};
+ const polarIssues=allContinents.flatMap(e=>{
+  const role=landmassRole(e);if(role!=="northPole"&&role!=="southPole")return [];
+  const authored=String((Array.isArray(e.properties)?e.properties:[]).find(p=>p&&typeof p.key==="string"&&p.key.trim().toLowerCase()==="polar surface")?.value??"").trim().toLowerCase();
+  if(!["land","ice","ocean"].includes(authored))return [];
+  const pole=role==="northPole"?"north":"south",selected=coast.poles[pole];
+  if(authored===selected||selected==="lore")return [];
+  const label=(v:string)=>v==="ice"?"floating sea ice":v==="land"?"permanent land":"open ocean";
+  return [e.name+" lore specifies "+label(authored)+", but this saved coastline uses "+label(selected)+". Review the silhouette settings; changing an identity cannot change land into water."];
+ });
+ return {world,continents,regions,polarIssues};
 }
 export function validNamedContinentAnchor(entry:GeographicEntry,anchor:number,coast:ApprovedCoastlines){
  const ring=coast.rings[anchor];if(!ring)return false;const role=landmassRole(entry);
@@ -246,7 +255,8 @@ export function repairRequiredContinentMatches(catalog:NamedCatalog,coast:Approv
   const entry=entries.get(a.entryId);
   return !!entry&&validNamedContinentAnchor(entry,a.anchor,coast)&&
     (!byAnchor.has(a.anchor)||byAnchor.get(a.anchor)===a.entryId)&&
-    (!byEntry.has(a.entryId)||byEntry.get(a.entryId)===a.anchor);
+    (!byEntry.has(a.entryId)||byEntry.get(a.entryId)===a.anchor||
+      (a.entryId===largest?.entry.id&&existing.some(x=>x.entryId===a.entryId&&largest.anchors.includes(x.anchor))));
  });
  const next=[...retained,...required.filter(a=>!retained.some(r=>r.anchor===a.anchor&&r.entryId===a.entryId))];
  const removed=existing.filter(a=>!next.some(n=>n.anchor===a.anchor&&n.entryId===a.entryId));
