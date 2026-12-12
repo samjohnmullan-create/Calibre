@@ -134,7 +134,9 @@ export function waterCandidates(t:WaterTarget,plan:WorldPlan):WaterCandidate[]{
    if(!riverInsideCoast(geometry,t.rings,plan.landmasses??[]))return [];
   }
   const exact=t.aliases.includes(norm(shape.name));
-  const regionFit=t.parents.length?(t.kind==="lake"?Math.min(...t.parents.map(p=>overlap(geometry,p))):Math.min(...t.parents.map(p=>{const ps=samples(geometry);return ps.filter(q=>pointInPolygon(q,p)).length/Math.max(1,ps.length);})):0;
+  const riverSamples=t.kind==="river"?samples(geometry):[];
+  const parentCoverage=t.parents.map(p=>t.kind==="lake"?overlap(geometry,p):riverSamples.filter(q=>pointInPolygon(q,p)).length/Math.max(1,riverSamples.length));
+  const regionFit=parentCoverage.length?Math.min(...parentCoverage):0;
   const authoredFit=t.kind==="lake"&&t.extent?overlap(geometry,t.extent):t.kind==="river"&&t.anchor?Math.max(0,1-pointDistance(geometry[0],t.anchor)/t.radius):null;
   if(t.kind==="lake"&&t.parents.length&&regionFit<.25)return [];
   if(t.kind==="river"&&t.parents.length&&regionFit===0&&!(authoredFit!==null&&authoredFit>=.65))return [];
