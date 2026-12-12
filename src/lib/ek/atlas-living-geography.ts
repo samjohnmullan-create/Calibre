@@ -78,7 +78,8 @@ export function buildLivingGeography(entries:readonly LivingEntry[],edges:readon
    if(l.rel_type==="migrates_along"&&target.type!=="road")continue;
    const period=interval({from:e.start_year,to:e.end_year},{from:target.start_year,to:target.end_year},{from:l.valid_from,to:l.valid_to});
    if(!period||!active(period.from,period.to,year))continue;
-   const key=target.id+":"+period.from+":"+period.to;
+   const migration=l.rel_type==="migrates_along";
+   const key=target.id+":"+period.from+":"+period.to+(migration?":migration":"");
    const existing=rows.get(key);
    if(existing){if(!existing.relations.includes(l.rel_type))existing.relations.push(l.rel_type);continue;}
    const row:LivingAssociation={targetId:target.id,name:target.name,relations:[l.rel_type],...period,anchorIds:[],status:"unmapped",reason:"No reviewed or visible geometry for this specific locality."};
@@ -89,9 +90,9 @@ export function buildLivingGeography(entries:readonly LivingEntry[],edges:readon
    }else if(target.type==="world"){
     row.status="world";row.reason="World-level association only; no globe-wide habitat is inferred.";
    }else{
-    const shapes=(byAnchor.get(target.id)??[]).filter(a=>{const time=interval(period,{from:a.from,to:a.to});return !!time&&active(time.from,time.to,year);});
+    const shapes=(byAnchor.get(target.id)??[]).filter(a=>{const time=interval(period,{from:a.from,to:a.to});return (!migration||a.kind==="line")&&!!time&&active(time.from,time.to,year);});
     row.anchorIds=[...new Set(shapes.map(a=>a.id))];
-    if(shapes.length){row.status="mapped";row.reason="Recorded association to the mapped locality; exact extent and occupancy are not established.";for(const a of shapes)visible.set(a.id,a);}
+    if(shapes.length){row.status="mapped";row.reason=migration?"Recorded association to this mapped migration route; timing, direction and movement remain unverified.":"Recorded association to the mapped locality; exact extent and occupancy are not established.";for(const a of shapes)visible.set(a.id,a);}
    }
    rows.set(key,row);
   }
