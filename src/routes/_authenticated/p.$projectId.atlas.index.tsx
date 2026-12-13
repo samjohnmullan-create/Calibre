@@ -1,133 +1,312 @@
-import {displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
-import {CrossMapJourneys} from "@/components/ek/atlas/CrossMapJourneys";
-import {mapIntegrity} from "@/lib/ek/atlas-integrity";
-import { PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
-import { SparkIcon as Flame } from "@/components/ek/SparkIcon";
-import { mapsQuery, realmsQuery } from "@/lib/ek/api";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
-import { qk, useMaps, useMyRole, useRealms, useSignedUrl, type MapRow } from "@/lib/ek/api";
-import { usePrefs } from "@/lib/ek/prefs";
-import { EmptyPrimer } from "@/components/ek/EmptyPrimer";
-import { atlasCatalog } from "@/lib/ek/atlas-catalog";
-import { childrenOf } from "@/lib/ek/maps";
-import { MAP_SCALES, REALM_KINDS } from "@/lib/ek/lore-types";
+import {
+  Map,
+  Plus,
+  Layers,
+  MapPin,
+  Loader2,
+  Globe,
+  Upload,
+  Layers3,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { toast } from "sonner";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useMaps, useCreateMap } from "@/lib/ek/map-queries";
+import { useMyRole } from "@/lib/ek/queries";
+import { useSignedUrl } from "@/hooks/use-signed-url";
+import { LayerPanel } from "@/components/ek/atlas/LayerPanel";
+import { PageLoading, PageLoadError, PageNotFound } from "@/components/ek/PageLoading";
+import { CreateMapDialog } from "@/components/ek/atlas/CreateMapDialog";
+import { useRealmSummaries } from "@/lib/ek/geographic-realm-data";
+import { useSupabase } from "@/integrations/supabase/client";
+import { useQuery } from "@tanstack/react-query";
+import { readAllPages } from "@/lib/ek/pagination";
+import { loadImportSession } from "@/lib/ek/atlas-import-session";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/")({
-  // Start reads early (also on link hover/tap) without blocking the page.
-  loader: ({ context, params }) => { void context.queryClient.prefetchQuery(mapsQuery(params.projectId)); void context.queryClient.prefetchQuery(realmsQuery(params.projectId)); },
   errorComponent: PageLoadError,
   notFoundComponent: PageNotFound,
   staticData: { sitemap: false },
-  head: () => ({ meta: [{"title": "Atlas — Forge & Ink"}, {"name": "description", "content": "Browse your nested world maps and connected places."}, {"property": "og:title", "content": "Atlas — Forge & Ink"}, {"property": "og:description", "content": "Browse your nested world maps and connected places."}, {"property": "og:type", "content": "website"}, {"name": "twitter:card", "content": "summary_large_image"}] }),
   component: AtlasIndex,
 });
 
+function MapArtwork({ mapId }: { mapId: string }) {
+  const url = useSignedUrl("artwork", mapId, 600);
+  if (!url)
+    return (
+      <div className="aspect-video bg-secondary/50 flex items-center justify-center">
+        <Map className="h-12 w-12 text-muted-foreground/20" />
+      </div>
+    );
+  return (
+    <div className="aspect-video bg-secondary/50 overflow-hidden">
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        className="h-full w-full object-cover"
+      />
+    </div>
+  );
+}
+
 function AtlasIndex() {
   const { projectId } = Route.useParams();
-  const { data: maps = [], isLoading } = useMaps(projectId);
-  const { data: realms = [] } = useRealms(projectId);
-  const qc = useQueryClient();
+  const { data: maps, isLoading, error, refetch } = useMaps(projectId);
   const { data: role } = useMyRole(projectId);
-  const { data: prefs } = usePrefs();
+  const createMap = useCreateMap(projectId);
   const canEdit = role === "owner" || role === "editor";
-  const sparkOn = prefs?.features.spark !== false;
-  const [query,setQuery]=useState(""),[realmFilter,setRealmFilter]=useState(""),[scaleFilter,setScaleFilter]=useState(""),[libraryMode,setLibraryMode]=useState<"catalog"|"tree">("catalog");
-  const catalog=atlasCatalog(maps,query,realmFilter,scaleFilter);
-  const issues=canEdit?mapIntegrity(maps):[];
-  const [realmName, setRealmName] = useState(""); const [kind, setKind] = useState("world");
-  const roots = maps.filter((m) => !m.parent_map_id || !maps.some((x) => x.id === m.parent_map_id));
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [panelMapId, setPanelMapId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const db = useSupabase();
+  const realmSummaries = useRealmSummaries(projectId);
+  const worlds = useQuery({
+    queryKey: ["worlds", projectId],
+    queryFn: async () => {
+      const { data, error } = await db
+        .from("worlds")
+        .select("id,name")
+        .eq("project_id", projectId)
+        .order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const featureCounts = useQuery({
+    queryKey: ["atlas-index-feature-counts", projectId],
+    queryFn: async () => {
+      const rows = await readAllPages(async (from, size) => {
+        const r = await db
+          .from("map_features")
+          .select("map_id")
+          .eq("project_id", projectId)
+          .range(from, from + size - 1);
+        if (r.error) throw r.error;
+        return r.data ?? [];
+      });
+      const counts: Record<string, number> = {};
+      rows.forEach((r) => {
+        counts[r.map_id] = (counts[r.map_id] ?? 0) + 1;
+      });
+      return counts;
+    },
+  });
+  useEffect(() => {
+    const pending = loadImportSession(projectId);
+    if (!pending) return;
+    const map = maps?.find((m) => m.id === pending.mapId);
+    if (map && panelMapId !== pending.mapId) setPanelMapId(pending.mapId);
+  }, [projectId, maps, panelMapId]);
 
-  async function addRealm(e: React.FormEvent) {
-    e.preventDefault(); if (!realmName.trim()) return;
-    const { error } = await supabase.from("realms").insert({ project_id: projectId, name: realmName.trim(), kind });
-    if (error) return toast.error(error.message);
-    setRealmName(""); qc.invalidateQueries({ queryKey: qk.realms(projectId) });
-  }
+  const handleCreate = async () => {
+    if (!name.trim()) return;
+    try {
+      await createMap.mutateAsync({ name: name.trim() });
+      setName("");
+      setCreating(false);
+    } catch {
+      // Error handled by mutation
+    }
+  };
+
+  if (isLoading) return <PageLoading label="Loading your maps…" />;
+  if (error)
+    return (
+      <PageLoadError
+        message="The Atlas couldn't load your maps."
+        onRetry={() => refetch()}
+      />
+    );
 
   return (
-    <div className="workspace-page">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Living Atlas</h1><p className="text-sm text-muted-foreground mt-1">Explore worlds, nested maps and geographical layers.</p></div>
-        <div className="flex gap-2">
-          {canEdit&&<Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import</Link></Button>}
-          {canEdit&&sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Create map</Link></Button>}
+    <div className="space-y-8 animate-fade-in">
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-3">
+            <Map className="h-8 w-8 text-primary" />
+            The Atlas
+          </h1>
+          <p className="text-muted-foreground mt-2">
+            Interactive maps of your world — continents, regions, and points of
+            interest.
+          </p>
         </div>
+        {canEdit && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" asChild>
+              <Link to="/p/$projectId/atlas/v2" params={{ projectId }} search={{}}>
+                <Layers3 className="mr-1.5 h-4 w-4" />
+                Atlas V2
+              </Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link
+                to="/p/$projectId/atlas/import"
+                params={{ projectId }}
+                search={{}}
+              >
+                <Upload className="mr-1.5 h-4 w-4" />
+                Import map
+              </Link>
+            </Button>
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              Create map
+            </Button>
+          </div>
+        )}
       </div>
-      {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
-        <EmptyPrimer icon={MapIcon} chapter="atlas" title="Chart your first map"
-          intro="The Atlas holds every map of your world, from the whole continent down to a single town — each place linked to its lore."
-          points={["Import a map from any tool — PNG, JPG, WebP or SVG up to 25 MB — or let Spark create one from your lore.", "Switch to Edit to add markers, areas, routes and labels, and link each one to a lore entry.", "Nest detailed maps inside wider ones and set your world's size for real distances."]}>
-          {canEdit && <>
-            <Button asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload />Import a map</Link></Button>
-            {sparkOn && <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame />Create map with Spark</Link></Button>}
-          </>}
-        </EmptyPrimer>
-      ) : (
-        <div className="mt-5 space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{[["Maps",maps.length],["World globes",maps.filter(m=>m.scale==="world"&&m.image_path).length],["Nested maps",maps.filter(m=>m.parent_map_id).length],["Calibrated",maps.filter(m=>m.calibration_status==="calibrated").length]].map(([label,value])=><div key={label} className="rounded-lg border bg-card p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="font-display text-2xl">{value}</p></div>)}</div>
-        <div className="flex gap-2"><Button variant={libraryMode==="catalog"?"default":"outline"} onClick={()=>setLibraryMode("catalog")}>Find maps</Button><Button variant={libraryMode==="tree"?"default":"outline"} onClick={()=>setLibraryMode("tree")}>World hierarchy</Button></div>
-        {libraryMode==="catalog"?<><div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_180px]"><Input aria-label="Search atlas" placeholder="Search any map or ancestor…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter realm" className="min-h-11 w-full rounded border bg-background p-2 text-sm" value={realmFilter} onChange={e=>setRealmFilter(e.target.value)}><option value="">All worlds & planes</option>{realms.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select><select aria-label="Filter scale" className="min-h-11 w-full rounded border bg-background p-2 text-sm" value={scaleFilter} onChange={e=>setScaleFilter(e.target.value)}><option value="">Every map scale</option>{MAP_SCALES.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}</select></div>
-        <p className="text-xs text-muted-foreground">{catalog.length} matching maps</p><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{catalog.map(r=><CatalogCard key={r.map.id} projectId={projectId} row={r}/>)}</div>{!catalog.length&&<p className="text-sm text-muted-foreground">No matching maps.</p>}</>:<div className="space-y-3">{roots.map(m=><MapNode key={m.id} m={m} maps={maps} projectId={projectId} depth={0} realmName={realms.find(r=>r.id===m.realm_id)?.name}/>)}
-        {atlasCatalog(maps,"","","").some(r=>r.cycle)&&<p className="text-xs text-muted-foreground">Some maps have a circular parent link. Find them in the catalog; existing links are unchanged.</p>}</div>}
-        </div>
+      {canEdit && (
+        <CreateMapDialog
+          projectId={projectId}
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          realms={realmSummaries.data ?? []}
+          worlds={worlds.data ?? []}
+          disabled={realmSummaries.isPending || worlds.isPending}
+        />
       )}
 
-      {canEdit&&maps.length>0&&<div className="mt-5"><CrossMapJourneys projectId={projectId} maps={maps}/></div>}
-      {canEdit&&maps.length>0&&<details className="mt-5 rounded-xl border bg-card p-3"><summary className="cursor-pointer font-medium">Map integrity report · {issues.length} checks to review</summary><p className="mt-2 text-xs text-muted-foreground">Read-only checks of saved parent links, calibration, coverage and artwork. Approximate maps may be intentional; no records are changed automatically.</p><div className="mt-3 space-y-2">{issues.map(i=><div key={i.mapId+":"+i.code} className="rounded border p-2 text-sm"><p className="font-medium break-words">{maps.find(m=>m.id===i.mapId)?.name}</p><p className="text-xs text-muted-foreground">{i.message}</p><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{mapId:i.mapId}} className="text-xs text-primary hover:underline">Review map details &amp; calibration</Link></div>)}{!issues.length&&<p className="text-sm">No map metadata issues found.</p>}</div></details>}
-      <section className="mt-12">
-        <h2 className="text-xl font-semibold">Worlds & planes</h2>
-        
-        <ul className="mt-4 flex flex-wrap gap-2">{realms.map((r) => <li key={r.id} className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"><Globe className="h-3.5 w-3.5 text-primary" />{r.name}<span className="text-xs text-muted-foreground">{r.kind}</span></li>)}</ul>
-        {canEdit&&<form onSubmit={addRealm} className="mt-4 flex max-w-lg flex-wrap gap-2">
-          <Input className="min-w-40 flex-1" aria-label="New world or plane" placeholder="New world or plane" value={realmName} onChange={(e) => setRealmName(e.target.value)} />
-          <Select value={kind} onValueChange={setKind}><SelectTrigger aria-label="World kind" className="w-40"><SelectValue /></SelectTrigger><SelectContent>{REALM_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select>
-          <Button aria-label="Add world or plane" type="submit" variant="secondary" disabled={!realmName.trim()}><Plus className="h-4 w-4" /></Button>
-        </form>}
-      </section>
+      {creating && (
+        <Card className="border-primary/30">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg">New map</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex gap-3 items-end">
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor="map-name">Map name</Label>
+                <Input
+                  id="map-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. The Known World"
+                  onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+                  autoFocus
+                />
+              </div>
+              <Button
+                onClick={handleCreate}
+                disabled={!name.trim() || createMap.isPending}
+              >
+                {createMap.isPending && (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                )}
+                Create
+              </Button>
+              <Button variant="ghost" onClick={() => setCreating(false)}>
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {panelMapId && (
+        <LayerPanel
+          projectId={projectId}
+          mapId={panelMapId}
+          onClose={() => setPanelMapId(null)}
+        />
+      )}
+
+      {!maps?.length ? (
+        <Card className="border-dashed">
+          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+            <Globe className="h-16 w-16 text-muted-foreground/20 mb-4" />
+            <h3 className="text-lg font-semibold mb-2">No maps yet</h3>
+            <p className="text-sm text-muted-foreground max-w-md mb-6">
+              Create your first map to start charting your world. Upload
+              artwork, draw regions, and place points of interest.
+            </p>
+            {canEdit && (
+              <Button onClick={() => setCreating(true)}>
+                <Plus className="mr-1.5 h-4 w-4" />
+                Create your first map
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {maps.map((map) => (
+            <Card
+              key={map.id}
+              className="group overflow-hidden transition-all hover:shadow-lg hover:border-primary/30"
+            >
+              <Link
+                to="/p/$projectId/atlas/$mapId"
+                params={{ projectId, mapId: map.id }}
+                search={{}}
+              >
+                <MapArtwork mapId={map.id} />
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-lg group-hover:text-primary transition-colors">
+                    {map.name}
+                  </CardTitle>
+                  {map.description && (
+                    <CardDescription className="line-clamp-2">
+                      {map.description}
+                    </CardDescription>
+                  )}
+                </CardHeader>
+                <CardContent className="pt-0">
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      <MapPin className="h-3 w-3" />
+                      {featureCounts.data?.[map.id] ?? 0} features
+                    </span>
+                    <span>{map.type}</span>
+                    {map.map_kind === "named_geography" && (
+                      <span>Lore-geography map</span>
+                    )}
+                    {map.lore_entry_id && <span>Lore-linked</span>}
+                    {map.world_id && (
+                      <span>
+                        {worlds.data?.find((w) => w.id === map.world_id)?.name ??
+                          "Shared world"}
+                      </span>
+                    )}
+                    {map.zoom_min !== 1 || map.zoom_max !== 8 ? (
+                      <span>
+                        {map.zoom_min}–{map.zoom_max}× zoom
+                      </span>
+                    ) : null}
+                  </div>
+                </CardContent>
+              </Link>
+              {canEdit && (
+                <div className="px-6 pb-4">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs text-muted-foreground"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setPanelMapId(panelMapId === map.id ? null : map.id);
+                    }}
+                  >
+                    <Layers className="mr-1 h-3 w-3" />
+                    Layers
+                  </Button>
+                </div>
+              )}
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
-}
-
-function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: MapRow[]; projectId: string; depth: number; realmName?: string }) {
-  const { data: url } = useSignedUrl(displayArtworkPath(m));
-  const kids = childrenOf(maps, m.id);
-  const [expanded, setExpanded] = useState(false);
-  const calibration = m.calibration_status === "calibrated" ? "Calibrated" : m.calibration_status === "approximate" ? "Approximate position" : "Not calibrated";
-  return (
-    <div className={depth > 0 ? "ml-2 md:ml-4" : ""}>
-      <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
-        <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
-          {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <MapIcon className="h-6 w-6 text-muted-foreground" />}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="break-words font-display text-xl group-hover:text-primary">{m.name}</div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {m.scale === "world" ? "Open globe" : MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
-            {m.parent_map_id && <Badge variant="outline">{calibration}</Badge>}
-          </div>
-        </div>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-      </Link>
-      {kids.length > 0 && <>
-        <Button variant="ghost" size="sm" className="my-1 text-muted-foreground" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} child maps of ${m.name}`} onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronDown /> : <ChevronRight />}{kids.length} nested map{kids.length === 1 ? "" : "s"}</Button>
-        {expanded && <div className="space-y-2 border-l pl-1">{kids.map((k) => <MapNode key={k.id} m={k} maps={maps} projectId={projectId} depth={depth + 1} />)}</div>}
-      </>}
-    </div>
-  );
-}
-
-function CatalogCard({projectId,row}:{projectId:string;row:{map:MapRow;items:MapRow[];cycle:boolean}}){
- const m=row.map,{data:url}=useSignedUrl(displayArtworkPath(m));
- return <Link to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} className="group min-w-0 overflow-hidden rounded-xl border bg-card hover:border-primary">
- <div className="relative aspect-[2/1] bg-muted overflow-hidden">{url?<img src={url} loading="lazy" alt="" className="h-full w-full object-cover"/>:<div className="grid h-full place-items-center"><MapIcon className="size-8 text-muted-foreground"/></div>}<span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
- <div className="p-3 space-y-1"><p className="text-xs text-muted-foreground break-words">{row.items.slice(0,-1).map(x=>x.name).join(" / ")||"Root map"}</p><h3 className="font-display text-xl break-words group-hover:text-primary">{m.name}</h3><p className="text-xs text-muted-foreground">{MAP_SCALES.find(s=>s.key===m.scale)?.label??m.scale}{m.parent_map_id?" · "+(m.calibration_status==="calibrated"?"Calibrated":m.calibration_status==="approximate"?"Approximate position":"Not calibrated"):""}</p>{row.cycle&&<p className="text-xs text-destructive">Circular hierarchy · review parent links</p>}</div></Link>;
 }
