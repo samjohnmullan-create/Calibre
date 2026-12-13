@@ -8,70 +8,95 @@
 // You should NOT make any changes in this file as it will be overwritten.
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
+import { createServerRootRoute } from '@tanstack/react-start/server'
+
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
-import { Route as AuthRouteImport } from './routes/auth'
-import { Route as McpRouteImport } from './routes/mcp'
+import { Route as WorldCodeRouteImport } from './routes/world.$code'
+import { Route as UpdatesRouteImport } from './routes/updates'
+import { Route as TermsRouteImport } from './routes/terms'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as RoadmapRouteImport } from './routes/roadmap'
+import { Route as RefundRouteImport } from './routes/refund'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
-import { Route as RefundRouteImport } from './routes/refund'
-import { Route as RoadmapRouteImport } from './routes/roadmap'
-import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
-import { Route as TermsRouteImport } from './routes/terms'
-import { Route as UpdatesRouteImport } from './routes/updates'
-import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
-import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
-import { Route as AuthenticatedCoinsRouteImport } from './routes/_authenticated/coins'
-import { Route as AuthenticatedInviteRouteImport } from './routes/_authenticated/invite'
-import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticated/projects'
-import { Route as ApiGenerateArtworkRouteImport } from './routes/api/generate-artwork'
-import { Route as ApiGenerateBannerRouteImport } from './routes/api/generate-banner'
-import { Route as ApiGenerateClothingRouteImport } from './routes/api/generate-clothing'
-import { Route as ApiGenerateFigureRouteImport } from './routes/api/generate-figure'
-import { Route as ApiGenerateMapRouteImport } from './routes/api/generate-map'
-import { Route as ApiGenerateTokenRouteImport } from './routes/api/generate-token'
-import { Route as ApiWriteStreamRouteImport } from './routes/api/write-stream'
-import { Route as CompareWorldAnvilAlternativeRouteImport } from './routes/compare.world-anvil-alternative'
-import { Route as GuidesBuildAFantasyWorldRouteImport } from './routes/guides.build-a-fantasy-world'
-import { Route as GuidesMapAFantasyKingdomRouteImport } from './routes/guides.map-a-fantasy-kingdom'
-import { Route as GuidesOrganiseLoreRouteImport } from './routes/guides.organise-lore'
+import { Route as McpRouteImport } from './routes/mcp'
+import { Route as McpDirectRouteImport } from './routes/mcp-direct'
 import { Route as JoinCodeRouteImport } from './routes/join.$code'
-import { Route as DotlovableOauthConsentRouteImport } from './routes/[.]lovable.oauth.consent'
+import { Route as IndexRouteImport } from './routes/index'
+import { Route as GuidesOrganiseLoreRouteImport } from './routes/guides.organise-lore'
+import { Route as GuidesMapAFantasyKingdomRouteImport } from './routes/guides.map-a-fantasy-kingdom'
+import { Route as GuidesBuildAFantasyWorldRouteImport } from './routes/guides.build-a-fantasy-world'
+import { Route as DiscoverRouteImport } from './routes/discover'
+import { Route as CompareWorldAnvilAlternativeRouteImport } from './routes/compare.world-anvil-alternative'
+import { Route as AuthRouteImport } from './routes/auth'
+import { Route as ApiWriteStreamRouteImport } from './routes/api/write-stream'
+import { Route as ApiGenerateTokenRouteImport } from './routes/api/generate-token'
+import { Route as ApiGenerateMapRouteImport } from './routes/api/generate-map'
+import { Route as ApiGenerateFigureRouteImport } from './routes/api/generate-figure'
+import { Route as ApiGenerateClothingRouteImport } from './routes/api/generate-clothing'
+import { Route as ApiGenerateBannerRouteImport } from './routes/api/generate-banner'
+import { Route as ApiGenerateArtworkRouteImport } from './routes/api/generate-artwork'
+import { Route as ApiDraftSpeciesRouteImport } from './routes/api/draft-species'
+import { Route as WellKnownOauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
+import { Route as DotLovableDotOauthDotConsentRouteImport } from './routes/[.]lovable.oauth.consent'
+import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticated/projects'
+import { Route as AuthenticatedInviteRouteImport } from './routes/_authenticated/invite'
+import { Route as AuthenticatedCoinsRouteImport } from './routes/_authenticated/coins'
+import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 import { Route as AuthenticatedPProjectIdRouteImport } from './routes/_authenticated/p.$projectId'
 import { Route as AuthenticatedPProjectIdIndexRouteImport } from './routes/_authenticated/p.$projectId.index'
-import { Route as AuthenticatedPProjectIdExploreRouteImport } from './routes/_authenticated/p.$projectId.explore'
-import { Route as AuthenticatedPProjectIdRelationshipsRouteImport } from './routes/_authenticated/p.$projectId.relationships'
-import { Route as AuthenticatedPProjectIdSettingsRouteImport } from './routes/_authenticated/p.$projectId.settings'
-import { Route as AuthenticatedPProjectIdTimelineRouteImport } from './routes/_authenticated/p.$projectId.timeline'
 import { Route as AuthenticatedPProjectIdWriteRouteImport } from './routes/_authenticated/p.$projectId.write'
-import { Route as ApiPublicPaymentsWebhookRouteImport } from './routes/api/public/payments/webhook'
-import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
-import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
-import { Route as LovableEmailTransactionalPreviewRouteImport } from './routes/lovable/email/transactional/preview'
-import { Route as AuthenticatedPProjectIdAtlasIndexRouteImport } from './routes/_authenticated/p.$projectId.atlas.index'
-import { Route as AuthenticatedPProjectIdAtlasMapIdRouteImport } from './routes/_authenticated/p.$projectId.atlas.$mapId'
-import { Route as AuthenticatedPProjectIdAtlasImportRouteImport } from './routes/_authenticated/p.$projectId.atlas.import'
+import { Route as AuthenticatedPProjectIdUniverseRouteImport } from './routes/_authenticated/p.$projectId.universe'
+import { Route as AuthenticatedPProjectIdTimelineRouteImport } from './routes/_authenticated/p.$projectId.timeline'
+import { Route as AuthenticatedPProjectIdSpeciesRouteImport } from './routes/_authenticated/p.$projectId.species'
+import { Route as AuthenticatedPProjectIdSettingsRouteImport } from './routes/_authenticated/p.$projectId.settings'
+import { Route as AuthenticatedPProjectIdRelationshipsRouteImport } from './routes/_authenticated/p.$projectId.relationships'
+import { Route as AuthenticatedPProjectIdExploreRouteImport } from './routes/_authenticated/p.$projectId.explore'
 import { Route as AuthenticatedPProjectIdLoreIndexRouteImport } from './routes/_authenticated/p.$projectId.lore.index'
 import { Route as AuthenticatedPProjectIdLoreEntryIdRouteImport } from './routes/_authenticated/p.$projectId.lore.$entryId'
+import { Route as AuthenticatedPProjectIdAtlasV2RouteImport } from './routes/_authenticated/p.$projectId.atlas.v2'
+import { Route as AuthenticatedPProjectIdAtlasIndexRouteImport } from './routes/_authenticated/p.$projectId.atlas.index'
+import { Route as AuthenticatedPProjectIdAtlasImportRouteImport } from './routes/_authenticated/p.$projectId.atlas.import'
+import { Route as AuthenticatedPProjectIdAtlasMapIdRouteImport } from './routes/_authenticated/p.$projectId.atlas.$mapId'
+import { Route as LovableEmailTransactionalPreviewServerRouteImport } from './routes/lovable/email/transactional/preview'
+import { Route as LovableEmailAuthWebhookServerRouteImport } from './routes/lovable/email/auth/webhook'
+import { Route as LovableEmailAuthPreviewServerRouteImport } from './routes/lovable/email/auth/preview'
+import { Route as ApiPublicWorldDirectoryServerRouteImport } from './routes/api/public/world-directory'
+import { Route as ApiPublicWorldArtServerRouteImport } from './routes/api/public/world-art'
+import { Route as ApiPublicWorldServerRouteImport } from './routes/api/public/world'
+import { Route as ApiPublicPaymentsWebhookServerRouteImport } from './routes/api/public/payments/webhook'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const rootServerRouteImport = createServerRootRoute()
+
+const WorldCodeRoute = WorldCodeRouteImport.update({
+  id: '/world/$code',
+  path: '/world/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
-  id: '/_authenticated',
+const UpdatesRoute = UpdatesRouteImport.update({
+  id: '/updates',
+  path: '/updates',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthRoute = AuthRouteImport.update({
-  id: '/auth',
-  path: '/auth',
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
-const McpRoute = McpRouteImport.update({
-  id: '/mcp',
-  path: '/mcp',
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RoadmapRoute = RoadmapRouteImport.update({
+  id: '/roadmap',
+  path: '/roadmap',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RefundRoute = RefundRouteImport.update({
+  id: '/refund',
+  path: '/refund',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricingRoute = PricingRouteImport.update({
@@ -84,90 +109,44 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
-const RefundRoute = RefundRouteImport.update({
-  id: '/refund',
-  path: '/refund',
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
-const RoadmapRoute = RoadmapRouteImport.update({
-  id: '/roadmap',
-  path: '/roadmap',
+const McpDirectRoute = McpDirectRouteImport.update({
+  id: '/mcp-direct',
+  path: '/mcp-direct',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
+const JoinCodeRoute = JoinCodeRouteImport.update({
+  id: '/join/$code',
+  path: '/join/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TermsRoute = TermsRouteImport.update({
-  id: '/terms',
-  path: '/terms',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const UpdatesRoute = UpdatesRouteImport.update({
-  id: '/updates',
-  path: '/updates',
+const GuidesOrganiseLoreRoute = GuidesOrganiseLoreRouteImport.update({
+  id: '/guides/organise-lore',
+  path: '/guides/organise-lore',
   getParentRoute: () => rootRouteImport,
 } as any)
-const Char91DotwellKnownChar93OauthProtectedResourceRoute =
-  Char91DotwellKnownChar93OauthProtectedResourceRouteImport.update({
-    id: '/.well-known/oauth-protected-resource',
-    path: '/.well-known/oauth-protected-resource',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedCoinsRoute = AuthenticatedCoinsRouteImport.update({
-  id: '/coins',
-  path: '/coins',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedInviteRoute = AuthenticatedInviteRouteImport.update({
-  id: '/invite',
-  path: '/invite',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedProjectsRoute = AuthenticatedProjectsRouteImport.update({
-  id: '/projects',
-  path: '/projects',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const ApiGenerateArtworkRoute = ApiGenerateArtworkRouteImport.update({
-  id: '/api/generate-artwork',
-  path: '/api/generate-artwork',
+const GuidesMapAFantasyKingdomRoute = GuidesMapAFantasyKingdomRouteImport.update({
+  id: '/guides/map-a-fantasy-kingdom',
+  path: '/guides/map-a-fantasy-kingdom',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGenerateBannerRoute = ApiGenerateBannerRouteImport.update({
-  id: '/api/generate-banner',
-  path: '/api/generate-banner',
+const GuidesBuildAFantasyWorldRoute = GuidesBuildAFantasyWorldRouteImport.update({
+  id: '/guides/build-a-fantasy-world',
+  path: '/guides/build-a-fantasy-world',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiGenerateClothingRoute = ApiGenerateClothingRouteImport.update({
-  id: '/api/generate-clothing',
-  path: '/api/generate-clothing',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiGenerateFigureRoute = ApiGenerateFigureRouteImport.update({
-  id: '/api/generate-figure',
-  path: '/api/generate-figure',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiGenerateMapRoute = ApiGenerateMapRouteImport.update({
-  id: '/api/generate-map',
-  path: '/api/generate-map',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiGenerateTokenRoute = ApiGenerateTokenRouteImport.update({
-  id: '/api/generate-token',
-  path: '/api/generate-token',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiWriteStreamRoute = ApiWriteStreamRouteImport.update({
-  id: '/api/write-stream',
-  path: '/api/write-stream',
+const DiscoverRoute = DiscoverRouteImport.update({
+  id: '/discover',
+  path: '/discover',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CompareWorldAnvilAlternativeRoute =
@@ -176,32 +155,86 @@ const CompareWorldAnvilAlternativeRoute =
     path: '/compare/world-anvil-alternative',
     getParentRoute: () => rootRouteImport,
   } as any)
-const GuidesBuildAFantasyWorldRoute =
-  GuidesBuildAFantasyWorldRouteImport.update({
-    id: '/guides/build-a-fantasy-world',
-    path: '/guides/build-a-fantasy-world',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const GuidesMapAFantasyKingdomRoute =
-  GuidesMapAFantasyKingdomRouteImport.update({
-    id: '/guides/map-a-fantasy-kingdom',
-    path: '/guides/map-a-fantasy-kingdom',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const GuidesOrganiseLoreRoute = GuidesOrganiseLoreRouteImport.update({
-  id: '/guides/organise-lore',
-  path: '/guides/organise-lore',
+const AuthRoute = AuthRouteImport.update({
+  id: '/auth',
+  path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
-const JoinCodeRoute = JoinCodeRouteImport.update({
-  id: '/join/$code',
-  path: '/join/$code',
+const ApiWriteStreamRoute = ApiWriteStreamRouteImport.update({
+  id: '/api/write-stream',
+  path: '/api/write-stream',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
-  id: '/.lovable/oauth/consent',
-  path: '/.lovable/oauth/consent',
+const ApiGenerateTokenRoute = ApiGenerateTokenRouteImport.update({
+  id: '/api/generate-token',
+  path: '/api/generate-token',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerateMapRoute = ApiGenerateMapRouteImport.update({
+  id: '/api/generate-map',
+  path: '/api/generate-map',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerateFigureRoute = ApiGenerateFigureRouteImport.update({
+  id: '/api/generate-figure',
+  path: '/api/generate-figure',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerateClothingRoute = ApiGenerateClothingRouteImport.update({
+  id: '/api/generate-clothing',
+  path: '/api/generate-clothing',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerateBannerRoute = ApiGenerateBannerRouteImport.update({
+  id: '/api/generate-banner',
+  path: '/api/generate-banner',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerateArtworkRoute = ApiGenerateArtworkRouteImport.update({
+  id: '/api/generate-artwork',
+  path: '/api/generate-artwork',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDraftSpeciesRoute = ApiDraftSpeciesRouteImport.update({
+  id: '/api/draft-species',
+  path: '/api/draft-species',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WellKnownOauthProtectedResourceRoute =
+  WellKnownOauthProtectedResourceRouteImport.update({
+    id: '/.well-known/oauth-protected-resource',
+    path: '/.well-known/oauth-protected-resource',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DotLovableDotOauthDotConsentRoute =
+  DotLovableDotOauthDotConsentRouteImport.update({
+    id: '/.lovable.oauth.consent',
+    path: '/.lovable.oauth.consent',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
+  id: '/_authenticated',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedProjectsRoute = AuthenticatedProjectsRouteImport.update({
+  id: '/projects',
+  path: '/projects',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedInviteRoute = AuthenticatedInviteRouteImport.update({
+  id: '/invite',
+  path: '/invite',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCoinsRoute = AuthenticatedCoinsRouteImport.update({
+  id: '/coins',
+  path: '/coins',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedPProjectIdRoute = AuthenticatedPProjectIdRouteImport.update({
   id: '/p/$projectId',
@@ -214,22 +247,16 @@ const AuthenticatedPProjectIdIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const AuthenticatedPProjectIdExploreRoute =
-  AuthenticatedPProjectIdExploreRouteImport.update({
-    id: '/explore',
-    path: '/explore',
+const AuthenticatedPProjectIdWriteRoute =
+  AuthenticatedPProjectIdWriteRouteImport.update({
+    id: '/write',
+    path: '/write',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const AuthenticatedPProjectIdRelationshipsRoute =
-  AuthenticatedPProjectIdRelationshipsRouteImport.update({
-    id: '/relationships',
-    path: '/relationships',
-    getParentRoute: () => AuthenticatedPProjectIdRoute,
-  } as any)
-const AuthenticatedPProjectIdSettingsRoute =
-  AuthenticatedPProjectIdSettingsRouteImport.update({
-    id: '/settings',
-    path: '/settings',
+const AuthenticatedPProjectIdUniverseRoute =
+  AuthenticatedPProjectIdUniverseRouteImport.update({
+    id: '/universe',
+    path: '/universe',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
 const AuthenticatedPProjectIdTimelineRoute =
@@ -238,56 +265,34 @@ const AuthenticatedPProjectIdTimelineRoute =
     path: '/timeline',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const AuthenticatedPProjectIdWriteRoute =
-  AuthenticatedPProjectIdWriteRouteImport.update({
-    id: '/write',
-    path: '/write',
+const AuthenticatedPProjectIdSpeciesRoute =
+  AuthenticatedPProjectIdSpeciesRouteImport.update({
+    id: '/species',
+    path: '/species',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const ApiPublicPaymentsWebhookRoute =
-  ApiPublicPaymentsWebhookRouteImport.update({
-    id: '/api/public/payments/webhook',
-    path: '/api/public/payments/webhook',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
-  id: '/lovable/email/auth/preview',
-  path: '/lovable/email/auth/preview',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LovableEmailAuthWebhookRoute = LovableEmailAuthWebhookRouteImport.update({
-  id: '/lovable/email/auth/webhook',
-  path: '/lovable/email/auth/webhook',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LovableEmailTransactionalPreviewRoute =
-  LovableEmailTransactionalPreviewRouteImport.update({
-    id: '/lovable/email/transactional/preview',
-    path: '/lovable/email/transactional/preview',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const AuthenticatedPProjectIdAtlasIndexRoute =
-  AuthenticatedPProjectIdAtlasIndexRouteImport.update({
-    id: '/atlas/',
-    path: '/atlas/',
+const AuthenticatedPProjectIdSettingsRoute =
+  AuthenticatedPProjectIdSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const AuthenticatedPProjectIdAtlasMapIdRoute =
-  AuthenticatedPProjectIdAtlasMapIdRouteImport.update({
-    id: '/atlas/$mapId',
-    path: '/atlas/$mapId',
+const AuthenticatedPProjectIdRelationshipsRoute =
+  AuthenticatedPProjectIdRelationshipsRouteImport.update({
+    id: '/relationships',
+    path: '/relationships',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
-const AuthenticatedPProjectIdAtlasImportRoute =
-  AuthenticatedPProjectIdAtlasImportRouteImport.update({
-    id: '/atlas/import',
-    path: '/atlas/import',
+const AuthenticatedPProjectIdExploreRoute =
+  AuthenticatedPProjectIdExploreRouteImport.update({
+    id: '/explore',
+    path: '/explore',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
 const AuthenticatedPProjectIdLoreIndexRoute =
   AuthenticatedPProjectIdLoreIndexRouteImport.update({
     id: '/lore/',
-    path: '/lore/',
+    path: '/lore',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
 const AuthenticatedPProjectIdLoreEntryIdRoute =
@@ -296,10 +301,81 @@ const AuthenticatedPProjectIdLoreEntryIdRoute =
     path: '/lore/$entryId',
     getParentRoute: () => AuthenticatedPProjectIdRoute,
   } as any)
+const AuthenticatedPProjectIdAtlasV2Route =
+  AuthenticatedPProjectIdAtlasV2RouteImport.update({
+    id: '/atlas/v2',
+    path: '/atlas/v2',
+    getParentRoute: () => AuthenticatedPProjectIdRoute,
+  } as any)
+const AuthenticatedPProjectIdAtlasIndexRoute =
+  AuthenticatedPProjectIdAtlasIndexRouteImport.update({
+    id: '/atlas/',
+    path: '/atlas',
+    getParentRoute: () => AuthenticatedPProjectIdRoute,
+  } as any)
+const AuthenticatedPProjectIdAtlasImportRoute =
+  AuthenticatedPProjectIdAtlasImportRouteImport.update({
+    id: '/atlas/import',
+    path: '/atlas/import',
+    getParentRoute: () => AuthenticatedPProjectIdRoute,
+  } as any)
+const AuthenticatedPProjectIdAtlasMapIdRoute =
+  AuthenticatedPProjectIdAtlasMapIdRouteImport.update({
+    id: '/atlas/$mapId',
+    path: '/atlas/$mapId',
+    getParentRoute: () => AuthenticatedPProjectIdRoute,
+  } as any)
+const LovableEmailTransactionalPreviewServerRoute =
+  LovableEmailTransactionalPreviewServerRouteImport.update({
+    id: '/lovable/email/transactional/preview',
+    path: '/lovable/email/transactional/preview',
+    getParentRoute: () => rootServerRouteImport,
+  } as any)
+const LovableEmailAuthWebhookServerRoute =
+  LovableEmailAuthWebhookServerRouteImport.update({
+    id: '/lovable/email/auth/webhook',
+    path: '/lovable/email/auth/webhook',
+    getParentRoute: () => rootServerRouteImport,
+  } as any)
+const LovableEmailAuthPreviewServerRoute =
+  LovableEmailAuthPreviewServerRouteImport.update({
+    id: '/lovable/email/auth/preview',
+    path: '/lovable/email/auth/preview',
+    getParentRoute: () => rootServerRouteImport,
+  } as any)
+const ApiPublicWorldDirectoryServerRoute =
+  ApiPublicWorldDirectoryServerRouteImport.update({
+    id: '/api/public/world-directory',
+    path: '/api/public/world-directory',
+    getParentRoute: () => rootServerRouteImport,
+  } as any)
+const ApiPublicWorldArtServerRoute = ApiPublicWorldArtServerRouteImport.update({
+  id: '/api/public/world-art',
+  path: '/api/public/world-art',
+  getParentRoute: () => rootServerRouteImport,
+} as any)
+const ApiPublicWorldServerRoute = ApiPublicWorldServerRouteImport.update({
+  id: '/api/public/world',
+  path: '/api/public/world',
+  getParentRoute: () => rootServerRouteImport,
+} as any)
+const ApiPublicPaymentsWebhookServerRoute =
+  ApiPublicPaymentsWebhookServerRouteImport.update({
+    id: '/api/public/payments/webhook',
+    path: '/api/public/payments/webhook',
+    getParentRoute: () => rootServerRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
+  '/discover': typeof DiscoverRoute
+  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
+  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
+  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
+  '/join/$code': typeof JoinCodeRoute
+  '/mcp-direct': typeof McpDirectRoute
   '/mcp': typeof McpRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -308,11 +384,10 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/updates': typeof UpdatesRoute
-  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
-  '/admin': typeof AuthenticatedAdminRoute
-  '/coins': typeof AuthenticatedCoinsRoute
-  '/invite': typeof AuthenticatedInviteRoute
-  '/projects': typeof AuthenticatedProjectsRoute
+  '/world/$code': typeof WorldCodeRoute
+  '/.lovable.oauth.consent': typeof DotLovableDotOauthDotConsentRoute
+  '/.well-known/oauth-protected-resource': typeof WellKnownOauthProtectedResourceRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -320,32 +395,36 @@ export interface FileRoutesByFullPath {
   '/api/generate-map': typeof ApiGenerateMapRoute
   '/api/generate-token': typeof ApiGenerateTokenRoute
   '/api/write-stream': typeof ApiWriteStreamRoute
-  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
-  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
-  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
-  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
-  '/join/$code': typeof JoinCodeRoute
-  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/admin': typeof AuthenticatedAdminRoute
+  '/coins': typeof AuthenticatedCoinsRoute
+  '/invite': typeof AuthenticatedInviteRoute
+  '/projects': typeof AuthenticatedProjectsRoute
   '/p/$projectId': typeof AuthenticatedPProjectIdRouteWithChildren
   '/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
+  '/p/$projectId/universe': typeof AuthenticatedPProjectIdUniverseRoute
   '/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
-  '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/p/$projectId/': typeof AuthenticatedPProjectIdIndexRoute
   '/p/$projectId/atlas/$mapId': typeof AuthenticatedPProjectIdAtlasMapIdRoute
   '/p/$projectId/atlas/import': typeof AuthenticatedPProjectIdAtlasImportRoute
+  '/p/$projectId/atlas': typeof AuthenticatedPProjectIdAtlasIndexRoute
+  '/p/$projectId/atlas/v2': typeof AuthenticatedPProjectIdAtlasV2Route
   '/p/$projectId/lore/$entryId': typeof AuthenticatedPProjectIdLoreEntryIdRoute
-  '/p/$projectId/atlas/': typeof AuthenticatedPProjectIdAtlasIndexRoute
-  '/p/$projectId/lore/': typeof AuthenticatedPProjectIdLoreIndexRoute
+  '/p/$projectId/lore': typeof AuthenticatedPProjectIdLoreIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
+  '/discover': typeof DiscoverRoute
+  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
+  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
+  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
+  '/join/$code': typeof JoinCodeRoute
+  '/mcp-direct': typeof McpDirectRoute
   '/mcp': typeof McpRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -354,11 +433,10 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/updates': typeof UpdatesRoute
-  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
-  '/admin': typeof AuthenticatedAdminRoute
-  '/coins': typeof AuthenticatedCoinsRoute
-  '/invite': typeof AuthenticatedInviteRoute
-  '/projects': typeof AuthenticatedProjectsRoute
+  '/world/$code': typeof WorldCodeRoute
+  '/.lovable.oauth.consent': typeof DotLovableDotOauthDotConsentRoute
+  '/.well-known/oauth-protected-resource': typeof WellKnownOauthProtectedResourceRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -366,33 +444,37 @@ export interface FileRoutesByTo {
   '/api/generate-map': typeof ApiGenerateMapRoute
   '/api/generate-token': typeof ApiGenerateTokenRoute
   '/api/write-stream': typeof ApiWriteStreamRoute
-  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
-  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
-  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
-  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
-  '/join/$code': typeof JoinCodeRoute
-  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/admin': typeof AuthenticatedAdminRoute
+  '/coins': typeof AuthenticatedCoinsRoute
+  '/invite': typeof AuthenticatedInviteRoute
+  '/projects': typeof AuthenticatedProjectsRoute
+  '/p/$projectId': typeof AuthenticatedPProjectIdRouteWithChildren
   '/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
+  '/p/$projectId/universe': typeof AuthenticatedPProjectIdUniverseRoute
   '/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
-  '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/p/$projectId': typeof AuthenticatedPProjectIdIndexRoute
   '/p/$projectId/atlas/$mapId': typeof AuthenticatedPProjectIdAtlasMapIdRoute
   '/p/$projectId/atlas/import': typeof AuthenticatedPProjectIdAtlasImportRoute
-  '/p/$projectId/lore/$entryId': typeof AuthenticatedPProjectIdLoreEntryIdRoute
   '/p/$projectId/atlas': typeof AuthenticatedPProjectIdAtlasIndexRoute
+  '/p/$projectId/atlas/v2': typeof AuthenticatedPProjectIdAtlasV2Route
+  '/p/$projectId/lore/$entryId': typeof AuthenticatedPProjectIdLoreEntryIdRoute
   '/p/$projectId/lore': typeof AuthenticatedPProjectIdLoreIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
+  '/discover': typeof DiscoverRoute
+  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
+  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
+  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
+  '/join/$code': typeof JoinCodeRoute
+  '/mcp-direct': typeof McpDirectRoute
   '/mcp': typeof McpRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
@@ -401,11 +483,10 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/updates': typeof UpdatesRoute
-  '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
-  '/_authenticated/admin': typeof AuthenticatedAdminRoute
-  '/_authenticated/coins': typeof AuthenticatedCoinsRoute
-  '/_authenticated/invite': typeof AuthenticatedInviteRoute
-  '/_authenticated/projects': typeof AuthenticatedProjectsRoute
+  '/world/$code': typeof WorldCodeRoute
+  '/.lovable.oauth.consent': typeof DotLovableDotOauthDotConsentRoute
+  '/.well-known/oauth-protected-resource': typeof WellKnownOauthProtectedResourceRoute
+  '/api/draft-species': typeof ApiDraftSpeciesRoute
   '/api/generate-artwork': typeof ApiGenerateArtworkRoute
   '/api/generate-banner': typeof ApiGenerateBannerRoute
   '/api/generate-clothing': typeof ApiGenerateClothingRoute
@@ -413,27 +494,25 @@ export interface FileRoutesById {
   '/api/generate-map': typeof ApiGenerateMapRoute
   '/api/generate-token': typeof ApiGenerateTokenRoute
   '/api/write-stream': typeof ApiWriteStreamRoute
-  '/compare/world-anvil-alternative': typeof CompareWorldAnvilAlternativeRoute
-  '/guides/build-a-fantasy-world': typeof GuidesBuildAFantasyWorldRoute
-  '/guides/map-a-fantasy-kingdom': typeof GuidesMapAFantasyKingdomRoute
-  '/guides/organise-lore': typeof GuidesOrganiseLoreRoute
-  '/join/$code': typeof JoinCodeRoute
-  '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/_authenticated/admin': typeof AuthenticatedAdminRoute
+  '/_authenticated/coins': typeof AuthenticatedCoinsRoute
+  '/_authenticated/invite': typeof AuthenticatedInviteRoute
+  '/_authenticated/projects': typeof AuthenticatedProjectsRoute
   '/_authenticated/p/$projectId': typeof AuthenticatedPProjectIdRouteWithChildren
   '/_authenticated/p/$projectId/explore': typeof AuthenticatedPProjectIdExploreRoute
   '/_authenticated/p/$projectId/relationships': typeof AuthenticatedPProjectIdRelationshipsRoute
   '/_authenticated/p/$projectId/settings': typeof AuthenticatedPProjectIdSettingsRoute
+  '/_authenticated/p/$projectId/species': typeof AuthenticatedPProjectIdSpeciesRoute
   '/_authenticated/p/$projectId/timeline': typeof AuthenticatedPProjectIdTimelineRoute
+  '/_authenticated/p/$projectId/universe': typeof AuthenticatedPProjectIdUniverseRoute
   '/_authenticated/p/$projectId/write': typeof AuthenticatedPProjectIdWriteRoute
-  '/api/public/payments/webhook': typeof ApiPublicPaymentsWebhookRoute
-  '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
-  '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
-  '/lovable/email/transactional/preview': typeof LovableEmailTransactionalPreviewRoute
   '/_authenticated/p/$projectId/': typeof AuthenticatedPProjectIdIndexRoute
   '/_authenticated/p/$projectId/atlas/$mapId': typeof AuthenticatedPProjectIdAtlasMapIdRoute
   '/_authenticated/p/$projectId/atlas/import': typeof AuthenticatedPProjectIdAtlasImportRoute
-  '/_authenticated/p/$projectId/lore/$entryId': typeof AuthenticatedPProjectIdLoreEntryIdRoute
   '/_authenticated/p/$projectId/atlas/': typeof AuthenticatedPProjectIdAtlasIndexRoute
+  '/_authenticated/p/$projectId/atlas/v2': typeof AuthenticatedPProjectIdAtlasV2Route
+  '/_authenticated/p/$projectId/lore/$entryId': typeof AuthenticatedPProjectIdLoreEntryIdRoute
   '/_authenticated/p/$projectId/lore/': typeof AuthenticatedPProjectIdLoreIndexRoute
 }
 export interface FileRouteTypes {
@@ -441,6 +520,13 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/auth'
+    | '/compare/world-anvil-alternative'
+    | '/discover'
+    | '/guides/build-a-fantasy-world'
+    | '/guides/map-a-fantasy-kingdom'
+    | '/guides/organise-lore'
+    | '/join/$code'
+    | '/mcp-direct'
     | '/mcp'
     | '/pricing'
     | '/privacy'
@@ -449,11 +535,10 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/updates'
+    | '/world/$code'
+    | '/.lovable.oauth.consent'
     | '/.well-known/oauth-protected-resource'
-    | '/admin'
-    | '/coins'
-    | '/invite'
-    | '/projects'
+    | '/api/draft-species'
     | '/api/generate-artwork'
     | '/api/generate-banner'
     | '/api/generate-clothing'
@@ -461,32 +546,36 @@ export interface FileRouteTypes {
     | '/api/generate-map'
     | '/api/generate-token'
     | '/api/write-stream'
-    | '/compare/world-anvil-alternative'
-    | '/guides/build-a-fantasy-world'
-    | '/guides/map-a-fantasy-kingdom'
-    | '/guides/organise-lore'
-    | '/join/$code'
-    | '/.lovable/oauth/consent'
+    | '/admin'
+    | '/coins'
+    | '/invite'
+    | '/projects'
     | '/p/$projectId'
     | '/p/$projectId/explore'
     | '/p/$projectId/relationships'
     | '/p/$projectId/settings'
+    | '/p/$projectId/species'
     | '/p/$projectId/timeline'
+    | '/p/$projectId/universe'
     | '/p/$projectId/write'
-    | '/api/public/payments/webhook'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
-    | '/lovable/email/transactional/preview'
     | '/p/$projectId/'
     | '/p/$projectId/atlas/$mapId'
     | '/p/$projectId/atlas/import'
+    | '/p/$projectId/atlas'
+    | '/p/$projectId/atlas/v2'
     | '/p/$projectId/lore/$entryId'
-    | '/p/$projectId/atlas/'
-    | '/p/$projectId/lore/'
+    | '/p/$projectId/lore'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
+    | '/compare/world-anvil-alternative'
+    | '/discover'
+    | '/guides/build-a-fantasy-world'
+    | '/guides/map-a-fantasy-kingdom'
+    | '/guides/organise-lore'
+    | '/join/$code'
+    | '/mcp-direct'
     | '/mcp'
     | '/pricing'
     | '/privacy'
@@ -495,44 +584,47 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/updates'
+    | '/world/$code'
+    | '/.lovable.oauth.consent'
     | '/.well-known/oauth-protected-resource'
+    | '/api/draft-species'
+    | '/api/generate-artwork'
+    | '/api/generate-banner'
+    | '/api/generate-clothing'
+    | '/api/generate-figure'
+    | '/api/generate-map'
+    | '/api/generate-token'
+    | '/api/write-stream'
     | '/admin'
     | '/coins'
     | '/invite'
     | '/projects'
-    | '/api/generate-artwork'
-    | '/api/generate-banner'
-    | '/api/generate-clothing'
-    | '/api/generate-figure'
-    | '/api/generate-map'
-    | '/api/generate-token'
-    | '/api/write-stream'
-    | '/compare/world-anvil-alternative'
-    | '/guides/build-a-fantasy-world'
-    | '/guides/map-a-fantasy-kingdom'
-    | '/guides/organise-lore'
-    | '/join/$code'
-    | '/.lovable/oauth/consent'
+    | '/p/$projectId'
     | '/p/$projectId/explore'
     | '/p/$projectId/relationships'
     | '/p/$projectId/settings'
+    | '/p/$projectId/species'
     | '/p/$projectId/timeline'
+    | '/p/$projectId/universe'
     | '/p/$projectId/write'
-    | '/api/public/payments/webhook'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
-    | '/lovable/email/transactional/preview'
     | '/p/$projectId'
     | '/p/$projectId/atlas/$mapId'
     | '/p/$projectId/atlas/import'
-    | '/p/$projectId/lore/$entryId'
     | '/p/$projectId/atlas'
+    | '/p/$projectId/atlas/v2'
+    | '/p/$projectId/lore/$entryId'
     | '/p/$projectId/lore'
   id:
     | '__root__'
     | '/'
-    | '/_authenticated'
     | '/auth'
+    | '/compare/world-anvil-alternative'
+    | '/discover'
+    | '/guides/build-a-fantasy-world'
+    | '/guides/map-a-fantasy-kingdom'
+    | '/guides/organise-lore'
+    | '/join/$code'
+    | '/mcp-direct'
     | '/mcp'
     | '/pricing'
     | '/privacy'
@@ -541,11 +633,10 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/updates'
+    | '/world/$code'
+    | '/.lovable.oauth.consent'
     | '/.well-known/oauth-protected-resource'
-    | '/_authenticated/admin'
-    | '/_authenticated/coins'
-    | '/_authenticated/invite'
-    | '/_authenticated/projects'
+    | '/api/draft-species'
     | '/api/generate-artwork'
     | '/api/generate-banner'
     | '/api/generate-clothing'
@@ -553,34 +644,38 @@ export interface FileRouteTypes {
     | '/api/generate-map'
     | '/api/generate-token'
     | '/api/write-stream'
-    | '/compare/world-anvil-alternative'
-    | '/guides/build-a-fantasy-world'
-    | '/guides/map-a-fantasy-kingdom'
-    | '/guides/organise-lore'
-    | '/join/$code'
-    | '/.lovable/oauth/consent'
+    | '/_authenticated'
+    | '/_authenticated/admin'
+    | '/_authenticated/coins'
+    | '/_authenticated/invite'
+    | '/_authenticated/projects'
     | '/_authenticated/p/$projectId'
     | '/_authenticated/p/$projectId/explore'
     | '/_authenticated/p/$projectId/relationships'
     | '/_authenticated/p/$projectId/settings'
+    | '/_authenticated/p/$projectId/species'
     | '/_authenticated/p/$projectId/timeline'
+    | '/_authenticated/p/$projectId/universe'
     | '/_authenticated/p/$projectId/write'
-    | '/api/public/payments/webhook'
-    | '/lovable/email/auth/preview'
-    | '/lovable/email/auth/webhook'
-    | '/lovable/email/transactional/preview'
     | '/_authenticated/p/$projectId/'
     | '/_authenticated/p/$projectId/atlas/$mapId'
     | '/_authenticated/p/$projectId/atlas/import'
-    | '/_authenticated/p/$projectId/lore/$entryId'
     | '/_authenticated/p/$projectId/atlas/'
+    | '/_authenticated/p/$projectId/atlas/v2'
+    | '/_authenticated/p/$projectId/lore/$entryId'
     | '/_authenticated/p/$projectId/lore/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  CompareWorldAnvilAlternativeRoute: typeof CompareWorldAnvilAlternativeRoute
+  DiscoverRoute: typeof DiscoverRoute
+  GuidesBuildAFantasyWorldRoute: typeof GuidesBuildAFantasyWorldRoute
+  GuidesMapAFantasyKingdomRoute: typeof GuidesMapAFantasyKingdomRoute
+  GuidesOrganiseLoreRoute: typeof GuidesOrganiseLoreRoute
+  JoinCodeRoute: typeof JoinCodeRoute
+  McpDirectRoute: typeof McpDirectRoute
   McpRoute: typeof McpRoute
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -589,7 +684,10 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TermsRoute: typeof TermsRoute
   UpdatesRoute: typeof UpdatesRoute
-  Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  WorldCodeRoute: typeof WorldCodeRoute
+  DotLovableDotOauthDotConsentRoute: typeof DotLovableDotOauthDotConsentRoute
+  WellKnownOauthProtectedResourceRoute: typeof WellKnownOauthProtectedResourceRoute
+  ApiDraftSpeciesRoute: typeof ApiDraftSpeciesRoute
   ApiGenerateArtworkRoute: typeof ApiGenerateArtworkRoute
   ApiGenerateBannerRoute: typeof ApiGenerateBannerRoute
   ApiGenerateClothingRoute: typeof ApiGenerateClothingRoute
@@ -597,350 +695,7 @@ export interface RootRouteChildren {
   ApiGenerateMapRoute: typeof ApiGenerateMapRoute
   ApiGenerateTokenRoute: typeof ApiGenerateTokenRoute
   ApiWriteStreamRoute: typeof ApiWriteStreamRoute
-  CompareWorldAnvilAlternativeRoute: typeof CompareWorldAnvilAlternativeRoute
-  GuidesBuildAFantasyWorldRoute: typeof GuidesBuildAFantasyWorldRoute
-  GuidesMapAFantasyKingdomRoute: typeof GuidesMapAFantasyKingdomRoute
-  GuidesOrganiseLoreRoute: typeof GuidesOrganiseLoreRoute
-  JoinCodeRoute: typeof JoinCodeRoute
-  DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
-  ApiPublicPaymentsWebhookRoute: typeof ApiPublicPaymentsWebhookRoute
-  LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
-  LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
-  LovableEmailTransactionalPreviewRoute: typeof LovableEmailTransactionalPreviewRoute
-}
-
-declare module '@tanstack/react-router' {
-  interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated': {
-      id: '/_authenticated'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof AuthenticatedRouteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/auth': {
-      id: '/auth'
-      path: '/auth'
-      fullPath: '/auth'
-      preLoaderRoute: typeof AuthRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/mcp': {
-      id: '/mcp'
-      path: '/mcp'
-      fullPath: '/mcp'
-      preLoaderRoute: typeof McpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/pricing': {
-      id: '/pricing'
-      path: '/pricing'
-      fullPath: '/pricing'
-      preLoaderRoute: typeof PricingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/privacy': {
-      id: '/privacy'
-      path: '/privacy'
-      fullPath: '/privacy'
-      preLoaderRoute: typeof PrivacyRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/refund': {
-      id: '/refund'
-      path: '/refund'
-      fullPath: '/refund'
-      preLoaderRoute: typeof RefundRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/roadmap': {
-      id: '/roadmap'
-      path: '/roadmap'
-      fullPath: '/roadmap'
-      preLoaderRoute: typeof RoadmapRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/terms': {
-      id: '/terms'
-      path: '/terms'
-      fullPath: '/terms'
-      preLoaderRoute: typeof TermsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/updates': {
-      id: '/updates'
-      path: '/updates'
-      fullPath: '/updates'
-      preLoaderRoute: typeof UpdatesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/.well-known/oauth-protected-resource': {
-      id: '/.well-known/oauth-protected-resource'
-      path: '/.well-known/oauth-protected-resource'
-      fullPath: '/.well-known/oauth-protected-resource'
-      preLoaderRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/admin': {
-      id: '/_authenticated/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof AuthenticatedAdminRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/coins': {
-      id: '/_authenticated/coins'
-      path: '/coins'
-      fullPath: '/coins'
-      preLoaderRoute: typeof AuthenticatedCoinsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/invite': {
-      id: '/_authenticated/invite'
-      path: '/invite'
-      fullPath: '/invite'
-      preLoaderRoute: typeof AuthenticatedInviteRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/projects': {
-      id: '/_authenticated/projects'
-      path: '/projects'
-      fullPath: '/projects'
-      preLoaderRoute: typeof AuthenticatedProjectsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/api/generate-artwork': {
-      id: '/api/generate-artwork'
-      path: '/api/generate-artwork'
-      fullPath: '/api/generate-artwork'
-      preLoaderRoute: typeof ApiGenerateArtworkRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/generate-banner': {
-      id: '/api/generate-banner'
-      path: '/api/generate-banner'
-      fullPath: '/api/generate-banner'
-      preLoaderRoute: typeof ApiGenerateBannerRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/generate-clothing': {
-      id: '/api/generate-clothing'
-      path: '/api/generate-clothing'
-      fullPath: '/api/generate-clothing'
-      preLoaderRoute: typeof ApiGenerateClothingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/generate-figure': {
-      id: '/api/generate-figure'
-      path: '/api/generate-figure'
-      fullPath: '/api/generate-figure'
-      preLoaderRoute: typeof ApiGenerateFigureRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/generate-map': {
-      id: '/api/generate-map'
-      path: '/api/generate-map'
-      fullPath: '/api/generate-map'
-      preLoaderRoute: typeof ApiGenerateMapRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/generate-token': {
-      id: '/api/generate-token'
-      path: '/api/generate-token'
-      fullPath: '/api/generate-token'
-      preLoaderRoute: typeof ApiGenerateTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/write-stream': {
-      id: '/api/write-stream'
-      path: '/api/write-stream'
-      fullPath: '/api/write-stream'
-      preLoaderRoute: typeof ApiWriteStreamRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/compare/world-anvil-alternative': {
-      id: '/compare/world-anvil-alternative'
-      path: '/compare/world-anvil-alternative'
-      fullPath: '/compare/world-anvil-alternative'
-      preLoaderRoute: typeof CompareWorldAnvilAlternativeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/guides/build-a-fantasy-world': {
-      id: '/guides/build-a-fantasy-world'
-      path: '/guides/build-a-fantasy-world'
-      fullPath: '/guides/build-a-fantasy-world'
-      preLoaderRoute: typeof GuidesBuildAFantasyWorldRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/guides/map-a-fantasy-kingdom': {
-      id: '/guides/map-a-fantasy-kingdom'
-      path: '/guides/map-a-fantasy-kingdom'
-      fullPath: '/guides/map-a-fantasy-kingdom'
-      preLoaderRoute: typeof GuidesMapAFantasyKingdomRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/guides/organise-lore': {
-      id: '/guides/organise-lore'
-      path: '/guides/organise-lore'
-      fullPath: '/guides/organise-lore'
-      preLoaderRoute: typeof GuidesOrganiseLoreRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/join/$code': {
-      id: '/join/$code'
-      path: '/join/$code'
-      fullPath: '/join/$code'
-      preLoaderRoute: typeof JoinCodeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/.lovable/oauth/consent': {
-      id: '/.lovable/oauth/consent'
-      path: '/.lovable/oauth/consent'
-      fullPath: '/.lovable/oauth/consent'
-      preLoaderRoute: typeof DotlovableOauthConsentRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/p/$projectId': {
-      id: '/_authenticated/p/$projectId'
-      path: '/p/$projectId'
-      fullPath: '/p/$projectId'
-      preLoaderRoute: typeof AuthenticatedPProjectIdRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/p/$projectId/': {
-      id: '/_authenticated/p/$projectId/'
-      path: '/'
-      fullPath: '/p/$projectId/'
-      preLoaderRoute: typeof AuthenticatedPProjectIdIndexRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/explore': {
-      id: '/_authenticated/p/$projectId/explore'
-      path: '/explore'
-      fullPath: '/p/$projectId/explore'
-      preLoaderRoute: typeof AuthenticatedPProjectIdExploreRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/relationships': {
-      id: '/_authenticated/p/$projectId/relationships'
-      path: '/relationships'
-      fullPath: '/p/$projectId/relationships'
-      preLoaderRoute: typeof AuthenticatedPProjectIdRelationshipsRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/settings': {
-      id: '/_authenticated/p/$projectId/settings'
-      path: '/settings'
-      fullPath: '/p/$projectId/settings'
-      preLoaderRoute: typeof AuthenticatedPProjectIdSettingsRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/timeline': {
-      id: '/_authenticated/p/$projectId/timeline'
-      path: '/timeline'
-      fullPath: '/p/$projectId/timeline'
-      preLoaderRoute: typeof AuthenticatedPProjectIdTimelineRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/write': {
-      id: '/_authenticated/p/$projectId/write'
-      path: '/write'
-      fullPath: '/p/$projectId/write'
-      preLoaderRoute: typeof AuthenticatedPProjectIdWriteRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/api/public/payments/webhook': {
-      id: '/api/public/payments/webhook'
-      path: '/api/public/payments/webhook'
-      fullPath: '/api/public/payments/webhook'
-      preLoaderRoute: typeof ApiPublicPaymentsWebhookRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/auth/preview': {
-      id: '/lovable/email/auth/preview'
-      path: '/lovable/email/auth/preview'
-      fullPath: '/lovable/email/auth/preview'
-      preLoaderRoute: typeof LovableEmailAuthPreviewRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/auth/webhook': {
-      id: '/lovable/email/auth/webhook'
-      path: '/lovable/email/auth/webhook'
-      fullPath: '/lovable/email/auth/webhook'
-      preLoaderRoute: typeof LovableEmailAuthWebhookRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/lovable/email/transactional/preview': {
-      id: '/lovable/email/transactional/preview'
-      path: '/lovable/email/transactional/preview'
-      fullPath: '/lovable/email/transactional/preview'
-      preLoaderRoute: typeof LovableEmailTransactionalPreviewRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/p/$projectId/atlas/': {
-      id: '/_authenticated/p/$projectId/atlas/'
-      path: '/atlas'
-      fullPath: '/p/$projectId/atlas/'
-      preLoaderRoute: typeof AuthenticatedPProjectIdAtlasIndexRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/atlas/$mapId': {
-      id: '/_authenticated/p/$projectId/atlas/$mapId'
-      path: '/atlas/$mapId'
-      fullPath: '/p/$projectId/atlas/$mapId'
-      preLoaderRoute: typeof AuthenticatedPProjectIdAtlasMapIdRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/atlas/import': {
-      id: '/_authenticated/p/$projectId/atlas/import'
-      path: '/atlas/import'
-      fullPath: '/p/$projectId/atlas/import'
-      preLoaderRoute: typeof AuthenticatedPProjectIdAtlasImportRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/lore/': {
-      id: '/_authenticated/p/$projectId/lore/'
-      path: '/lore'
-      fullPath: '/p/$projectId/lore/'
-      preLoaderRoute: typeof AuthenticatedPProjectIdLoreIndexRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-    '/_authenticated/p/$projectId/lore/$entryId': {
-      id: '/_authenticated/p/$projectId/lore/$entryId'
-      path: '/lore/$entryId'
-      fullPath: '/p/$projectId/lore/$entryId'
-      preLoaderRoute: typeof AuthenticatedPProjectIdLoreEntryIdRouteImport
-      parentRoute: typeof AuthenticatedPProjectIdRoute
-    }
-  }
-}
-
-interface AuthenticatedPProjectIdRouteChildren {
-  AuthenticatedPProjectIdExploreRoute: typeof AuthenticatedPProjectIdExploreRoute
-  AuthenticatedPProjectIdRelationshipsRoute: typeof AuthenticatedPProjectIdRelationshipsRoute
-  AuthenticatedPProjectIdSettingsRoute: typeof AuthenticatedPProjectIdSettingsRoute
-  AuthenticatedPProjectIdTimelineRoute: typeof AuthenticatedPProjectIdTimelineRoute
-  AuthenticatedPProjectIdWriteRoute: typeof AuthenticatedPProjectIdWriteRoute
-  AuthenticatedPProjectIdIndexRoute: typeof AuthenticatedPProjectIdIndexRoute
-  AuthenticatedPProjectIdAtlasMapIdRoute: typeof AuthenticatedPProjectIdAtlasMapIdRoute
-  AuthenticatedPProjectIdAtlasImportRoute: typeof AuthenticatedPProjectIdAtlasImportRoute
-  AuthenticatedPProjectIdLoreEntryIdRoute: typeof AuthenticatedPProjectIdLoreEntryIdRoute
-  AuthenticatedPProjectIdAtlasIndexRoute: typeof AuthenticatedPProjectIdAtlasIndexRoute
-  AuthenticatedPProjectIdLoreIndexRoute: typeof AuthenticatedPProjectIdLoreIndexRoute
+  AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
 }
 
 const AuthenticatedPProjectIdRouteChildren: AuthenticatedPProjectIdRouteChildren =
@@ -949,17 +704,20 @@ const AuthenticatedPProjectIdRouteChildren: AuthenticatedPProjectIdRouteChildren
     AuthenticatedPProjectIdRelationshipsRoute:
       AuthenticatedPProjectIdRelationshipsRoute,
     AuthenticatedPProjectIdSettingsRoute: AuthenticatedPProjectIdSettingsRoute,
+    AuthenticatedPProjectIdSpeciesRoute: AuthenticatedPProjectIdSpeciesRoute,
     AuthenticatedPProjectIdTimelineRoute: AuthenticatedPProjectIdTimelineRoute,
+    AuthenticatedPProjectIdUniverseRoute: AuthenticatedPProjectIdUniverseRoute,
     AuthenticatedPProjectIdWriteRoute: AuthenticatedPProjectIdWriteRoute,
     AuthenticatedPProjectIdIndexRoute: AuthenticatedPProjectIdIndexRoute,
     AuthenticatedPProjectIdAtlasMapIdRoute:
       AuthenticatedPProjectIdAtlasMapIdRoute,
     AuthenticatedPProjectIdAtlasImportRoute:
       AuthenticatedPProjectIdAtlasImportRoute,
-    AuthenticatedPProjectIdLoreEntryIdRoute:
-      AuthenticatedPProjectIdLoreEntryIdRoute,
     AuthenticatedPProjectIdAtlasIndexRoute:
       AuthenticatedPProjectIdAtlasIndexRoute,
+    AuthenticatedPProjectIdAtlasV2Route: AuthenticatedPProjectIdAtlasV2Route,
+    AuthenticatedPProjectIdLoreEntryIdRoute:
+      AuthenticatedPProjectIdLoreEntryIdRoute,
     AuthenticatedPProjectIdLoreIndexRoute:
       AuthenticatedPProjectIdLoreIndexRoute,
   }
@@ -990,8 +748,14 @@ const AuthenticatedRouteRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  CompareWorldAnvilAlternativeRoute: CompareWorldAnvilAlternativeRoute,
+  DiscoverRoute: DiscoverRoute,
+  GuidesBuildAFantasyWorldRoute: GuidesBuildAFantasyWorldRoute,
+  GuidesMapAFantasyKingdomRoute: GuidesMapAFantasyKingdomRoute,
+  GuidesOrganiseLoreRoute: GuidesOrganiseLoreRoute,
+  JoinCodeRoute: JoinCodeRoute,
+  McpDirectRoute: McpDirectRoute,
   McpRoute: McpRoute,
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
@@ -1000,8 +764,10 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TermsRoute: TermsRoute,
   UpdatesRoute: UpdatesRoute,
-  Char91DotwellKnownChar93OauthProtectedResourceRoute:
-    Char91DotwellKnownChar93OauthProtectedResourceRoute,
+  WorldCodeRoute: WorldCodeRoute,
+  DotLovableDotOauthDotConsentRoute: DotLovableDotOauthDotConsentRoute,
+  WellKnownOauthProtectedResourceRoute: WellKnownOauthProtectedResourceRoute,
+  ApiDraftSpeciesRoute: ApiDraftSpeciesRoute,
   ApiGenerateArtworkRoute: ApiGenerateArtworkRoute,
   ApiGenerateBannerRoute: ApiGenerateBannerRoute,
   ApiGenerateClothingRoute: ApiGenerateClothingRoute,
@@ -1009,27 +775,31 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGenerateMapRoute: ApiGenerateMapRoute,
   ApiGenerateTokenRoute: ApiGenerateTokenRoute,
   ApiWriteStreamRoute: ApiWriteStreamRoute,
-  CompareWorldAnvilAlternativeRoute: CompareWorldAnvilAlternativeRoute,
-  GuidesBuildAFantasyWorldRoute: GuidesBuildAFantasyWorldRoute,
-  GuidesMapAFantasyKingdomRoute: GuidesMapAFantasyKingdomRoute,
-  GuidesOrganiseLoreRoute: GuidesOrganiseLoreRoute,
-  JoinCodeRoute: JoinCodeRoute,
-  DotlovableOauthConsentRoute: DotlovableOauthConsentRoute,
-  ApiPublicPaymentsWebhookRoute: ApiPublicPaymentsWebhookRoute,
-  LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
-  LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
-  LovableEmailTransactionalPreviewRoute: LovableEmailTransactionalPreviewRoute,
+  AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
 
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
+import type { getRouter } from './router'
+import type { createStart } from '@tanstack/react-start'
 declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }
+
+const rootServerRouteChildren = {
+  LovableEmailTransactionalPreviewServerRoute:
+    LovableEmailTransactionalPreviewServerRoute,
+  LovableEmailAuthWebhookServerRoute: LovableEmailAuthWebhookServerRoute,
+  LovableEmailAuthPreviewServerRoute: LovableEmailAuthPreviewServerRoute,
+  ApiPublicWorldDirectoryServerRoute: ApiPublicWorldDirectoryServerRoute,
+  ApiPublicWorldArtServerRoute: ApiPublicWorldArtServerRoute,
+  ApiPublicWorldServerRoute: ApiPublicWorldServerRoute,
+  ApiPublicPaymentsWebhookServerRoute: ApiPublicPaymentsWebhookServerRoute,
+}
+export const serverRouteTree = rootServerRouteImport
+  ._addFileChildren(rootServerRouteChildren)
+  ._addFileTypes<FileRouteTypes>()
