@@ -107,7 +107,7 @@ function plannedLandmasses(raw: GeographyDraft["landmasses"]): Pt[][] | undefine
 }
 export const worldLayoutAdjustmentSchema=z.object({version:z.literal(1),reason:z.enum(["overlap","coverage","both"]),method:z.enum(["local","packed"]).optional(),landmasses:z.number().int().min(1).max(100),beforeCoverage:z.number().min(0).max(1),afterCoverage:z.number().min(0).max(1),uncertainFeatures:z.number().int().min(0).max(260)});
 export type WorldLayoutAdjustment=z.infer<typeof worldLayoutAdjustmentSchema>;
-export const biomeZoneReviewSchema=z.object({accepted:z.number().int().min(0).max(40),adjusted:z.array(z.string().max(80)).max(40),omitted:z.array(z.object({kind:z.string().max(80),reason:z.enum(["unknown","unsupported-fantasy","invalid-outline","outside-dry-land","geometry-budget"])})).max(40)});
+export const biomeZoneReviewSchema=z.object({accepted:z.number().int().min(0).max(40),adjusted:z.array(z.string().max(80)).max(40),omitted:z.array(z.object({kind:z.string().max(80),reason:z.enum(["unknown","unsupported-fantasy","invalid-outline","outside-dry-land","outside-parent-continent","geometry-budget"])})).max(40)});
 export type BiomeZoneReview=z.infer<typeof biomeZoneReviewSchema>;
 export type WorldPlan = {
   /** Initial accepted layer provenance; older plans without it remain readable. */
