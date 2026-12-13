@@ -129,6 +129,8 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     let finished=stage==="regions"?finishGuidedRegionPlanning(running.draft,id,null):finishGuidedImagePlanning(running.draft,id,null);
     let source:string;
     if(stage==="final"){
+     const {assertFinalArtworkAlignment}=await import("./atlas-final-artwork-review.server");
+     assertFinalArtworkAlignment(bytes,info.type??"",running.draft.physical!);
      const mime=info.type==="png"?"image/png":info.type==="webp"?"image/webp":info.type==="jpg"?"image/jpeg":undefined;
      const art=atlasFinalArtworkSchema.parse({id,artist,width:info.width,height:info.height,mime,bytes:bytes.length,styleRef:finalStyle,environment});
      const path=atlasFinalPath(context.userId,art),bucket=await finalBucket();

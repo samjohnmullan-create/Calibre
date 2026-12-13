@@ -1,6 +1,9 @@
 import { pointInPolygon, type Pt } from "./geometry";
 import { heightAt } from "./elevation";
 import { plannedLandMask } from "./world-geography";
+import {artworkLandMask,correctFloatingPolarIce} from "./map-artwork-mask";
+import {smoothMask} from "./landmass";
+import {polarIceAt} from "./polar-settings";
 import { worldPlanWarnings, type WorldPlan } from "./world-plan";
 import {earthSilhouetteOverlap,EARTH_REJECTION_OVERLAP} from "./atlas-earth-screen";
 
@@ -125,4 +128,22 @@ export function riverClimb(points: Pt[],plan: WorldPlan,aspect=1):number{
  * A severe spatial mismatch cannot be accepted with the original geographic data. */
 export function blocksPlannedArtwork(report:ArtworkPlanReview|null|undefined,strictGeography=false){
  return report?.reliableMask===true&&((strictGeography&&report.earthSubstitution===true)||(report.landOverlap!==null&&report.landOverlap<(strictGeography ? .80 : .5)));
+}
+
+/** Shared colour and polar classification for the browser and charged server gate. */
+export function reviewArtworkPixels(plan:WorldPlan,pixels:Uint8ClampedArray,w:number,h:number,globe:boolean){
+ const raw=artworkLandMask(pixels,w,h);
+ if(globe&&plan.polarSettings){
+  const mainland=plannedLandMask({landmasses:plan.landmasses,lakes:[]},w,h),poles=plan.polarSettings;
+  correctFloatingPolarIce(raw,pixels,w,h,mainland,poles,(x,y)=>polarIceAt(poles,x,y));
+ }
+ return reviewWorldArtwork(plan,smoothMask(raw,w,h),w,h,globe);
+}
+export const ATLAS_ARTWORK_REJECTED="Artwork rejected by geography check:";
+/** Guided art needs positive alignment evidence; legacy sketch flows keep their manual review. */
+export function guidedArtworkFailure(report:ArtworkPlanReview|null|undefined){
+ if(!report?.reliableMask||report.landOverlap===null)return ATLAS_ARTWORK_REJECTED+" land and water alignment could not be verified.";
+ if(report.earthSubstitution)return ATLAS_ARTWORK_REJECTED+" the image resembles Earth instead of the approved fictional world.";
+ if(blocksPlannedArtwork(report,true))return ATLAS_ARTWORK_REJECTED+" only "+Math.round(report.landOverlap*100)+"% of detected land aligns with the approved world.";
+ return null;
 }
