@@ -1,265 +1,760 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
-  CircleAlert,
-  CircleOff,
-  FileKey2,
-  Filter,
+  ChevronRight,
+  CircleHelp,
+  ExternalLink,
+  Layers3,
   Loader2,
   Lock,
+  Map as MapIcon,
   MapPin,
-  MousePointer2,
-  RotateCcw,
+  RefreshCw,
   Save,
   Search,
   Unlock,
+  X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import { useSupabase } from "@/integrations/supabase/client";
-import { useMaps } from "@/lib/ek/map-queries";
-import { useMyRole } from "@/lib/ek/queries";
-import { useSignedUrl } from "@/hooks/use-signed-url";
+import { supabase } from "@/integrations/supabase/client";
+import { qk, useMaps, useMyRole, useSignedUrl } from "@/lib/ek/api";
 import { readAtlasV2Source } from "@/lib/ek/atlas-v2-data";
 import { materializeAtlasV2 } from "@/lib/ek/atlas-v2-materialize";
 import {
   applyAtlasV2Overrides,
   atlasV2ApprovedItems,
-  atlasV2Statuses,
-  parseAtlasV2Overrides,
-  type AtlasV2Manifest,
+  atlasV2Counts,
+  atlasV2OverridesSchema,
+  parseAtlasV2Geometry,
   type AtlasV2ManifestItem,
   type AtlasV2Overrides,
+  type AtlasV2Override,
   type AtlasV2Status,
 } from "@/lib/ek/atlas-v2-manifest";
 import { loreOverlayDefinitions } from "@/lib/ek/atlas-lore-binding-schema";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import type { Pt } from "@/lib/ek/geometry";
 
-const statusLabels: Record<AtlasV2Status, string> = {
-  placed: "Already placed",
-  candidate: "Review candidate",
-  unresolved: "Needs input",
+const statusLabel: Record<AtlasV2Status, string> = {
+  placed: "On map",
+  candidate: "Candidate",
+  unresolved: "Needs placement",
   excluded: "Excluded",
-  conflict: "Conflict",
+  conflict: "Needs repair",
 };
-function StatusBadge({ status }: { status: AtlasV2Status }) {
-  const Icon = status === "placed" ? CheckCircle2 : status === "candidate" ? Check : status === "excluded" ? CircleOff : CircleAlert;
-  return <Badge variant={status === "placed" ? "default" : status === "candidate" ? "secondary" : "outline"} className="gap-1"><Icon className="h-3 w-3" />{statusLabels[status]}</Badge>;
+const statusStyle: Record<AtlasV2Status, string> = {
+  placed: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  candidate: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  unresolved: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  excluded: "border-border bg-muted text-muted-foreground",
+  conflict: "border-destructive/30 bg-destructive/10 text-destructive",
+};
+const emptyOverride = (): AtlasV2Override => ({
+  geometry: null,
+  locked: false,
+  approved: false,
+  excluded: false,
+});
+function savedOverrides(key: string): AtlasV2Overrides {
+  try {
+    const parsed = atlasV2OverridesSchema.safeParse(JSON.parse(localStorage.getItem(key) ?? "{}"));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
 }
-function MapPreview({ mapId, manifest, selected, placing, onSelect, onPlace }: {
-  mapId: string;
-  manifest: AtlasV2Manifest;
-  selected: string | null;
-  placing: boolean;
-  onSelect: (id: string) => void;
-  onPlace: (point: Pt) => void;
-}) {
-  const url = useSignedUrl("artwork", mapId, 900);
-  const svg = useRef<SVGSVGElement>(null);
-  const click = (event: React.MouseEvent<SVGSVGElement>) => {
-    if (!placing || !svg.current) return;
-    const rect = svg.current.getBoundingClientRect();
-    onPlace([
-      Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
-    ]);
-  };
+function Geometry({ item, onClick }: { item: AtlasV2ManifestItem; onClick?: (p: Pt) => void }) {
+  if (!item.geometry) return null;
+  const points = item.geometry.map((p) => p.map((v) => v * 100).join(",")).join(" ");
+  if (loreOverlayDefinitions[item.kind].shape === "marker")
+    return (
+      <button
+        type="button"
+        aria-label={`Select ${item.name}`}
+        onClick={
+          onClick
+            ? (e) => {
+                e.stopPropagation();
+                onClick(item.geometry![0]);
+              }
+            : undefined
+        }
+        className="absolute z-10 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white bg-sky-600 text-white shadow-lg transition hover:scale-125"
+        style={{ left: `${item.geometry[0][0] * 100}%`, top: `${item.geometry[0][1] * 100}%` }}
+      >
+        <span className="size-1.5 rounded-full bg-white" />
+      </button>
+    );
   return (
-    <div className="relative aspect-[4/3] overflow-hidden rounded-lg border bg-secondary/30">
-      {url ? <img src={url} alt="Current world map artwork" className="absolute inset-0 h-full w-full object-cover" draggable={false} /> : <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No map artwork uploaded</div>}
-      <svg ref={svg} viewBox="0 0 1 1" preserveAspectRatio="none" className={`absolute inset-0 h-full w-full ${placing ? "cursor-crosshair" : ""}`} onClick={click} aria-label="Atlas V2 placement preview">
-        {manifest.items.filter((item) => item.geometry && item.status !== "excluded").map((item) => {
-          const shape = loreOverlayDefinitions[item.kind].shape;
-          const points = item.geometry!.map((p) => `${p[0]},${p[1]}`).join(" ");
-          const active = selected === item.entryId;
-          if (shape === "marker") return (
-            <g key={item.entryId} role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); onSelect(item.entryId); }} onKeyDown={(e) => { if (e.key === "Enter") onSelect(item.entryId); }} className="cursor-pointer">
-              <circle cx={item.geometry![0][0]} cy={item.geometry![0][1]} r={active ? 0.022 : 0.014} fill={active ? "hsl(var(--primary))" : "hsl(var(--background))"} stroke="hsl(var(--primary))" strokeWidth={active ? 0.007 : 0.004} vectorEffect="non-scaling-stroke" />
-              <circle cx={item.geometry![0][0]} cy={item.geometry![0][1]} r={0.004} fill="hsl(var(--primary))" />
-            </g>
-          );
-          return <polygon key={item.entryId} points={points} fill={active ? "hsl(var(--primary) / .2)" : "hsl(var(--primary) / .08)"} stroke="hsl(var(--primary))" strokeWidth={active ? 3 : 1.5} strokeDasharray={item.kind === "culture" ? "5 4" : undefined} vectorEffect="non-scaling-stroke" onClick={(e) => { e.stopPropagation(); onSelect(item.entryId); }} className="cursor-pointer" />;
-        })}
-      </svg>
-      <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-background/90 px-2 py-1 text-xs text-muted-foreground backdrop-blur">
-        {placing ? "Click the map to set the selected marker" : "Preview uses the reviewed manifest, not unsaved legacy features"}
-      </div>
-    </div>
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+    >
+      <polygon
+        points={points}
+        fill={loreOverlayDefinitions[item.kind].shape === "area" ? "rgba(14,116,144,.18)" : "none"}
+        stroke="#0e7490"
+        strokeWidth=".45"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   );
 }
-function GeometryEditor({ item, disabled, onChange }: { item: AtlasV2ManifestItem; disabled: boolean; onChange: (geometry: Pt[] | null) => void }) {
-  const initial = useMemo(() => item.geometry ? JSON.stringify(item.geometry, null, 2) : "", [item.entryId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [text, setText] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { setText(initial); setError(null); }, [initial]);
-  const commit = (value: string) => {
-    setText(value);
-    if (!value.trim()) { setError(null); onChange(null); return; }
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      const valid = Array.isArray(parsed) && parsed.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1));
-      const shape = loreOverlayDefinitions[item.kind].shape;
-      const length = parsed.length;
-      if (!valid || (shape === "marker" && length !== 1) || (shape === "line" && (length < 2 || length > 500)) || (shape === "area" && (length < 3 || length > 8000))) throw Error("Use normalized [x,y] points with the correct shape and length.");
-      setError(null);
-      onChange(parsed as Pt[]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Invalid geometry JSON.");
-    }
-  };
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between"><label className="text-sm font-medium">Normalized geometry</label><span className="text-xs text-muted-foreground">{loreOverlayDefinitions[item.kind].shape}</span></div>
-      <Textarea value={text} disabled={disabled} onChange={(e) => commit(e.target.value)} className="min-h-28 font-mono text-xs" placeholder={loreOverlayDefinitions[item.kind].shape === "marker" ? "[[0.5,0.5]]" : "[[0.1,0.1],[0.9,0.1],[0.9,0.9]]"} />
-      {error && <p className="text-xs text-destructive">{error}</p>}
-      <p className="text-xs text-muted-foreground">Coordinates are local review data. Saving creates or updates only V2-owned map features.</p>
-    </div>
-  );
-}
+
 export function AtlasV2Workspace({ projectId, mapId }: { projectId: string; mapId?: string }) {
-  const db = useSupabase();
-  const qc = useQueryClient();
-  const maps = useMaps(projectId);
-  const role = useMyRole(projectId);
-  const canEdit = role.data === "owner" || role.data === "editor";
-  const worldMaps = useMemo(() => (maps.data ?? []).filter((map) => map.realm_id), [maps.data]);
-  const [selectedMapId, setSelectedMapId] = useState(mapId ?? "");
-  const selectedMap = worldMaps.find((map) => map.id === selectedMapId);
-  useEffect(() => {
-    if (mapId && worldMaps.some((map) => map.id === mapId)) setSelectedMapId(mapId);
-    else if (!selectedMapId && worldMaps.length === 1) setSelectedMapId(worldMaps[0].id);
-  }, [mapId, worldMaps, selectedMapId]);
+  const navigate = useNavigate(),
+    qc = useQueryClient();
+  const { data: maps = [], isLoading: mapsLoading } = useMaps(projectId),
+    { data: role } = useMyRole(projectId);
+  const canEdit = role === "owner" || role === "editor";
+  const eligibleMaps = maps.filter((m) => m.realm_id),
+    selectedMap = eligibleMaps.find((m) => m.id === mapId) ?? eligibleMaps[0];
+  const selectedMapId = selectedMap?.id ?? "",
+    realmId = selectedMap?.realm_id ?? "";
+  const { data: artUrl } = useSignedUrl(selectedMap?.image_path);
   const source = useQuery({
-    queryKey: ["atlas-v2-source", projectId, selectedMapId, selectedMap?.realm_id],
-    queryFn: () => readAtlasV2Source(db, projectId, selectedMapId, selectedMap!.realm_id!),
-    enabled: Boolean(selectedMapId && selectedMap?.realm_id),
-    staleTime: 0,
+    queryKey: ["atlas-v2-source", projectId, selectedMapId],
+    enabled: !!selectedMapId && !!realmId,
+    queryFn: () => readAtlasV2Source(supabase, projectId, selectedMapId, realmId),
   });
   const storageKey = `calibre:atlas-v2:${projectId}:${selectedMapId}`;
-  const [overrides, setOverrides] = useState<AtlasV2Overrides>({});
-  const [loadedStorageKey, setLoadedStorageKey] = useState("");
+  const [overrides, setOverrides] = useState<AtlasV2Overrides>({}),
+    [loadedStorageKey, setLoadedStorageKey] = useState("");
+  const [filter, setFilter] = useState<"all" | AtlasV2Status>("all"),
+    [query, setQuery] = useState(""),
+    [selectedId, setSelectedId] = useState<string | null>(null),
+    [geometryText, setGeometryText] = useState(""),
+    [saving, setSaving] = useState(false);
   useEffect(() => {
-    setLoadedStorageKey("");
-    try { setOverrides(parseAtlasV2Overrides(localStorage.getItem(storageKey))); }
-    catch { setOverrides({}); }
+    setOverrides(savedOverrides(storageKey));
+    setSelectedId(null);
     setLoadedStorageKey(storageKey);
   }, [storageKey]);
   useEffect(() => {
-    if (!selectedMapId || loadedStorageKey !== storageKey) return;
-    try { localStorage.setItem(storageKey, JSON.stringify(overrides)); }
-    catch { toast.error("The review draft could not be stored in this browser."); }
-  }, [overrides, selectedMapId, storageKey, loadedStorageKey]);
-  const manifest = useMemo(() => source.data ? applyAtlasV2Overrides(source.data.manifest, overrides) : null, [source.data, overrides]);
-  const [selectedEntry, setSelectedEntry] = useState<string | null>(null);
-  const [filter, setFilter] = useState<AtlasV2Status | "all">("all");
-  const [search, setSearch] = useState("");
-  const [placing, setPlacing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const selected = manifest?.items.find((item) => item.entryId === selectedEntry) ?? null;
-  useEffect(() => { setSelectedEntry(null); setPlacing(false); }, [selectedMapId]);
-  const visible = useMemo(() => manifest?.items.filter((item) => (filter === "all" || item.status === filter) && `${item.name} ${item.type}`.toLowerCase().includes(search.toLowerCase())) ?? [], [manifest, filter, search]);
-  const counts = useMemo(() => Object.fromEntries(atlasV2Statuses.map((status) => [status, manifest?.items.filter((item) => item.status === status).length ?? 0])), [manifest]);
+    if (loadedStorageKey === storageKey)
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(overrides));
+      } catch {
+        /* Browser storage is optional. */
+      }
+  }, [overrides, storageKey, loadedStorageKey]);
+  const manifest = useMemo(
+    () => (source.data ? applyAtlasV2Overrides(source.data.manifest, overrides) : null),
+    [source.data, overrides],
+  );
+  const selected = manifest?.items.find((i) => i.entryId === selectedId) ?? null;
+  useEffect(() => {
+    setGeometryText(selected?.geometry ? JSON.stringify(selected.geometry) : "");
+  }, [selectedId, selected?.geometry]);
+  const counts = useMemo(() => atlasV2Counts(manifest?.items ?? []), [manifest]);
   const approved = manifest ? atlasV2ApprovedItems(manifest) : [];
-  const patch = (entryId: string, value: Partial<AtlasV2Overrides[string]>) => setOverrides((current) => {
-    const item = manifest?.items.find((i) => i.entryId === entryId);
-    if (!item || item.status === "placed" || item.status === "conflict") return current;
-    return { ...current, [entryId]: { geometry: item.geometry, locked: item.locked, approved: item.approved, excluded: item.status === "excluded", ...current[entryId], ...value } };
-  });
-  const save = async () => {
-    if (!manifest || !selectedMap?.realm_id || !approved.length) return;
+  const visible = useMemo(
+    () =>
+      manifest?.items.filter(
+        (i) =>
+          (filter === "all" || i.status === filter) &&
+          (!query.trim() ||
+            `${i.name} ${i.type}`.toLowerCase().includes(query.trim().toLowerCase())),
+      ) ?? [],
+    [manifest, filter, query],
+  );
+  function chooseMap(id: string) {
+    void navigate({ to: "/p/$projectId/atlas/v2", params: { projectId }, search: { mapId: id } });
+  }
+  function change(
+    item: AtlasV2ManifestItem,
+    patch: Partial<AtlasV2Override>,
+    resetGeometry = false,
+  ) {
+    if (!canEdit || item.source === "existing" || item.status === "conflict") return;
+    const old = overrides[item.entryId] ?? {
+      ...emptyOverride(),
+      geometry: resetGeometry ? null : item.geometry,
+      locked: item.locked,
+      approved: item.approved,
+      excluded: item.status === "excluded",
+    };
+    setOverrides((current) => ({ ...current, [item.entryId]: { ...old, ...patch } }));
+  }
+  function pointFromEvent(event: React.MouseEvent<HTMLDivElement>) {
+    if (
+      !selected ||
+      !canEdit ||
+      selected.locked ||
+      selected.source === "existing" ||
+      selected.status === "conflict" ||
+      loreOverlayDefinitions[selected.kind].shape !== "marker"
+    )
+      return;
+    const rect = event.currentTarget.getBoundingClientRect(),
+      p: Pt = [
+        Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+        Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      ];
+    change(selected, {
+      geometry: [p.map((v) => Number(v.toFixed(5))) as Pt],
+      approved: false,
+      excluded: false,
+    });
+  }
+  function applyGeometry() {
+    if (!selected) return;
+    try {
+      const geometry = parseAtlasV2Geometry(selected.kind, JSON.parse(geometryText));
+      if (!geometry)
+        throw Error(
+          "Geometry does not match this layer. Use one point for a marker, two or more for a route, or three or more for an area; coordinates must be between 0 and 1.",
+        );
+      change(selected, { geometry, approved: false, excluded: false });
+      toast.success("Draft geometry updated");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Enter a valid JSON coordinate array.");
+    }
+  }
+  async function save() {
+    if (!manifest || !selectedMap || !approved.length) return;
     setSaving(true);
     try {
-      const result = await materializeAtlasV2(db, projectId, selectedMapId, selectedMap.realm_id, manifest);
-      const savedIds = new Set(approved.filter((item) => !result.failed.some((failure) => failure.entryId === item.entryId)).map((item) => item.entryId));
-      setOverrides((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !savedIds.has(id))));
+      const result = await materializeAtlasV2(
+        supabase,
+        projectId,
+        selectedMap.id,
+        realmId,
+        manifest,
+      );
+      if (result.failed.length)
+        toast.warning(
+          `${result.failed.length} placement${result.failed.length === 1 ? "" : "s"} still need attention. Nothing was deleted; retry is safe.`,
+        );
+      const saved = result.saved + result.updated;
+      if (saved)
+        toast.success(
+          `${saved} approved placement${saved === 1 ? "" : "s"} saved${result.alreadyPlaced ? `; ${result.alreadyPlaced} already existed` : ""}.`,
+        );
+      else if (!result.failed.length) toast.info("No new placements needed saving.");
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["atlas-v2-source", projectId, selectedMapId] }),
-        qc.invalidateQueries({ queryKey: ["map-features", projectId, selectedMapId] }),
-        qc.invalidateQueries({ queryKey: ["atlas-index-feature-counts", projectId] }),
+        source.refetch(),
+        qc.invalidateQueries({ queryKey: qk.features(selectedMap.id) }),
+        qc.invalidateQueries({ queryKey: qk.layers(projectId) }),
+        qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "entryFeatures" }),
       ]);
-      if (result.failed.length) toast.warning(`${result.saved + result.updated} placement(s) saved; ${result.failed.length} need attention.`);
-      else toast.success(`${result.saved} created, ${result.updated} updated, ${result.alreadyPlaced} already placed.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Atlas V2 could not save the reviewed placements.");
-    } finally { setSaving(false); }
-  };
-  if (maps.isLoading) return <div className="space-y-4"><Skeleton className="h-12 w-80" /><Skeleton className="h-96" /></div>;
-  return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-2">
-          <Button variant="ghost" size="sm" asChild className="-ml-3"><Link to="/p/$projectId/atlas" params={{ projectId }} search={{}}><ArrowLeft className="mr-1.5 h-4 w-4" />Existing Atlas</Link></Button>
-          <h1 className="text-3xl font-bold tracking-tight">Atlas V2 <Badge variant="outline">Lore manifest</Badge></h1>
-          <p className="max-w-3xl text-sm text-muted-foreground">Compile every eligible canonical lore record into a reviewable placement manifest. Existing placements stay untouched; uncertain records remain unresolved rather than becoming guesses.</p>
-        </div>
-        <div className="w-full sm:w-80"><Select value={selectedMapId} onValueChange={setSelectedMapId}><SelectTrigger><SelectValue placeholder="Choose a world map" /></SelectTrigger><SelectContent>{worldMaps.map((map) => <SelectItem key={map.id} value={map.id}>{map.name}</SelectItem>)}</SelectContent></Select></div>
+      toast.error(
+        error instanceof Error ? error.message : "Atlas V2 could not save the approved placements.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (mapsLoading)
+    return (
+      <div className="workspace-page grid min-h-72 place-items-center">
+        <Loader2 className="animate-spin text-primary" />
       </div>
-      {!worldMaps.length ? (
-        <Card><CardContent className="py-12 text-center"><MapPin className="mx-auto mb-4 h-10 w-10 text-muted-foreground/40" /><h2 className="font-semibold">No realm-linked maps</h2><p className="mt-2 text-sm text-muted-foreground">Atlas V2 needs a map linked to a world so realm membership can be resolved from permanent geography. Create one in the existing Atlas first.</p></CardContent></Card>
-      ) : !selectedMap ? (
-        <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">Choose a world map to compile its lore placement manifest.</CardContent></Card>
-      ) : source.isLoading ? (
-        <div className="flex items-center gap-3 py-20 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" />Reading lore, permanent geography, and existing placements…</div>
-      ) : source.error || !manifest ? (
-        <Card><CardHeader><CardTitle>Manifest could not be compiled</CardTitle><CardDescription>{source.error instanceof Error ? source.error.message : "Try again."}</CardDescription></CardHeader><CardContent><Button onClick={() => source.refetch()}>Retry source read</Button></CardContent></Card>
-      ) : (
-        <>
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {atlasV2Statuses.map((status) => <button key={status} onClick={() => setFilter(status)} className={`rounded-lg border p-3 text-left transition-colors ${filter === status ? "border-primary bg-primary/5" : "hover:border-primary/40"}`}><div className="text-2xl font-bold">{counts[status]}</div><div className="text-xs text-muted-foreground">{statusLabels[status]}</div></button>)}
-            <div className="rounded-lg border bg-secondary/20 p-3"><div className="text-2xl font-bold">{approved.length}</div><div className="text-xs text-muted-foreground">Approved to save</div></div>
-          </div>
-          <div className="grid gap-6 xl:grid-cols-[minmax(280px,380px)_minmax(0,1fr)]">
-            <Card className="min-w-0">
-              <CardHeader className="space-y-3">
-                <div className="flex items-center justify-between"><CardTitle className="text-lg">Manifest</CardTitle><Badge variant="outline" className="font-mono">{manifest.hash}</Badge></div>
-                <CardDescription>{manifest.sourceCounts.eligible} eligible · {manifest.sourceCounts.secret} secret · {manifest.sourceCounts.nonCanonical} non-canonical · {manifest.sourceCounts.otherRealm} outside this realm</CardDescription>
-                <div className="flex gap-2"><div className="relative flex-1"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search lore…" className="pl-8" /></div><Button variant="outline" size="icon" onClick={() => setFilter("all")} title="Show all statuses"><Filter className="h-4 w-4" /></Button></div>
-              </CardHeader>
-              <CardContent className="max-h-[720px] space-y-2 overflow-y-auto">
-                {visible.map((item) => <button key={item.entryId} onClick={() => setSelectedEntry(item.entryId)} className={`w-full rounded-md border p-3 text-left ${selectedEntry === item.entryId ? "border-primary bg-primary/5" : "hover:bg-secondary/40"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate font-medium">{item.name}</div><div className="text-xs capitalize text-muted-foreground">{item.type.replaceAll("_", " ")}</div></div><StatusBadge status={item.status} /></div>{item.reason && <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{item.reason}</p>}</button>)}
-                {!visible.length && <p className="py-8 text-center text-sm text-muted-foreground">No manifest records match this view.</p>}
-              </CardContent>
-            </Card>
-            <div className="min-w-0 space-y-6">
-              <MapPreview mapId={selectedMapId} manifest={manifest} selected={selectedEntry} placing={placing} onSelect={setSelectedEntry} onPlace={(point) => { if (selected && loreOverlayDefinitions[selected.kind].shape === "marker" && !selected.locked) patch(selected.entryId, { geometry: [point], approved: false }); setPlacing(false); }} />
-              {selected ? (
-                <Card>
-                  <CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{selected.name}</CardTitle><CardDescription className="mt-1 capitalize">{selected.type.replaceAll("_", " ")} · {selected.source ?? "no source"} placement</CardDescription></div><StatusBadge status={selected.status} /></div></CardHeader>
-                  <CardContent className="space-y-5">
-                    <div className="rounded-md bg-secondary/40 p-3 text-sm"><div className="mb-1 flex items-center gap-1.5 font-medium"><FileKey2 className="h-4 w-4" />Source evidence</div><p className="text-muted-foreground">{selected.evidence}</p>{selected.reason && <p className="mt-2 text-muted-foreground">{selected.reason}</p>}</div>
-                    <div className="grid gap-3 text-sm sm:grid-cols-2"><div><span className="text-muted-foreground">Lore entry</span><div className="font-mono text-xs">{selected.entryId}</div></div><div><span className="text-muted-foreground">Permanent parent</span><div>{selected.parentId ? manifest.items.find((i) => i.entryId === selected.parentId)?.name ?? selected.parentId : "None"}</div></div><div><span className="text-muted-foreground">Valid from</span><div>{selected.from ?? "Unbounded"}</div></div><div><span className="text-muted-foreground">Valid to</span><div>{selected.to ?? "Unbounded"}</div></div></div>
-                    {selected.status === "placed" ? <div className="flex items-center gap-2 rounded-md border p-3 text-sm"><Lock className="h-4 w-4" /><span>Existing placement is preserved. Edit its geometry in the existing Atlas.</span><Button size="sm" variant="outline" asChild className="ml-auto"><Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: selectedMapId }} search={{}}>Open existing Atlas</Link></Button></div> : selected.status === "conflict" ? <div className="rounded-md border border-destructive/30 p-3 text-sm text-muted-foreground">V2 cannot safely write this record. Resolve the source conflict first; manual overrides are disabled.</div> : canEdit ? (
-                      <>
-                        <GeometryEditor item={selected} disabled={selected.locked} onChange={(geometry) => patch(selected.entryId, { geometry, approved: false })} />
-                        <div className="flex flex-wrap gap-2">
-                          {loreOverlayDefinitions[selected.kind].shape === "marker" && <Button variant="outline" disabled={selected.locked || placing} onClick={() => setPlacing(true)}><MousePointer2 className="mr-1.5 h-4 w-4" />{placing ? "Click map…" : "Place on map"}</Button>}
-                          <Button variant="outline" onClick={() => patch(selected.entryId, { locked: !selected.locked, approved: selected.locked ? false : selected.approved })}>{selected.locked ? <Unlock className="mr-1.5 h-4 w-4" /> : <Lock className="mr-1.5 h-4 w-4" />}{selected.locked ? "Unlock geometry" : "Lock geometry"}</Button>
-                          <Button variant="outline" disabled={!selected.geometry || !selected.locked} onClick={() => patch(selected.entryId, { approved: !selected.approved })}><Check className="mr-1.5 h-4 w-4" />{selected.approved ? "Remove approval" : "Approve placement"}</Button>
-                          <Button variant="ghost" onClick={() => patch(selected.entryId, { excluded: selected.status !== "excluded", approved: false })}>{selected.status === "excluded" ? "Restore record" : "Exclude from map"}</Button>
-                          <Button variant="ghost" onClick={() => setOverrides((current) => { const next = { ...current }; delete next[selected.entryId]; return next; })}><RotateCcw className="mr-1.5 h-4 w-4" />Reset draft</Button>
-                        </div>
-                      </>
-                    ) : <p className="text-sm text-muted-foreground">You need an editor or owner role to review placements.</p>}
-                  </CardContent>
-                </Card>
-              ) : <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">Select a manifest record to inspect its evidence and review geometry.</CardContent></Card>}
+    );
+  return (
+    <div className="min-h-full bg-background">
+      <header className="border-b bg-card/60">
+        <div className="mx-auto flex max-w-[1700px] flex-wrap items-center justify-between gap-4 px-4 py-5 md:px-7">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button variant="ghost" size="icon" asChild>
+              <Link
+                to="/p/$projectId/atlas"
+                params={{ projectId }}
+                aria-label="Back to existing Atlas"
+              >
+                <ArrowLeft />
+              </Link>
+            </Button>
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="eyebrow">Atlas V2</p>
+                <Badge
+                  variant="outline"
+                  className="border-sky-500/30 text-sky-700 dark:text-sky-300"
+                >
+                  Lore compiler
+                </Badge>
+              </div>
+              <h1 className="mt-1 font-display text-2xl md:text-3xl">
+                Build the map from what is already known.
+              </h1>
             </div>
           </div>
-          <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur">
-            <div className="text-sm"><span className="font-medium">{approved.length} approved new or V2-owned placement(s)</span><p className="text-xs text-muted-foreground">Saving never deletes features or rewrites canonical lore. Existing Atlas placements are skipped.</p></div>
-            <div className="flex gap-2"><Button variant="outline" onClick={() => source.refetch()} disabled={source.isFetching}>Refresh source</Button><Button onClick={save} disabled={!canEdit || saving || !approved.length}>{saving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Save className="mr-1.5 h-4 w-4" />}Save approved placements</Button></div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="atlas-v2-map">
+              World map
+            </label>
+            <select
+              id="atlas-v2-map"
+              className="min-h-11 max-w-72 rounded-md border bg-background px-3 text-sm"
+              value={selectedMapId}
+              onChange={(e) => chooseMap(e.target.value)}
+            >
+              {eligibleMaps.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+            {selectedMap && (
+              <Button variant="outline" asChild>
+                <Link
+                  to="/p/$projectId/atlas/$mapId"
+                  params={{ projectId, mapId: selectedMap.id }}
+                  search={{ focus: undefined }}
+                >
+                  Open existing Atlas
+                  <ExternalLink />
+                </Link>
+              </Button>
+            )}
           </div>
-        </>
+        </div>
+      </header>
+      {!selectedMap ? (
+        <div className="mx-auto max-w-2xl px-5 py-20 text-center">
+          <MapIcon className="mx-auto size-10 text-muted-foreground" />
+          <h2 className="mt-4 font-display text-2xl">Choose a world map to begin</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Atlas V2 compiles placements onto an existing map with a world assignment. Your current
+            Atlas and maps are unchanged.
+          </p>
+          <Button className="mt-5" asChild>
+            <Link to="/p/$projectId/atlas" params={{ projectId }}>
+              Set up a map in Atlas
+              <ChevronRight />
+            </Link>
+          </Button>
+        </div>
+      ) : (
+        <main className="mx-auto max-w-[1700px] px-4 py-5 md:px-7">
+          <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {(["placed", "candidate", "unresolved", "conflict", "excluded"] as const).map(
+              (status) => (
+                <button
+                  key={status}
+                  onClick={() => setFilter(status)}
+                  className={cn(
+                    "rounded-xl border bg-card p-3 text-left transition hover:border-primary/50",
+                    filter === status && "ring-2 ring-primary/30",
+                  )}
+                >
+                  <p className="text-xs text-muted-foreground">{statusLabel[status]}</p>
+                  <p className="mt-1 font-display text-2xl">{counts[status]}</p>
+                </button>
+              ),
+            )}
+            <div className="col-span-2 rounded-xl border bg-card p-3 sm:col-span-1">
+              <p className="text-xs text-muted-foreground">Approved to save</p>
+              <p className="mt-1 font-display text-2xl">{approved.length}</p>
+            </div>
+          </section>
+          <div className="mt-4 grid items-start gap-4 xl:grid-cols-[390px_minmax(0,1fr)]">
+            <section className="overflow-hidden rounded-2xl border bg-card">
+              <div className="border-b p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-semibold">Placement manifest</h2>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Every eligible public, canonical geographic entry
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Rebuild from current lore"
+                    onClick={() => void source.refetch()}
+                    disabled={source.isFetching}
+                  >
+                    <RefreshCw className={source.isFetching ? "animate-spin" : ""} />
+                  </Button>
+                </div>
+                <div className="relative mt-3">
+                  <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+                  <Input
+                    className="pl-9"
+                    placeholder="Search names or types"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </div>
+                <div className="mt-2 flex gap-1 overflow-x-auto pb-1">
+                  {(
+                    ["all", "unresolved", "candidate", "placed", "conflict", "excluded"] as const
+                  ).map((value) => (
+                    <Button
+                      key={value}
+                      size="sm"
+                      variant={filter === value ? "secondary" : "ghost"}
+                      className="shrink-0"
+                      onClick={() => setFilter(value)}
+                    >
+                      {value === "all" ? "All" : statusLabel[value]}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <div className="max-h-[68vh] min-h-72 overflow-y-auto">
+                {source.isLoading ? (
+                  <div className="grid min-h-72 place-items-center">
+                    <Loader2 className="animate-spin text-primary" />
+                  </div>
+                ) : source.error ? (
+                  <div className="p-5 text-sm text-destructive">{source.error.message}</div>
+                ) : visible.length ? (
+                  visible.map((item) => (
+                    <button
+                      key={item.entryId}
+                      onClick={() => setSelectedId(item.entryId)}
+                      className={cn(
+                        "flex w-full items-start gap-3 border-b px-3 py-3 text-left transition hover:bg-accent/60",
+                        selectedId === item.entryId && "bg-accent",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "mt-1 size-2 shrink-0 rounded-full",
+                          item.status === "placed"
+                            ? "bg-emerald-500"
+                            : item.status === "candidate"
+                              ? "bg-sky-500"
+                              : item.status === "conflict"
+                                ? "bg-destructive"
+                                : item.status === "unresolved"
+                                  ? "bg-amber-500"
+                                  : "bg-muted-foreground",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-medium">{item.name}</span>
+                          {item.locked && (
+                            <Lock className="size-3 shrink-0 text-muted-foreground" />
+                          )}
+                        </span>
+                        <span className="mt-1 block text-xs capitalize text-muted-foreground">
+                          {item.type} · {loreOverlayDefinitions[item.kind].label}
+                        </span>
+                        {item.reason && (
+                          <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">
+                            {item.reason}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  ))
+                ) : (
+                  <p className="p-6 text-sm text-muted-foreground">No entries match this view.</p>
+                )}
+              </div>
+              <div className="border-t bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                {manifest?.sourceCounts.otherRealm ?? 0} other-world ·{" "}
+                {manifest?.sourceCounts.draft ?? 0} non-canonical ·{" "}
+                {manifest?.sourceCounts.secret ?? 0} secret records omitted
+              </div>
+            </section>
+            <div className="grid gap-4">
+              <section className="overflow-hidden rounded-2xl border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                  <div>
+                    <h2 className="font-semibold">{selectedMap.name}</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Normalized image coordinates · existing artwork and coastlines stay unchanged
+                    </p>
+                  </div>
+                  <Badge variant="outline">{manifest?.items.length ?? 0} manifest records</Badge>
+                </div>
+                <div
+                  className="relative min-h-80 overflow-hidden bg-muted/30 lg:min-h-[480px]"
+                  onClick={pointFromEvent}
+                  role={
+                    selected && loreOverlayDefinitions[selected.kind].shape === "marker"
+                      ? "button"
+                      : undefined
+                  }
+                  tabIndex={
+                    selected && loreOverlayDefinitions[selected.kind].shape === "marker"
+                      ? 0
+                      : undefined
+                  }
+                  aria-label={selected ? `Place ${selected.name} on the map` : undefined}
+                >
+                  {artUrl ? (
+                    <img
+                      src={artUrl}
+                      alt={`${selectedMap.name} artwork`}
+                      className="block h-auto w-full select-none"
+                      draggable={false}
+                    />
+                  ) : (
+                    <div className="grid min-h-80 place-items-center text-center text-sm text-muted-foreground lg:min-h-[480px]">
+                      <div>
+                        <MapIcon className="mx-auto mb-2 size-8" />
+                        <p>No artwork on this map.</p>
+                        <p>Coordinates can still be reviewed in the inspector.</p>
+                      </div>
+                    </div>
+                  )}
+                  {manifest?.items
+                    .filter((i) => i.status === "placed" || i.status === "candidate")
+                    .map((item) => (
+                      <Geometry
+                        key={item.entryId}
+                        item={item}
+                        onClick={() => setSelectedId(item.entryId)}
+                      />
+                    ))}
+                  {selected &&
+                    loreOverlayDefinitions[selected.kind].shape === "marker" &&
+                    canEdit &&
+                    !selected.locked &&
+                    selected.source !== "existing" && (
+                      <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border bg-background/95 px-3 py-2 text-xs shadow">
+                        <MapPin className="mr-1 inline size-3 text-primary" />
+                        Click a position for {selected.name}
+                      </div>
+                    )}
+                </div>
+              </section>
+              <section className="rounded-2xl border bg-card">
+                {selected ? (
+                  <div>
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-display text-2xl">{selected.name}</h2>
+                          <Badge className={statusStyle[selected.status]} variant="outline">
+                            {statusLabel[selected.status]}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-xs capitalize text-muted-foreground">
+                          {selected.type} · {loreOverlayDefinitions[selected.kind].label}
+                          {selected.parentId &&
+                          manifest?.items.find((i) => i.entryId === selected.parentId)
+                            ? ` · inside ${manifest.items.find((i) => i.entryId === selected.parentId)?.name}`
+                            : ""}
+                        </p>
+                      </div>
+                      <div className="flex gap-1">
+                        {selected.source !== "existing" && selected.status !== "conflict" && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={selected.locked ? "Unlock draft" : "Lock draft"}
+                              onClick={() => change(selected, { locked: !selected.locked })}
+                            >
+                              {selected.locked ? <Unlock /> : <Lock />}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Reset draft"
+                              onClick={() =>
+                                setOverrides((current) => {
+                                  const next = { ...current };
+                                  delete next[selected.entryId];
+                                  return next;
+                                })
+                              }
+                            >
+                              <RefreshCw />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_260px]">
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Source evidence
+                        </h3>
+                        <p className="mt-1 text-sm">{selected.evidence}</p>
+                        {selected.reason && (
+                          <div
+                            className={cn(
+                              "mt-3 rounded-lg border p-3 text-sm",
+                              selected.status === "conflict"
+                                ? "border-destructive/30 bg-destructive/5"
+                                : "border-amber-500/30 bg-amber-500/5",
+                            )}
+                          >
+                            <AlertTriangle className="mr-1 inline size-4" />
+                            {selected.reason}
+                          </div>
+                        )}
+                        <div className="mt-4">
+                          <div className="mb-2 flex items-center justify-between">
+                            <label
+                              htmlFor="geometry"
+                              className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                            >
+                              Draft geometry
+                            </label>
+                            <span className="text-xs text-muted-foreground">
+                              0 = west/north · 1 = east/south
+                            </span>
+                          </div>
+                          <Textarea
+                            id="geometry"
+                            rows={4}
+                            value={geometryText}
+                            disabled={
+                              !canEdit ||
+                              selected.locked ||
+                              selected.source === "existing" ||
+                              selected.status === "conflict"
+                            }
+                            onChange={(e) => setGeometryText(e.target.value)}
+                            placeholder={
+                              loreOverlayDefinitions[selected.kind].shape === "marker"
+                                ? "Click the map, or enter [[0.42, 0.31]]"
+                                : "Enter normalized JSON coordinates"
+                            }
+                            className="font-mono text-xs"
+                          />
+                          {selected.source !== "existing" && selected.status !== "conflict" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="mt-2"
+                              disabled={!canEdit || selected.locked}
+                              onClick={applyGeometry}
+                            >
+                              Apply geometry
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="space-y-3 rounded-xl bg-muted/30 p-3 text-sm">
+                        <div>
+                          <p className="text-xs text-muted-foreground">Chronology</p>
+                          <p>
+                            {selected.from ?? "−∞"} → {selected.to ?? "∞"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground">Placement source</p>
+                          <p className="capitalize">{selected.source ?? "Not placed"}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground">Manifest fingerprint</p>
+                          <p className="font-mono text-xs">{manifest?.hash}</p>
+                        </div>
+                        {canEdit &&
+                          selected.source !== "existing" &&
+                          selected.status !== "conflict" && (
+                            <div className="space-y-2 pt-2">
+                              {selected.status === "excluded" ? (
+                                <Button
+                                  variant="outline"
+                                  className="w-full"
+                                  onClick={() => change(selected, { excluded: false })}
+                                >
+                                  <RefreshCw />
+                                  Restore entry
+                                </Button>
+                              ) : (
+                                <>
+                                  <Button
+                                    className="w-full"
+                                    disabled={!selected.geometry}
+                                    onClick={() =>
+                                      change(selected, {
+                                        approved: !selected.approved,
+                                        excluded: false,
+                                      })
+                                    }
+                                  >
+                                    {selected.approved ? (
+                                      <>
+                                        <X />
+                                        Remove approval
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Check />
+                                        Approve placement
+                                      </>
+                                    )}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    className="w-full"
+                                    onClick={() =>
+                                      change(selected, { excluded: true, approved: false })
+                                    }
+                                  >
+                                    Exclude from this map
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        {selected.source === "existing" && (
+                          <Button variant="outline" className="w-full" asChild>
+                            <Link
+                              to="/p/$projectId/atlas/$mapId"
+                              params={{ projectId, mapId: selectedMap.id }}
+                              search={{ focus: selected.entryId }}
+                            >
+                              Edit in existing Atlas
+                              <ExternalLink />
+                            </Link>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid min-h-56 place-items-center p-8 text-center">
+                    <div>
+                      <CircleHelp className="mx-auto size-8 text-muted-foreground" />
+                      <h2 className="mt-3 font-semibold">Select a lore entry</h2>
+                      <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                        Review its evidence, place or repair its draft geometry, then approve it
+                        explicitly. Nothing becomes a map feature until you save.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+          <footer className="sticky bottom-3 z-20 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-background/95 p-3 shadow-xl backdrop-blur">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Layers3 className="size-4" />
+              <span>
+                Approvals save as linked map features. Lore, artwork and legacy placements are never
+                overwritten.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {approved.length > 0 && (
+                <span className="text-sm">
+                  <CheckCircle2 className="mr-1 inline size-4 text-emerald-600" />
+                  {approved.length} ready
+                </span>
+              )}
+              <Button disabled={!canEdit || !approved.length || saving} onClick={() => void save()}>
+                {saving ? <Loader2 className="animate-spin" /> : <Save />}Save approved placements
+              </Button>
+            </div>
+          </footer>
+        </main>
       )}
     </div>
   );
