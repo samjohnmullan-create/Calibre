@@ -1,3 +1,8 @@
+import {repairNamedBiomeZones} from "../atlas-named-world-import";
+import {namedCatalog,materializeNamedGeography} from "../atlas-named-geography";
+import {readGeographicRealmData} from "../geographic-realm-data";
+import type {WorldPlan} from "../world-plan";
+import {canRenderGuided,guidedDraftSchema,type GuidedDraft} from "../atlas-guided-draft";
 import {readNamedCatalog,recoverAuthoredNamedRegions} from "../atlas-named-geography-data";
 import {regionPayloadBytes} from "../atlas-region-vectors";
 import {MAX_NAMED_AREA_BYTES,MAX_NAMED_STAGE_BYTES} from "../atlas-named-geography-schema";
@@ -69,6 +74,28 @@ export const changeGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([
    return {ok:true as const,current:await store.appendGuidedRevision(scope,data.expected,next)};
   }catch(e){return {ok:false as const,error:message(e)};}
  });
+/** Repair a saved draft as a new immutable revision, without a paid request. */
+async function repairBiomes(db:SupabaseClient<Database>,projectId:string,draft:GuidedDraft,plan:WorldPlan){
+ if(!draft.namedGeography?.approved||!plan.customBiomes?.length)return plan;
+ const {entries,edges}=await readGeographicRealmData(db,projectId,true);
+ const named=materializeNamedGeography(draft.namedGeography,draft.request.approvedCoastlines,namedCatalog(entries,edges,draft.request.focusEntryId,draft.request.approvedCoastlines));
+ if(!named)throw Error("Approved named geography is unavailable.");
+ return repairNamedBiomeZones(plan,named,entries,edges);
+}
+export const repairGuidedAtlasBiomes=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(edit)
+ .handler(async({data,context})=>{
+  try{
+   await checkRole(context,data.projectId);
+   const store=await import("./atlas-guided-draft.server"),scope={projectId:data.projectId,userId:context.userId};
+   const current=await store.readGuidedRevision(scope);
+   if(!current||current.revision!==data.expected||!canRenderGuided(current.draft))throw Error("The saved draft changed or is not ready for artwork. Refresh first.");
+   const physical=await repairBiomes(context.supabase,data.projectId,current.draft,current.draft.physical);
+   if(physical===current.draft.physical)return {ok:true as const,current,changed:false};
+   const next=guidedDraftSchema.parse({...current.draft,physical,finalArtwork:undefined,error:null});
+   await checkRole(context,data.projectId);
+   return {ok:true as const,current:await store.appendGuidedRevision(scope,current.revision,next),changed:true};
+  }catch(e){return {ok:false as const,error:message(e)};}
+ });
 /** A foreground paid planning checkpoint. Reserve the revision BEFORE the
  * existing coin reservation/provider call. Persist success inside charged()
  * so a confirmed save failure follows the existing refund path. */
@@ -93,7 +120,8 @@ export const planGuidedAtlasDraft=createServerFn({method:"POST"}).middleware([re
     const planned=data.stage?await (await import("./atlas-staged-spark.server")).executeStagedSpark(prepared.payload,running.draft,data.stage,mode):await executeWorldPlanning(prepared.payload,mode);
     if(!planned.ok)return planned;
     await checkRole(context,data.projectId);
-    const done=data.stage?finishGuidedLayerPlanning(running.draft,id,planned.plan,null):finishGuidedPlanning(running.draft,id,planned.plan,null);
+    const physical=data.stage==="biomes"||!data.stage?await repairBiomes(context.supabase,data.projectId,running.draft,planned.plan):planned.plan;
+    const done=data.stage?finishGuidedLayerPlanning(running.draft,id,physical,null):finishGuidedPlanning(running.draft,id,physical,null);
     return {ok:true as const,current:await store.appendGuidedRevision(scope,running.revision,done)};
    });
    if(!result.ok)throw Error(result.error);

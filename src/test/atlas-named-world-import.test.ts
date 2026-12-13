@@ -13,7 +13,7 @@ import {namedRoutesSchema} from "@/lib/ek/atlas-named-routes-schema";
 import {namedWaterTargets,refreshNamedWater} from "@/lib/ek/atlas-named-water";
 import {makeWorldPlan,type WorldPlan} from "@/lib/ek/world-plan";
 import type {InspectorInput} from "@/lib/ek/atlas-world-inspector";
-import {compileNamedWorldImport,assertNamedWorldTarget,verifyNamedImportFeatures} from "@/lib/ek/atlas-named-world-import";
+import {compileNamedWorldImport,assertNamedWorldTarget,verifyNamedImportFeatures,repairNamedBiomeZones} from "@/lib/ek/atlas-named-world-import";
 import {generationOverlaysSchema} from "@/lib/ek/atlas-overlay-proposals";
 const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const world=uid(1),realm=uid(2),otherWorld=uid(3),otherRealm=uid(4),main=uid(5),island=uid(6),north=uid(7),region=uid(8),state=uid(9),lake=uid(10),a=uid(11),b=uid(12),road=uid(13),forest=uid(14),species=uid(15),secret=uid(16);
@@ -87,6 +87,25 @@ describe("complete named world transfer",()=>{
   expect(f.features.map(f=>f.entryId)).toEqual([forest]);expect(f.features[0].geometry).toEqual(zone);
   expect(result.omitted).toHaveLength(0);
   expect(()=>compileNamedWorldImport({...accepted,biomes:[{...accepted.biomes[0],pts:box(.68,.28,.03,.05)}]},entries,edges,bodies)).toThrow(/parent continent/);
+ });
+ it("repairs a saved biome draft without relocating zones or changing other physical layers",()=>{
+  const p=transferPlan(),biome={id:"lore:"+forest,entryId:forest,name:"Named Forest",kind:"temperate_forest",fantasy:false,color:"#73956b",look:"Reviewed forest appearance"};
+  const zone=(pts:Pt[])=>({kind:biome.id,fantasy:false,pts,reason:"Reviewed authored biome"});
+  const valid=zone(box(.15,.38,.04,.06)),partial=zone(box(.08,.30,.10,.06)),wrong=zone(box(.68,.28,.03,.05)),natural={kind:"grassland",fantasy:false,pts:box(.68,.28,.03,.05),reason:"Natural"};
+  const saved={...p,customBiomes:[biome],biomes:[valid,partial,wrong,natural]},before=JSON.stringify(saved);
+  const repaired=repairNamedBiomeZones(saved,named,entries,edges);
+  expect(repaired.biomes).toHaveLength(3);
+  expect(repaired.biomes[0]).toEqual(valid);expect(repaired.biomes[2]).toEqual(natural);
+  expect(repaired.biomes[1].pts.every(pt=>pt[0]>=.10)).toBe(true);
+  expect(repaired.biomeZoneReview?.adjusted).toEqual(["Named Forest"]);
+  expect(repaired.biomeZoneReview?.omitted).toEqual([{kind:"Named Forest",reason:"outside-parent-continent"}]);
+  expect(repaired.landmasses).toEqual(saved.landmasses);expect(repaired.lakes).toEqual(saved.lakes);expect(repaired.elevation).toEqual(saved.elevation);
+  expect(JSON.stringify(saved)).toBe(before);
+  expect(()=>compileNamedWorldImport(repaired,entries,edges,bodies)).not.toThrow();
+  expect(repairNamedBiomeZones(repaired,named,entries,edges)).toBe(repaired);
+  const onlyWrong=repairNamedBiomeZones({...saved,biomes:[wrong,natural]},named,entries,edges);
+  expect(onlyWrong.biomes).toEqual([natural]);expect(onlyWrong.customBiomes).toBeUndefined();
+  expect(compileNamedWorldImport(onlyWrong,entries,edges,bodies).omitted.some(e=>e.entryId===forest)).toBe(true);
  });
  it("reads back the exact complete feature multiset, rejecting missing or modified geometry and route metadata",()=>{
   const manifest=compileNamedWorldImport(transferPlan(),entries,edges,bodies),layerIds=new Map(manifest.layers.map((l,i)=>[l.key,"layer-"+i]));

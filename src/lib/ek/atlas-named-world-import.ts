@@ -13,6 +13,7 @@ import {loreOverlayKinds,loreOverlayDefinitions,validateLorePlacements,type Bind
 import {regionBoundaryWithin} from "./atlas-region-vectors";
 import {polygonArea} from "./landmass";
 import polygonClipping from "polygon-clipping";
+import {clipBiomeProposalToDryLand,MAX_BIOME_ZONE_TOTAL} from "./map-biome-clipping";
 
 type Definition={key:string;name:string;category:string;color:string};
 export type ImportFeature={entryId:string|null;kind:"area"|"marker"|"line";geometry:Pt[];label:string|null;note:string;from:number|null;to:number|null;style:Record<string,unknown>};
@@ -46,6 +47,33 @@ function dryBiome(zone:Pt[],rings:Pt[][],lakes:Pt[][]){
   const close=(r:Pt[])=>[[...r,r[0]]];
   return lakes.every(l=>polygonClipping.intersection(close(zone),close(l)).every(p=>polygonArea(p[0])-p.slice(1).reduce((n,h)=>n+polygonArea(h),0)<1e-9));
  }catch{return false;}
+}
+/** Reconcile only authored biome geometry against live canonical parent land.
+ * Never relocate a zone into an unrelated continent or change its lore identity.
+ * Keep all other physical layers and valid geometry exactly as reviewed. */
+export function repairNamedBiomeZones(plan:WorldPlan,named:NonNullable<NonNullable<WorldPlan["generationOverlays"]>["namedGeography"]>,entries:readonly SiteEntry[],edges:readonly LocationEdge[]):WorldPlan{
+ const graph=inspectWorldGraph(entries,edges,named.worldEntryId,named.realmId);
+ const lakes=plan.lakes.map(l=>l.pts),zones:WorldPlan["biomes"]=[],adjusted:string[]=[],omitted:NonNullable<WorldPlan["biomeZoneReview"]>["omitted"]=[];
+ let vertices=plan.biomes.reduce((n,z)=>n+z.pts.length,0);
+ for(const zone of plan.biomes){
+  const custom=plan.customBiomes?.find(c=>c.id===zone.kind);
+  if(!custom){zones.push(zone);continue;}
+  const e=graph.byId.get(custom.entryId),r=graph.resolved.get(custom.entryId);
+  if(!e||graph.conflicts.has(e.id)||e.type!=="biome"||r?.realmId!==named.realmId||!r.ancestors.has(named.worldEntryId))throw Error("A named biome has a missing or conflicting world home. Reconcile its lore in the World Inspector.");
+  const rings=named.continents.filter(c=>r.ancestors.has(c.entryId)).map(c=>c.geometry),name=e.name.slice(0,80);
+  if(dryBiome(zone.pts,rings,lakes)){zones.push(zone);continue;}
+  const clipped=clipBiomeProposalToDryLand(zone.pts,rings,lakes);
+  vertices-=zone.pts.length;
+  if(!clipped||polygonArea(clipped)<Math.max(.00004,polygonArea(zone.pts)*.30)||!dryBiome(clipped,rings,lakes)){
+   omitted.push({kind:name,reason:"outside-parent-continent"});continue;
+  }
+  if(vertices+clipped.length>MAX_BIOME_ZONE_TOTAL){omitted.push({kind:name,reason:"geometry-budget"});continue;}
+  vertices+=clipped.length;adjusted.push(name);zones.push({...zone,pts:clipped});
+ }
+ if(!adjusted.length&&!omitted.length)return plan;
+ const previous=plan.biomeZoneReview;
+ const customBiomes=plan.customBiomes?.filter(c=>zones.some(z=>z.kind===c.id));
+ return worldPlanInputSchema.parse({...plan,biomes:zones,customBiomes:customBiomes?.length?customBiomes:undefined,biomeZoneReview:{accepted:zones.length,adjusted:[...adjusted,...(previous?.adjusted??[])].slice(0,40),omitted:[...omitted,...(previous?.omitted??[])].slice(0,40)}});
 }
 export function assertNamedWorldTarget(plan:WorldPlan,target:{realmId:string|null;worldEntryId:string|null;scale:string;parentId:string|null;editing:boolean}){
  const named=plan.generationOverlays?.namedGeography;if(!named)return;
@@ -120,7 +148,7 @@ export function compileNamedWorldImport(plan:WorldPlan,entries:readonly SiteEntr
   const e=checked(custom.entryId),r=graph.resolved.get(e.id);
   if(e.type!=="biome"||r?.realmId!==named.realmId||!r.ancestors.has(named.worldEntryId))throw Error("A named biome's lore identity or world changed.");
   const parentRings=named.continents.filter(c=>r.ancestors.has(c.entryId)).map(c=>c.geometry);
-  if(!dryBiome(zone.pts,parentRings,plan.lakes.map(l=>l.pts)))throw Error("A named biome no longer fits approved dry land in its parent continent.");
+  if(!dryBiome(zone.pts,parentRings,plan.lakes.map(l=>l.pts)))throw Error(e.name+" no longer fits approved dry land in its parent continent. Use Repair named biomes · free in Artwork & import, then retry.");
   area(layer("named-biomes","biomes","Lore named biomes","#73956b"),e.id,zone.pts,"Accepted authored biome zone; exact physical geometry retained.",{fill:.12});
  }
  if(placements?.items.length){
