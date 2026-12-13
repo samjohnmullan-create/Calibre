@@ -112,7 +112,7 @@ function LayerPreview({draft,view,blocked,onSaveClimate,onFeedback}:{draft:Guide
 }
 import {atlasFinalLabel,atlasFinalRequestLabel,type AtlasFinalArtist,type AtlasFinalRenderSettings} from "@/lib/ek/atlas-final-artwork";
 import {StylePicker} from "./StylePicker";
-export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,disabled,onRender,onBusy}:{projectId:string;owner:string|null;previewed?:boolean;presentation:GuidedPresentation|null;disabled:boolean;onRender:(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:AtlasFinalRenderSettings)=>Promise<void>;onBusy:(busy:boolean)=>void}){
+export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,disabled,renderStatus,renderError,onRender,onBusy}:{projectId:string;owner:string|null;previewed?:boolean;presentation:GuidedPresentation|null;disabled:boolean;renderStatus?:string;renderError?:string;onRender:(revision:GuidedRevision,local:boolean|AtlasFinalArtist|"saved"|"source",artwork?:AtlasFinalRenderSettings)=>Promise<void>;onBusy:(busy:boolean)=>void}){
  const qc=useQueryClient(),get=useServerFn(getGuidedAtlasDraft),change=useServerFn(changeGuidedAtlasDraft),plan=useServerFn(planGuidedAtlasDraft),regionImage=useServerFn(generateAtlasRegionOverlay),namedPlan=useServerFn(planNamedAtlasGeography),getOriginal=useServerFn(getAtlasFinalArtwork),previewEnvironment=useServerFn(previewAtlasEnvironment);
  const [sourcePreview,setSourcePreview]=useState<{id:string;url:string}|null>(null);
  const key=["atlas-guided-workspace",owner,projectId] as const;
@@ -125,6 +125,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
  const [environmentChoice,setEnvironmentChoice]=useState<AtlasEnvironmentStyle|null>(null);
  const environment=environmentChoice??draft?.finalArtwork?.environment??DEFAULT_ATLAS_ENVIRONMENT;
  const [colourGuide,setColourGuide]=useState<{key:string;source:string}|null>(null);
+ const [confirmRevision,setConfirmRevision]=useState<number|null>(null);
  const colourKey=JSON.stringify([scope,row?.revision,environment]);
  const finalSettings:AtlasFinalRenderSettings={styleRef:finalStyle,direction:artDirection,environment};
  function changeEnvironment<K extends keyof AtlasEnvironmentStyle>(key:K,value:AtlasEnvironmentStyle[K]){setEnvironmentChoice({...environment,[key]:value});setColourGuide(null);}
@@ -135,7 +136,7 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
  const repairBiomes=useServerFn(repairGuidedAtlasBiomes);
  const reviewSites=useServerFn(reviewNamedAtlasSites),reviewRoutes=useServerFn(reviewNamedAtlasRoutes),reviewWater=useServerFn(reviewNamedAtlasWater);
  const working=useRef(false),currentScope=useRef(scope);
- useEffect(()=>{if(currentScope.current!==scope){currentScope.current=scope;setBusy(false);setNotice("");setError("");setView("coastlines");setArtistChoice(null);setStyleChoice(null);setArtDirection("");setEnvironmentChoice(null);setColourGuide(null);working.current=false;}},[scope]);
+ useEffect(()=>{if(currentScope.current!==scope){currentScope.current=scope;setBusy(false);setNotice("");setError("");setView("coastlines");setArtistChoice(null);setStyleChoice(null);setArtDirection("");setEnvironmentChoice(null);setColourGuide(null);setConfirmRevision(null);working.current=false;}},[scope]);
  useEffect(()=>{if(!draft?.physical)setView("coastlines");},[!!draft?.physical]);
  function accept(current:GuidedRevision){
   qc.setQueryData<Awaited<ReturnType<typeof get>>>(key,prev=>({current,history:[{revision:current.revision,createdAt:current.createdAt,coastlineLocked:current.draft.coastlineLocked,physical:!!current.draft.physical,approved:current.draft.approved.length,planning:!!current.draft.planning},...(prev?.history??[]).filter(h=>h.revision!==current.revision)].slice(0,12)}));
@@ -305,7 +306,14 @@ export function AtlasGuidedWorkspace({projectId,owner,previewed,presentation,dis
       <Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={blocked} onClick={openColourGuide}>Preview exact artist colour guide · free</Button>
       {colourGuide?.key===colourKey&&<div className="space-y-1"><img src={colourGuide.source} alt="The registered climate and coastal colour reference sent to the image model" className="block w-full rounded border"/><p className="text-xs text-muted-foreground">This is the actual full-colour input to the artist, not the final illustrated artwork. The selected art medium may use more muted tones.</p></div>}
       <label className="block space-y-1 text-xs"><span>Extra visual direction (optional)</span><textarea className="w-full rounded border bg-background p-2 text-sm" rows={2} maxLength={500} disabled={blocked} placeholder="e.g. lush tropical forests, iron-red southern desert, clear aqua coastal shelves" value={artDirection} onChange={e=>setArtDirection(e.target.value)}/></label>
-      <SparkButton type="button" actions={mapCoinActions("4096x2048")} className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked} onClick={()=>{if(window.confirm("Generate final artwork with "+atlasFinalLabel(finalArtist)+" ("+atlasFinalRequestLabel(finalArtist)+") and the chosen style? High-resolution map coins apply. Approved geography remains unchanged."))void onRender(row,finalArtist,finalSettings);}}>Generate final artwork · {atlasFinalLabel(finalArtist)}</SparkButton>
+      {confirmRevision===row.revision?<div className="space-y-2 rounded border p-3" role="group" aria-label="Confirm final artwork generation">
+       <p className="text-sm font-medium">Generate with {atlasFinalLabel(finalArtist)} ({atlasFinalRequestLabel(finalArtist)})?</p>
+       <p className="text-xs text-muted-foreground">High-resolution map coins apply. Your approved geography remains unchanged.</p>
+       <SparkButton type="button" actions={mapCoinActions("4096x2048")} className="w-full min-h-11 whitespace-normal" disabled={blocked} onClick={()=>{setConfirmRevision(null);void onRender(row,finalArtist,finalSettings);}}>Confirm &amp; generate artwork</SparkButton>
+       <Button type="button" variant="outline" className="w-full min-h-11" disabled={blocked} onClick={()=>setConfirmRevision(null)}>Cancel</Button>
+      </div>:<SparkButton type="button" actions={mapCoinActions("4096x2048")} className="w-full h-auto min-h-11 whitespace-normal" disabled={blocked} onClick={()=>setConfirmRevision(row.revision)}>Generate final artwork · {atlasFinalLabel(finalArtist)}</SparkButton>}
+      {renderStatus&&<p role="status" aria-live="polite" className="rounded border p-2 text-sm font-medium">{renderStatus}</p>}
+      {renderError&&<p role="alert" className="rounded border border-destructive/40 p-2 text-sm text-destructive">{renderError}</p>}
       </details>
       <details><summary className="cursor-pointer text-xs">Alternative artwork generator</summary><SparkButton type="button" actions={mapCoinActions(draft.request.size)} variant="outline" className="mt-2 w-full" disabled={blocked} onClick={()=>void onRender(row,false)}>Render with selected legacy model</SparkButton></details>
      </div>}
