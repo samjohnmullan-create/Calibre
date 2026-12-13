@@ -1,27 +1,28 @@
+import { z } from "zod";
 import {
-  loreOverlayDefinitions,
-  type LoreOverlayKind,
-} from "./atlas-lore-binding-schema";
-import {
+  publicCanonical,
   resolveGeographicRealms,
-  validGeographyChronology,
+  permanentLocation,
+  type GeographicEntry,
   type LocationEdge,
 } from "./geographic-realm";
-import { isCanonical, publicCanonical } from "./lore-utils";
-import type { Pt } from "./geometry";
-import { z } from "zod";
+import { loreOverlayDefinitions, type LoreOverlayKind } from "./atlas-lore-binding-schema";
+import { centroid, bbox, pointInPolygon, type Pt } from "./geometry";
 
-export type AtlasV2Entry = {
-  id: string;
-  type: string;
-  name: string;
-  realm_id: string | null;
-  summary: string | null;
-  is_secret: boolean;
-  properties: unknown;
-  start_year: number | null;
-  end_year: number | null;
-  body_text: string | null;
+export const atlasV2ManifestVersion = 2;
+export const atlasV2Statuses = [
+  "placed",
+  "candidate",
+  "unresolved",
+  "excluded",
+  "conflict",
+] as const;
+export type AtlasV2Status = (typeof atlasV2Statuses)[number];
+export type AtlasV2Source = "existing" | "authored" | "parent" | "manual" | null;
+export type AtlasV2Entry = GeographicEntry & {
+  start_year?: number | null;
+  end_year?: number | null;
+  body_text?: string | null;
 };
 export type AtlasV2Feature = {
   id: string;
@@ -30,19 +31,22 @@ export type AtlasV2Feature = {
   geometry: unknown;
   valid_from: number | null;
   valid_to: number | null;
-  is_secret: boolean;
+  is_secret?: boolean;
   style?: unknown;
 };
-export const atlasV2Statuses = ["placed", "candidate", "unresolved", "excluded", "conflict"] as const;
-export type AtlasV2Status = (typeof atlasV2Statuses)[number];
-export type AtlasV2Source = "existing" | "authored" | "parent" | "manual" | null;
+export type AtlasV2Override = {
+  geometry: Pt[] | null;
+  locked: boolean;
+  approved: boolean;
+  excluded: boolean;
+};
 export type AtlasV2ManifestItem = {
   entryId: string;
   name: string;
   type: string;
   kind: LoreOverlayKind;
   parentId: string | null;
-  realmId: string;
+  realmId: string | null;
   status: AtlasV2Status;
   source: AtlasV2Source;
   geometry: Pt[] | null;
@@ -59,93 +63,78 @@ export type AtlasV2Manifest = {
   mapId: string;
   realmId: string;
   items: AtlasV2ManifestItem[];
-  sourceCounts: { eligible: number; secret: number; nonCanonical: number; otherRealm: number };
   hash: string;
+  sourceCounts: { secret: number; draft: number; otherRealm: number };
 };
-const pts = z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]));
 export const atlasV2OverrideSchema = z.object({
-  geometry: pts.nullable(),
+  geometry: z
+    .array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]))
+    .max(8000)
+    .nullable(),
   locked: z.boolean(),
   approved: z.boolean(),
   excluded: z.boolean(),
 });
-export type AtlasV2Override = z.infer<typeof atlasV2OverrideSchema>;
-export type AtlasV2Overrides = Record<string, AtlasV2Override>;
-const OVERRIDE = z.record(z.string(), atlasV2OverrideSchema);
-export function parseAtlasV2Overrides(raw: string | null): AtlasV2Overrides {
-  if (!raw) return {};
-  try {
-    return OVERRIDE.parse(JSON.parse(raw));
-  } catch {
-    return {};
-  }
-}
-function asPoints(value: unknown): Pt[] | null {
-  const r = pts.safeParse(value);
-  return r.success ? r.data : null;
-}
-function eligibleGeometry(kind: LoreOverlayKind, value: unknown) {
-  const p = asPoints(value);
-  if (!p) return null;
-  const shape = loreOverlayDefinitions[kind].shape;
-  return shape === "marker" && p.length === 1
-    ? p
-    : shape === "line" && p.length >= 2
-      ? p
-      : shape === "area" && p.length >= 3
-        ? p
-        : null;
-}
-function area(geometry: Pt[]) {
-  return Math.abs(geometry.reduce((n, p, i) => {
-    const q = geometry[(i + 1) % geometry.length];
-    return n + p[0] * q[1] - q[0] * p[1];
-  }, 0) / 2);
-}
-function inside(point: Pt, polygon: Pt[]) {
-  let result = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[i], b = polygon[j];
-    if ((a[1] > point[1]) !== (b[1] > point[1]) && point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0]) result = !result;
-  }
-  return result;
-}
-/** Stable point inside concave polygons. The bounding-box centre is tried
- * first, then the centroid, then a deterministic internal grid search. */
-export function insideAnchor(geometry: Pt[]): Pt | null {
-  if (geometry.length < 3 || area(geometry) < 1e-8) return null;
-  const xs = geometry.map((p) => p[0]), ys = geometry.map((p) => p[1]);
-  const box: Pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-  if (inside(box, geometry)) return box;
-  const centroid: Pt = [geometry.reduce((n, p) => n + p[0], 0) / geometry.length, geometry.reduce((n, p) => n + p[1], 0) / geometry.length];
-  if (inside(centroid, geometry)) return centroid;
-  for (let y = 1; y < 20; y++) for (let x = 1; x < 20; x++) {
-    const p: Pt = [Math.min(...xs) + ((Math.max(...xs) - Math.min(...xs)) * x) / 20, Math.min(...ys) + ((Math.max(...ys) - Math.min(...ys)) * y) / 20];
-    if (inside(p, geometry)) return p;
-  }
+export const atlasV2OverridesSchema = z.record(z.string(), atlasV2OverrideSchema);
+export type AtlasV2Overrides = z.infer<typeof atlasV2OverridesSchema>;
+
+export const parseAtlasV2Geometry = (kind: LoreOverlayKind, value: unknown): Pt[] | null => {
+  const parsed = z
+    .array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]))
+    .max(8000)
+    .safeParse(value);
+  if (!parsed.success) return null;
+  const shape = loreOverlayDefinitions[kind].shape,
+    g = parsed.data;
+  return (shape === "marker" && g.length === 1) ||
+    (shape === "line" && g.length >= 2) ||
+    (shape === "area" && g.length >= 3)
+    ? g
+    : null;
+};
+export function atlasV2KindForType(type: string): LoreOverlayKind | null {
+  for (const kind of Object.keys(loreOverlayDefinitions) as LoreOverlayKind[])
+    if (loreOverlayDefinitions[kind].types.includes(type)) return kind;
   return null;
 }
-/** Explicit authored locators are opt-in and machine-readable, not guessed from prose. */
-export function authoredGeometry(body: string | null, kind: LoreOverlayKind): Pt[] | null {
-  if (!body) return null;
-  const shape = loreOverlayDefinitions[kind].shape;
-  if (shape === "marker") {
-    const m = body.match(/(?:^|\n)\s*Current normalized map anchor:\s*X\s+(0(?:\.\d+)?|1(?:\.0+)?)\s+Y\s+(0(?:\.\d+)?|1(?:\.0+)?)/i);
-    return m ? [[Number(m[1]), Number(m[2])]] : null;
+/** Only an explicitly labelled current normalized locator is authoritative.
+ * Ordinary prose, lat/long, old-map coordinates and guessed frames are ignored. */
+export function readAtlasV2AuthoredGeometry(body: string, kind: LoreOverlayKind): Pt[] | null {
+  const lines = [
+    ...body.matchAll(/^Current normali[sz]ed map (?:geometry|anchor):\s*([^\n]+)$/gim),
+  ].map((m) => m[1].trim());
+  if (lines.length !== 1) return null;
+  if (loreOverlayDefinitions[kind].shape === "marker") {
+    const point = /^X\s*(0(?:\.\d+)?|1(?:\.0+)?)\s+Y\s*(0(?:\.\d+)?|1(?:\.0+)?)$/i.exec(lines[0]);
+    return point ? [[Number(point[1]), Number(point[2])]] : null;
   }
-  const m = body.match(/(?:^|\n)\s*Current normalized map geometry:\s*(\[[^\n]+\])/i);
-  if (!m) return null;
-  try { return eligibleGeometry(kind, JSON.parse(m[1])); } catch { return null; }
+  try {
+    return parseAtlasV2Geometry(kind, JSON.parse(lines[0]));
+  } catch {
+    return null;
+  }
 }
-function evidenceFor(source: AtlasV2Source) {
-  return source === "existing"
-    ? "Existing linked map feature. V2 will preserve it and will not overwrite its geometry."
-    : source === "authored"
-      ? "Explicit Current normalized map anchor/geometry locator in the lore body."
-      : "Deterministic candidate inside the linked parent's current manifest area. Review before saving.";
+function insideAnchor(ring: Pt[]): Pt | null {
+  const b = bbox(ring),
+    center: Pt = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  if (pointInPolygon(center, ring)) return center;
+  const average = centroid(ring);
+  if (pointInPolygon(average, ring)) return average;
+  // Deterministic fallback for concave outlines; never places outside the parent.
+  let best: Pt | null = null,
+    distance = Infinity;
+  for (let y = 1; y < 20; y++)
+    for (let x = 1; x < 20; x++) {
+      const p: Pt = [b.x0 + ((b.x1 - b.x0) * x) / 20, b.y0 + ((b.y1 - b.y0) * y) / 20];
+      const d = (p[0] - center[0]) ** 2 + (p[1] - center[1]) ** 2;
+      if (d < distance && pointInPolygon(p, ring)) {
+        best = p;
+        distance = d;
+      }
+    }
+  return best;
 }
-function fingerprint(value: unknown) {
-  const text = JSON.stringify(value);
+function hashText(text: string) {
   let hash = 2166136261;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);
@@ -153,6 +142,30 @@ function fingerprint(value: unknown) {
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
+export function atlasV2FeatureKey(mapId: string, entryId: string, kind: LoreOverlayKind) {
+  return `atlas-v2:${mapId}:${entryId}:${kind}`;
+}
+export function atlasV2Style(
+  mapId: string,
+  item: Pick<AtlasV2ManifestItem, "entryId" | "kind" | "source">,
+  hash: string,
+) {
+  return {
+    atlas_v2: {
+      key: atlasV2FeatureKey(mapId, item.entryId, item.kind),
+      manifest: hash,
+      source: item.source,
+    },
+  };
+}
+export function atlasV2OwnedFeature(feature: Pick<AtlasV2Feature, "style">) {
+  if (!feature.style || typeof feature.style !== "object") return null;
+  const value = (feature.style as { atlas_v2?: unknown }).atlas_v2;
+  if (!value || typeof value !== "object") return null;
+  const key = (value as { key?: unknown }).key;
+  return typeof key === "string" ? key : null;
+}
+
 export function compileAtlasV2Manifest(args: {
   mapId: string;
   realmId: string;
@@ -161,100 +174,228 @@ export function compileAtlasV2Manifest(args: {
   features: readonly AtlasV2Feature[];
 }): AtlasV2Manifest {
   const { mapId, realmId, entries, edges, features } = args;
-  const resolved = resolveGeographicRealms(realmId, edges);
-  const eligibleIds = new Set<string>();
-  const sourceCounts = { eligible: 0, secret: 0, nonCanonical: 0, otherRealm: 0 };
-  for (const entry of entries) {
-    if (entry.is_secret) { sourceCounts.secret++; continue; }
-    if (!publicCanonical(entry.properties) || !isCanonical(entry.properties)) { sourceCounts.nonCanonical++; continue; }
-    if (!resolved(entry.id)) { sourceCounts.otherRealm++; continue; }
-    eligibleIds.add(entry.id);
-  }
-  const parents = new Map<string, string[]>();
-  for (const edge of edges) {
-    if (eligibleIds.has(edge.source_id) && eligibleIds.has(edge.target_id)) {
-      const list = parents.get(edge.source_id) ?? [];
-      list.push(edge.target_id);
-      parents.set(edge.source_id, list);
+  const byId = new Map(entries.map((e) => [e.id, e])),
+    resolved = resolveGeographicRealms(entries, edges);
+  const items: AtlasV2ManifestItem[] = [],
+    sourceCounts = { secret: 0, draft: 0, otherRealm: 0 };
+  const directParents = new Map<string, string[]>();
+  for (const edge of edges)
+    if (permanentLocation(edge) && byId.has(edge.source_id) && byId.has(edge.target_id)) {
+      const list = directParents.get(edge.source_id) ?? [];
+      if (!list.includes(edge.target_id)) list.push(edge.target_id);
+      directParents.set(edge.source_id, list);
     }
-  }
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const items: AtlasV2ManifestItem[] = [];
+  const featureByEntry = new Map<string, AtlasV2Feature[]>();
+  for (const feature of features)
+    if (feature.lore_entry_id && !feature.is_secret) {
+      const list = featureByEntry.get(feature.lore_entry_id) ?? [];
+      list.push(feature);
+      featureByEntry.set(feature.lore_entry_id, list);
+    }
   for (const entry of entries) {
-    if (!eligibleIds.has(entry.id)) continue;
-    const kind = entry.type as LoreOverlayKind;
-    if (!(kind in loreOverlayDefinitions)) continue;
-    const def = loreOverlayDefinitions[kind];
-    const parentIds = parents.get(entry.id) ?? [];
-    const chronology = validGeographyChronology(entry, parentIds, byId);
-    const matching = features.filter((f) => f.lore_entry_id === entry.id && !f.is_secret && f.kind === def.shape);
-    const existing = matching.length === 1 ? eligibleGeometry(kind, matching[0].geometry) : null;
-    const parentId = parentIds.length === 1 ? parentIds[0] : null;
-    const base = {
-      entryId: entry.id, name: entry.name, type: entry.type, kind, parentId, realmId,
-      from: entry.start_year, to: entry.end_year, locked: false, approved: false,
+    const kind = atlasV2KindForType(entry.type);
+    if (!kind) continue;
+    if (entry.is_secret) {
+      sourceCounts.secret++;
+      continue;
+    }
+    if (!publicCanonical(entry)) {
+      sourceCounts.draft++;
+      continue;
+    }
+    const realm =
+      resolved.get(entry.id)?.realmId ??
+      (atlasV2KindForType(entry.type) && !resolved.has(entry.id) ? entry.realm_id : null);
+    if (realm && realm !== realmId) {
+      sourceCounts.otherRealm++;
+      continue;
+    }
+    const parents = (directParents.get(entry.id) ?? []).filter((id) => byId.has(id));
+    const parentId = parents.length === 1 ? parents[0] : null;
+    const base: AtlasV2ManifestItem = {
+      entryId: entry.id,
+      name: entry.name,
+      type: entry.type,
+      kind,
+      parentId,
+      realmId: realm,
+      status: "unresolved",
+      source: null,
+      geometry: null,
+      evidence: "Canonical public lore and permanent located_within relationships.",
+      reason: null,
+      from: entry.start_year ?? null,
+      to: entry.end_year ?? null,
+      locked: false,
+      approved: false,
+      featureId: null,
     };
-    if (matching.length > 1 || (matching.length === 1 && !existing)) {
-      items.push({ ...base, status: "conflict", source: "existing", geometry: null, featureId: null,
-        evidence: `${matching.length} linked ${def.shape} feature(s) were found on this map.`,
-        reason: matching.length > 1 ? "Multiple existing placements need manual reconciliation in the existing Atlas." : "The existing linked feature has incompatible geometry." });
-    } else if (existing) {
-      items.push({ ...base, status: "placed", source: "existing", geometry: existing, featureId: matching[0].id,
-        evidence: evidenceFor("existing"), reason: null, locked: true, approved: true });
-    } else if (parentIds.length > 1) {
-      items.push({ ...base, status: "conflict", source: null, geometry: null, featureId: null,
-        evidence: `${parentIds.length} permanent located_within parents: ${parentIds.map((id) => byId.get(id)?.name ?? id).join(", ")}`,
-        reason: "Choose one permanent geographic parent before compiling a placement." });
-    } else if (!chronology.valid) {
-      items.push({ ...base, status: "conflict", source: null, geometry: null, featureId: null,
-        evidence: "The lore entry's validity dates and its permanent parent dates were compared.", reason: chronology.reason ?? "Invalid chronology." });
-    } else {
-      const authored = authoredGeometry(entry.body_text, kind);
-      if (authored) {
-        items.push({ ...base, status: "candidate", source: "authored", geometry: authored, featureId: null,
-          evidence: evidenceFor("authored"), reason: null });
-      } else {
-        items.push({ ...base, status: "unresolved", source: null, geometry: null, featureId: null,
-          evidence: parentId ? `Permanent parent: ${byId.get(parentId)?.name ?? parentId}` : "No existing placement or explicit normalized locator.",
-          reason: parentId && def.shape !== "marker" ? "Only marker candidates are derived from a parent; author this line or area explicitly." : parentId ? "The parent has no usable area yet, so no inside-parent anchor can be calculated." : "No safe deterministic placement is available. Place a marker or author geometry in review." });
-      }
+    if (!realm) {
+      items.push({
+        ...base,
+        status: "conflict",
+        reason: "Resolve this entry's world assignment before placing it.",
+      });
+      continue;
     }
+    if (parents.length > 1) {
+      items.push({
+        ...base,
+        status: "conflict",
+        reason: "Multiple permanent geographic parents require review.",
+      });
+      continue;
+    }
+    if (base.from !== null && base.to !== null && base.from > base.to) {
+      items.push({
+        ...base,
+        status: "conflict",
+        reason: "The entry's start year follows its end year.",
+      });
+      continue;
+    }
+    const existing = (featureByEntry.get(entry.id) ?? []).filter(
+      (f) => f.kind === loreOverlayDefinitions[kind].shape,
+    );
+    const geometries = existing
+      .map((f) => ({ feature: f, geometry: parseAtlasV2Geometry(kind, f.geometry) }))
+      .filter((x) => x.geometry);
+    const unique = new Set(geometries.map((x) => JSON.stringify(x.geometry)));
+    if (geometries.length && unique.size === 1) {
+      const first = geometries[0];
+      items.push({
+        ...base,
+        status: "placed",
+        source: "existing",
+        geometry: first.geometry,
+        featureId: first.feature.id,
+        locked: true,
+        approved: true,
+        evidence: "Existing canonical map placement; Atlas V2 will not rewrite it.",
+        from: first.feature.valid_from,
+        to: first.feature.valid_to,
+      });
+      continue;
+    }
+    if (geometries.length > 1) {
+      items.push({
+        ...base,
+        status: "conflict",
+        reason:
+          "Multiple different placements exist on this map. Reconcile them in the existing Atlas editor.",
+      });
+      continue;
+    }
+    const authored = readAtlasV2AuthoredGeometry(entry.body_text ?? "", kind);
+    if (authored) {
+      items.push({
+        ...base,
+        status: "candidate",
+        source: "authored",
+        geometry: authored,
+        evidence: "Recovered from the entry's explicit current normalized map locator.",
+      });
+      continue;
+    }
+    items.push({
+      ...base,
+      reason:
+        loreOverlayDefinitions[kind].shape === "marker"
+          ? "No existing or authored point. Select the entry and click the map to propose a position."
+          : "No existing or authored geometry. Add normalized geometry for review; Atlas V2 does not invent it.",
+    });
   }
-  // Resolve parent-derived candidates only after every parent has been compiled,
-  // so database row order cannot change the result.
+  // Resolve parent-derived candidates in a second pass so database row order
+  // cannot change the result. Only current manifest area geometry is used.
   for (const [index, item] of items.entries()) {
-    if (item.status !== "unresolved" || !item.parentId || loreOverlayDefinitions[item.kind].shape !== "marker") continue;
-    const parent = items.find((candidate) => candidate.entryId === item.parentId && candidate.geometry && loreOverlayDefinitions[candidate.kind].shape === "area");
+    if (
+      item.status !== "unresolved" ||
+      !item.parentId ||
+      loreOverlayDefinitions[item.kind].shape !== "marker"
+    )
+      continue;
+    const parent = items.find(
+      (candidate) =>
+        candidate.entryId === item.parentId &&
+        candidate.geometry &&
+        loreOverlayDefinitions[candidate.kind].shape === "area",
+    );
     const anchor = parent?.geometry ? insideAnchor(parent.geometry) : null;
-    if (anchor) items[index] = { ...item, status: "candidate", source: "parent", geometry: [anchor], reason: null, evidence: evidenceFor("parent") };
+    if (anchor)
+      items[index] = {
+        ...item,
+        status: "candidate",
+        source: "parent",
+        geometry: [anchor],
+        reason: null,
+        evidence:
+          "Deterministic candidate inside the linked parent's current manifest area. Review before saving.",
+      };
   }
   items.sort((a, b) => a.name.localeCompare(b.name) || a.entryId.localeCompare(b.entryId));
-  sourceCounts.eligible = items.length;
-  const core = { version: 2 as const, mapId, realmId, items, sourceCounts };
-  return { ...core, hash: fingerprint(core) };
+  const hash = hashText(
+    JSON.stringify({
+      version: 2,
+      mapId,
+      realmId,
+      items: items.map((i) => [i.entryId, i.kind, i.status, i.geometry, i.from, i.to]),
+    }),
+  );
+  return { version: 2, mapId, realmId, items, hash, sourceCounts };
 }
-export function applyAtlasV2Overrides(manifest: AtlasV2Manifest, overrides: AtlasV2Overrides): AtlasV2Manifest {
+
+export function applyAtlasV2Overrides(
+  manifest: AtlasV2Manifest,
+  overrides: AtlasV2Overrides,
+): AtlasV2Manifest {
   const items = manifest.items.map((item) => {
-    const o = overrides[item.entryId];
-    if (!o || item.status === "placed" || item.status === "conflict") return item;
-    if (o.excluded) return { ...item, status: "excluded" as const, geometry: null, source: null, locked: false, approved: false, reason: "Excluded from this map in the local review draft." };
-    const geometry = o.geometry ?? item.geometry;
-    if (o.locked) return { ...item, status: "candidate" as const, geometry, source: "manual" as const, locked: true, approved: o.approved, reason: geometry ? null : "Locked manually but geometry is still missing.", evidence: "Manually reviewed geometry stored in this browser's Atlas V2 draft." };
-    return { ...item, status: geometry ? "candidate" as const : "unresolved" as const, geometry, source: geometry ? "manual" as const : null, locked: false, approved: false, reason: geometry ? null : "No safe deterministic placement is available.", evidence: geometry ? "Manual geometry is an unlocked review candidate." : item.evidence };
+    if (item.source === "existing" || item.status === "conflict") return item;
+    const override = overrides[item.entryId];
+    if (!override) return item;
+    if (override.excluded)
+      return {
+        ...item,
+        status: "excluded" as const,
+        geometry: null,
+        locked: false,
+        approved: false,
+        reason: "Excluded from this map by the reviewer.",
+        source: null,
+      };
+    const geometry = override.geometry
+      ? parseAtlasV2Geometry(item.kind, override.geometry)
+      : item.geometry;
+    const source: AtlasV2Source = override.geometry ? "manual" : item.source;
+    return {
+      ...item,
+      geometry,
+      source,
+      status: geometry ? ("candidate" as const) : ("unresolved" as const),
+      locked: override.locked,
+      approved: override.approved && !!geometry,
+      reason: geometry ? null : "Add geometry before approving this placement.",
+      evidence: override.geometry ? "Reviewer-authored normalized map geometry." : item.evidence,
+    };
   });
-  return { ...manifest, items, hash: fingerprint({ ...manifest, items }) };
+  return {
+    ...manifest,
+    items,
+    hash: hashText(
+      JSON.stringify({
+        base: manifest.hash,
+        items: items.map((i) => [i.entryId, i.status, i.geometry, i.locked, i.approved]),
+      }),
+    ),
+  };
 }
 export function atlasV2ApprovedItems(manifest: Pick<AtlasV2Manifest, "items">) {
-  return manifest.items.filter((item) => item.approved && item.locked && item.source !== "existing" && item.geometry);
+  return manifest.items.filter((i) => i.approved && i.status === "candidate" && i.geometry);
 }
-export function atlasV2FeatureKey(mapId: string, entryId: string, kind: LoreOverlayKind) {
-  return `atlas-v2:${mapId}:${entryId}:${kind}`;
-}
-export function atlasV2Style(mapId: string, item: AtlasV2ManifestItem, manifestHash: string) {
-  return { atlas_v2: { key: atlasV2FeatureKey(mapId, item.entryId, item.kind), manifest: manifestHash, source: item.source } };
-}
-export function atlasV2OwnedFeature(feature: Pick<AtlasV2Feature, "style">): string | null {
-  if (!feature.style || typeof feature.style !== "object") return null;
-  const value = (feature.style as { atlas_v2?: { key?: unknown } }).atlas_v2?.key;
-  return typeof value === "string" ? value : null;
+export function atlasV2Counts(items: readonly AtlasV2ManifestItem[]) {
+  const counts = Object.fromEntries(atlasV2Statuses.map((s) => [s, 0])) as Record<
+    AtlasV2Status,
+    number
+  >;
+  for (const item of items) counts[item.status]++;
+  return counts;
 }
