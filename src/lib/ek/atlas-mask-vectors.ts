@@ -6,7 +6,7 @@ import {sphericalComponents,traceSphericalMask,simplifySphericalRing} from "./sp
 /** Conservative polygon extraction. A raster boundary can straddle the
  * vector coastline. Try the original component, then a small inward erosion.
  * Never fill an unrepresented hole or claim cells assigned to another group. */
-export function maskComponents(cells:Uint8Array,value:number,w:number,h:number){
+export function maskComponents(cells:Uint8Array|Uint16Array,value:number,w:number,h:number){
  const mask=Uint8Array.from(cells,v=>Number(v===value));
  const {labels,parts}=sphericalComponents(mask,w,h,false);
  const groups=parts.map(()=>[] as number[]);
