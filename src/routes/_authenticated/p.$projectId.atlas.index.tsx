@@ -56,19 +56,19 @@ function AtlasIndex() {
   return (
     <div className="workspace-page">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Living Atlas</h1><p className="text-sm text-muted-foreground mt-1">Explore worlds, nested maps and geographical layers.</p></div>
-        <div className="flex gap-2">
-          {canEdit&&<Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import</Link></Button>}
-          {canEdit&&sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Create map</Link></Button>}
-        </div>
+        <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Your maps</h1><p className="text-sm text-muted-foreground mt-1">Build a map, continue a saved draft or explore the worlds you have created.</p></div>
+        {canEdit&&maps.length>0&&<div className="flex flex-wrap gap-2">
+          {sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Open map builder</Link></Button>}
+          <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import a map</Link></Button>
+        </div>}
       </div>
       {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
         <EmptyPrimer icon={MapIcon} chapter="atlas" title="Chart your first map"
-          intro="The Atlas holds every map of your world, from the whole continent down to a single town — each place linked to its lore."
-          points={["Import a map from any tool — PNG, JPG, WebP or SVG up to 25 MB — or let Spark create one from your lore.", "Switch to Edit to add markers, areas, routes and labels, and link each one to a lore entry.", "Nest detailed maps inside wider ones and set your world's size for real distances."]}>
+          intro="Start with your world lore or an image you already have. The map builder also keeps your unfinished draft ready to continue."
+          points={["Choose your world and approve its coastlines, regions and terrain.", "Create the artwork, review the map and save it to your Atlas.", "Explore the globe, add places and routes, or make detailed maps inside it."]}>
           {canEdit && <>
-            <Button asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload />Import a map</Link></Button>
-            {sparkOn && <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame />Create map with Spark</Link></Button>}
+            {sparkOn && <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame />Open map builder</Link></Button>}
+            <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload />Import an existing map</Link></Button>
           </>}
         </EmptyPrimer>
       ) : (
@@ -83,8 +83,8 @@ function AtlasIndex() {
 
       {canEdit&&maps.length>0&&<div className="mt-5"><CrossMapJourneys projectId={projectId} maps={maps}/></div>}
       {canEdit&&maps.length>0&&<details className="mt-5 rounded-xl border bg-card p-3"><summary className="cursor-pointer font-medium">Map integrity report · {issues.length} checks to review</summary><p className="mt-2 text-xs text-muted-foreground">Read-only checks of saved parent links, calibration, coverage and artwork. Approximate maps may be intentional; no records are changed automatically.</p><div className="mt-3 space-y-2">{issues.map(i=><div key={i.mapId+":"+i.code} className="rounded border p-2 text-sm"><p className="font-medium break-words">{maps.find(m=>m.id===i.mapId)?.name}</p><p className="text-xs text-muted-foreground">{i.message}</p><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{mapId:i.mapId}} className="text-xs text-primary hover:underline">Review map details &amp; calibration</Link></div>)}{!issues.length&&<p className="text-sm">No map metadata issues found.</p>}</div></details>}
-      <section className="mt-12">
-        <h2 className="text-xl font-semibold">Worlds & planes</h2>
+      <details className="mt-8 rounded-xl border bg-card p-4">
+        <summary className="cursor-pointer text-sm font-medium">Manage worlds &amp; planes · {realms.length}</summary>
         
         <ul className="mt-4 flex flex-wrap gap-2">{realms.map((r) => <li key={r.id} className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm"><Globe className="h-3.5 w-3.5 text-primary" />{r.name}<span className="text-xs text-muted-foreground">{r.kind}</span></li>)}</ul>
         {canEdit&&<form onSubmit={addRealm} className="mt-4 flex max-w-lg flex-wrap gap-2">
@@ -92,7 +92,7 @@ function AtlasIndex() {
           <Select value={kind} onValueChange={setKind}><SelectTrigger aria-label="World kind" className="w-40"><SelectValue /></SelectTrigger><SelectContent>{REALM_KINDS.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent></Select>
           <Button aria-label="Add world or plane" type="submit" variant="secondary" disabled={!realmName.trim()}><Plus className="h-4 w-4" /></Button>
         </form>}
-      </section>
+      </details>
     </div>
   );
 }
