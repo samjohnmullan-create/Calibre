@@ -4,7 +4,7 @@ import { BUILTIN_TYPES, LORE_CATEGORIES } from "@/lib/ek/lore-types";
 export function TypeSelect({ value, onChange, custom = [], className, only }: { value: string; onChange: (v: string) => void; custom?: { key: string; label: string }[]; className?: string; only?: (k: string) => boolean }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className={className}><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label="Entry type" className={className}><SelectValue /></SelectTrigger>
       <SelectContent>
         {LORE_CATEGORIES.map((c) => {
           const items = BUILTIN_TYPES.filter((t) => t.category === c && (!only || only(t.key)));

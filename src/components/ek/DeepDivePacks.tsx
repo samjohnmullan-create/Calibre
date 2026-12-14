@@ -70,7 +70,7 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
             <Button type="button" size="sm" variant="ghost" onClick={() => onChange(setProp(properties, SPECIES_KEY, ""))}>Remove old baseline</Button>
           </>}
         </> : <p className="text-xs text-muted-foreground">{linkedSpecies ? "Inherited from " + linkedSpecies.name : linkedSpeciesId ? "Linked species unavailable" : "No linked species yet."}</p>}
-        <a href="#species-lineage" className="text-xs text-primary underline">Manage species in Biology &amp; DNA</a>
+        <a href="#species-lineage" className="text-xs text-primary underline">Manage species in Details</a>
       </div>}
       {wantsCulture && baselineSelect(CULTURE_KEY, "civilisation", "Cultural baseline")}
     </div>}
@@ -89,8 +89,8 @@ export function DeepDivePacks({ type, properties, entries, onChange, readOnly }:
           </div>
           {open && <div id={`pack-${pack.id}`} className="grid gap-x-5 gap-y-5 border-t px-3 py-4 sm:grid-cols-2 sm:px-4">
             {!readOnly && fieldsFor(pack, type).some(f => f.adult) && <p className="text-xs text-muted-foreground sm:col-span-2">For adult characters only (18+). {readsUnderage(properties) ? "Hidden because Age or Apparent age reads under 18." : fieldsFor(pack, type).some(f => f.sex) && !sexCharacteristics(properties, entries, type).length ? "Set Sex characteristics in Physiology & bonds to show these details." : ""}</p>}
-            {individual && pack.id === "psychology" && <p className="text-xs text-muted-foreground sm:col-span-2">Temperament, values, empathy, moral compass, humour and character growth are edited once in <a href="#character-personality" className="text-primary underline">Personality &amp; knowledge</a>. The additional details below remain available.</p>}
-            {individual && pack.id === "vitals" && <p className="text-xs text-muted-foreground sm:col-span-2">Height, weight and apparent age are recorded in <a href="#species-lineage" className="text-primary underline">Biology &amp; DNA</a>. Record scars and injury history in <a href="#anatomical-markings" className="text-primary underline">Anatomical markings</a>. Other measurements and notes remain here.</p>}
+            {individual && pack.id === "psychology" && <p className="text-xs text-muted-foreground sm:col-span-2">Temperament, values, empathy, moral compass, humour and character growth are edited once in <a href="#character-personality" className="text-primary underline">Mind &amp; voice</a>. The additional details below remain available.</p>}
+            {individual && pack.id === "vitals" && <p className="text-xs text-muted-foreground sm:col-span-2">Height, weight and apparent age are recorded in <a href="#species-lineage" className="text-primary underline">Details</a>. Record scars and injury history in <a href="#anatomical-markings" className="text-primary underline">Anatomical markings</a>. Other measurements and notes remain here.</p>}
             {editableFields(pack).map(field => {
               const key = deepKey(pack.id, field.id);
               const id = `deep-${pack.id}-${field.id}`;
