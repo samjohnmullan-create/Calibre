@@ -1,4 +1,4 @@
-import { Node, mergeAttributes, useEditor, useEditorState, EditorContent, ReactRenderer, type JSONContent } from "@tiptap/react";
+import { Node, mergeAttributes, useEditor, useEditorState, EditorContent, ReactRenderer, type Editor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Mention from "@tiptap/extension-mention";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -23,6 +23,10 @@ export const SecretBlock = Node.create({
 });
 
 const loreMentionKey = new PluginKey("loreMention");
+
+function canShowLoreSuggestions(editor: Editor) {
+  return editor.isEditable && editor.isFocused && editor.view.hasFocus() && editor.view.dom.getClientRects().length > 0;
+}
 
 export function extractMentions(doc: JSONContent | null | undefined): string[] {
   const ids = new Set<string>();
@@ -79,9 +83,12 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
         suggestion: {
           pluginKey: loreMentionKey,
           allowSpaces: true,
+          // Restoring saved @ text must not open a picker in an unfocused or collapsed editor.
+          shouldShow: ({ editor }) => canShowLoreSuggestions(editor),
           items: ({ query }) => loreLinkChoices(entriesRef.current, query),
           render: () => {
             let popup: ReactRenderer<LoreLinkPickerHandle> | null = null;
+            let visibilityObserver: MutationObserver | null = null;
             const place = (rect?: (() => DOMRect | null) | null) => {
               const r = rect?.(); const el = popup?.element; if (!r || !el) return;
               const width = el.getBoundingClientRect().width;
@@ -89,7 +96,10 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
               el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - width - 8))}px`;
               el.style.top = `${Math.max(8, r.bottom + height + 6 > window.innerHeight ? r.top - height - 6 : r.bottom + 6)}px`;
             };
-            const dispose = () => { popup?.element.remove(); popup?.destroy(); popup = null; };
+            const dispose = () => {
+              visibilityObserver?.disconnect(); visibilityObserver = null;
+              popup?.element.remove(); popup?.destroy(); popup = null;
+            };
             return {
               onStart: (p) => {
                 popup = new ReactRenderer(LoreLinkPicker, { editor: p.editor, props: {
@@ -100,6 +110,16 @@ export function LoreEditor({ projectId, content, onChange, entries, onOpenMentio
                 } });
                 popup.element.className = "fixed z-[100]";
                 document.body.appendChild(popup.element); place(p.clientRect);
+                // Page switches and native disclosures can hide a mounted editor without a blur transaction.
+                // Watch only its ancestors while the picker is open; rechecking visibility leaves drafts and undo intact.
+                visibilityObserver = new MutationObserver(() => {
+                  if (!p.editor.isDestroyed && loreMentionKey.getState(p.editor.state)?.active && !canShowLoreSuggestions(p.editor)) {
+                    p.editor.view.dispatch(p.editor.state.tr.setMeta("addToHistory", false));
+                  }
+                });
+                for (let ancestor: HTMLElement | null = p.editor.view.dom; ancestor; ancestor = ancestor.parentElement) {
+                  visibilityObserver.observe(ancestor, { attributes: true, attributeFilter: ["hidden", "open", "class", "style", "contenteditable"] });
+                }
               },
               onUpdate: (p) => {
                 popup?.updateProps({ items: p.items, onChoose: (choice: LinkChoice) => {
