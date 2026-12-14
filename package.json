@@ -83,6 +83,7 @@
     "input-otp": "^1.4.2",
     "js-yaml": "^4.3.2",
     "jose": "6.2.17",
+    "jpeg-js": "0.4.4",
     "lucide-react": "^0.575.0",
     "mammoth": "^1.13.0",
     "polygon-clipping": "^0.15.7",

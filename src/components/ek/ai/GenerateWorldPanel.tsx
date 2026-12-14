@@ -54,7 +54,7 @@ import {renderLayeredMap} from "@/lib/ek/ai/atlas-layered-map-client";
 import {layeredStyleRef} from "@/lib/ek/atlas-layered-render";
 import {plannedLandCoverage,type LandBalance} from "@/lib/ek/world-land-balance";
 import {inspectMapImage} from "@/lib/ek/ai/map-image-review";
-import {blocksPlannedArtwork} from "@/lib/ek/world-artwork-review";
+import {blocksPlannedArtwork,guidedArtworkFailure,ATLAS_ARTWORK_REJECTED} from "@/lib/ek/world-artwork-review";
 import { proposeWorldRegions, type ProposedRegion, type RegionDensity } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -415,12 +415,21 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
       if(request.focusEntryId)form.set("focus_entry_id",request.focusEntryId);
       if(request.artworkModel&&request.artworkModel!==TENCENT_IMAGE_MODEL)form.set("artwork_model",request.artworkModel);
       setPlan(approved);setRegions(proposed);generatedMeta.current={styleRef:local===true?layeredStyleRef(selectedStyle):selectedStyle,brief:request.brief,spanKm:request.spanKm,latitudes:approved.latitudes,worldPlan:approved,regions:proposed,loreEntryId:request.focusEntryId??undefined};comparisonForm.current=form;
+      const fallbackToLocked=async(reason:string)=>{
+        setStage("Rendering locked geography after rejecting artwork…");
+        setQueueNotice(reason+" No automatic paid retry. Showing the geography-locked map instead.");
+        const lockedWidth=4096,lockedHeight=2048;
+        const src=(await renderLayeredMap(approved,lockedWidth,lockedHeight,selectedStyle,undefined,environment??DEFAULT_ATLAS_ENVIRONMENT)).toDataURL("image/png");
+        if(scopeRef.current!==scope)return;
+        if(generatedMeta.current)generatedMeta.current.styleRef=layeredStyleRef(selectedStyle);
+        setGeneratedSize("4096x2048");setOriginalArtwork(null);setNativeArtwork(null);setPhysical(true);setImg(src);setFinal(true);scrollToReview.current=true;
+      };
       if(typeof local==="string"){
         setStage(local==="source"||local==="saved"?"Opening saved original artwork…":atlasFinalLabel(local)+" · native high-resolution artwork…");
         let generated;
         try{generated=local==="saved"||local==="source"?await getFinalArtwork({data:{projectId,expected:latest.current.revision,sourceArtwork:local==="source"}}):await generateLayerImage({data:{projectId,expected:latest.current.revision,direction:artwork?.direction??"",stage:"final",artist:local,styleRef:selectedStyle,environment}});}
         finally{void qc.invalidateQueries({queryKey:[ "atlas-guided-workspace",owner,projectId]});}
-        if(!generated.ok)throw Error(generated.error);
+        if(!generated.ok){if(generated.error.startsWith(ATLAS_ARTWORK_REJECTED)){await fallbackToLocked(generated.error);return;}throw Error(generated.error);}
         if(scopeRef.current!==scope)return;
         const response=await fetch(generated.source);
         if(!response.ok)throw Error("The original artwork could not be downloaded. Use Open saved original artwork to retry without generating again.");
@@ -430,6 +439,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         try{
           const image=await loadImage(raw);
           if(scopeRef.current!==scope){URL.revokeObjectURL(raw);return;}
+          const checked=await inspectMapImage(raw,approved,true).then(({report})=>guidedArtworkFailure(report)).catch(()=>guidedArtworkFailure(null));
+          if(scopeRef.current!==scope){URL.revokeObjectURL(raw);return;}
+          if(checked){URL.revokeObjectURL(raw);await fallbackToLocked(checked);return;}
           const stored=local==="source"?latest.current.draft.sourceArtwork:local==="saved"?latest.current.draft.finalArtwork:"current" in generated?generated.current.draft.finalArtwork:undefined;
           const artist=stored?.artist??(local==="saved"||local==="source"?"gpt":local);
           setNativeArtwork({width:image.naturalWidth,height:image.naturalHeight,requested:atlasFinalRequestLabel(artist),artist:atlasFinalLabel(artist),artworkId:stored?.id,adopted:local==="source"});
@@ -515,7 +527,9 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
     if(!img||!final||!meta||(includePlan&&!reviewed))return;
     setBusy(true);
     try{
-      if(includePlan&&!physical){const {report}=await inspectMapImage(img,meta.worldPlan,isGlobeMapSize(generatedSize));if(blocksPlannedArtwork(report,!!nativeArtwork))throw Error("This artwork does not match its geography closely enough. Keep the approved plan and choose different artwork or the geography-locked terrain map.");}
+      const named=!!meta.worldPlan.generationOverlays?.namedGeography;
+      if(named&&!includePlan)throw Error("A reviewed named world must retain its world data. Use map & world data instead.");
+      if(includePlan&&!physical){const {report}=await inspectMapImage(img,meta.worldPlan,isGlobeMapSize(generatedSize));if((nativeArtwork||named)?!!guidedArtworkFailure(report):blocksPlannedArtwork(report))throw Error("This artwork does not match its geography closely enough. Keep the approved plan and choose different artwork or the geography-locked terrain map.");}
       // Preserve the provider original, not a recompressed canvas export.
       const file=img===originalArtwork&&nativeArtwork&&img.startsWith("blob:")?await (async()=>{const blob=await (await fetch(img)).blob();const ext=blob.type==="image/webp"?"webp":blob.type==="image/jpeg"?"jpg":"png";return new File([blob],"world-map."+ext,{type:blob.type});})():await dataUrlToFile(img,"world-map.png");
       if(includePlan&&meta.worldPlan.generationOverlays?.namedGeography){await readNamedWorldImport(supabase,projectId,meta.worldPlan);if(scopeRef.current!==scope)return;}
@@ -613,7 +627,7 @@ export function GenerateWorldPanel({ projectId, onUse }: { projectId: string; on
         {plan && <details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-medium">Proposed world data</summary><p className="mt-2 text-xs text-muted-foreground">Earth-like defaults · north up · {plan.latitudes.north}° to {plan.latitudes.south}°</p><p className="mt-2">{plan.landmasses?.length?Math.round((plannedLandCoverage(plan)??0)*100)+"% planned land · ":""}{plan.elevation.peaks.length} peaks · {plan.elevation.ridges.length} ranges · {plan.rivers.length} rivers · {plan.lakes.length} lakes</p><p className="mt-1 text-xs text-muted-foreground">{plan.elevation.notes}</p>{plan.elevation.detail&&<p className="mt-2 text-xs text-muted-foreground">{plan.elevation.detail.mode==="rugged"?"Rugged":"Natural"} procedural relief · reproducible elevation model with protected planned watercourses.</p>}{plan.geology&&<p className="mt-2 text-xs text-muted-foreground">{plan.landmasses?.length??0} planned landmasses · {plan.geology.refinedLandmasses} coastlines refined{plan.geology.oceanDepthModel?" · Approximate ocean shelf and depth model":""}. {plan.coastlineSource==="procedural"?" Procedural coastline seed: "+plan.coastlineSeed+".":" Island preference is a planning guide, not a guaranteed count."}</p>}<ul className="mt-2 space-y-1 text-xs">{plan.biomes.map((b, i) => <li key={i}><b>{b.kind.replaceAll("-", " ")}{b.fantasy ? " · fantasy" : ""}</b> — {b.reason}</li>)}</ul>{worldPlanWarnings(plan, WORLD_MAP_SIZES.find((s) => s.size === generatedSize)?.aspect).map((w) => <p key={w} className="mt-2 text-xs text-destructive">{w}</p>)}<p className="mt-2 text-xs text-muted-foreground">Approximate planning data; compare it with the artwork before accepting. Nothing is saved yet.</p></details>}
         {img&&final&&<p className="text-xs text-muted-foreground">Current controls apply to the next generation. The preview keeps the settings used to create it.</p>}
       </div>
-      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} namedCoverage={namedTransfer?.plan===plan?namedTransfer.report:undefined} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)} onTraceArtwork={img===originalArtwork&&nativeArtwork?.artworkId&&!nativeArtwork.adopted&&isGlobeMapSize(generatedSize)?()=>void previewArtworkTrace():undefined} traceCandidate={activeArtworkTrace?.result.approved.rings} onAdoptArtwork={activeArtworkTrace?()=>void adoptArtworkTrace():undefined} onCancelTrace={activeArtworkTrace?()=>setArtworkTrace(null):undefined}/>
+      {img&&final&&plan?<div ref={reviewRef} className="min-w-0 scroll-mt-20 space-y-3"><WorldArtworkReview key={generation+":"+reviewVersion} physical={physical} nativeArtwork={img===originalArtwork?nativeArtwork??undefined:undefined} strictGeography={!!nativeArtwork||!!plan.generationOverlays?.namedGeography} onOriginal={nativeArtwork&&originalArtwork&&img!==originalArtwork?()=>chooseArtwork(originalArtwork,false):undefined} onRecover={plan.landmasses?.length?()=>void recoverPlan():undefined} onConstrain={plan.landmasses?.length&&originalArtwork&&isGlobeMapSize(generatedSize)?()=>void recoverPlan(true):undefined} src={img} plan={plan} namedCoverage={namedTransfer?.plan===plan?namedTransfer.report:undefined} regions={regions} globe={isGlobeMapSize(generatedSize)} reviewed={reviewed} onReviewed={setReviewed} busy={busy} onAcceptArtwork={()=>void useMap(false)} onAcceptPlan={()=>void useMap(true)} onTraceArtwork={!plan.generationOverlays?.namedGeography&&img===originalArtwork&&nativeArtwork?.artworkId&&!nativeArtwork.adopted&&isGlobeMapSize(generatedSize)?()=>void previewArtworkTrace():undefined} traceCandidate={activeArtworkTrace?.result.approved.rings} onAdoptArtwork={activeArtworkTrace?()=>void adoptArtworkTrace():undefined} onCancelTrace={activeArtworkTrace?()=>setArtworkTrace(null):undefined}/>
       {comparisonForm.current&&originalArtwork&&<details className="min-w-0 rounded-lg border p-2"><summary className="cursor-pointer text-sm font-medium">Advanced · compare artwork generators</summary><AtlasArtworkComparison key={generation} form={comparisonForm.current} plan={plan} size={generatedSize} original={originalArtwork} active={img} busy={busy} setBusy={setBusy} onChoose={chooseArtwork}/></details>}</div>:mode === "sketch" && !img ? <div className={cn(busy && "pointer-events-none opacity-70")}><SketchCanvas aspect={WORLD_MAP_SIZES.find((o) => o.size === size)?.aspect ?? 1.5} handle={sketch} /></div> : (
       <div className="relative grid min-h-60 self-start place-items-center overflow-hidden rounded-lg border bg-canvas">
         {mode === "sketch" && img && final && <Button size="sm" variant="secondary" className="absolute left-2 top-2 z-10" onClick={() => setImg(null)}>Back to sketch</Button>}

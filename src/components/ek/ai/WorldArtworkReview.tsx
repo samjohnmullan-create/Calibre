@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { inspectMapImage } from "@/lib/ek/ai/map-image-review";
-import {blocksPlannedArtwork,type ArtworkPlanReview} from "@/lib/ek/world-artwork-review";
+import {blocksPlannedArtwork,guidedArtworkFailure,type ArtworkPlanReview} from "@/lib/ek/world-artwork-review";
 import type { WorldPlan } from "@/lib/ek/world-plan";
 import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
 }) {
   const [snapshot,setResult]=useState<{src:string;plan:WorldPlan;report:ArtworkPlanReview}|null>(null);
   const result=snapshot?.src===src&&snapshot.plan===plan?snapshot.report:null;
-  const mismatch=!physical&&blocksPlannedArtwork(result,strictGeography);
+  const mismatch=!physical&&!!result&&(strictGeography?!!guidedArtworkFailure(result):blocksPlannedArtwork(result));
   const planReady=physical||!!result&&!mismatch;
   const [error,setError]=useState("");
   const [layers,setLayers]=useState<string[]>([]);
@@ -55,7 +55,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   const issue=(kind:string,index:number)=>!physical&&result?.issues.some(i=>i.kind===kind&&i.index===index);
   const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
   return <section className="min-w-0 space-y-3 p-3">
-    <div><h3 className="font-display text-lg">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">Choose whether to keep the approved geography or start a new draft from the image.</p></div>
+    <div><h3 className="font-display text-lg">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">{named?"Review the artwork and retain the approved geography and lore links.":"Choose whether to keep the approved geography or start a new draft from the image."}</p></div>
     {nativeArtwork&&<p className="text-xs text-muted-foreground">{nativeArtwork.artist} · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels</p>}
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
@@ -82,10 +82,10 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
       <h4 className="text-sm font-medium">Keep approved geography</h4>
       <p className="text-xs text-muted-foreground">Use the locked map to retain the existing coastlines, rivers and lore positions.</p>
       {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
-      {onConstrain&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
+      {onConstrain&&!mismatch&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
       {onOriginal&&<Button type="button" variant="ghost" className="w-full min-h-10 whitespace-normal" disabled={busy} onClick={onOriginal}>Return to original artwork</Button>}
     </div>}
-    {!traceCandidate&&onTraceArtwork&&!result?.earthSubstitution&&<div className="space-y-2 rounded-lg border p-3"><h4 className="text-sm font-medium">Start a new geography from this artwork</h4><p className="text-xs text-muted-foreground">Trace the actual image and review the result before creating a new saved draft. Original artwork and previous revisions are retained. Existing maps and lore are not overwritten.</p><Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={()=>{setLayers([]);onTraceArtwork();}}>Trace artwork as geography · free</Button></div>}
+    {!traceCandidate&&onTraceArtwork&&!mismatch&&!result?.earthSubstitution&&<div className="space-y-2 rounded-lg border p-3"><h4 className="text-sm font-medium">Start a new geography from this artwork</h4><p className="text-xs text-muted-foreground">Trace the actual image and review the result before creating a new saved draft. Original artwork and previous revisions are retained. Existing maps and lore are not overwritten.</p><Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={()=>{setLayers([]);onTraceArtwork();}}>Trace artwork as geography · free</Button></div>}
     {physical&&<p className="text-xs text-muted-foreground">Rendered from the saved geographic plan, not a newly drawn coastline.</p>}
     <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">These overlays are approved or proposed data, not measurements of the painted terrain.</p><Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     {namedCoverage&&<section className="rounded-lg border p-3 space-y-2 text-xs"><h4 className="font-medium text-sm">Reviewed world transfer</h4><p><b>{namedCoverage.linkedIdentities}</b> linked lore identities · {namedCoverage.featureCount} map features ready for transfer.</p>{namedCoverage.unassignedOutlines>0&&<p>{namedCoverage.unassignedOutlines} additional accepted coastline outlines are retained without invented names.</p>}{namedCoverage.omitted.length>0&&<details className="rounded border p-2"><summary className="cursor-pointer font-medium">{namedCoverage.omitted.length} geographic records not yet placed</summary><p className="mt-1 text-muted-foreground">These remain in lore. Review them in the World Inspector, or explicitly confirm the omissions at import.</p><div className="mt-2 max-h-48 space-y-1 overflow-y-auto">{namedCoverage.omitted.map(e=><p key={e.entryId}><b>{e.name}</b> · {e.type} · {e.reason}</p>)}</div></details>}<p className="text-muted-foreground">The import checks current lore again and verifies all feature rows. The painted image cannot change the accepted map positions.</p></section>}
@@ -114,6 +114,6 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
       <input type="checkbox" className="mt-0.5 size-4" checked={reviewed&&planReady} disabled={busy||!planReady||!!traceCandidate} onChange={e=>onReviewed(e.target.checked)} />
       <span>I have inspected the proposed positions and want to keep the world data with this artwork.</span>
     </label>
-    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy||!!traceCandidate} onClick={onAcceptArtwork}>Use artwork only</Button><Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed||!planReady||!!traceCandidate} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
+    <div className="flex flex-wrap gap-2">{!named&&<Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy||!!traceCandidate||mismatch} onClick={onAcceptArtwork}>Use artwork only</Button>}<Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed||!planReady||!!traceCandidate} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
   </section>;
 }
