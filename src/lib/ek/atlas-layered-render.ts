@@ -1,11 +1,11 @@
 import type {WorldPlan} from "./world-plan";
 import {physicalGrid,plannedLandMask} from "./world-geography";
 import {modelOceanDepths} from "./world-geology";
-import {classifyBiome,FANTASY_BIOMES,temperatureC,bandMoisture,latAt} from "./climate";
+import {classifyBiome,NATURAL_BIOMES,FANTASY_BIOMES,temperatureC,bandMoisture,latAt} from "./climate";
 import {environmentalLandColor,environmentalWaterColor,visualCoastDistances,visualDepthAt,type AtlasEnvironmentStyle} from "./atlas-environment-style";
-import {pointInPolygon} from "./geometry";
+import {biomeBlendField,biomeColorWeight,biomeTransitionNoise} from "./atlas-biome-blend";
 import {coastalMaterialFields,coastalMaterialColor} from "./atlas-coastal-materials";
-import {plannedBiomeAt} from "./world-plan";
+import {planBiomeDef} from "./world-plan";
 import {polarIceAt,POLAR_ICE_RGB} from "./polar-settings";
 import {isWater} from "./landmass";
 import {elevColor} from "./elevation";
@@ -67,7 +67,10 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
   for(let yy=0;yy<2;yy++)for(let xx=0;xx<2;xx++){const i=Math.max(0,Math.min(g.height-1,y0+yy))*g.width+(x0+xx+g.width)%g.width;if(!g.land[i])continue;const w=(xx?dx:1-dx)*(yy?dy:1-dy);sum+=field[i]*w;weight+=w;}
   return weight>1e-6?sum/weight:fallback;
  };
- const fantasyZones=plan.biomes.filter(b=>b.fantasy).map(b=>({pts:b.pts,color:plan.customBiomes?.find(c=>c.id===b.kind)?.color??FANTASY_BIOMES.find(c=>c.id===b.kind)?.color}));
+ const naturalZones=biomeBlendField(plan,wet,width,height,false),fantasyZones=biomeBlendField(plan,wet,width,height,true);
+ const naturalDefs=naturalZones.kinds.map(id=>{const own=plan.customBiomes?.find(c=>c.id===id);return own?planBiomeDef(own):NATURAL_BIOMES.find(c=>c.id===id);});
+ const fantasyColors=fantasyZones.kinds.map(id=>plan.customBiomes?.find(c=>c.id===id)?.color??FANTASY_BIOMES.find(c=>c.id===id)?.color);
+ const customIds=new Set(plan.customBiomes?.map(c=>c.id)??[]);
  const textureAt=(i:number,landHere:boolean)=>{
   if(!texture||texture.length!==land.length)return 0;
   const k=i*4;if(texture[k+3]<250||isWater(texture[k],texture[k+1],texture[k+2])===landHere)return 0;
@@ -96,10 +99,14 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
    if(!mainland[i])continue;
    const latitude=latAt(plan.latitudes,v),alt=Math.max(0,environment?sampleDry(g.heightM,u,v,0):sample(g.heightM,g.width,g.height,u,v)),temp=environment?sampleDry(g.temperature,u,v,temperatureC(latitude,alt)):sample(g.temperature,g.width,g.height,u,v),rain=Math.max(0,environment?sampleDry(g.rain,u,v,bandMoisture(latitude)*1900):sample(g.rain,g.width,g.height,u,v));
    const nearest=Math.min(g.height-1,Math.floor(v*g.height))*g.width+Math.min(g.width-1,Math.floor(u*g.width));
-   const biome=classifyBiome(temp,rain,alt),authored=plannedBiomeAt(plan,[u,v],false);
+   const biome=classifyBiome(temp,rain,alt),authored=naturalDefs[naturalZones.labels[i]],anomaly=fantasyColors[fantasyZones.labels[i]];
    const base=colorOf(biome.color),variation=environment?variationAt(u,v):0;
-   let rgb=authored?colorOf(authored.color):naturalAt(u,v,environment&&colorful?environmentalLandColor(biome.id,base,variation,rain,environment):base);
-   if(environment&&colorful&&authored&&!plan.customBiomes?.some(c=>c.id===authored.id))rgb=environmentalLandColor(authored.id,rgb,variation,rain,environment);
+   const boundaryNoise=naturalZones.distance[i]||fantasyZones.distance[i]?biomeTransitionNoise(x,y,width,height,seed):0;
+   let rgb=naturalAt(u,v,environment&&colorful?environmentalLandColor(biome.id,base,variation,rain,environment):base);
+   if(authored){
+    const ownColor=colorOf(authored.color),material=environment&&colorful&&!customIds.has(authored.id)?environmentalLandColor(authored.id,ownColor,variation,rain,environment):ownColor;
+    rgb=mix(rgb,material,biomeColorWeight(naturalZones,i,boundaryNoise));
+   }
    if(parchment)rgb=mix([220,201,157],[157,125,87],clamp(alt/5000)*.65);
    else if(topo)rgb=elevColor(alt,SURFACE_RAMPS.elevation);
    else if(modern)rgb=mix(rgb,[239,230,199],.25);
@@ -118,14 +125,13 @@ export function layeredRaster(plan:WorldPlan,styleRef:string,longest=1024,textur
    // Fill all accepted mainland pixels. Model raster rounding near the
    // shore never changes the output land mask.
    if((!environment&&!g.land[nearest])||!wet[i])rgb=parchment?[215,199,158]:mix(rgb,[163,171,115],.28);
-   const anomaly=fantasyZones.find(b=>b.color&&pointInPolygon([u,v],b.pts));
-   if(anomaly?.color)rgb=mix(rgb,colorOf(anomaly.color),(parchment||topo) ? .38 : .83);
+   if(anomaly)rgb=mix(rgb,colorOf(anomaly),((parchment||topo) ? .38 : .83)*biomeColorWeight(fantasyZones,i,boundaryNoise));
    let finalShade=shade;
    // Only the land side of permanent ocean coasts receives littoral
    // material. Keep inland lakes, custom/fantasy biomes and ice unchanged.
    if(shores&&shoreMaterials&&environment&&wet[i]&&shores.inland[i]>0&&shores.inland[i]<=Math.max(2,5*width/1024)){
     const nearby=[sampleDry(g.heightM,u-du,v,alt),sampleDry(g.heightM,u+du,v,alt),sampleDry(g.heightM,u,v-dv,alt),sampleDry(g.heightM,u,v+dv,alt),alt];
-    const coast=coastalMaterialColor({base:rgb,distance:shores.inland[i],width,altitude:alt,relief:Math.max(...nearby)-Math.min(...nearby),temperature:temp,rain,biome:authored?.id??biome.id,variation:variation*.75+rough*.25,mouth:shores.mouths[i],protectedBiome:!!anomaly||!!plan.customBiomes?.some(c=>c.id===authored?.id),settings:environment});
+    const coast=coastalMaterialColor({base:rgb,distance:shores.inland[i],width,altitude:alt,relief:Math.max(...nearby)-Math.min(...nearby),temperature:temp,rain,biome:authored?.id??biome.id,variation:variation*.75+rough*.25,mouth:shores.mouths[i],protectedBiome:!!anomaly||!!authored&&customIds.has(authored.id),settings:environment});
     rgb=coast.color;shoreMaterials[i]=coast.material;
     // Avoid losing pale sand under dark relief shading; retain texture.
     finalShade=shade+(clamp(shade,.92,1.1)-shade)*coast.strength;

@@ -84,12 +84,12 @@ export function environmentalWaterColor(depth:number,latitude:number,variation:n
 }
 export function atlasEnvironmentPrompt(s:AtlasEnvironmentStyle){
  return [
-  "Keep the reference's local climate/biome boundaries; do not homogenise land.",
+  "Keep each biome's core in place. Feather internal edges with irregular, intermingled vegetation and terrain colours; never paint straight polygon edges, rectangular cutoffs or abrupt colour bands.",
   "Biome contrast: "+s.biomeContrast+"; material variation: "+s.paletteRichness+".",
   "Tropical forests: "+({low:"restrained greens",medium:"rich varied green canopy",lush:"lush emerald and varied dense green canopy"}[s.tropicalRichness])+"; fertile plains green, dry savannas golden, scrub muted olive, alpine rock grey and cold tundra/frost pale.",
   "Existing deserts only: "+({neutral:"pale sand and ochre",mixed:"regionally varied pale, ochre and iron-red sand",red:"predominantly rust-red sand and ochre"}[s.aridTerrain])+". Do not create deserts elsewhere.",
   s.coastalWater==="off"?"Keep ocean colour restrained and uniform.":s.coastalWater==="vivid"?"Vivid pale turquoise in existing shallow warm shelves, cooler blue-green shallows in cold areas, rich blue shelf slopes and dark deep ocean. Preserve shoreline, islands and lakes. No invented reefs.":"Subtle shallow-to-deep ocean colour gradients following the reference.",
   (s.coastalMaterials??"visible")==="off"?"No added beach accents.":(s.coastalMaterials??"visible")==="visible"?"Clearly visible narrow cream-white tropical and golden/red arid beaches ON LAND, distinct from turquoise water. Follow the reference: broken sandy stretches on low gentle shores, grey rocky headlands, cold icy shores, muted wet river mouths. No continuous halo or new land.":"Subtle narrow sandy stretches on suitable low shores, rocky steep shores and muted river mouths, inside the reference coastline.",
-  "Retain authored fantasy and custom biome colours. Use organic transitions, not categorical bands.",
+  "Retain distinctive authored fantasy and custom biome colours in their cores; blend their margins naturally into neighbouring biomes.",
  ].join(" ");
 }
