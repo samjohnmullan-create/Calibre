@@ -2,7 +2,7 @@ import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {layeredRaster} from "../atlas-layered-render";
 import {SHORE_SAND,SHORE_ESTUARY} from "../atlas-coastal-materials";
 import {atlasEnvironmentPrompt,DEFAULT_ATLAS_ENVIRONMENT,type AtlasEnvironmentStyle} from "../atlas-environment-style";
-import {paddedRegionReference,regionOverlayPixels,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
+import {paddedRegionReference,regionOverlayPixels,scopeRegionOverlay,REGION_WIDTH,REGION_HEIGHT} from "../atlas-region-overlay";
 import type {GuidedDraft} from "../atlas-guided-draft";
 import type {LoadedReference} from "./artwork-reference.server";
 import {rulesToPrompt,type StyleRules} from "../map-styles";
@@ -64,7 +64,7 @@ export function atlasLayerReferences(draft:GuidedDraft,stage:"regions"|"terrain"
   return [layerReference(atlasFinalEditRaster(draft.physical,environment),"atlas-final-edit","The approved world with climate-specific land materials, coastal sand and modelled water depths; preserve its geography and local environments")];
  }
  const refs=[layerReference(paddedRegionReference(draft.request.approvedCoastlines),"atlas-coastline","Immutable coastline reference")];
- if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(draft.regionOverlay),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
+ if(stage!=="regions"&&draft.regionStage==="approved"&&draft.regionOverlay)refs.push(layerReference(padAtlasRaster(regionOverlayPixels(scopeRegionOverlay(draft.regionOverlay,draft.request.approvedCoastlines)),REGION_WIDTH,REGION_HEIGHT),"atlas-regions","Approved planning regions; do not paint these colours"));
 
  return refs;
 }

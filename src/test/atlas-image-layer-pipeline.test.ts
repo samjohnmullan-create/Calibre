@@ -1,11 +1,11 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
 import {approvedCoastlinesSchema} from "@/lib/ek/approved-coastlines";
-import {REGION_WIDTH as W,REGION_HEIGHT as H,REGION_PALETTE,traceRegionOverlay,vectorizeRegionOverlay} from "@/lib/ek/atlas-region-overlay";
+import {REGION_WIDTH as W,REGION_HEIGHT as H,REGION_PALETTE,traceRegionOverlay,vectorizeRegionOverlay,decodeRegionCells} from "@/lib/ek/atlas-region-overlay";
 import {traceTerrainOverlay,terrainOverlayPixels,terrainOverlayPrompt,TERRAIN_COLORS,physicalFromTerrainOverlay,terrainCandidateFromOverlay,decodeTerrain} from "@/lib/ek/atlas-terrain-overlay";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {boundaryWithin} from "@/lib/ek/lore-drafts";
-import {guidedRequestSchema,changeGuidedDraft} from "@/lib/ek/atlas-guided-draft";
+import {guidedRequestSchema,changeGuidedDraft,guidedDraftSchema} from "@/lib/ek/atlas-guided-draft";
 import {padAtlasRaster,atlasLayerReferences,finalAtlasImagePrompt} from "@/lib/ek/ai/atlas-layer-image.server";
 import {atlasFinalArtworkSchema,atlasFinalPath} from "@/lib/ek/atlas-final-artwork";
 import {builtinStyle} from "@/lib/ek/map-styles";
@@ -184,10 +184,12 @@ describe("exact region conversion on detailed coasts",()=>{
   }
   const overlay=traceRegionOverlay(rgba,detailed),before=JSON.stringify(overlay),converted=vectorizeRegionOverlay(overlay,detailed);
   expect(converted.coverage).toBeGreaterThan(.97);expect(converted.review.missingLabels).toEqual([]);expect(JSON.stringify(overlay)).toBe(before);
-  const claimed=new Uint8Array(W*H);
+  const claimed=new Uint8Array(W*H),cells=decodeRegionCells(overlay);
   for(const r of converted.regions){
-   const id=Number(r.note.match(/colour (\d+)/)?.[1]),mask=plannedLandMask({landmasses:[r.geometry],lakes:[]},W,H);
-   for(let i=0;i<mask.length;i++)if(mask[i]){expect(parseInt(overlay.cells[i],16)).toBe(id);expect(land[i]).toBe(1);claimed[i]=1;}
+   const id=Number(r.note.match(/region area (\d+)/)?.[1]),mask=plannedLandMask({landmasses:[r.geometry],lakes:[]},W,H);
+   const owner=overlay.labels.find(l=>l.id===id)!;
+   const parent=plannedLandMask({landmasses:[detailed.rings[owner.anchor!]],lakes:[]},W,H);
+   for(let i=0;i<mask.length;i++)if(mask[i]){expect(cells[i]).toBe(id);expect(land[i]).toBe(1);expect(parent[i]).toBe(1);claimed[i]=1;}
   }
   expect(claimed.reduce((n,v)=>n+v,0)).toBe(converted.review.covered);
   const limited=vectorizeRegionOverlay(overlay,detailed,1000);
@@ -228,3 +230,22 @@ it("accepts native Seedream 4K-tier rectangular dimensions above 4096px without 
  expect(atlasFinalArtworkSchema.safeParse({...art,height:2160}).success).toBe(false);
  expect(atlasFinalArtworkSchema.safeParse({...art,artist:"gpt"}).success).toBe(false);
 });
+
+it("repairs a legacy saved region overlay for free while preserving approved physical layers",()=>{
+ const request=guidedRequestSchema.parse({projectId:"00000000-0000-4000-8000-000000000001",brief:"Original",context:"",north:90,south:-90,spanKm:40000,continentCount:2,focusEntryId:null,requestedBiomes:[],coastlineDetail:"exact",islandDensity:"lore",reliefDetail:"smooth",landBalance:"balanced",approvedCoastlines:{...coast,proceduralSeed:42},size:"2048x1024",styleRef:"builtin:painted",regionDensity:"off",label:"World"});
+ const land=plannedLandMask({landmasses:coast.rings,lakes:[]},W,H);
+ const legacy={version:1 as const,cells:Array.from(land,(v,i)=>v?(i%W<W/2?"1":"2"):"0").join(""),labels:[{id:1,name:"Western area"},{id:2,name:"Eastern area"}]};
+ const locked=changeGuidedDraft(null,{kind:"captureAndLock",request});
+ const old=guidedDraftSchema.parse({...locked,regionOverlay:legacy});
+ const repaired=changeGuidedDraft(old,{kind:"repairRegionOverlay"});
+ expect(repaired.regionOverlay?.version).toBe(2);expect(repaired.regionOverlay?.labels).toHaveLength(4);
+ expect(changeGuidedDraft(old,{kind:"approveRegionOverlay"}).regionOverlay).toEqual(repaired.regionOverlay);
+ expect(old.regionOverlay).toEqual(legacy);
+ let built=changeGuidedDraft(repaired,{kind:"approveRegionOverlay"});
+ for(const layer of ["elevation","hydrology","climate","biomes"] as const){built=changeGuidedDraft(built,{kind:"generateLayer",layer,seed:42});built=changeGuidedDraft(built,{kind:"approve",layer});}
+ const previouslyApproved=guidedDraftSchema.parse({...built,regionOverlay:legacy});
+ const next=changeGuidedDraft(previouslyApproved,{kind:"repairRegionOverlay"});
+ expect(next.approved).toEqual(previouslyApproved.approved);expect(next.physical).toEqual(previouslyApproved.physical);
+ expect(next.request).toEqual(previouslyApproved.request);expect(next.regionStage).toBe("approved");
+ expect(next.regionOverlay).toEqual(repaired.regionOverlay);
+},20000);

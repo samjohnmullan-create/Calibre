@@ -13,7 +13,7 @@ import {atlasWorldArtworkModelSchema} from "./atlas-map-queue";
 import {generateLocalPhysicalLayer} from "./atlas-staged-geography";
 import {proposeWorldRegions} from "./world-regions";
 import {seasonalClimateSettingsSchema} from "./atlas-seasonal-climate";
-import {regionOverlaySchema,validateRegionOverlay,vectorizeRegionOverlay,regionTraceReviewSchema} from "./atlas-region-overlay";
+import {regionOverlaySchema,validateRegionOverlay,scopeRegionOverlay,vectorizeRegionOverlay,regionTraceReviewSchema} from "./atlas-region-overlay";
 import {regionPayloadBytes} from "./atlas-region-vectors";
 import {terrainOverlaySchema,validateTerrainOverlay,terrainCandidateFromOverlay,terrainPassSchema,mergeTerrainOverlay} from "./atlas-terrain-overlay";
 import {atlasFinalArtworkSchema} from "./atlas-final-artwork";
@@ -100,6 +100,7 @@ export const guidedChangeSchema=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("openRegionOverlay")}),
  z.object({kind:z.literal("setRegionOverlay"),overlay:regionOverlaySchema}),
  z.object({kind:z.literal("approveRegionOverlay")}),
+ z.object({kind:z.literal("repairRegionOverlay")}),
  z.object({kind:z.literal("skipRegionOverlay")}),
  z.object({kind:z.literal("setTerrainOverlay"),overlay:terrainOverlaySchema,seed:z.number().int().min(0).max(4294967295),pass:terrainPassSchema.optional()}),
  z.object({kind:z.literal("approveTerrainOverlay")}),
@@ -190,6 +191,12 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
   return guidedDraftSchema.parse({version:1,request:action.request,coastlineLocked:action.kind==="captureAndLock",...(action.kind==="captureAndLock"?{regionStage:"open"}:{}),physical:null,approved:[],planning:null,error:null});
  }
  if(!current)throw Error("Save a coastline first.");
+ // The same marked pixels get independent identities; keep all downstream
+ // approvals, existing vector regions, lore bindings and artwork unchanged.
+ if(action.kind==="repairRegionOverlay"){
+  if(!current.coastlineLocked||!current.regionOverlay||current.namedGeography)throw Error("No anonymous region overlay to repair.");
+  return guidedDraftSchema.parse({...current,regionOverlay:scopeRegionOverlay(current.regionOverlay,current.request.approvedCoastlines),error:null});
+ }
  let next:GuidedDraft;
  switch(action.kind){
   case "lock":next={...current,coastlineLocked:true,...(current.silhouetteReview?{silhouetteReview:undefined,regionStage:"open" as const}:{}),error:null};break;
@@ -225,10 +232,10 @@ export function changeGuidedDraft(current:GuidedDraft|null,action:GuidedChange,n
    if(action.kind==="openRegionOverlay"){next={...current,regionStage:"open",namedGeography:undefined,error:null};break;}
    if(current.regionStage!=="open")throw Error("Open the region overlay for editing first.");
    if(action.kind==="skipRegionOverlay"){next={...current,regionStage:"skipped",regionOverlay:undefined,namedGeography:undefined,error:null};break;}
-   if(action.kind==="setRegionOverlay"){if(current.namedGeography)throw Error("Choose the anonymous-region alternative explicitly before changing its overlay.");next={...current,regionOverlay:validateRegionOverlay(action.overlay,current.request.approvedCoastlines),error:null};break;}
+   if(action.kind==="setRegionOverlay"){if(current.namedGeography)throw Error("Choose the anonymous-region alternative explicitly before changing its overlay.");next={...current,regionOverlay:scopeRegionOverlay(action.overlay,current.request.approvedCoastlines),error:null};break;}
    if(!current.regionOverlay)throw Error("Generate and review a region overlay first.");
    if(current.namedGeography)throw Error("Review the named layer or explicitly reopen the anonymous alternative.");
-   next={...current,regionStage:"approved",error:null};break;
+   next={...current,regionStage:"approved",regionOverlay:scopeRegionOverlay(current.regionOverlay,current.request.approvedCoastlines),error:null};break;
   }
   case "setTerrainOverlay":{
    if(!current.coastlineLocked||current.regionStage==="open"||current.approved.length)throw Error("Review the regions and reopen elevation before replacing terrain.");
