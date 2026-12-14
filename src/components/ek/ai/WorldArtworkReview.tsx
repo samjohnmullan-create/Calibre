@@ -5,7 +5,7 @@ import type { WorldPlan } from "@/lib/ek/world-plan";
 import type { ProposedRegion } from "@/lib/ek/world-regions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import {Layers} from "lucide-react";
+import {ArrowRight,Layers} from "lucide-react";
 import {LayerVisibilityList} from "@/components/ek/atlas/LayerVisibilityList";
 import type {AtlasVisibilityItem} from "@/lib/ek/atlas-display";
 import {namedAreaLayerLabels,namedLayerForArea} from "@/lib/ek/atlas-named-geography";
@@ -54,8 +54,8 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
   },[src,plan,globe,attempt]);
   const issue=(kind:string,index:number)=>!physical&&result?.issues.some(i=>i.kind===kind&&i.index===index);
   const points=(p:[number,number][])=>p.map(([x,y])=>`${x*1000},${y*1000}`).join(" ");
-  return <section className="min-w-0 space-y-3 p-3">
-    <div><h3 className="font-display text-lg">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">{named?"Review the artwork and retain the approved geography and lore links.":"Choose whether to keep the approved geography or start a new draft from the image."}</p></div>
+  return <section className="min-w-0 space-y-3" aria-label="Review map artwork">
+    <div><h3 className="font-display text-xl">Review your map</h3><p className="mt-1 text-sm text-muted-foreground">Check the artwork and its geography, then continue to the map details to save it in Atlas.</p></div>
     {nativeArtwork&&<p className="text-xs text-muted-foreground">{nativeArtwork.artist} · {nativeArtwork.width.toLocaleString()} × {nativeArtwork.height.toLocaleString()} native pixels</p>}
     <div className="relative overflow-hidden rounded-lg border bg-canvas">
       <img src={src} alt="Generated map for geography review" className="block h-auto w-full" />
@@ -78,16 +78,20 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     </div>
     {traceCandidate&&<div className="space-y-2 rounded-lg border p-3 text-sm"><strong>New coastline candidate</strong><p className="text-muted-foreground">Green outlines are traced from the artwork. Inland water is reviewed separately in Hydrology. Check every coastline, island and polar area before starting the new draft.</p><Button type="button" className="min-h-11 w-full whitespace-normal" disabled={busy||!onAdoptArtwork} onClick={onAdoptArtwork}>Start new draft from this trace</Button><Button type="button" variant="ghost" className="min-h-10 w-full" disabled={busy} onClick={onCancelTrace}>Cancel trace</Button></div>}
     {mismatch&&!traceCandidate&&<div role="alert" className="space-y-2 rounded-lg border border-destructive/50 p-3 text-sm"><strong className="text-destructive">Artwork differs from approved geography</strong><p>{result?.earthSubstitution?"The image resembles Earth rather than the approved fictional world.":"The original image is not aligned closely enough to safely reuse the existing geographic data."} Your approved data has not changed.</p>{result?.landOverlap!==null&&result?.landOverlap!==undefined&&<p className="text-xs text-muted-foreground">Estimated land alignment: {Math.round(result.landOverlap*100)}%. This is a colour-based estimate, not a survey of terrain.</p>}{plan.landmasses?.length&&<Button type="button" variant="outline" size="sm" className="w-full min-h-10 whitespace-normal" aria-pressed={layers.includes("coastlines")} onClick={()=>setLayers(previous=>previous.includes("coastlines")?previous.filter(id=>id!=="coastlines"):[...previous,"coastlines"])}>{layers.includes("coastlines")?"Hide approved coastline comparison":"Compare approved coastlines on the image"}</Button>}</div>}
-    {!traceCandidate&&<div className="space-y-2 rounded-lg border p-3">
-      <h4 className="text-sm font-medium">Keep approved geography</h4>
-      <p className="text-xs text-muted-foreground">Use the locked map to retain the existing coastlines, rivers and lore positions.</p>
-      {onRecover&&<Button type="button" size="sm" className="min-h-11 w-full whitespace-normal" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
-      {onConstrain&&!mismatch&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
-      {onBlendBiomes&&planReady&&!physical&&<Button type="button" size="sm" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={onBlendBiomes}>Blend biome edges · free</Button>}
-      {biomeEdgesBlended&&<p className="text-xs text-muted-foreground">Softened biome colour transitions at native resolution. Existing relief detail and original artwork are retained; inspect the result before accepting.</p>}
-      {onOriginal&&<Button type="button" variant="ghost" className="w-full min-h-10 whitespace-normal" disabled={busy} onClick={onOriginal}>Return to original artwork</Button>}
-    </div>}
-    {!traceCandidate&&onTraceArtwork&&!mismatch&&!result?.earthSubstitution&&<div className="space-y-2 rounded-lg border p-3"><h4 className="text-sm font-medium">Start a new geography from this artwork</h4><p className="text-xs text-muted-foreground">Trace the actual image and review the result before creating a new saved draft. Original artwork and previous revisions are retained. Existing maps and lore are not overwritten.</p><Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={()=>{setLayers([]);onTraceArtwork();}}>Trace artwork as geography · free</Button></div>}
+    {!traceCandidate&&(onRecover||onConstrain||onBlendBiomes||onOriginal||onTraceArtwork)&&<details className="rounded-lg border p-3" open={mismatch||!!error&&!physical||undefined}>
+      <summary className="cursor-pointer py-1 text-sm font-medium">{mismatch||!!error&&!physical?"Fix artwork alignment":"Adjust artwork · optional"}</summary>
+      <div className="mt-3 space-y-3">
+      <p className="text-xs text-muted-foreground">These free adjustments use the approved coastlines, rivers and terrain. Review the result before continuing.</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+      {onRecover&&<Button type="button" size="sm" className="h-auto min-h-11 w-full whitespace-normal" variant={mismatch?"default":"outline"} disabled={busy||physical} onClick={onRecover}>{physical?"Geography-locked map selected":"Use geography-locked map · free"}</Button>}
+      {onConstrain&&!mismatch&&<Button type="button" size="sm" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy} onClick={onConstrain}>Use locked geography with AI texture · free</Button>}
+      {onBlendBiomes&&planReady&&!physical&&<Button type="button" size="sm" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={busy} onClick={onBlendBiomes}>Blend biome edges · free</Button>}
+      {onOriginal&&<Button type="button" variant="ghost" className="h-auto w-full min-h-10 whitespace-normal" disabled={busy} onClick={onOriginal}>Return to original artwork</Button>}
+      </div>
+      {onTraceArtwork&&!mismatch&&!result?.earthSubstitution&&<details className="border-t pt-3"><summary className="cursor-pointer text-sm font-medium">Start a different draft from this image</summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">Trace the artwork to create a new coastline candidate. You will review its geography again before creating a map. The current draft remains in revision history.</p><Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={busy} onClick={()=>{setLayers([]);onTraceArtwork();}}>Trace artwork as geography · free</Button></div></details>}
+      </div>
+    </details>}
+    {biomeEdgesBlended&&<p className="text-xs text-muted-foreground">Biome colour transitions have been softened at native resolution. Inspect the result before continuing.</p>}
     {physical&&<p className="text-xs text-muted-foreground">Rendered from the saved geographic plan, not a newly drawn coastline.</p>}
     <details className="rounded border p-2"><summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium"><Layers className="size-4"/> Map layers <span className="ml-auto text-xs text-muted-foreground">{items.filter(i=>layers.includes(i.id)).length} / {items.length} visible</span><span aria-hidden>▾</span></summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">These overlays are approved or proposed data, not measurements of the painted terrain.</p><Button type="button" size="sm" variant="outline" disabled={!layers.length} onClick={()=>setLayers([])}>Hide all overlays</Button><LayerVisibilityList items={items} selected={layers} onChange={setLayers}/></div></details>
     {namedCoverage&&<section className="rounded-lg border p-3 space-y-2 text-xs"><h4 className="font-medium text-sm">Reviewed world transfer</h4><p><b>{namedCoverage.linkedIdentities}</b> linked lore identities · {namedCoverage.featureCount} map features ready for transfer.</p>{namedCoverage.unassignedOutlines>0&&<p>{namedCoverage.unassignedOutlines} additional accepted coastline outlines are retained without invented names.</p>}{namedCoverage.omitted.length>0&&<details className="rounded border p-2"><summary className="cursor-pointer font-medium">{namedCoverage.omitted.length} geographic records not yet placed</summary><p className="mt-1 text-muted-foreground">These remain in lore. Review them in the World Inspector, or explicitly confirm the omissions at import.</p><div className="mt-2 max-h-48 space-y-1 overflow-y-auto">{namedCoverage.omitted.map(e=><p key={e.entryId}><b>{e.name}</b> · {e.type} · {e.reason}</p>)}</div></details>}<p className="text-muted-foreground">The import checks current lore again and verifies all feature rows. The painted image cannot change the accepted map positions.</p></section>}
@@ -99,7 +103,7 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
     {!!plan.generationOverlays?.development?.length&&<p className="text-xs text-muted-foreground">{plan.generationOverlays.development.length} approved resource, settlement and route proposals will import as separate editable layers, not new lore entries.</p>}
     {regions.length>0&&<p className="text-xs text-muted-foreground">{regions.length} proposed geographic regions will be saved as editable dashed areas when you accept the map and world data. They are not political borders.</p>}
     {!result&&!error&&<p role="status" className="text-xs text-muted-foreground">Checking land and water alignment…</p>}
-    {error&&<div role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="underline" onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>}
+    {error&&<div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{error}</span><Button type="button" size="sm" variant="outline" className="min-h-10" disabled={busy} onClick={()=>setAttempt(n=>n+1)}>Retry artwork check</Button></div>}
     {result&&!physical&&<details className="space-y-2 rounded border p-2"><summary className="cursor-pointer text-sm font-medium">Technical checks · {result.landOverlap!==null?Math.round(result.landOverlap*100)+"% land alignment":"alignment inconclusive"}</summary>
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="rounded border p-2"><p className="text-muted-foreground">Detected land</p><strong>{Math.round(result.landFraction*100)}%</strong></div>
@@ -112,10 +116,16 @@ export function WorldArtworkReview({ src, plan, regions=[], globe, reviewed, onR
         {result.issues.length+result.warnings.length?<ul className="mt-2 space-y-1 text-xs">{[...result.warnings,...result.issues.map(i=>i.message)].map((message,i)=><li key={i}>{message}</li>)}</ul>:<p className="mt-2 text-xs text-muted-foreground">No obvious land-mask or plan consistency warnings. This does not verify the actual mountain heights.</p>}
       </details>
     </details>}
-    <label className={cn("flex items-start gap-2 rounded-md border p-3 text-sm",reviewed&&"border-primary")}>
-      <input type="checkbox" className="mt-0.5 size-4" checked={reviewed&&planReady} disabled={busy||!planReady||!!traceCandidate} onChange={e=>onReviewed(e.target.checked)} />
-      <span>I have inspected the proposed positions and want to keep the world data with this artwork.</span>
-    </label>
-    <div className="flex flex-wrap gap-2">{!named&&<Button type="button" variant="outline" className="min-h-11 flex-1" disabled={busy||!!traceCandidate||mismatch} onClick={onAcceptArtwork}>Use artwork only</Button>}<Button type="button" className="min-h-11 flex-1" disabled={busy||!reviewed||!planReady||!!traceCandidate} onClick={onAcceptPlan}>Use map &amp; world data</Button></div>
+    {!named&&<details className="rounded-lg border p-3"><summary className="cursor-pointer py-1 text-sm font-medium">Other options</summary><div className="mt-2 space-y-2"><p className="text-xs text-muted-foreground">Import only the image if you want to add geography yourself later. The generated terrain data and proposed regions will not be attached to that map.</p><Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto" disabled={busy||!!traceCandidate||mismatch} onClick={onAcceptArtwork}>Continue with artwork only</Button></div></details>}
+    <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background/95 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+        <label className={cn("flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm",reviewed&&"border-primary")}>
+          <input type="checkbox" className="mt-0.5 size-4 shrink-0" checked={reviewed&&planReady} disabled={busy||!planReady||!!traceCandidate} onChange={e=>onReviewed(e.target.checked)} />
+          <span>I have reviewed the map and want to keep its geography{named?" and lore links":""}.</span>
+        </label>
+        <Button type="button" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto" disabled={busy||!reviewed||!planReady||!!traceCandidate} onClick={onAcceptPlan}>Continue to map details<ArrowRight className="ml-2 size-4 shrink-0" aria-hidden="true"/></Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Next: confirm the map details, then save it in Atlas.</p>
+    </div>
   </section>;
 }

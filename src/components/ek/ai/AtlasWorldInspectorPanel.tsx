@@ -8,7 +8,7 @@ import {inspectAtlasWorld} from "@/lib/ek/ai/atlas-world-inspector.functions";
 import {inspectorStates,type InspectorState,type InspectorStage,type WorldInspectorReport} from "@/lib/ek/atlas-world-inspector";
 const labels:Record<InspectorState,string>={reviewed:"Reviewed placement",proposed:"Awaiting approval",missing:"Not placed",stale:"Changed since review",conflict:"Geography conflict",deferred:"Deferred",waiting:"Awaiting earlier layer","not-required":"Not required"};
 const stageLabels:Record<InspectorStage,string>={geography:"Named continents & regions",terrain:"Physical layers / biomes",water:"Named water",sites:"Named places",routes:"Named transport",living:"Living geography",bindings:"Optional lore placements",lore:"Lore relationships"};
-function jump(stage:InspectorStage){
+function revealStage(stage:InspectorStage){
  const el=document.getElementById("atlas-review-"+stage);
  if(!el)return;
  if(el instanceof HTMLDetailsElement)el.open=true;
@@ -19,7 +19,8 @@ function Counts({report}:{report:Pick<WorldInspectorReport,"coverage">}){
  const {counts,total,reviewed}=report.coverage;
  return <div className="space-y-1 text-xs"><p><b>{reviewed}/{total}</b> geographic identities with reviewed compatible placement evidence</p><div className="h-2 overflow-hidden rounded bg-muted"><div className="h-full bg-primary" style={{width:(total?reviewed/total*100:0)+"%"}}/></div><div className="grid grid-cols-2 gap-1 sm:grid-cols-3">{inspectorStates.filter(s=>s!=="reviewed"&&counts[s]>0).map(s=><span key={s}>{counts[s]} {labels[s].toLowerCase()}</span>)}</div></div>;
 }
-export function AtlasWorldInspectorPanel({projectId,revision,disabled}:{projectId:string;revision:number;disabled:boolean}){
+export function AtlasWorldInspectorPanel({projectId,revision,disabled,onNavigate}:{projectId:string;revision:number;disabled:boolean;onNavigate?:(stage:InspectorStage)=>void}){
+ const jump=(stage:InspectorStage)=>onNavigate?onNavigate(stage):revealStage(stage);
  const [open,setOpen]=useState(false),[state,setState]=useState<InspectorState|"attention"|"all">("attention"),[group,setGroup]=useState(""),[layer,setLayer]=useState(""),[search,setSearch]=useState(""),[limit,setLimit]=useState(40);
  const inspect=useServerFn(inspectAtlasWorld),lore=useLoreIndex(projectId),relationships=useRelationships(projectId);
  const q=useQuery({queryKey:["atlas-world-inspector",projectId,revision,lore.dataUpdatedAt,relationships.dataUpdatedAt],enabled:open&&!disabled,queryFn:async()=>{const r=await inspect({data:{projectId,expected:revision}});if(!r.ok)throw Error(r.error);return r.report;},retry:false,refetchOnWindowFocus:true,refetchInterval:open?60000:false});
