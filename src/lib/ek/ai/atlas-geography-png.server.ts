@@ -4,6 +4,7 @@ import {physicalGrid,plannedLandMask} from "../world-geography";
 import {physicalTerrainPixels,TERRAIN_LAND_RGB,TERRAIN_WATER_RGB} from "../physical-terrain-colors";
 import {modelOceanDepths,oceanDepthColor} from "../world-geology";
 import {NATURAL_BIOMES,FANTASY_BIOMES,isHexColor} from "../climate";
+import {biomeBlendField,biomeColorWeight,biomeTransitionNoise} from "../atlas-biome-blend";
 import {polarIceAt,POLAR_ICE_RGB} from "../polar-settings";
 const crcTable=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=(c&1)?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
 function chunk(type:string,data:Buffer){
@@ -37,12 +38,14 @@ export function atlasGeographyRaster(plan:WorldPlan,aspect:number,world:boolean)
   if(world&&!mainland[i]&&polarIceAt(plan.polarSettings,(x+.5)/width,(y+.5)/height))color=POLAR_ICE_RGB;
   rgba.set([color[0],color[1],color[2],255],4*i);
  }
- for(const zone of plan.biomes){
-  const color=plan.customBiomes?.find(b=>b.id===zone.kind)?.color??[...NATURAL_BIOMES,...FANTASY_BIOMES].find(b=>b.id===zone.kind)?.color;
-  if(!isHexColor(color))continue;
-  const rgb=[1,3,5].map(n=>parseInt(color.slice(n,n+2),16)),alpha=zone.fantasy ? .85 : .38;
-  const mask=plannedLandMask({landmasses:[zone.pts],lakes:[]},width,height);
-  for(let i=0;i<land.length;i++)if(land[i]&&mask[i])for(let c=0;c<3;c++)rgba[4*i+c]=Math.round(rgba[4*i+c]*(1-alpha)+rgb[c]*alpha);
+ for(const fantasy of [false,true]){
+  const field=biomeBlendField(plan,land,width,height,fantasy,world),seed=plan.coastlineSeed??plan.geology?.seed??2718;
+  const colors=field.kinds.map(id=>{const c=plan.customBiomes?.find(b=>b.id===id)?.color??[...NATURAL_BIOMES,...FANTASY_BIOMES].find(b=>b.id===id)?.color;return isHexColor(c)?[1,3,5].map(n=>parseInt(c.slice(n,n+2),16)):null;});
+  for(let i=0;i<land.length;i++){
+   const color=colors[field.labels[i]];if(!land[i]||!color)continue;
+   const alpha=(fantasy ? .85 : .38)*biomeColorWeight(field,i,field.distance[i]?biomeTransitionNoise(i%width,Math.floor(i/width),width,height,seed):0);
+   for(let c=0;c<3;c++)rgba[4*i+c]=Math.round(rgba[4*i+c]*(1-alpha)+color[c]*alpha);
+  }
  }
  for(const river of plan.rivers)for(let j=1;j<river.pts.length;j++){
   const a=river.pts[j-1],b=river.pts[j],dx=(b[0]-a[0])*width,dy=(b[1]-a[1])*height,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)*2));
