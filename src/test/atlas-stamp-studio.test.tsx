@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
 import type { Feature, MapRow } from "@/lib/ek/api";
+import type { Pt } from "@/lib/ek/geometry";
 import {
   stampIcon,
   stampImage,
@@ -37,7 +38,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function setup(existing: Feature[] = []) {
+function setup(existing: Feature[] = [], placementHeight?: (point: Pt) => number | null) {
   const onSave = vi.fn<(items: StampPlacement[]) => Promise<void>>().mockResolvedValue(undefined);
   const onClose = vi.fn();
   function view(m: MapRow) {
@@ -47,6 +48,7 @@ function setup(existing: Feature[] = []) {
         imageUrl="signed"
         under={<span>Coast</span>}
         existing={existing}
+        placementHeight={placementHeight}
         onSave={onSave}
         onClose={onClose}
       />
@@ -143,6 +145,33 @@ it("allows panning and pinch zoom, and rejects cancelled or off-map taps", () =>
   tap(250);
   expect(button("Redo stamp")).toBeDisabled();
 });
+it("shows the cursor or last stamp elevation without reporting water, stale data or undone placements", () => {
+  const { tap, stage, refresh } = setup([], ([x]) => (x < 0.5 ? null : x === 0.5 ? 0 : 1347.7));
+  const hover = (clientX: number) =>
+    fireEvent(
+      stage,
+      Object.assign(new MouseEvent("pointermove", { bubbles: true, clientX, clientY: 250 }), {
+        pointerId: 3,
+        pointerType: "mouse",
+      }),
+    );
+  expect(screen.getByText("Tap to place")).toBeInTheDocument();
+  tap(500);
+  expect(screen.getByTitle("Elevation of last stamp")).toHaveTextContent("Last · 0 m");
+  hover(595);
+  expect(screen.getByTitle("Elevation at cursor")).toHaveTextContent("Here · 1,348 m");
+  hover(405);
+  expect(screen.getByText("Tap to place")).toBeInTheDocument();
+  tap(595);
+  expect(screen.getByTitle("Elevation of last stamp")).toHaveTextContent("Last · 1,348 m");
+  click("Undo stamp");
+  expect(screen.getByTitle("Elevation of last stamp")).toHaveTextContent("Last · 0 m");
+  click("Undo stamp");
+  expect(screen.queryByTitle("Elevation of last stamp")).toBeNull();
+  click("Redo stamp");
+  refresh({ image_path: "other" });
+  expect(screen.queryByTitle("Elevation of last stamp")).toBeNull();
+});
 it("keeps an unsaved draft after a failed batch and blocks stale artwork", async () => {
   const { refresh, tap, icons, onSave, onClose } = setup();
   tap(500);
@@ -220,17 +249,40 @@ it("switches the stamp preview and new artwork between overhead and angled witho
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(onSave.mock.calls[0][0].map((i) => stampImage(i.icon))).toEqual(current);
 });
-it("keeps the stamp centred and the icon size constant when zooming", () => {
-  const { tap, stage, icons } = setup();
-  tap(500);
+it("keeps pending and saved stamps on the same patch of ground through pan, pinch and zoom", () => {
+  const { tap, pointer, stage, icons } = setup([
+    {
+      style: { icon: stampIcon("forest", 0), marker_scale: 2 },
+      geometry: [[0.6, 0.3]],
+    } as Feature,
+  ]);
+  tap(405);
   const original = icons();
-  const width = () => Number(stage.querySelector("image")!.getAttribute("width"));
-  const centre = () => Number(stage.querySelector("image")!.getAttribute("x")) + width() / 2;
-  const initial = width();
-  expect(centre()).toBeCloseTo(500);
+  const footprints = () =>
+    Array.from(stage.querySelectorAll("image"), (image) =>
+      ["x", "y", "width", "height"].map((name) => Number(image.getAttribute(name))),
+    );
+  const initial = footprints();
+  expect(initial).toEqual([
+    [584, 134, 32, 32],
+    [392, 242, 16, 16],
+  ]);
+  const camera = stage.firstElementChild as HTMLElement;
+  const fit = camera.style.transform;
   click("Zoom in");
-  expect(width() * 1.5).toBeCloseTo(initial);
-  expect(centre()).toBeCloseTo(500);
+  expect(camera.style.transform).not.toBe(fit);
+  expect(footprints()).toEqual(initial);
+  pointer("down", 500);
+  pointer("move", 560);
+  pointer("down", 740, 2);
+  pointer("move", 650, 2);
+  pointer("up", 650, 2);
+  pointer("up", 560);
+  expect(camera.style.transform).not.toBe(fit);
+  expect(footprints()).toEqual(initial);
+  click("Fit map");
+  expect(camera.style.transform).toBe(fit);
+  expect(footprints()).toEqual(initial);
   expect(icons()).toEqual(original);
 });
 

@@ -1,6 +1,49 @@
-import type { Pt } from "./geometry";
+import type { Affine, Pt } from "./geometry";
 
 export type StampPlacement = { point: Pt; icon: string; scale: number };
+
+// At 100%, an image covers 32 pixels per 1000 pixels of the shorter map edge.
+// A zoom or a device rotation must never change the ground beneath a stamp.
+export function stampSize(width: number, height: number, scale: number) {
+  return 0.032 * Math.min(width, height) * scale;
+}
+
+export type StampProjection = {
+  width: number | null;
+  height: number | null;
+  matrix: Affine;
+};
+
+// Point is already projected by projectIntoChild / projectIntoParent. Apply
+// the same calibration to the footprint, preserving rotations and aspect.
+export function stampBounds(
+  point: Pt,
+  scale: number,
+  width: number,
+  height: number,
+  projection?: StampProjection,
+) {
+  const x = point[0] * width,
+    y = point[1] * height;
+  if (projection?.width && projection.height) {
+    const {
+      width: w,
+      height: h,
+      matrix: [a, b, , d, e],
+    } = projection;
+    const size = stampSize(w, h, scale);
+    return {
+      x: -size / 2,
+      y: -size / 2,
+      width: size,
+      height: size,
+      transform: `matrix(${(a * width) / w} ${(d * height) / w} ${(b * width) / h} ${(e * height) / h} ${x} ${y})`,
+    };
+  }
+  const size = stampSize(width, height, scale);
+  return { x: x - size / 2, y: y - size / 2, width: size, height: size };
+}
+
 export const stampGroups = [
   { id: "terrain", name: "Terrain" },
   { id: "biomes", name: "Biomes" },

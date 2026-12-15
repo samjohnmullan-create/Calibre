@@ -18,6 +18,7 @@ import { displayArtworkPath } from "@/lib/ek/atlas-visual-revisions";
 import { markerScale } from "@/lib/ek/marker-editing";
 import {
   nextStampVariant,
+  stampBounds,
   stampGroups,
   stampInfo,
   stampIcon,
@@ -35,6 +36,7 @@ type Props = {
   imageUrl: string;
   under: ReactNode;
   existing: Feature[];
+  placementHeight?: (point: Pt) => number | null;
   onSave: (stamps: StampPlacement[]) => Promise<void>;
   onClose: () => void;
 };
@@ -43,8 +45,8 @@ const variants = [0, 1, 2, 3];
 const groupIcons = { terrain: Mountain, biomes: Leaf, fantasy: Sparkles };
 type Choice = { kind: StampKind; locked: number | null };
 
-// Match the main map's marker scale. The centre is in map coordinates and
-// remains registered when panning, zooming or rotating a phone.
+// Saved artwork, pending placements and hover previews share the main map's
+// ground coordinates. MapViewport already applies the camera transform.
 function StampLayer({
   stamps,
   preview,
@@ -52,29 +54,37 @@ function StampLayer({
   stamps: StampPlacement[];
   preview: StampPlacement | null;
 }) {
-  const { k, W, H } = useViewport();
-  function image({ point, icon, scale }: StampPlacement, key: number) {
-    const size = (32 * scale) / k;
-    return (
-      <image
-        key={key}
-        href={stampImage(icon)}
-        width={size}
-        height={size}
-        x={point[0] * W - size / 2}
-        y={point[1] * H - size / 2}
-      />
-    );
-  }
+  const { W, H } = useViewport();
+  const artwork = useMemo(
+    () =>
+      stamps.map(({ point, icon, scale }, key) => (
+        <image key={key} href={stampImage(icon)} {...stampBounds(point, scale, W, H)} />
+      )),
+    [stamps, W, H],
+  );
   return (
-    <g pointerEvents="none" aria-hidden>
-      {stamps.map(image)}
-      {preview && <g opacity={0.7}>{image(preview, -1)}</g>}
-    </g>
+    <svg width={W} height={H} overflow="hidden" pointerEvents="none" aria-hidden>
+      {artwork}
+      {preview && (
+        <image
+          opacity={0.7}
+          href={stampImage(preview.icon)}
+          {...stampBounds(preview.point, preview.scale, W, H)}
+        />
+      )}
+    </svg>
   );
 }
 
-export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClose }: Props) {
+export function AtlasStampStudio({
+  map,
+  imageUrl,
+  under,
+  existing,
+  placementHeight,
+  onSave,
+  onClose,
+}: Props) {
   const camera = useRef<ViewportApi>(null);
   const [original] = useState(map);
   const stale =
@@ -115,6 +125,8 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
   const icon = stampIcon(kind, locked ?? sample, view);
   const dirty = pending.length > 0;
   const full = pending.length >= 200;
+  const probe = cursor ?? pending.at(-1)?.point;
+  const metres = !stale && probe ? placementHeight?.(probe) : null;
 
   useEffect(() => {
     if (!dirty) return;
@@ -222,9 +234,18 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
                   <Redo2 />
                 </Button>
               </div>
-              <span className="hidden self-center text-xs text-muted-foreground min-[355px]:block landscape:max-md:hidden">
-                Tap to place
-              </span>
+              {metres != null && Number.isFinite(metres) ? (
+                <span
+                  className="min-w-0 truncate self-center text-[11px] text-muted-foreground tabular-nums sm:text-xs"
+                  title={cursor ? "Elevation at cursor" : "Elevation of last stamp"}
+                >
+                  {cursor ? "Here" : "Last"} · {Math.round(metres).toLocaleString("en-AU")} m
+                </span>
+              ) : (
+                <span className="hidden self-center text-xs text-muted-foreground min-[355px]:block landscape:max-md:hidden">
+                  Tap to place
+                </span>
+              )}
               <div className="flex">
                 <Button
                   size="icon"
@@ -295,6 +316,7 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
                 under={under}
                 singleTapMode
                 cursor="crosshair"
+                onViewChange={() => setCursor(null)}
                 onTap={place}
                 onHover={(p) => setCursor(p && inside(p) ? p : null)}
                 overlay={

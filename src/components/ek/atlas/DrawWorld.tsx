@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronUp } from "lucide-react";
@@ -23,9 +23,10 @@ import {
   selectableContinents,
 } from "@/lib/ek/atlas-drawing-store";
 import { renderDrawLand } from "@/lib/ek/ai/atlas-draw-render";
-import { paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+import { renderTerrain, useTerrainTextures } from "@/lib/ek/atlas-textures";
 
 type DrawProps = {
+  relief?: ReactNode;
   map: MapRow;
   features: Feature[];
   layers: Layer[];
@@ -37,6 +38,7 @@ type DrawProps = {
   onSculpt?: () => void;
 };
 export function DrawWorld({
+  relief,
   map,
   features,
   layers,
@@ -56,6 +58,15 @@ export function DrawWorld({
     () => lands.find((l) => l.id === selectedId)?.id ?? lands[0]?.id ?? null,
   );
   const [saved, setSaved] = useState(() => layerRevision(lands));
+  // The guide belongs to the saved coast. Hide it if that coastline moves
+  // until the land and its mask can be read together again.
+  const sameCoast = useMemo(() => {
+    const coast = new Map(features.filter(isDrawn).map((f) => [f.id, f.geometry]));
+    return (
+      lands.length === coast.size &&
+      lands.every((l) => layerRevision(l.ring) === layerRevision(coast.get(l.id) ?? []))
+    );
+  }, [features, lands]);
   const [basis, setBasis] = useState(() => drawingBasis(features));
   const [draft, setDraft] = useState(false);
   const [options, setOptions] = useState(false);
@@ -246,6 +257,7 @@ export function DrawWorld({
           </div>
         ) : (
           <DrawCanvas
+            relief={sameCoast ? relief : null}
             lands={lands}
             onChange={setLands}
             selected={selected}
@@ -377,15 +389,23 @@ export function ChartedLand({
   rendered?: Record<string, string>;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const drawings = useMemo(
+    () =>
+      features.flatMap((f) => {
+        const land = readDrawing(f);
+        return land && rendered?.[f.id] !== landDigest(land) ? [land] : [];
+      }),
+    [features, rendered],
+  );
+  const textures = useTerrainTextures(
+    drawings.flatMap((land) => land.strokes.filter((s) => s.texture).map((s) => s.brush)),
+  );
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, 1920, 960);
-    for (const f of features) {
-      const land = readDrawing(f);
-      if (land && rendered?.[f.id] !== landDigest(land)) paintLandGuide(ctx, land);
-    }
-  }, [features, rendered]);
+    for (const land of drawings) renderTerrain(ctx, land, textures, rendered?.[land.id]);
+  }, [drawings, rendered, textures]);
   return (
     <canvas
       className="pointer-events-none absolute inset-0 size-full"

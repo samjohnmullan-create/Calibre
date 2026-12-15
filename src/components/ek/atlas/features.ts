@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { qk, type Feature } from "@/lib/ek/api";
 import { pointInPolygon, bbox, type Pt } from "@/lib/ek/geometry";
 import { markerScale } from '@/lib/ek/marker-editing';
+import { stampInfo, stampSize } from "@/lib/ek/atlas-stamps";
 
 export type Op =
   | { t: "create"; f: Feature }
@@ -51,13 +52,22 @@ export function useFeatureStore(mapId: string) {
   return { apply, invert };
 }
 
+function pointHitRadius(f: Feature, W: number, H: number, k: number) {
+  if (f.kind !== "marker") return 16 / k;
+  const scale = markerScale(f);
+  // A tiny, zoomed-out stamp still needs a usable touch target.
+  return stampInfo(f.style?.icon)
+    ? Math.max(16 / k, stampSize(W, H, scale) / 2)
+    : Math.max(16, 17 * scale) / k;
+}
+
 export function hitTest(features: Feature[], p: Pt, W: number, H: number, k: number): Feature | null {
   const tol = 16 / k; // screen px -> image px
   const px = [p[0] * W, p[1] * H];
   const dist = (a: Pt) => Math.hypot(a[0] * W - px[0], a[1] * H - px[1]);
   const pts = features.filter((f) => f.kind === "marker" || f.kind === "label");
   let best: Feature | null = null, bd = Infinity;
-  for (const f of pts) { const d = dist(f.geometry[0]); if (d < (f.kind === 'marker' ? Math.max(16, 17 * markerScale(f)) / k : tol) && d < bd) { bd = d; best = f; } }
+  for (const f of pts) { const d = dist(f.geometry[0]); if (d < pointHitRadius(f, W, H, k) && d < bd) { bd = d; best = f; } }
   if (best) return best;
   for (const f of features.filter((x) => x.kind === "line")) {
     for (let i = 0; i < f.geometry.length - 1; i++) {
@@ -82,7 +92,7 @@ export function hitTestAll(features: Feature[], p: Pt, W: number, H: number, k: 
   for (const f of features) {
     if (f.kind === "marker" || f.kind === "label") {
       const d = Math.hypot(f.geometry[0][0] * W - px[0], f.geometry[0][1] * H - px[1]);
-      if (d < (f.kind === 'marker' ? Math.max(16, 17 * markerScale(f)) / k : tol)) out.push({ f, s: d });
+      if (d < pointHitRadius(f, W, H, k)) out.push({ f, s: d });
     } else if (f.kind === "line") {
       let m = Infinity;
       for (let i = 0; i < f.geometry.length - 1; i++) {

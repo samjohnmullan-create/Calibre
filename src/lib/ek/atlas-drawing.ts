@@ -19,6 +19,12 @@ const brushSchema = z.enum([
   "snow",
   "volcano",
   "marsh",
+  "grassland",
+  "glacier",
+  "savanna",
+  "tundra",
+  "jungle",
+  "earth",
   "erase",
 ]);
 export type Brush = z.infer<typeof brushSchema>;
@@ -26,6 +32,8 @@ const coordinate = z.number().finite().min(0).max(1);
 const point = z.tuple([coordinate, coordinate]);
 const strokeSchema = z.object({
   brush: brushSchema,
+  // Older strokes use solid guide colours. Never accept user-supplied image URLs.
+  texture: z.literal(true).optional(),
   points: z.array(point).min(1).max(1024, "Draw a shorter stroke."),
   width: z.number().finite().positive().max(0.5),
 });
@@ -116,7 +124,12 @@ export function naturalise(ring: Pt[], amount: number): Pt[] {
 export function landDigest(land: DrawLand): string {
   return layerRevision({
     ring: land.ring,
-    strokes: land.strokes.map(({ brush, points, width }) => ({ brush, points, width })),
+    strokes: land.strokes.map(({ brush, points, width, texture }) => ({
+      brush,
+      points,
+      width,
+      texture,
+    })),
     loreId: land.loreId ?? null,
   });
 }

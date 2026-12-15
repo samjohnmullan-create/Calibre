@@ -12,6 +12,12 @@ export const DRAW_BRUSH_COLOURS: Record<Brush, string> = {
   snow: "#fcfdff",
   volcano: "#bd3028",
   marsh: "#50958e",
+  grassland: "#93b64c",
+  glacier: "#90d5f1",
+  savanna: "#c6a245",
+  tundra: "#908563",
+  jungle: "#084b36",
+  earth: "#974f25",
   erase: DRAW_LAND_FILL,
 };
 

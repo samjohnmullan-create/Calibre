@@ -30,12 +30,13 @@ import { isRealm, realmColor } from "@/lib/ek/realm";
 import { bannerPath } from "@/lib/ek/banner";
 import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
 import { saveMapStamps } from "@/lib/ek/atlas-stamp-store";
-import { stampInfo, stampImage, type StampPlacement } from "@/lib/ek/atlas-stamps";
+import { stampBounds, stampInfo, type StampPlacement, type StampProjection } from "@/lib/ek/atlas-stamps";
 import { tokenPath, TOKEN_DISPLAY_RADIUS } from "@/lib/ek/token";
 import { nestedRegionFeature, territoryGroup, withRegionBoundaries } from "@/lib/ek/territories";
 import { createEntry } from "@/lib/ek/api";
 import type { Property } from "@/lib/ek/api";
 import { MapLegend } from "@/components/ek/atlas/MapLegend";
+import { ElevationReadout, type HeightProbe } from "@/components/ek/atlas/ElevationReadout";
 import { ScaleBar, WorldSize } from "@/components/ek/atlas/Scale";
 import { spanOf } from "@/lib/ek/distance";
 import { traceRoute } from "@/lib/ek/ai/maps-ai.functions";
@@ -380,7 +381,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     );
     return drawnSurface(map, visibleLand, fogOn);
   }, [blank, featsError, layersError, loreError, featsLoading, layersLoading, loreLoading, charted, layerById, year, chronologyReady, historicalLore, map, fogOn]);
-  const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const heightProbe = useRef<HeightProbe>(null);
+  const showGround = mapView.relief && !fogOn && !globeOpen && lensId !== "physical";
+  const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,placementRelief:showGround,allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     geography: elev.geography,
@@ -417,8 +420,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [gridCell, setGridCell] = useState<string | null>(null);
   const readCell = (p: Pt | null) => { const next = p && cellRef(grid, p) ? gridRefOf([p]) : null; setGridCell((cur) => (cur === next ? cur : next)); };
   const placedLore = new Set(features.map((f) => f.lore_entry_id).filter(Boolean));
-  const inherited = useMemo(() => (tf && validMapTransform(tf) && parent && sameMapRealm(parent) ? projectIntoChild(tf, parentFeats.filter((f) => featureAtDate(f) && !(f.lore_entry_id && placedLore.has(f.lore_entry_id)) && f.kind !== "label"
-    && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))) : []),
+  const inherited = useMemo(() => {
+    if(!tf || !validMapTransform(tf) || !parent || !sameMapRealm(parent)) return [];
+    const stampProjection = { width: parent.width, height: parent.height, matrix: invertAffine(tf)! };
+    return projectIntoChild(tf, parentFeats.filter((f) => featureAtDate(f) && !(f.lore_entry_id && placedLore.has(f.lore_entry_id)) && f.kind !== "label"
+      && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible))))
+      .map(f => ({ ...f, stampProjection }));
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [parentFeats, features, map.transform, year, layers,historicalLore,canReadSecrets,chronologyReady,mapRealm,chronology.data,parent]);
   const inheritanceReview=useMemo(()=>parent&&inheritReviewOpen?reviewInheritedFeatures(parent,map,parentFeats.filter(f=>featureAtDate(f,false)),features,lore,layers):{error:null,items:[]},[parent,map,parentFeats,features,lore,layers,inheritReviewOpen,year]);
@@ -447,10 +455,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { data: kidFeats = [] } = useQuery({ queryKey: ["childFeatures", map.id, kidIds], enabled: kids.length > 0,
     queryFn: async () => { const { data, error } = await supabase.from("map_features").select("*").in("map_id", kids.map((c) => c.id)); if (error) throw error; return data as unknown as Feature[]; } });
   const fromChildren = useMemo(() => kids.flatMap((c) => { const m = validMapTransform(c.transform); if (!m) return [];
+    const stampProjection = { width: c.width, height: c.height, matrix: m };
     return projectIntoParent(m, kidFeats.filter((f) => featureAtDate(f) && f.map_id === c.id && !(f.lore_entry_id && placedLore.has(f.lore_entry_id))
-      && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible)))); }),
+      && !(f.layer_id && (layerById.get(f.layer_id)?.category === "fog" || !layerById.get(f.layer_id)?.visible))))
+      .map(f => ({ ...f, stampProjection })); }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kidFeats, kidIds, features, year, layers,historicalLore,canReadSecrets,chronologyReady,mapRealm,chronology.data]);
+    [kidFeats, kidIds, maps, features, year, layers,historicalLore,canReadSecrets,chronologyReady,mapRealm,chronology.data]);
   useEffect(() => { if (!layerId && layers.length) setLayerId((layers.find((l) => l.category === "settlements") ?? layers[0]).id); }, [layers, layerId]);
 
   const isFog = (f: Feature) => layerById.get(f.layer_id ?? "")?.category === "fog";
@@ -648,6 +658,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   const navigatingZoom = useRef(false);
   function onViewChange(v: View) {
+    heightProbe.current?.read(null,true);
     setView(v);
     if (navigatingZoom.current) return;
     setChildHint(null);
@@ -922,6 +933,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   function onTap(p: Pt) {
     if (markerPreview || markerSaving.current || elev.editTap(p) || elev.surveyTap(p)) return;
+    heightProbe.current?.read(p,true);
     if (mapView.grid) readCell(p);
     if (!previousContext.current && tool !== "select") previousContext.current = { group, open: commandsOpen, preset: presetId };
     setCommandsOpen(false);
@@ -1213,10 +1225,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>}
         {elev.sculptor}
         {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
-          under={blank&&!fogOn?<ChartedLand features={charted} rendered={visual?.terrain}/>:null}
+          placementHeight={elev.placementHeight}
+          under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={()=>setStampSession(null)}/>}
-        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
+        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld relief={elev.placementUnder} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
           rivers={blank?charted.flatMap(f=>{
@@ -1239,13 +1252,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {!globeOpen&&mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
 
         <div className={cn("atlas-map-frame",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
-          <MapViewport ref={api} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{elev.under}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
-            placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid ? (p) => { if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
+          <MapViewport ref={api} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{elev.placementUnder}{elev.under}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+            placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
               draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
+          {elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
         </div>
@@ -1382,7 +1396,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <button onClick={() => setClaim((c) => (c && c.length > 1 ? c.slice(1) : null))} className="mt-2 w-full text-center text-xs text-muted-foreground hover:underline">Unclaimed for now</button>
           </div>); })()}
         {!globeOpen&&selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF}
-          details={pinEntry&&!selectedF.is_secret?<PinMapDetails key={pinEntry.id} entry={pinEntry} editable={markerEditable&&year===null&&!fogOn} scale={map.scale} spanKm={spanKm} pixels={visual?.width??map.width}/>:!selectedF.lore_entry_id&&markerEditable?<p className="rounded bg-muted p-2 text-xs">Inspect this marker to link a lore entry before generating artwork.</p>:undefined} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
+          details={pinEntry&&!selectedF.is_secret?<PinMapDetails key={pinEntry.id} entry={pinEntry} editable={markerEditable&&year===null&&!fogOn} scale={map.scale} spanKm={spanKm} pixels={visual?.width??map.width}/>:!selectedF.lore_entry_id&&markerEditable?<p className="rounded bg-muted p-2 text-xs">
+            {stampInfo(selectedF.style.icon) ? "This stamp stays fixed to the terrain as you zoom. Use Marker options to resize it." : "Inspect this marker to link a lore entry before generating artwork."}
+          </p>:undefined} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
           onClose={() => { cancelMarkerEdit(); setSelected(null); }} onCancel={cancelMarkerEdit} onInspect={() => { cancelMarkerEdit(); setInspectorCollapsed(false); }} onArtwork={!tokenPath(lore.find(e => e.id === selectedF.lore_entry_id)?.properties) && !bannerPath(groupOf(selectedF)?.properties ?? lore.find(e => e.id === selectedF.lore_entry_id)?.properties) ? () => { cancelMarkerEdit(); setInspectorCollapsed(false); } : undefined}
           onPreview={scale => setMarkerPreview({ ...selectedF, style: { ...selectedF.style, marker_scale: scale } })}
           onResize={scale => void saveMarker({ t: "update", id: selectedF.id, before: { style: selectedF.style }, after: { style: { ...selectedF.style, marker_scale: scale } } })}
@@ -1435,7 +1451,7 @@ function MiniOverview({ parent, map, onClick }: { parent: MapRow; map: MapRow; o
 }
 
 function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placementPreview, suppressAreaFills, kidBannerOf, bannerPathOf, tokenPathOf, typeOf, realmColorOf, resourcesFor, fog, features, layers, nameOf, selected, kids, fitK, draft, tool, editGeom, setEditGeom, editId, editVertex, onEditVertex, originalOutline, ghosts, detailRect, inherited, fromChildren, parentName }: { incorporatedChildren:Set<string>;grid: MapGrid | null; visibleRect: Rect | null; parentGrid: { lines: [Pt, Pt][]; labels: { at: Pt; ref: string }[] } | null; placementPreview: { point: Pt; path?: string; token?:boolean; type?:string; name: string } | null; suppressAreaFills: boolean; kidBannerOf?: (c: MapRow) => string | undefined; bannerPathOf: (f: Feature) => string | undefined; tokenPathOf: (f: Feature) => string | undefined; typeOf: (f: Feature) => string | undefined; realmColorOf: (f: Feature) => string | undefined;
-  inherited: (Feature & { childGeom: Pt[] })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[] })[]; parentName: string;
+  inherited: (Feature & { childGeom: Pt[]; stampProjection: StampProjection })[]; fromChildren: (Feature & { parentPt: Pt; parentGeom: Pt[]; stampProjection: StampProjection })[]; parentName: string;
   resourcesFor: (f: Feature) => string[]; ghosts: { name: string; x: number; y: number; geometry?: Pt[] }[]; detailRect: Rect | null; fog: { reveals: Pt[][]; opaque: boolean } | null;
   features: Feature[]; layers: Map<string, { color: string; opacity: number; category: string }>; nameOf: (f: Feature) => string; selected: string | null;
   kids: MapRow[]; fitK: number; draft: Pt[]; tool: Tool; editGeom: Pt[] | null; setEditGeom: (g: Pt[]) => void; editId: string | null; editVertex:number|null;onEditVertex:(i:number)=>void;originalOutline?:Pt[];
@@ -1447,11 +1463,19 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
   const showMarkerLabels = markers.length < 25 || k > fitK * 1.6;
   const drawOrder=(f:Feature)=>f.kind==="area"?0:stampInfo(f.style?.icon)?1:f.kind==="line"?2:3;
   const sorted = [...features].sort((a,b)=>drawOrder(a)-drawOrder(b));
+  const projectedStamp = (f: Feature & { stampProjection: StampProjection }, point: Pt, opacity: number) => {
+    const stamp=f.kind==="marker" && stampInfo(f.style.icon);
+    if(!stamp) return null;
+    return <image key={f.id} href={stamp.image} aria-label={stamp.label}
+      {...stampBounds(point,markerScale(f),W,H,f.stampProjection)}
+      opacity={opacity * (layers.get(f.layer_id ?? "")?.opacity ?? 1)} />;
+  };
   const sharedSources = new Set(features.map((f) => f.style.region_feature_id).filter(Boolean));
   const areaLabels=placeAtlasAreaLabels(sorted.filter(f=>f.kind==="area"&&layers.get(f.layer_id??"")?.category!=="fog"&&!sharedSources.has(f.id)).map(f=>({id:f.id,name:nameOf(f),geometry:editGeom&&f.id===editId?editGeom:f.geometry,proposal:!!f.style.region_proposal&&!f.lore_entry_id,selected:f.id===selected})),W*k,H*k);
   return (
     <>
       <defs>
+        <clipPath id="map-stamps-clip"><rect width={W} height={H}/></clipPath>
         {fog && <>
           <mask id="fog-mask" maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="white" />{fog.reveals.map((r, i) => <polygon key={i} points={r.map(P).join(" ")} fill="black" />)}</mask>
           <pattern id="fog-hatch" patternUnits="userSpaceOnUse" width={22 * s} height={22 * s} patternTransform="rotate(30)"><line x1={0} y1={0} x2={0} y2={22 * s} className="stroke-muted-foreground" strokeOpacity={0.25} strokeWidth={1.2 * s} /></pattern>
@@ -1471,6 +1495,10 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
           <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={13 * s} className="font-display" fill="white" letterSpacing={1.5 * s} style={{ paintOrder: "stroke" }} stroke="rgba(0,0,0,.7)" strokeWidth={3.5 * s}>{c.name}</text>
         </g>;
       })}
+      <g pointerEvents="none" clipPath="url(#map-stamps-clip)">
+        {inherited.map(f => projectedStamp(f,f.childGeom[0],0.55))}
+        {fromChildren.map(f => projectedStamp(f,f.parentPt,1))}
+      </g>
       {grid && <GridOverlay grid={grid} visible={visibleRect} />}
       {parentGrid && <ParentGridOverlay lines={parentGrid.lines} labels={parentGrid.labels} parentName={parentName} />}
       {sorted.map((f) => {
@@ -1503,17 +1531,21 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
         }
         const [x, y] = [geom[0][0] * W, geom[0][1] * H];
         const ms = markerScale(f);
-        const circular=!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon));
         const stamped=stampInfo(f.style.icon);
-        const artworkSize = (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f)||stamped ? 32 : 20) * ms;
-        return <g key={f.id} data-marker-id={f.id} transform={`translate(${x} ${y}) scale(${s})`} opacity={op}>
+        const bounds=stamped && stampBounds(geom[0],ms,W,H);
+        const circular=!stamped&&(!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon)));
+        const artworkSize = bounds ? bounds.width * k : (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
+        return <g key={f.id} data-marker-id={f.id} opacity={op}>
+          {stamped && bounds && <image href={stamped.image} {...bounds} clipPath="url(#map-stamps-clip)" aria-label={stamped.label}><title>{stamped.label}</title></image>}
+          {(!stamped || sel || f.lore_entry_id) && <g transform={`translate(${x} ${y}) scale(${s})`}>
           {sel && (circular?<circle r={artworkSize/2+3} fill="none" className="stroke-primary" strokeWidth={1.5}/>:<rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
-          <g transform={`scale(${ms})`}>
+          {!stamped && <g transform={`scale(${ms})`}>
           <MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={name} icon={f.style.icon} color={color} />
-          </g>
+          </g>}
           {resourcesFor(f).slice(0, 5).map((id, i, arr) => { const r = symbolOf(id); return r ? <g key={id} transform={`translate(${(i - (arr.length - 1) / 2) * 17} 20)`}>
             <circle r={8} className="fill-background" stroke={color} strokeWidth={1.5} /><r.icon x={-5} y={-5} width={10} height={10} color={color} strokeWidth={2.5} /></g> : null; })}
           {((showMarkerLabels && !stamped) || sel) && name && <text x={artworkSize / 2 + 5} y={4} fontSize={13} fontWeight={600} fill="white" stroke="rgba(0,0,0,.65)" strokeWidth={3.5} style={{ paintOrder: "stroke" }}>{name}</text>}
+          </g>}
         </g>;
       })}
       {fog && <g mask="url(#fog-mask)" pointerEvents="none" opacity={fog.opaque ? 0.96 : 0.55}>
@@ -1523,6 +1555,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
       {detailRect && <rect x={detailRect.x0 * W} y={detailRect.y0 * H} width={(detailRect.x1 - detailRect.x0) * W} height={(detailRect.y1 - detailRect.y0) * H} className="fill-primary/10 stroke-primary" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
       {inherited.length > 0 && <g opacity={0.55} pointerEvents="none" aria-label={`Outlines from ${parentName}`}>
         {inherited.map((f) => {
+          if (f.kind==="marker" && stampInfo(f.style.icon)) return null;
           const c = f.style.color ?? layers.get(f.layer_id ?? "")?.color ?? "#c8913a"; const g = f.childGeom;
           if (f.kind === "area") return <polygon key={`i${f.id}`} points={g.map(P).join(" ")} fill="none" stroke={c} strokeWidth={1.5} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />;
           if (f.kind === "line") return <polyline key={`i${f.id}`} points={g.map(P).join(" ")} fill="none" stroke={c} strokeWidth={1.5} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />;
@@ -1532,6 +1565,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
       </g>}
       {fromChildren.length > 0 && <g pointerEvents="none" aria-label="Places from zoomed-in maps">
         {[...fromChildren].sort((a, b) => (a.kind === "area" ? 0 : a.kind === "line" ? 1 : 2) - (b.kind === "area" ? 0 : b.kind === "line" ? 1 : 2)).map((f) => { const c = f.style.color ?? layers.get(f.layer_id ?? "")?.color ?? "#c8913a"; const op = layers.get(f.layer_id ?? "")?.opacity ?? 1;
+          if (f.kind==="marker" && stampInfo(f.style.icon)) return null;
           if (f.kind === "area") return <polygon key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill={suppressAreaFills ? "none" : c} fillOpacity={(f.style.fill ?? 0.2) * op} stroke={c} strokeOpacity={op} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />;
           if (f.kind === "line") return <polyline key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill="none" stroke={c} strokeOpacity={op} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
           return <g key={`c${f.id}`} opacity={op} transform={`translate(${f.parentPt[0] * W} ${f.parentPt[1] * H}) scale(${s})`}><g transform={`scale(${markerScale(f)})`}><MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={nameOf(f)} icon={f.style.icon} color={c} /></g>
@@ -1590,8 +1624,6 @@ function MapBanner({ path, name, x, y, size }: { path?: string; name: string; x:
 }
 
 function MarkerArt({ type, token, banner, name, icon, color }: { type?: string; token?: string; banner?: string; name: string; icon?: string; color: string }) {
-  const stamp=stampInfo(icon);
-  if (stamp) return <image href={stampImage(icon)} x={-16} y={-16} width={32} height={32} aria-label={stamp.label}><title>{stamp.label}</title></image>;
   if (token) return <TokenArtworkSvg path={token} type={type??""} name={name} fill={color}/>;
   if (banner) return <MapBanner path={banner} name={name} x={-16} y={-16} size={32} />;
   const symbol = symbolOf(icon);

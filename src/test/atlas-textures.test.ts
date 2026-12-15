@@ -1,0 +1,150 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import { imageSize } from "image-size";
+import {
+  drawLandSchema,
+  landDigest,
+  type DrawLand,
+  type Brush,
+  type Stroke,
+} from "@/lib/ek/atlas-drawing";
+import { layerRevision } from "@/lib/ek/atlas-layer-model";
+import { DRAW_BRUSH_COLOURS, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+import {
+  textureUrl,
+  renderedPrefix,
+  renderTerrain,
+  paintTerrainStroke,
+} from "@/lib/ek/atlas-textures";
+
+const dot: Stroke = { brush: "forest", points: [[0.25, 0.25]], width: 0.08 };
+const swipe: Stroke = {
+  ...dot,
+  texture: true,
+  points: [
+    [0.15, 0.23],
+    [0.7, 0.62],
+  ],
+};
+const land: DrawLand = {
+  id: "884b77ae-197c-4f14-9db9-f9f36de93041",
+  name: "Barrow",
+  ring: [
+    [0.1, 0.1],
+    [0.9, 0.1],
+    [0.9, 0.9],
+    [0.1, 0.9],
+  ],
+  strokes: [dot, swipe],
+};
+const sprite = { width: 254 } as HTMLCanvasElement;
+const tiles = new Map<Brush, HTMLCanvasElement>([["forest", sprite]]);
+
+function surface(height = 1000) {
+  const pattern = { setTransform: vi.fn() };
+  const actions: string[] = [];
+  const ctx = {
+    canvas: { width: height * 2, height },
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    closePath: vi.fn(),
+    clip: () => actions.push("clip"),
+    arc: vi.fn(),
+    fillRect: () => actions.push("ground"),
+    createPattern: vi.fn(() => pattern),
+    strokeStyle: "",
+    fillStyle: "",
+    globalCompositeOperation: "source-over",
+    stroke: vi.fn(() => actions.push("stroke")),
+    fill: vi.fn(() => actions.push("dot")),
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, pattern, actions };
+}
+it("covers every material with its own trusted, locally bundled texture", () => {
+  const hashes = new Set<string>();
+  for (const brush of Object.keys(DRAW_BRUSH_COLOURS) as Brush[]) {
+    if (brush === "erase") continue;
+    const path = textureUrl(brush);
+    expect(path).toBe("/atlas-textures/" + brush + ".webp");
+    const bytes = readFileSync("public" + path);
+    expect(imageSize(bytes)).toMatchObject({ width: 304, height: 304, type: "webp" });
+    hashes.add(createHash("sha256").update(bytes).digest("hex"));
+    const stroke = { ...swipe, brush };
+    expect(drawLandSchema.parse({ ...land, strokes: [stroke] }).strokes[0]).toEqual(stroke);
+  }
+  expect(hashes.size).toBe(16);
+  for (const name of ["erase", "../../some/path", "constructor", "__proto__"])
+    expect(textureUrl(name as Brush)).toBeUndefined();
+  expect(
+    drawLandSchema.safeParse({ ...land, strokes: [{ ...dot, texture: "https://other.invalid" }] })
+      .success,
+  ).toBe(false);
+});
+
+it("keeps old digests valid, detects an edited finish and identifies previously rendered strokes", () => {
+  const old = { ...land, strokes: [dot] };
+  const hash = layerRevision({ ring: land.ring, strokes: [dot], loreId: null });
+  expect(landDigest(old)).toBe(hash);
+  expect(landDigest({ ...old, strokes: [{ ...dot, texture: true }] })).not.toBe(hash);
+  const long = { ...land, strokes: [dot, ...Array<Stroke>(36).fill(swipe)] };
+  for (const n of [0, 1, 2, 18, 36, 37]) {
+    const prefix = { ...long, strokes: long.strokes.slice(0, n) };
+    expect(renderedPrefix(long, landDigest(prefix))).toBe(n);
+  }
+  expect(
+    renderedPrefix(land, landDigest({ ...old, strokes: [{ ...dot, width: 0.09 }] })),
+  ).toBeNull();
+  expect(renderedPrefix(land, "bad")).toBeNull();
+});
+
+it("locks pattern scale to map height and clips both live and saved strokes to the coast", () => {
+  for (const h of [960, 1000]) {
+    const live = surface(h),
+      saved = surface(h);
+    paintTerrainStroke(live.ctx, land, swipe, tiles);
+    renderTerrain(saved.ctx, land, tiles);
+    expect(saved.actions.slice(0, 4)).toEqual(["clip", "ground", "dot", "stroke"]);
+    expect(live.actions[0]).toBe("clip");
+    expect(saved.pattern.setTransform).toHaveBeenCalledWith({
+      a: (h * 0.16) / 254,
+      d: (h * 0.16) / 254,
+      b: 0,
+      c: 0,
+      e: 0,
+      f: 0,
+    });
+    expect(saved.pattern.setTransform.mock.calls).toEqual(live.pattern.setTransform.mock.calls);
+    expect(saved.ctx.strokeStyle).toBe(saved.pattern);
+  }
+});
+
+it("paints additions transparently on finished artwork, erasing back to the image", () => {
+  const s = surface();
+  renderTerrain(s.ctx, land, tiles, landDigest(land));
+  expect(s.actions).toEqual([]);
+  renderTerrain(
+    s.ctx,
+    { ...land, strokes: [...land.strokes, { ...dot, brush: "erase" }] },
+    tiles,
+    landDigest({ ...land, strokes: [dot] }),
+  );
+  expect(s.actions).not.toContain("ground");
+  expect(s.actions[1]).toBe("stroke");
+  expect(s.actions.at(-1)).toBe("dot");
+  expect(s.ctx.globalCompositeOperation).toBe("destination-out");
+});
+
+it("uses the same semantic colour for a missing tile and the generation guide", () => {
+  for (const textured of [true, false]) {
+    const { ctx } = surface();
+    if (textured) renderTerrain(ctx, land, new Map());
+    else paintLandGuide(ctx, land);
+    expect(ctx.createPattern).not.toHaveBeenCalled();
+    expect(ctx.strokeStyle).toBe(DRAW_BRUSH_COLOURS.forest);
+  }
+});

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DrawCanvas } from "@/components/ek/atlas/DrawCanvas";
 import { drawLandSchema, type DrawLand } from "@/lib/ek/atlas-drawing";
+import * as terrain from "@/lib/ek/atlas-textures";
 import { pointInPolygon } from "@/lib/ek/geometry";
 import { polygonArea } from "@/lib/ek/landmass";
 
@@ -263,6 +264,7 @@ it("protects locked coasts while allowing brushes and the eraser", () => {
   expect(queryByLabelText("Delete continent")).toBeNull();
   expect(queryByLabelText("Coast roughness")).toBeNull();
   click("Terrain");
+  click("Choose terrain");
   click("Forest");
   fireEvent.change(getByLabelText("Brush width"), { target: { value: 12 } });
   send("down", 200, 200);
@@ -270,6 +272,7 @@ it("protects locked coasts while allowing brushes and the eraser", () => {
   send("up", 400, 250);
   expect(latest()[0].strokes[0]).toMatchObject({
     brush: "forest",
+    texture: true,
     width: 0.12,
     points: [
       [0.2, 0.4],
@@ -280,9 +283,78 @@ it("protects locked coasts while allowing brushes and the eraser", () => {
   click("Eraser");
   tap(300, 300);
   expect(latest()[0].strokes[1].brush).toBe("erase");
+  expect(latest()[0].strokes[1]).not.toHaveProperty("texture");
   click("Undo");
   expect(latest()[0].strokes).toHaveLength(1);
   expect(latest()[0].ring).toEqual(continent.ring);
+});
+it("paints and restores mixed texture and colour strokes without changing older strokes", () => {
+  const { click, getByRole, queryByRole, latest, tap } = setup([painted]);
+  click("Terrain");
+  expect(getByRole("button", { name: "Texture" })).toHaveAttribute("aria-pressed", "true");
+  click("Choose terrain");
+  const textures = within(getByRole("dialog", { name: "Terrain textures" })).getAllByRole("button");
+  expect(textures).toHaveLength(16);
+  for (const choice of textures) {
+    expect(choice.querySelector("span")?.style.backgroundImage).toContain("/atlas-textures/");
+  }
+  click("Glacier");
+  expect(queryByRole("dialog")).toBeNull();
+  tap(200, 200);
+  const textured = latest()[0];
+  expect(textured.strokes[0]).toEqual(painted.strokes[0]);
+  expect(textured.strokes[1]).toMatchObject({ brush: "glacier", texture: true });
+  click("Colour");
+  click("Choose terrain");
+  const colours = within(getByRole("dialog", { name: "Terrain colours" }));
+  expect(colours.getByRole("button", { name: "Glacier" })).toHaveAttribute("aria-pressed", "true");
+  expect(
+    colours.getByRole("button", { name: "Jungle" }).querySelector("span")?.style.backgroundImage,
+  ).toBe("");
+  click("Jungle");
+  tap(400, 250);
+  const mixed = latest()[0];
+  expect(mixed.strokes[2]).toEqual({ brush: "jungle", points: [[0.4, 0.5]], width: 0.04 });
+  expect(drawLandSchema.parse(mixed).strokes).toEqual(mixed.strokes);
+  click("Undo");
+  expect(latest()[0]).toEqual(textured);
+  click("Redo");
+  expect(latest()[0]).toEqual(mixed);
+  click("Eraser");
+  click("Texture");
+  expect(getByRole("button", { name: "Eraser" })).toHaveAttribute("aria-pressed", "false");
+  tap(300, 300);
+  expect(latest()[0].strokes[3]).toMatchObject({ brush: "jungle", texture: true });
+});
+it("confines active paint to the preview until release and discards it on pinch", () => {
+  const render = vi.spyOn(terrain, "renderTerrain").mockImplementation(() => {});
+  const paint = vi.spyOn(terrain, "paintTerrainStroke").mockImplementation(() => {});
+  const ctx = { clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx);
+  const { click, getByRole, send, update } = setup([continent]);
+  click("Terrain");
+  const surface = getByRole("application");
+  const [base, preview] = surface.querySelectorAll("canvas");
+  expect(preview).not.toBeVisible();
+  render.mockClear();
+  send("down", 200, 220);
+  send("move", 300, 300);
+  expect(paint).toHaveBeenLastCalledWith(
+    ctx,
+    continent,
+    expect.objectContaining({ brush: "mountain", texture: true }),
+    expect.any(Map),
+  );
+  expect(render).not.toHaveBeenCalled();
+  expect(base).toBeVisible();
+  expect(preview).toBeVisible();
+  expect(getByRole("button", { name: "Choose terrain" })).toBeDisabled();
+  send("down", 400, 220, 2);
+  send("up", 400, 220, 2);
+  send("up", 300, 300);
+  expect(preview).not.toBeVisible();
+  expect(update).not.toHaveBeenCalled();
+  expect(render).not.toHaveBeenCalled();
 });
 it("does not draw with a second finger, on cancellation, or when editing is disabled", () => {
   const { send, update } = setup();

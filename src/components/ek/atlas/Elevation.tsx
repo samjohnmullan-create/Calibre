@@ -1,3 +1,4 @@
+import { usePlacementRelief } from "./usePlacementRelief";
 import { TerrainSculptor, type SculptSource } from "./TerrainSculptor";
 import { drawingBasis } from "@/lib/ek/atlas-drawing-store";
 import {layerRevision,acceptedPhysicalBasis,physicalLayerValues,reviewAtlasLayers} from "@/lib/ek/atlas-layer-model";
@@ -39,6 +40,7 @@ import { loadElevation, loadLatitudes, loadWorldPlan,loadInheritedLatitude,inher
 import type { TerrainView as View } from "@/lib/ek/atlas-view";
 const hex = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
 const TEMP_RAMP: [number, [number, number, number]][] = [[-25, [70, 90, 170]], [-5, [120, 170, 220]], [5, [150, 210, 190]], [15, [230, 220, 120]], [22, [240, 150, 60]], [30, [200, 50, 40]]];
+const noPlacementHeight = (_point: Pt) => null;
 const fmtLat = (v: number) => `${Math.abs(Math.round(v))}°${v > 0 ? "N" : v < 0 ? "S" : ""}`;
 
 async function landGrid(url: string, gw: number, gh: number) {
@@ -52,13 +54,17 @@ async function landGrid(url: string, gw: number, gh: number) {
 }
 
 /** Elevation lens: token-colored heat relief and crisp vector survey contours. */
-export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, spanKm, active, readForGlobe = false, interactive = true, canEdit, fertile = [], planningAllowed=false, planningAnchors=[], planningResources=[], maps=[], onPlanRoute, onPlanSite, onPlanFocus }: { drawnAreas?:Feature[];allowSculpt?:boolean;drawing?: DrawnSurface | "pending" | "error"; maps?:MapRow[]; planningAllowed?:boolean; planningAnchors?:{id:string;name:string;point:Pt}[];planningResources?:Pt[];onPlanRoute?:(r:PlannedRoute,name:string)=>Promise<void>;onPlanSite?:(p:Pt,name:string)=>Promise<void>;onPlanFocus?:(p:Pt)=>void; map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
+export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, spanKm, active, readForGlobe = false, placementRelief = false, interactive = true, canEdit, fertile = [], planningAllowed=false, planningAnchors=[], planningResources=[], maps=[], onPlanRoute, onPlanSite, onPlanFocus }: { drawnAreas?:Feature[];allowSculpt?:boolean;drawing?: DrawnSurface | "pending" | "error"; maps?:MapRow[]; planningAllowed?:boolean; planningAnchors?:{id:string;name:string;point:Pt}[];planningResources?:Pt[];onPlanRoute?:(r:PlannedRoute,name:string)=>Promise<void>;onPlanSite?:(p:Pt,name:string)=>Promise<void>;onPlanFocus?:(p:Pt)=>void; map: MapRow; url: string | null | undefined; spanKm: number | null; active: boolean; readForGlobe?: boolean; placementRelief?: boolean; interactive?: boolean; canEdit: boolean; fertile?: { kind: "area" | "marker"; geometry: Pt[] }[] }) {
   const path = elevationPath(map.project_id, map.id);
   const qc = useQueryClient();
   const [sculptEntry,setSculptEntry]=useState<"brush"|"river"|null>(null);
   const sculpting=sculptEntry!==null;
   const readData = active || readForGlobe || sculpting;
-  const modelQuery = useQuery({ queryKey: ["elevation", path], queryFn: () => loadElevation(path), enabled: readData, staleTime: 5 * 60_000 });
+  // A placement guide only needs the accepted terrain, coastline and water.
+  // Keep latitude inheritance, climate simulation and editing tools inactive.
+  const visibleBase = !!map.image_path && (drawing === undefined || (typeof drawing === "object" && drawing.landmasses.length > 0));
+  const readPlacement = placementRelief && visibleBase;
+  const modelQuery = useQuery({ queryKey: ["elevation", path], queryFn: () => loadElevation(path), enabled: readData || readPlacement, staleTime: 5 * 60_000 });
   const { data: savedModel, isPending: modelPending } = modelQuery;
   const model = matchesMapArtwork(savedModel, map.image_path) ? savedModel : null;
   const analyze = useServerFn(analyzeElevation);
@@ -116,7 +122,7 @@ export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, 
   const latQuery = useQuery({ queryKey: ["climate-lat", latPath], queryFn: () => loadLatitudes(latPath), enabled: readData, staleTime: 5 * 60_000 });
   const { data: savedLat, isPending: latPending } = latQuery;
   const planPath = worldPlanPath(map.project_id, map.id);
-  const planQuery = useQuery({ queryKey: ["world-plan", planPath], queryFn: () => loadWorldPlan(planPath), staleTime: 5 * 60_000, enabled: readData });
+  const planQuery = useQuery({ queryKey: ["world-plan", planPath], queryFn: () => loadWorldPlan(planPath), staleTime: 5 * 60_000, enabled: readData || readPlacement });
   const { data: savedPlan, isPending: planPending } = planQuery;
   const worldPlan = matchesMapArtwork(savedPlan, map.image_path) && (!savedPlan?.elevation.sourceImagePath || savedPlan.elevation.sourceImagePath === map.image_path) ? savedPlan : null;
   const readParent = readData && !!map.parent_map_id && !latPending && !planPending && !savedLat && !worldPlan && !latQuery.isError && !planQuery.isError;
@@ -134,7 +140,9 @@ export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, 
   const latestEstimate = useRef(estimatePath);
   useEffect(() => { latestEstimate.current = estimatePath; }, [estimatePath]);
   const waterPath=hydrologyPath(map.project_id,map.id);
-  const physicalWaterQuery=useQuery({queryKey:["hydrology",waterPath],queryFn:()=>loadWater(waterPath),enabled:readData&&(hasCoast||sculpting),staleTime:60_000});
+  const placementModel = model ?? worldPlan?.elevation ?? null;
+  const readPlacementSurface = readPlacement && !!placementModel && !modelPending && !planPending && !modelQuery.isError && !planQuery.isError;
+  const physicalWaterQuery=useQuery({queryKey:["hydrology",waterPath],queryFn:()=>loadWater(waterPath),enabled:(readData&&(hasCoast||sculpting))||readPlacementSurface,staleTime:60_000});
   const savedWater=physicalWaterQuery.data;
   const acceptedWater=matchesMapArtwork(savedWater,map.image_path)?savedWater:worldPlan;
   const terrainReadError = drawing === "error" || modelQuery.isError || latQuery.isError || planQuery.isError || (readParent && parentLatQuery.isError) || (hasCoast&&physicalWaterQuery.isError);
@@ -160,7 +168,7 @@ export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, 
     }catch(e){toast.error((e as Error).message);}
     finally{latWrite.current=false;setLatSaving(false);}
   }
-  const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && (active||sculpting) && drawing === undefined && !hasCoast && !terrainLoading && !terrainReadError, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
+  const maskQuery = useQuery({ queryKey: ["landgrid", map.project_id, map.id, map.image_path, gw, gh], enabled: !!url && (active||sculpting||readPlacementSurface) && drawing === undefined && !hasCoast && !terrainLoading && !terrainReadError, staleTime: Infinity, queryFn: () => map.image_path ? signedUrl(map.image_path).then((src) => landGrid(src, gw, gh)) : Promise.resolve(null) });
   const mask = useMemo(()=>{
     if(terrainLoading||terrainReadError)return null;
     // A pending/failed accepted-plan read is never interpreted as permission to infer new geography.
@@ -202,7 +210,17 @@ export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, 
   }
   const editHint=editActive?(action?.type==="move"?"Tap the new position":action?.type==="add"?action.kind==="peak"?"Tap to place a peak":"Tap to trace · "+points.length+" points":"Terrain draft · unsaved"):null;
   const displayModel=view==="elevation"&&preview&&manual&&previewRelief?preview:model;
-  const hf = useMemo(() => (mask ? (displayModel ? heightfield(displayModel, mask, gw, gh) : new Float32Array(gw * gh)) : null), [displayModel, mask, gw, gh]);
+  const canShowRelief = visibleBase && !!placementModel && !staleTerrain && !terrainReadError && !physicalWaterQuery.isError && (hasCoast || !maskQuery.isError);
+  const placementReady = canShowRelief && readPlacementSurface && physicalWaterQuery.isSuccess && !terrainLoading;
+  const needsHeights = active || (placementReady && displayModel === placementModel);
+  const hf = useMemo(() => (needsHeights && mask ? (displayModel ? heightfield(displayModel, mask, gw, gh) : new Float32Array(gw * gh)) : null), [needsHeights, displayModel, mask, gw, gh]);
+  const placement = usePlacementRelief({
+    width: gw, height: gh, mask,
+    model: placementReady ? placementModel : null,
+    savedHeights: displayModel === placementModel ? hf : null,
+    visibleLand: worldPlan?.landmasses?.length ? surface?.landmasses : undefined,
+    importedLakes: !hasCoast ? acceptedWater?.lakes : undefined,
+  });
   const cellKm = (spanKm ?? 3000) / gw;
   const fertileField = useMemo(() => markFertile(mask?.green, fertile, gw, gh), [mask, gw, gh, JSON.stringify(fertile)]); // eslint-disable-line react-hooks/exhaustive-deps
   const wrapLongitude = map.scale === "world" && Math.abs(W / H - 2) < 0.05 && lat.north === 90 && lat.south === -90;
@@ -514,6 +532,6 @@ export function useElevation({ map, url, drawing, drawnAreas, allowSculpt=true, 
     </div>
   ) : null;
 
-  return { under, panel, sculptor,openSculpt,view, setView, openRoutePlanning:(request?:RoutePlanningRequest)=>{setView("planning");planning.startRoute(request);}, drafts:{elevation:!!preview||sculpting,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, borderRivers:terrainReadError||terrainLoading?undefined:acceptedWater?.rivers, seasonalClimate:worldPlan?.seasonalClimate, climateFeedback:worldPlan?.climateFeedback, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
+  return { canShowRelief, placementUnder: placement?.under ?? null, placementHeight: placement?.sample ?? noPlacementHeight, under, panel, sculptor,openSculpt,view, setView, openRoutePlanning:(request?:RoutePlanningRequest)=>{setView("planning");planning.startRoute(request);}, drafts:{elevation:!!preview||sculpting,water:water.hasDraft}, tap, editTap:(point:Pt)=>planning.tap(point)||water.tap(point)||editTap(point), editActive:editActive||water.editActive||planning.active, editHint:planning.hint??water.hint??editHint, surveyTap: survey.tap, model, lat, latKnown, geography, borderRivers:terrainReadError||terrainLoading?undefined:acceptedWater?.rivers, seasonalClimate:worldPlan?.seasonalClimate, climateFeedback:worldPlan?.climateFeedback, layerReview, terrainLoading, terrainReadError, staleTerrain, colorsActive: active && view!=="water" && view!=="planning" && !terrainReadError && !terrainLoading && (!(preview && view === "elevation") || (manual&&previewRelief)) && !!img && (showRelief || view !== "elevation") };
 
 }

@@ -36,7 +36,9 @@ export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedM
   // The map toolbar runs along the top on phones, so the panel opens beneath it instead of beside it.
   const mobile = useIsMobile();
   const content=<div className="space-y-1">
-        <p className="eyebrow">Reference grid</p>
+        <Row id="view-relief" label="Elevation shading" checked={view.relief} onChange={(relief) => onChange({ relief })}
+          hint="Show saved heights on the map, in Draw and in Stamps. Tap land or hover to read its elevation on the map." />
+        <p className="eyebrow mt-3 border-t pt-3">Reference grid</p>
         <Row id="view-grid" label="Show grid" checked={view.grid} onChange={(grid) => onChange({ grid })}
           hint={`Columns A–${colLabel(grid.cols - 1)}, rows 1–${grid.rows}${cellKm ? ` · each square about ${fmtDist(cellKm)} across` : ""}`} />
         {parentName && <Row id="view-parent-grid" label={`Show ${parentName}'s squares`} hint="Dashed guides from the wider map" checked={view.parentGrid} disabled={!view.grid} onChange={(parentGrid) => onChange({ parentGrid })} />}

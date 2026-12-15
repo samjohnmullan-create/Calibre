@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ButtonHTMLAttributes } from "react";
 import { useElevation } from "@/components/ek/atlas/Elevation";
 import type { Feature, MapRow } from "@/lib/ek/api";
@@ -17,7 +17,8 @@ import {
 } from "@/lib/ek/elevation";
 import type { Pt } from "@/lib/ek/geometry";
 import { hydrologyPath, type Hydrology } from "@/lib/ek/hydrology";
-import { makeWorldPlan } from "@/lib/ek/world-plan";
+import { encodeSculpt } from "@/lib/ek/sculpt-grid";
+import { makeWorldPlan, worldPlanPath } from "@/lib/ek/world-plan";
 
 const reads = vi.hoisted(() => ({
   signedUrl: vi.fn(async (path: string) => "signed/" + path),
@@ -481,4 +482,166 @@ it("keeps an unsaved river available for retry after elevation was already writt
   expect(files.get(file)).toEqual(savedHeight);
   expect(JSON.parse(files.get(waterFile)!).rivers).toHaveLength(2);
   expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([file, waterFile, waterFile]);
+});
+
+it("keeps saved sculpt relief on the regular map and stamp map without activating the physical lens", async () => {
+  const put = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: put,
+  } as unknown as CanvasRenderingContext2D);
+  const client = new QueryClient();
+  const model = cleanModel({
+    sourceImagePath: image,
+    lowlandM: 100,
+    sculpt: encodeSculpt(new Float32Array([0, 1200, 0, 0]), 2, 2),
+  });
+  client.setQueryData(["elevation", file], model);
+  client.setQueryData(["hydrology", waterFile], {
+    version: 1,
+    lakes,
+    rivers: [],
+    sourceImagePath: image,
+  });
+  const drawing = drawnSurface(map, [feature], false)!;
+  function Guide({ on, surface }: { on: boolean; surface: DrawnSurface }) {
+    const { placementUnder, placementHeight, under } = useElevation({
+      map: rendered,
+      drawing: surface,
+      url: image,
+      active: false,
+      placementRelief: on,
+      spanKm: 40000,
+      canEdit: true,
+    });
+    return (
+      <>
+        {under}
+        <div>{placementUnder}</div>
+        <div>{placementUnder}</div>
+        <output>
+          {JSON.stringify(
+            [
+              [0.75, 0.25],
+              [0.5, 0.5],
+              [0, 0],
+              [-0.1, 0.3],
+            ].map((p) => placementHeight(p as Pt)),
+          )}
+        </output>
+      </>
+    );
+  }
+  const view = (on: boolean, surface = drawing) => (
+    <QueryClientProvider client={client}>
+      <Guide on={on} surface={surface} />
+    </QueryClientProvider>
+  );
+  const panel = render(view(false));
+  expect(put).not.toHaveBeenCalled();
+  panel.rerender(view(true));
+  expect(await screen.findByText("[1300,null,null,null]")).toBeInTheDocument();
+  expect(screen.getAllByRole("img", { name: "Saved elevation relief" })).toHaveLength(2);
+  expect(put).toHaveBeenCalledTimes(2);
+  expect(put.mock.calls[0][0].data.some((n: number) => n > 0)).toBe(true);
+  panel.rerender(view(true));
+  expect(put).toHaveBeenCalledTimes(2);
+  panel.rerender(view(true, drawnSurface(map, [feature], true)!));
+  expect(screen.getByText("[null,null,null,null]")).toBeInTheDocument();
+  expect(screen.queryByRole("img")).toBeNull();
+  client.setQueryData(["elevation", file], { ...model, sourceImagePath: "old" });
+  panel.rerender(view(true));
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(reads.signedUrl).not.toHaveBeenCalled();
+  expect(reads.estimate).not.toHaveBeenCalled();
+});
+
+it("clips an accepted plan to visible drawings and responds to a saved height replacement", async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const client = new QueryClient();
+  const elevation = cleanModel({ lowlandM: 80 });
+  client.setQueryData(["elevation", file], null);
+  client.setQueryData(["hydrology", waterFile], null);
+  client.setQueryData(["world-plan", worldPlanPath(map.project_id, map.id)], {
+    elevation,
+    sourceImagePath: image,
+    landmasses: ring,
+    lakes,
+    rivers: [],
+  });
+  const surface: DrawnSurface = {
+    landmasses: [
+      [
+        [0.15, 0.15],
+        [0.85, 0.15],
+        [0.15, 0.85],
+      ],
+    ],
+    estimatePath: null,
+  };
+  function Guide() {
+    const state = useElevation({
+      map: rendered,
+      drawing: surface,
+      url: image,
+      active: false,
+      placementRelief: true,
+      spanKm: 40000,
+      canEdit: true,
+    });
+    return (
+      <output>
+        {state.placementHeight([0.25, 0.25]) ?? "hidden"} /{" "}
+        {state.placementHeight([0.75, 0.75]) ?? "hidden"}
+      </output>
+    );
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Guide />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("80 / hidden")).toBeInTheDocument();
+  client.setQueryData(["elevation", file], {
+    ...elevation,
+    lowlandM: 1200,
+    sourceImagePath: image,
+  });
+  expect(await screen.findByText("1200 / hidden")).toBeInTheDocument();
+});
+
+it("masks new lakes on imported artwork without modifying the cached source mask", () => {
+  const client = new QueryClient();
+  const path = "p/maps/m/imported-v2.png";
+  const source = new Uint8Array(384 * 192).fill(1);
+  source[0] = 0;
+  client.setQueryData(["landgrid", "p", "m", path, 384, 192], source);
+  client.setQueryData(["elevation", file], cleanModel({ sourceImagePath: path, lowlandM: 120 }));
+  client.setQueryData(["world-plan", worldPlanPath(map.project_id, map.id)], null);
+  client.setQueryData(["hydrology", waterFile], {
+    version: 1,
+    sourceImagePath: path,
+    lakes,
+    rivers: [],
+  });
+  const { result } = renderHook(
+    () =>
+      useElevation({
+        map: { ...map, image_path: path },
+        url: "signed",
+        active: false,
+        placementRelief: true,
+        spanKm: 1000,
+        canEdit: false,
+      }),
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  );
+  expect(result.current.placementHeight([0, 0])).toBeNull();
+  expect(result.current.placementHeight([0.5, 0.5])).toBeNull();
+  expect(result.current.placementHeight([1, 1])).toBe(120);
+  expect(source[96 * 384 + 192]).toBe(1);
 });

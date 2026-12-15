@@ -6,10 +6,12 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointer,
+  type ReactNode,
 } from "react";
 import {
   Brush as BrushIcon,
   Check,
+  ChevronDown,
   Eraser,
   Grid2X2,
   Hand,
@@ -27,11 +29,11 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { pointInPolygon, type Pt } from "@/lib/ek/geometry";
 import {
   cleanRing,
-  landDigest,
   naturalise,
   validateLand,
   type Brush,
@@ -45,7 +47,13 @@ import {
   type LandBrush,
   type LandStroke,
 } from "@/lib/ek/atlas-land-brush";
-import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL } from "@/lib/ek/ai/atlas-draw-palette";
+import {
+  paintTerrainStroke,
+  renderTerrain,
+  textureUrl,
+  useTerrainTextures,
+} from "@/lib/ek/atlas-textures";
 
 type Props = {
   lands: DrawLand[];
@@ -56,6 +64,7 @@ type Props = {
   rendered: Record<string, string>;
   lockedIds: ReadonlySet<string>;
   disabled: boolean;
+  relief?: ReactNode;
   onDraft?: (active: boolean) => void;
 };
 const tools = [
@@ -66,20 +75,52 @@ const tools = [
   ["pan", "Pan", Hand],
 ] as const;
 type Tool = (typeof tools)[number][0];
-const labels: Record<Brush, string> = {
-  mountain: "Mountains",
+type Material = Exclude<Brush, "erase">;
+const labels: Record<Material, string> = {
+  grassland: "Grassland",
   forest: "Forest",
+  jungle: "Jungle",
+  savanna: "Savanna",
+  mountain: "Mountains",
   cliff: "Cliffs",
+  volcano: "Volcano",
+  earth: "Earth",
   beach: "Beach",
+  desert: "Desert",
+  tundra: "Tundra",
+  snow: "Snow",
+  glacier: "Glacier",
   river: "River",
   lake: "Lake",
-  desert: "Desert",
-  snow: "Snow",
-  volcano: "Volcano",
   marsh: "Marsh",
-  erase: "Eraser",
 };
-const brushKeys = Object.keys(labels) as Brush[];
+const brushKeys = Object.keys(labels) as Material[];
+
+function Swatch({
+  material,
+  textured,
+  compact = false,
+}: {
+  material: Material;
+  textured: boolean;
+  compact?: boolean;
+}) {
+  const url = textured ? textureUrl(material) : undefined;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "shrink-0 rounded border border-black/20 bg-cover bg-center",
+        compact ? "size-8" : "h-10 w-full sm:h-12",
+      )}
+      style={{
+        backgroundColor: DRAW_BRUSH_COLOURS[material],
+        backgroundImage: url ? `url(${url})` : undefined,
+      }}
+    />
+  );
+}
+
 const centered = { x: 0.5, y: 0.5, k: 1 };
 type View = typeof centered;
 type Gesture =
@@ -147,17 +188,33 @@ export function DrawCanvas({
   rendered,
   lockedIds,
   disabled,
+  relief,
   onDraft,
 }: Props) {
   const stage = useRef<HTMLDivElement>(null),
-    canvas = useRef<HTMLCanvasElement>(null);
+    canvas = useRef<HTMLCanvasElement>(null),
+    preview = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 1, h: 1 }),
     [view, setView] = useState<View>(centered);
   const [tool, setTool] = useState<Tool>("land");
   const [landBrush, setLandBrush] = useState<LandBrush>("coast");
   const [landSize, setLandSize] = useState(14);
-  const [brush, setBrush] = useState<Brush>("mountain"),
+  const [material, setMaterial] = useState<Material>("mountain"),
+    [textured, setTextured] = useState(true),
+    [erasing, setErasing] = useState(false),
+    [paletteOpen, setPaletteOpen] = useState(false),
     [width, setWidth] = useState(4);
+  const brush: Brush = erasing ? "erase" : material;
+  const activeTexture = tool === "paint" && textured && !erasing ? material : null;
+  const textures = useTerrainTextures(
+    useMemo(() => {
+      const needed = new Set<Brush>();
+      for (const item of lands)
+        for (const stroke of item.strokes) if (stroke.texture) needed.add(stroke.brush);
+      if (activeTexture) needed.add(activeTexture);
+      return [...needed];
+    }, [lands, activeTexture]),
+  );
   const [grid, setGrid] = useState(false),
     [message, setMessage] = useState("");
   const [polygon, setPolygon] = useState<Pt[]>([]),
@@ -244,16 +301,22 @@ export function DrawCanvas({
     return () => observer.disconnect();
   }, []);
 
-  // Repaint only after persisted changes. A light SVG overlay follows the pointer.
+  // Keep pan, pinch and pointer samples off the saved terrain canvas.
   useLayoutEffect(() => {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, 2000, 1000);
-    for (const item of lands) {
-      if (imageUrl && rendered[item.id] === landDigest(item)) continue;
-      paintLandGuide(ctx, item);
-    }
-  }, [lands, imageUrl, rendered]);
+    for (const item of lands)
+      renderTerrain(ctx, item, textures, imageUrl ? rendered[item.id] : undefined);
+  }, [lands, imageUrl, rendered, textures]);
+  const painting = gesture?.kind === "paint" ? gesture : null;
+  useLayoutEffect(() => {
+    if (!painting) return;
+    const ctx = preview.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 2000, 1000);
+    paintTerrainStroke(ctx, painting.land, painting.stroke, textures);
+  }, [painting, textures]);
   function zoom(anchor: Pt, at: Pt, value: number) {
     const k = clamp(value, 1, 16);
     setView(
@@ -407,7 +470,16 @@ export function DrawCanvas({
         return;
       }
       onSelect(hit.id);
-      track({ kind: "paint", land: hit, stroke: { brush, width: width / 100, points: [point] } });
+      track({
+        kind: "paint",
+        land: hit,
+        stroke: {
+          brush,
+          width: width / 100,
+          points: [point],
+          ...(activeTexture ? { texture: true as const } : {}),
+        },
+      });
       return;
     }
     if (draftRing) return;
@@ -518,6 +590,7 @@ export function DrawCanvas({
   function changeTool(choice: Tool) {
     if (pending || disabled) return;
     resetPending();
+    setPaletteOpen(false);
     setVertex(null);
     setTool(choice);
   }
@@ -527,7 +600,6 @@ export function DrawCanvas({
   const tip = paintingLand ? paintingLand.points.at(-1) : hover;
   const brushCursor = tool === "land" && tip ? brushStamp(landBrush, tip, landSize / 100) : null;
   const water = landBrush === "water";
-  const painting = gesture?.kind === "paint" ? gesture : null;
   const pointHistory = tool === "points" && !!(polygon.length || undone.length);
   const canUndo =
     amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(previous.before));
@@ -652,37 +724,89 @@ export function DrawCanvas({
         <div
           role="group"
           aria-label="Terrain brushes"
-          className="flex shrink-0 gap-1 overflow-x-auto px-1 pb-1"
+          className="flex shrink-0 items-center gap-1 px-1 pb-1 sm:gap-2 sm:px-2"
         >
-          {brushKeys.map((b) => (
-            <Button
-              type="button"
-              key={b}
-              size="sm"
-              disabled={disabled || shaping}
-              variant={brush === b ? "secondary" : "ghost"}
-              aria-pressed={brush === b}
-              className={cn(
-                "h-10 shrink-0 gap-1 px-2 text-xs",
-                brush === b && "ring-1 ring-inset ring-primary",
-              )}
-              onClick={() => {
-                setBrush(b);
-                setMessage("");
-              }}
+          <div
+            role="group"
+            aria-label="Brush finish"
+            className="flex shrink-0 rounded-lg bg-muted p-0.5"
+          >
+            {(["Texture", "Colour"] as const).map((mode) => (
+              <Button
+                key={mode}
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={disabled || shaping}
+                aria-pressed={textured === (mode === "Texture")}
+                className="h-10 px-1.5 text-xs aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm sm:px-3"
+                onClick={() => {
+                  setTextured(mode === "Texture");
+                  setErasing(false);
+                  setMessage("");
+                }}
+              >
+                {mode}
+              </Button>
+            ))}
+          </div>
+          <Popover modal open={paletteOpen} onOpenChange={setPaletteOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled || shaping}
+                aria-label="Choose terrain"
+                aria-description={labels[material]}
+                className="h-11 min-w-0 flex-1 justify-start gap-1 px-1 text-xs sm:max-w-52 sm:gap-2 sm:pr-2"
+              >
+                <Swatch material={material} textured={textured} compact />
+                <span className="truncate">{labels[material]}</span>
+                <ChevronDown className="ml-auto" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              aria-label={textured ? "Terrain textures" : "Terrain colours"}
+              collisionPadding={8}
+              className="grid max-h-[var(--radix-popover-content-available-height)] w-[min(24rem,calc(100vw-1rem))] grid-cols-4 gap-1 overflow-y-auto overscroll-contain p-2"
             >
-              {b === "erase" ? (
-                <Eraser />
-              ) : (
-                <span
-                  aria-hidden
-                  className="size-3.5 rounded-full border border-black/25"
-                  style={{ backgroundColor: DRAW_BRUSH_COLOURS[b] }}
-                />
-              )}
-              {labels[b]}
-            </Button>
-          ))}
+              {brushKeys.map((key) => (
+                <Button
+                  type="button"
+                  key={key}
+                  variant="ghost"
+                  disabled={disabled || shaping}
+                  aria-pressed={brush === key}
+                  className="h-auto min-w-0 flex-col gap-1 px-1 py-1 text-[11px] leading-4 aria-pressed:bg-secondary aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary sm:text-xs"
+                  onClick={() => {
+                    setMaterial(key);
+                    setErasing(false);
+                    setMessage("");
+                    setPaletteOpen(false);
+                  }}
+                >
+                  <Swatch material={key} textured={textured} />
+                  {labels[key]}
+                </Button>
+              ))}
+            </PopoverContent>
+          </Popover>
+          <Button
+            type="button"
+            variant={erasing ? "secondary" : "ghost"}
+            aria-label="Eraser"
+            aria-pressed={erasing}
+            disabled={disabled || shaping}
+            className="h-11 min-w-11 shrink-0 gap-1 px-2 text-xs aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary"
+            onClick={() => {
+              setErasing(!erasing);
+              setMessage("");
+            }}
+          >
+            <Eraser />
+            <span className="hidden sm:inline">Eraser</span>
+          </Button>
         </div>
       )}
       <div
@@ -725,6 +849,17 @@ export function DrawCanvas({
             aria-hidden
           />
           {paintingLand && <LandPreview stroke={paintingLand} />}
+          {tool === "paint" && (
+            <canvas
+              ref={preview}
+              width={2000}
+              height={1000}
+              hidden={!painting}
+              className="absolute inset-0 size-full"
+              aria-hidden
+            />
+          )}
+          {relief}
           <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
             {grid && (
               <g stroke="#fff" strokeOpacity=".36">
@@ -823,29 +958,6 @@ export function DrawCanvas({
                   ))}
               </g>
             )}
-            {painting && (
-              <g>
-                <clipPath id={"paint-" + painting.land.id}>
-                  <polygon points={path(painting.land.ring)} />
-                </clipPath>
-                <g clipPath={"url(#paint-" + painting.land.id + ")"}>
-                  <circle
-                    cx={painting.stroke.points[0][0] * 2000}
-                    cy={painting.stroke.points[0][1] * 1000}
-                    r={painting.stroke.width * 500}
-                    fill={DRAW_BRUSH_COLOURS[painting.stroke.brush]}
-                  />
-                  <polyline
-                    points={path(painting.stroke.points)}
-                    fill="none"
-                    stroke={DRAW_BRUSH_COLOURS[painting.stroke.brush]}
-                    strokeWidth={painting.stroke.width * 1000}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </g>
-              </g>
-            )}
             {hover && tool === "paint" && (
               <circle
                 cx={hover[0] * 2000}
@@ -886,12 +998,8 @@ export function DrawCanvas({
           <div className="flex items-center gap-1 overflow-x-auto">
             {tool === "paint" && (
               <label className="flex min-h-10 w-full max-w-lg items-center gap-3 text-xs">
-                <span className="flex items-center gap-1">
-                  <span
-                    className="size-3 rounded-full border border-black/20"
-                    style={{ backgroundColor: DRAW_BRUSH_COLOURS[brush] }}
-                  />
-                  {labels[brush]}
+                <span className="shrink-0 font-medium">
+                  {erasing ? "Eraser size" : "Brush width"}
                 </span>
                 <input
                   type="range"
