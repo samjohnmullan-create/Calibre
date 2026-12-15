@@ -62,7 +62,7 @@ function entry(n: number, overrides: Partial<LoreEntry> = {}): LoreEntry {
     type: "settlement",
     is_secret: false,
     name: "Stonebridge " + n,
-    properties: [],
+    properties: [{ key: "Population", value: "8,400" }],
     summary: "Terraced houses",
     ...overrides,
   } as LoreEntry;
@@ -163,6 +163,88 @@ describe("Lore artwork across zoom levels", () => {
     expect(showsArtSite("character", "district", true)).toBe(false);
   });
 
+  it("requires a placement and enough detail in the active image at the inherited scale", () => {
+    const world = { ...base, scale: "world", span_km: 40000 };
+    const child = {
+      ...west,
+      coverage: [
+        [0, 0.25],
+        [0.5, 0.25],
+        [0.5, 0.75],
+        [0, 0.75],
+      ],
+    };
+    const city = entry(10, { properties: [{ key: "Settlement width (km)", value: "12" }] });
+    const unplaced = entry(11, { properties: [{ key: "Settlement width (km)", value: "200" }] });
+    const [large, close] = planLoreArtwork(
+      world,
+      [world, child],
+      [pin(city)],
+      [city, unplaced],
+      [],
+    );
+    expect(large.changes).toEqual([]);
+    expect(large.pinOnly).toMatchObject([
+      { name: city.name, reason: expect.stringMatching(/pixel/) },
+    ]);
+    expect(close.spanKm).toBe(20000);
+    expect(close.map.span_km).toBeUndefined();
+    expect(close.changes).toMatchObject([
+      { action: "Add", entryId: city.id, footprint: { diameterKm: 12, pixels: 1.229 } },
+    ]);
+    const hd = {
+      ...world,
+      visual_artwork: appendVisual(world, { ...revision(71), width: 4096, height: 2048 }),
+    };
+    expect(planLoreArtwork(hd, [hd], [pin(city)], [city], [])[0].changes).toHaveLength(1);
+  });
+
+  it("keeps a pin-only town out of mixed batches and preserves earlier confirmed artwork", () => {
+    const other = entry(11);
+    const [first] = planLoreArtwork(base, [base], [pin()], [town], []);
+    const saved = { ...base, visual_artwork: recordArtworkSites(base, first.sites) };
+    for (const properties of [[], [{ key: "Settlement width (km)", value: "0.01" }]]) {
+      const item = { ...town, properties };
+      const [mixed] = planLoreArtwork(
+        saved,
+        [saved],
+        [pin(item), pin(other, [0.1, 0.1])],
+        [item, other],
+        [],
+      );
+      expect(mixed.pinOnly).toHaveLength(1);
+      const batch = commitBatch(mixed, new Set([town.id, other.id]));
+      expect(batch.changes).toMatchObject([{ entryId: other.id, action: "Add" }]);
+      expect(batch.keep).toEqual(first.sites);
+      const [moved] = planLoreArtwork(saved, [saved], [pin(item, [0.7, 0.7])], [item], []);
+      expect(moved.changes).toMatchObject([
+        { entryId: town.id, action: "Remove", before: [0.375, 0.3125] },
+      ]);
+      expect(moved.changes[0].after).toBeUndefined();
+    }
+  });
+
+  it("rechecks an inherited width before a paid render and marks resized artwork for review", () => {
+    const parent = { ...base, span_km: 300 };
+    const child = {
+      ...west,
+      coverage: [
+        [0, 0.25],
+        [0.5, 0.25],
+        [0.5, 0.75],
+        [0, 0.75],
+      ],
+    };
+    const [initial] = planLoreArtwork(child, [parent, child], [pin()], [town], []);
+    const saved = { ...child, visual_artwork: recordArtworkSites(child, initial.sites) };
+    const plan = (span_km: number) =>
+      planLoreArtwork(saved, [{ ...parent, span_km }, saved], [pin()], [town], [])[0];
+    expect(plan(300).changes).toEqual([]);
+    const larger = plan(600);
+    expect(larger.basis).not.toBe(plan(300).basis);
+    expect(larger.changes).toMatchObject([{ entryId: town.id, action: "Revise" }]);
+  });
+
   it("excludes private, draft, historical, hidden, fog and malformed placements", () => {
     const layers = [
       { id: id(30), project_id: project, visible: false, category: "places" },
@@ -203,7 +285,13 @@ describe("Artwork placement records", () => {
     expect(plan(town).first).toBe(false);
     expect(plan(town).changes).toEqual([]);
     expect(
-      plan({ ...town, properties: [{ key: "secret note", value: "Hidden" }] }).changes,
+      plan({
+        ...town,
+        properties: [
+          { key: "Population", value: "8,400" },
+          { key: "secret note", value: "Hidden" },
+        ],
+      }).changes,
     ).toEqual([]);
     expect(plan({ ...town, summary: "Red roofs" }).changes[0].action).toBe("Revise");
     expect(plan({ ...town, is_secret: true }).changes).toMatchObject([
@@ -280,6 +368,7 @@ describe("Commit lore on a drawn world", () => {
   const paper = {
     ...base,
     scale: "world",
+    span_km: 1600,
     image_path: project + "/maps/" + base.id + "/blank-v1.webp",
   };
   const land: ArtPin = {

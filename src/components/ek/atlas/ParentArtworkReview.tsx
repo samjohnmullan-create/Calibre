@@ -1,4 +1,6 @@
 import {useState,useEffect} from "react";
+import {OceanRepair} from "./OceanRepair";
+import {preserveDetailOcean,refreshOceanReference} from "@/lib/ek/atlas-detail-ocean";
 import {AtlasReconciliation} from "./AtlasReconciliation";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
@@ -61,7 +63,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
   if(!active.data||!original.data)throw Error("Map images are unavailable.");
   const base=await loadImage(active.data),scale=Math.min(1,4096/Math.max(base.naturalWidth,base.naturalHeight)),width=Math.round(base.naturalWidth*scale),height=Math.round(base.naturalHeight*scale);
   const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;canvas.getContext("2d")!.drawImage(base,0,0,width,height);
-  let updated=canvas.toDataURL("image/png"),before=canvas.toDataURL("image/jpeg",.94);
+  let updated=canvas.toDataURL("image/png");const before=canvas.toDataURL("image/jpeg",.94);
   for(const c of chosen){
    const tf=validMapTransform(c.transform);if(!tf||!validChild(c))throw Error("A selected child footprint is invalid.");
    const path=displayArtworkPath(c);if(!path)throw Error("Child artwork is missing.");
@@ -80,12 +82,13 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     const [w,h]=size!.split("x").map(Number);
     // Reference remains the registered complete parent, including reviewed
     // child contributions and accepted physical guides. Never change map size.
-    const ref=await cropRegion(p.updated,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[]});
+    const reference=await refreshOceanReference(current,maps,p.updated,plan);
+    const ref=await cropRegion(reference.art,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[]});
     const form=new FormData();form.set("project_id",current.project_id);form.set("kind","refresh");form.set("map_id",current.id);form.set("basis_image_path",current.image_path!);form.set("style_ref",current.style_ref??DEFAULT_STYLE_REF);form.set("size",size!);form.set("brief","Unify the parent artwork and reviewed child details at the parent scale. Preserve all established positions and physical geography. "+(plan?"Cyan lines are accepted coastline and water guides, not visible artwork.":""));form.append("image",ref.file);
     let result:string|undefined;
     await generateMap(form,(src,final)=>{if(final)result=src;});
     if(!result)throw Error("No completed regenerated artwork was returned.");
-    p={...p,updated:result};
+    p={...p,updated:await preserveDetailOcean(result,reference.art,reference.coast)};
    }
    const review=await reviewDetailArtwork(p.updated,plan,aspect);
    const candidate=await loadImage(p.updated);setPreview(p);setCheck({...review,aspectMatches:review.aspectMatches&&Math.abs(Math.log((candidate.naturalWidth/candidate.naturalHeight)/aspect))<=.01&&(aspect!==2||candidate.naturalWidth===2*candidate.naturalHeight)});setMix(1);
@@ -95,6 +98,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  async function save(){if(!safe||!preview||busy)return;setBusy(true);try{await saveVisualArtwork(current,chosen,preview.updated,kind,[...new Set([...(shown?.children??[]),...selected])]);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success("Visual artwork approved. Physical geography retained.");setPreview(null);setApproved(false);}catch(e){setError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}
  async function restore(id:string|null){if(busy)return;setBusy(true);try{await restoreVisualArtwork(current,id);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(id?"Visual revision restored":"Original artwork restored");}catch(e){setError(e instanceof Error?e.message:"Restore failed.");}finally{setBusy(false);}}
  return <div className="space-y-3"><p className="text-sm">Refresh {current.name} using calibrated child maps or regenerate its complete visual artwork. The original image remains the physical reference; approved visual revisions can be restored at any time.</p>
+ {!child&&<OceanRepair map={current} maps={maps} disabled={busy}/>}
  <section className="rounded border p-2 space-y-2"><p className="text-sm font-medium">Child maps to include</p>{!children.length&&<p className="text-xs text-muted-foreground">No accessible child maps yet. You can regenerate the current parent artwork alone.</p>}{children.map(c=><label key={c.id} className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" disabled={busy||!selected.includes(c.id)&&selected.length>=8} checked={selected.includes(c.id)} onChange={e=>setSelected(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><span className="min-w-0 flex-1">{c.name}<small className="block text-muted-foreground">{c.calibration_status}{shown?.children.includes(c.id)?" · already incorporated":""}</small></span></label>)}</section>
  {!calibrated&&<p className="text-xs text-amber-600">Preview only: every selected child must have calibrated placement before approval or AI regeneration.</p>}
  {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world visual revision cannot be activated until one is available.</p>:<p className="text-xs text-muted-foreground">Accepted coastline and water guides are available for review.</p>}

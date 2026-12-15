@@ -49,7 +49,9 @@ import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand } from "@/lib/ek/atlas-zoom";
+import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
 import { isBlankWorld } from "@/lib/ek/atlas-blank";
+import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
 import { DrawWorld, ChartedLand } from "@/components/ek/atlas/DrawWorld";
@@ -85,6 +87,7 @@ import {AtlasWorkspaceDock,workspaceFor} from "@/components/ek/atlas/AtlasWorksp
 import { ContentBrowser } from "@/components/ek/atlas/ContentBrowser";
 import { MAP_CONTENT, initialContentNavigation, permittedContent, type NavigationEntry } from "@/lib/ek/map-navigation";
 import { libraryLayer, libraryMarker, markerLayers, markerLink } from "@/lib/ek/marker-library";
+import { PinMapDetails } from "@/components/ek/atlas/PinMapDetails";
 import { MarkerToolbar } from "@/components/ek/atlas/MarkerToolbar";
 import { canEditMarker, duplicateMarker, markerScale, movedMarker } from "@/lib/ek/marker-editing";
 import { FeaturePanel } from "@/components/ek/atlas/FeaturePanel";
@@ -358,7 +361,22 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }).map((f) => ({ kind: f.kind as "area" | "marker", geometry: f.geometry }));
   const planningAnchors=features.filter(f=>f.kind==="marker"&&f.geometry[0]&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&featureAtDate(f)).flatMap(f=>{const e=permittedLore.find(e=>e.id===f.lore_entry_id);return e?[{id:f.id,name:e.name,point:f.geometry[0]}]:f.label?[{id:f.id,name:f.label,point:f.geometry[0]}]:[];});
   const planningResources=features.filter(f=>f.geometry.length&&(!f.is_secret||canReadSecrets)&&(!f.layer_id||layers.some(l=>l.id===f.layer_id&&l.visible))&&featureAtDate(f)&&resourcesOf(Array.isArray(permittedLore.find(e=>e.id===f.lore_entry_id)?.properties)?permittedLore.find(e=>e.id===f.lore_entry_id)!.properties as Property[]:[]).length).map(f=>anchorOf(f));
-  const elev = useElevation({ map,maps, url, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
+  const fogLayers = layers.filter((l) => l.category === "fog" && l.visible && inLens(lens, l.category));
+  const fogOn = fogLayers.length > 0;
+  const charted=useMemo(()=>!blank?[]:features.filter(f=>isDrawn(f)&&!f.is_secret&&(!f.layer_id||(!hiddenLayers.has(f.layer_id)&&layerById.get(f.layer_id)?.visible))),[blank,features,hiddenLayers,layerById]);
+  const drawing = useMemo(() => {
+    if (!blank) return undefined;
+    if (featsError || layersError || loreError) return "error";
+    if (featsLoading || layersLoading || loreLoading) return "pending";
+    const visibleLand = charted.filter(f =>
+      f.layer_id && layerById.get(f.layer_id)?.category === "landmass" &&
+      (year === null || chronologyReady || (f.valid_from == null && f.valid_to == null)) &&
+      featureYearAllowed(f, historicalLore, year, false)
+    );
+    return drawnSurface(map, visibleLand, fogOn);
+  }, [blank, featsError, layersError, loreError, featsLoading, layersLoading, loreLoading, charted, layerById, year, chronologyReady, historicalLore, map, fogOn]);
+  const elev = useElevation({ map,maps, url, drawing, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     geography: elev.geography,
@@ -370,7 +388,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }), [elev.model,elev.geography,elev.seasonalClimate,elev.climateFeedback, elev.lat.north, elev.lat.south, elev.lat.wind, spanKm, map.scale,map.id]);
   const chain = mapChain(maps, map.id);
   const parent = chain.length > 1 ? chain[chain.length - 2] : null;
-  const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
   const showInherited=!hiddenLayers.has(ATLAS_PARENT_OVERLAY);
   const setShowInherited=(show:boolean)=>selectPersonalLayers([ATLAS_PARENT_OVERLAY],show?[ATLAS_PARENT_OVERLAY]:[]);
   const { data: parentFeats = [] } = useQuery({ queryKey: qk.features(parent?.id ?? "none"), enabled: !!parent,
@@ -433,9 +450,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   useEffect(() => { if (!layerId && layers.length) setLayerId((layers.find((l) => l.category === "settlements") ?? layers[0]).id); }, [layers, layerId]);
 
   const isFog = (f: Feature) => layerById.get(f.layer_id ?? "")?.category === "fog";
-  const fogLayers = layers.filter((l) => l.category === "fog" && l.visible && inLens(lens, l.category));
   const reveals = features.filter((f) => f.kind === "area" && isFog(f) && fogLayers.some((l) => l.id === f.layer_id) && featureAtDate(f)).map((f) => f.geometry);
-  const fogOn = fogLayers.length > 0;
   const visibleBeforePersonal = features.filter((f) => {
     if(!featureAtDate(f))return false;
     const l = f.layer_id ? layerById.get(f.layer_id) : undefined;
@@ -483,6 +498,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return resourcesOf((lore.find((e) => e.id === f.lore_entry_id)?.properties as unknown as Property[]) ?? []);
   };
   const selectedF = visible.find((f) => f.id === selected) ?? null;
+  const pinEntry=selectedF?.kind==="marker"&&selectedF.lore_entry_id?permittedLore.find(e=>e.id===selectedF.lore_entry_id):null;
   const regionParent = features.find((f) => f.id === regionParentId && f.kind === "area") ?? null;
   const markerEditable = !!selectedF && canEditMarker(selectedF, layers, canReadSecrets && mode === "edit");
   const inspectorVisible = !globeOpen && !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
@@ -618,8 +634,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (globeOpen || (e.target as HTMLElement)?.closest("input,textarea,[contenteditable]")) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      if (globeOpen || e.defaultPrevented || (e.target as HTMLElement)?.closest('input,textarea,[contenteditable],[role="dialog"]')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       if (e.key === "Escape") { setLibraryId(null); setHoverPoint(null); setDraft([]); setEditGeom(null); setTool("select"); setCommandsOpen(false); setSelected(null); setPicker(null); }
       if (e.key === "Enter" && draft.length) finishDraft();
     };
@@ -735,7 +751,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const regions = lore.filter((e) => e.type === "region");
   const regionShapes = features.filter((f) => f.kind === "area" && !f.style.region_feature_id &&
     (lore.find((e) => e.id === f.lore_entry_id)?.type === "region" || ["landmass", "natural", "biomes"].includes(layerById.get(f.layer_id ?? "")?.category ?? "")));
-  async function useRegionBoundary(source: Feature) {
+  async function reuseRegionBoundary(source: Feature) {
     if (activeLayer?.locked || activeLayer?.category !== "political") return;
     const now = new Date().toISOString();
     const f: Feature = { ...source, id: crypto.randomUUID(), layer_id: layerId, style: { fill: 0.15, region_feature_id: source.id }, sort: features.length, created_at: now, updated_at: now };
@@ -936,8 +952,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     const hits = hitTestAll(tool === "select" ? visible : editable, p, W, H, k);
     const hit = hits[0] ?? null;
     if (tool === "edit") { if(hit&&isDrawn(hit)){setSelected(hit.id);setToolRaw("select");setCommandsOpen(false);setDrawOpen(true);return;} if(editGeom||!canReadSecrets||mode!=="edit")return; if (hit && (hit.kind==="area"||hit.kind==="line")&&!layerById.get(hit.layer_id??"")?.locked) { if(hit.style.region_feature_id&&!window.confirm("This shape follows another region. Editing it separately will detach its shared boundary. Continue?"))return;setSelected(hit.id); setEditGeom(editableOutline(hit.geometry,hit.kind==="area")); } return; }
-    if (hits.length > 1) { setPicker({ items: hits.slice(0, 8), at: p }); setSelected(null); setChildHint(null); return; }
+    // A tap on a pin often also hits its continent, country and local terrain.
+    // Ask which marker only when multiple actual pins overlap.
+    const targets=hit?.kind==="marker"?hits.filter(f=>f.kind==="marker"):hits;
+    if (targets.length > 1) { setPicker({ items: targets.slice(0, 8), at: p }); setSelected(null); setChildHint(null); return; }
     setPicker(null);
+    if(hit?.kind==="marker"){setInspectorCollapsed(true);setCommandsOpen(false);}
     setSelected(hit?.id ?? null); setNewId(null);
     setChildHint(hit ? null : (showChildren && kids.find((c) => pointInPolygon(p, coverageOf(c)!))) || null);
   }
@@ -996,7 +1016,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function detailSelected(){
     if(!selectedF||!canEditSelected||!selectedF.geometry.length)return;
-    const g=selectedF.geometry,b=g.length>1?bbox(g):{x0:g[0][0]-.06,y0:g[0][1]-.06,x1:g[0][0]+.06,y1:g[0][1]+.06};
+    const subject=lore.find(e=>e.id===selectedF.lore_entry_id);
+    const size=subject?.type==="settlement"?settlementFootprint(subject.properties,spanKm):null;
+    // A selected town should open with room for its outskirts. At world
+    // scale, a constant percentage would cover thousands of kilometres.
+    const dx=size?.fraction?Math.min(.5,Math.max(1e-6,size.fraction)):.06;
+    const dy=size?.fraction?dx*W/H:dx;
+    const g=selectedF.geometry,b=g.length>1?bbox(g):{x0:g[0][0]-dx,y0:g[0][1]-dy,x1:g[0][0]+dx,y1:g[0][1]+dy};
     openDetail({x0:Math.max(0,b.x0),y0:Math.max(0,b.y0),x1:Math.min(1,b.x1),y1:Math.min(1,b.y1)},selectedF.lore_entry_id);
   }
   function beginOutline(){
@@ -1101,7 +1127,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const drawImage=visual?visualUrl??null:url??null;
   const canDesign=canReadSecrets&&mode==="edit"&&year===null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
-  const charted=useMemo(()=>!blank?[]:features.filter(f=>isDrawn(f)&&!f.is_secret&&(!f.layer_id||(!hiddenLayers.has(f.layer_id)&&layerById.get(f.layer_id)?.visible))),[blank,features,hiddenLayers,layerById]);
   function openBorders(id:string|null){
     if(drawOpen)closeDrawing();
     switchAtlasView("all");setSelected(id);setInspectorCollapsed(true);setBorderOpen(true);
@@ -1222,7 +1247,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Popover open={reuseRegion} onOpenChange={setReuseRegion}>
             <PopoverTrigger asChild><Button variant="secondary" size="sm" disabled={activeLayer.locked}><Hexagon className="mr-1.5 h-4 w-4" />Use region boundary</Button></PopoverTrigger>
             <PopoverContent align="start" className="w-72"><p className="eyebrow mb-2">Existing regions</p><div className="max-h-64 space-y-1 overflow-auto">
-              {regionShapes.map((f) => <Button key={f.id} variant="ghost" className="w-full justify-start" onClick={() => void useRegionBoundary(f)}>{nameOf(f) || "Unnamed landmass"}</Button>)}
+              {regionShapes.map((f) => <Button key={f.id} variant="ghost" className="w-full justify-start" onClick={() => void reuseRegionBoundary(f)}>{nameOf(f) || "Unnamed landmass"}</Button>)}
               {regionShapes.length === 0 && <p className="text-sm text-muted-foreground">No region outlines on this map yet.</p>}
             </div></PopoverContent>
           </Popover>
@@ -1304,7 +1329,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <div className="flex items-center px-2 pb-1"><span className="eyebrow flex-1">{picker.items.length} things here</span>
               <button aria-label="Close" onClick={() => setPicker(null)} className="rounded p-1 hover:bg-accent"><X className="h-4 w-4" /></button></div>
             <ul>{picker.items.map((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return (
-              <li key={f.id}><button onClick={() => { setSelected(f.id); setNewId(null); setPicker(null); }}
+              <li key={f.id}><button onClick={() => { setSelected(f.id); setNewId(null); setPicker(null);setInspectorCollapsed(f.kind==="marker"); }}
                 onMouseEnter={() => setSelected(f.id)} className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm hover:bg-accent">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: l?.color ?? "currentColor" }} />
                 <span className="flex-1 truncate">{nameOf(f) || "Untitled"}</span>
@@ -1325,7 +1350,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <Button type="submit" size="sm" disabled={!newRealm.trim()}><Plus className="h-4 w-4" /></Button></form>
             <button onClick={() => setClaim((c) => (c && c.length > 1 ? c.slice(1) : null))} className="mt-2 w-full text-center text-xs text-muted-foreground hover:underline">Unclaimed for now</button>
           </div>); })()}
-        {!globeOpen&&selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
+        {!globeOpen&&selectedF?.kind === "marker" && tool === "select" && !picker && inspectorCollapsed && <MarkerToolbar key={selectedF.id} feature={selectedF}
+          details={pinEntry&&!selectedF.is_secret?<PinMapDetails key={pinEntry.id} entry={pinEntry} editable={markerEditable&&year===null&&!fogOn} scale={map.scale} spanKm={spanKm} pixels={visual?.width??map.width}/>:!selectedF.lore_entry_id&&markerEditable?<p className="rounded bg-muted p-2 text-xs">Inspect this marker to link a lore entry before generating artwork.</p>:undefined} name={nameOf(selectedF)} editable={markerEditable} busy={markerBusy} moving={!!markerDrag.current && !!markerPreview} layers={lensLayers}
           onClose={() => { cancelMarkerEdit(); setSelected(null); }} onCancel={cancelMarkerEdit} onInspect={() => { cancelMarkerEdit(); setInspectorCollapsed(false); }} onArtwork={!tokenPath(lore.find(e => e.id === selectedF.lore_entry_id)?.properties) && !bannerPath(groupOf(selectedF)?.properties ?? lore.find(e => e.id === selectedF.lore_entry_id)?.properties) ? () => { cancelMarkerEdit(); setInspectorCollapsed(false); } : undefined}
           onPreview={scale => setMarkerPreview({ ...selectedF, style: { ...selectedF.style, marker_scale: scale } })}
           onResize={scale => void saveMarker({ t: "update", id: selectedF.id, before: { style: selectedF.style }, after: { style: { ...selectedF.style, marker_scale: scale } } })}

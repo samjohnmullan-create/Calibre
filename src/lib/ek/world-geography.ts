@@ -70,9 +70,11 @@ export function completePhysicalPlan(plan:WorldPlan,aspect:number,world:boolean)
 
 /** Use accepted geography rather than the painter's water colours.
  * Explicitly saved, current lake edits supersede the initial plan.
+ * Drawn worlds supply visible public coastlines when there is no accepted plan.
  * Artwork-only imports retain their colour-derived fallback. */
-export function currentPhysicalGeography(plan:WorldPlan|null|undefined,water:Pick<WorldPlan,"lakes">|null|undefined):Pick<WorldPlan,"landmasses"|"lakes">|null{
- return plan?.landmasses?.length?{landmasses:plan.landmasses,lakes:water?.lakes??plan.lakes}:null;
+export function currentPhysicalGeography(plan:WorldPlan|null|undefined,water:Pick<WorldPlan,"lakes">|null|undefined,drawn?:Pt[][]):Pick<WorldPlan,"landmasses"|"lakes">|null{
+ const landmasses=plan?.landmasses?.length?plan.landmasses:drawn;
+ return landmasses?.length?{landmasses,lakes:water?.lakes??plan?.lakes??[]}:null;
 }
 export function geographyLandMask(geography:Pick<WorldPlan,"landmasses"|"lakes">|null|undefined,width:number,height:number,artworkMask?:Uint8Array|null){
  if(geography?.landmasses?.length)return plannedLandMask(geography,width,height);

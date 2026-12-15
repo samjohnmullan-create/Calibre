@@ -20,6 +20,9 @@ export const BLUEPRINTS: Record<string, { title: string; fields: BlueprintField[
   ] },
   settlement: { title: "Town / city", fields: [
     { key: "Settlement tier", hint: "Hamlet, market town, walled city, metropolis, outpost" }, { key: "Population", hint: "Rough headcount — also sizes the generated town map" },
+    { key: "Architectural style", hint: "Building shapes, rooflines and influences used in Atlas" }, { key: "Built from", hint: "Local building materials, such as slate or red sandstone" },
+    { key: "Settlement width (km)", hint: "Built-up width, e.g. 1.5. Overrides population and tier on Atlas maps." },
+    { key: "Population density (people/km²)", hint: "Optional. Atlas estimates 2,500 people per km² when only population is known." },
     { key: "Strategic position", hint: "River ford, deepwater bay, mountain pass, crossroads" }, { key: "Defensive terrain", hint: "Hilltop, island moat, canyon mouth, open plain" },
     { key: "Connected routes", hint: "Roads, rivers and sea lanes in and out", long: true },
     { key: "Governance", hint: "Mayor, castellan, guild council" }, { key: "Defences", hint: "Walls, gates, garrison, wards" },

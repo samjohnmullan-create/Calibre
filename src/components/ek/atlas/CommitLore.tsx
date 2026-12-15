@@ -265,6 +265,7 @@ export function CommitLore({
     return planLoreArtwork(map, maps, currentPins, lore, layers, needsAreas ? land.data : features);
   }, [map, maps, features, lore, layers, pins.data, needsAreas, land.data, open]);
   const deferred = plans.reduce((n, p) => n + p.deferred, 0);
+  const pinOnly = plans.filter((p) => p.pinOnly.length);
   const pending = plans.filter((p) => p.changes.length);
   const count = new Set(pending.flatMap((p) => p.changes.map((c) => c.key))).size;
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
@@ -381,7 +382,7 @@ export function CommitLore({
         }
         setBusy("Drawing " + item.plan.map.name + " · " + (i + 1) + " of " + batch.length);
         const result = await renderLoreCommit(
-          item.plan.map,
+          { ...item.plan.map, span_km: item.plan.spanKm },
           item.changes,
           latest.lore,
           item.keep,
@@ -507,6 +508,27 @@ export function CommitLore({
                 borders and dated placements stay on overlays. Maps without a usable alignment are
                 reviewed separately.
               </p>
+              {pinOnly.length > 0 && (
+                <details className="rounded-lg border px-3 text-xs">
+                  <summary className="cursor-pointer py-3">Settlements kept as pins</summary>
+                  <p className="text-muted-foreground">
+                    These pins need no new artwork at this scale. Existing artwork stays in place
+                    unless you approve a change.
+                  </p>
+                  <div className="mb-3 max-h-[24dvh] overflow-auto">
+                    {pinOnly.map((p) => (
+                      <div key={p.map.id} className="break-words">
+                        <p className="mt-2 font-medium">{p.map.name}</p>
+                        {p.pinOnly.map(({ name, reason }, i) => (
+                          <p key={i} className="mt-1">
+                            {name} · {reason}
+                          </p>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
               {deferred > 0 && (
                 <p className="text-xs text-muted-foreground">
                   {deferred} {deferred === 1 ? "pin is" : "pins are"} outside painted land. Render
@@ -601,7 +623,14 @@ export function CommitLore({
                                   <span className="w-14 shrink-0 text-xs text-muted-foreground">
                                     {c.action}
                                   </span>
-                                  <span className="min-w-0 break-words">{c.name}</span>
+                                  <span className="min-w-0 break-words">
+                                    {c.name}
+                                    {c.footprint && (
+                                      <span className="block text-xs text-muted-foreground">
+                                        {c.footprint.diameterKm} km across · {c.footprint.source}
+                                      </span>
+                                    )}
+                                  </span>
                                 </label>
                               ))}
                             </details>

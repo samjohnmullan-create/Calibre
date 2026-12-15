@@ -21,7 +21,7 @@ export function aiSilhouettePrompt(settings:SilhouetteImageSettings,lore:readonl
   "Approximately "+settings.count+" non-polar major continents, PLUS each selected permanent land pole as a separate polar cap. Do not count either pole or secondary islands toward the requested mainland count. "+arrangement+". Broad connected irregular silhouettes, bays, peninsulas, varied sizes. "+(settings.islands==="sparse"?"Few secondary islands.":settings.islands==="archipelago"?"Some secondary island chains.":"Follow the lore for islands."),
   target?"Target "+Math.round(target.aim*100)+"% land; acceptable "+Math.round(target.min*100)+"–"+Math.round(target.max*100)+"% of the map rectangle.":"Use the land/ocean balance specified by the lore.",
   polarDirection(settings.poles),
-  "Do not reproduce Earth or recognizable real continents. Avoid generic Earth-shaped arrangements, repeated oval islands, corner clusters or a grid. No inland lakes, rivers, mountains, ice, regions, labels, borders, grids, texture, shading, typography or final artwork. This stage is continental shape only.",
+  "Do not reproduce Earth or recognizable real continents. Avoid generic Earth-shaped arrangements, repeated oval islands, corner clusters or a grid. No inland lakes, rivers, mountains, ice, regions, settlements, towns, buildings, labels, borders, grids, texture, shading, typography or final artwork. This stage is continental shape only.",
   brief.trim()?"Author's coastline direction: "+brief.trim().slice(0,700):"",
   lore.length?"Named landmass roles: "+coastlineRoleText(lore):"",
   lore.length?"World and continent lore only: "+silhouetteLoreText(lore).slice(0,3000):"",

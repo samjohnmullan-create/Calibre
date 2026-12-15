@@ -176,6 +176,7 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   const sent = JSON.parse(provider.mock.calls[0][1].body);
   expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
+  expect(sent.prompt).toContain("Do not add towns, cities, villages, buildings");
   expect(sent.input_references).toHaveLength(2);
   expect(sent.input_references[1].image_url.url).toMatch(/^data:image\/png/);
   expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");

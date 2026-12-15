@@ -2,6 +2,8 @@ import {rulesToPrompt,type StyleRules} from "./map-styles";
 import type {WorldPlan} from "./world-plan";
 import {plannedLandCoverage} from "./world-land-balance";
 import {polarDirection} from "./polar-settings";
+// These artwork passes receive terrain guides, never verified town placements.
+export const ATLAS_TERRAIN_ONLY = "Natural terrain only. No settlement placements are supplied. Do not add towns, cities, villages, buildings, castles, urban textures, settlement symbols or connecting roads, even if suggested by the brief, lore, style or reference.";
 export const GLOBE_LAYOUT = [
   "Create a single seamless 2:1 equirectangular color texture for the outside surface of a sphere. Draw one flat, uninterrupted rectangular map: longitude increases evenly from left to right, latitude evenly from top to bottom. North Pole at the top edge, South Pole at the bottom edge, equator exactly halfway down.",
   "Every pixel is part of the world. Extend surface colour continuously to the image edges. Wherever there is no land or ice, use the same continuous ocean, including along the edges and between continents. Coastlines trace land against water, never the outline of the map itself.",
@@ -39,6 +41,7 @@ export function plannedWorldArtworkPrompt(input:{project:{name:string;descriptio
   `Fictional world: ${project.name.slice(0,120)}. Author direction, only where compatible with the fixed reference: ${brief.slice(0,600)}`,
   context&&`World lore for surface detail only: ${context.slice(0,450)}`,
   plan.customBiomes?.length?`Authored biome appearance: ${plan.customBiomes.map(b=>b.name+": "+b.look).join("; ").slice(0,450)}`:"",
+  ATLAS_TERRAIN_ONLY,
   "FINAL CHECK — preserve the reference coastlines exactly. No labels, borders, grids, compass roses, frames or text. Do not reproduce Earth's continents or Antarctic silhouette.",
  ];
  return parts.filter(Boolean).join("\n\n");

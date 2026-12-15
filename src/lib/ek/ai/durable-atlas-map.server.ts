@@ -1,3 +1,4 @@
+import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import {z} from "zod";
 import {ATLAS_MAX_RESULT,atlasMapQueueMetaSchema,atlasMapSizes,atlasWorldArtworkModelSchema,type AtlasMapJob,type AtlasMapQueueMeta,type AtlasMapBaseMeta} from "../atlas-map-queue";
@@ -40,7 +41,9 @@ async function generate(p:Prepared){
  if(!image.size||image.size>12*1024*1024)throw Error("Invalid stored geography guide.");
  const model=p.artworkModel??TENCENT_IMAGE_MODEL;
  if(model!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(model,p.size))throw new ArtworkProviderError("Seedream requires a standard-resolution map.",400);
- return generateOpenRouterArtwork(key,p.prompt,p.size,false,[{path:"map-reference",label:"Physical geography guide",image}],undefined,model,model===TENCENT_IMAGE_MODEL?{map:true,binary:true,cloudResolution:p.resolution,tencent:{aspectRatio:p.aspectRatio}}:{map:true,binary:true,mapBenchmark:true});
+ // Jobs queued before the terrain rule may already carry a complete prompt.
+ const prompt=p.prompt.includes(ATLAS_TERRAIN_ONLY)?p.prompt:p.prompt+"\n\n"+ATLAS_TERRAIN_ONLY;
+ return generateOpenRouterArtwork(key,prompt,p.size,false,[{path:"map-reference",label:"Physical geography guide",image}],undefined,model,model===TENCENT_IMAGE_MODEL?{map:true,binary:true,cloudResolution:p.resolution,tencent:{aspectRatio:p.aspectRatio}}:{map:true,binary:true,mapBenchmark:true});
 }
 const defaults=():AtlasMapWorker=>({rpc,read,write,remove,generate,refund:refundCoins});
 const own=(path:string,ref:Scope)=>path.startsWith(ref.userId+"/"+ref.id+"/");

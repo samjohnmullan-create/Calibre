@@ -4,7 +4,7 @@ import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
 import { isGlobeMapSize } from "@/lib/ek/globe-map-format";
 import { SKETCH_LEGEND } from "@/lib/ek/sketch-legend";
 import {detailContextSchema,detailContextPrompt} from "@/lib/ek/atlas-detail-context";
-import { planSettlement, settlementPrompt,settlementPlanningInputSchema,planDetailedSettlement,detailedSettlementPrompt } from "@/lib/ek/settlement";
+import { settlementPlanningInputSchema,planDetailedSettlement,detailedSettlementPrompt } from "@/lib/ek/settlement";
 import { biomeRequestPrompt, geographyVariationPrompt, worldPlanInputSchema, type WorldPlan } from "@/lib/ek/world-plan";
 
 import { TENCENT_IMAGE_MODEL, type TencentAspectRatio } from "./cloud-artwork-models";
@@ -19,7 +19,10 @@ import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
 
-import {GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
+import {activeVisual} from "../atlas-visual-revisions";
+import {artworkSpan,verifyDetailTowns,refreshTowns} from "./atlas-placed-towns.server";
+import {mapScalePrompt,mapDetailLevel} from "../atlas-map-scale";
+import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 
 async function mapReference(value: FormDataEntryValue | null): Promise<Blob | null> {
@@ -60,12 +63,20 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) return new Response("Only world owners and editors can generate maps.", { status: 403 });
+  let refreshScale="";
   if(refresh){
     const mapId=str("map_id"),basis=str("basis_image_path");
     if(!z.string().uuid().safeParse(mapId).success||!basis||benchmarkModel||backgroundJob||artworkModel)return new Response("Invalid parent refresh request.",{status:400});
-    const {data:parent,error}=await supabase.from("maps").select("id,image_path,width,height,scale").eq("project_id",projectId).eq("id",mapId).maybeSingle();
+    const {data:parent,error}=await supabase.from("maps").select("id,project_id,realm_id,image_path,width,height,scale,visual_artwork,parent_map_id,span_km").eq("project_id",projectId).eq("id",mapId).maybeSingle();
     const [w,h]=size.split("x").map(Number);
     if(error||!parent||parent.image_path!==basis||!parent.width||!parent.height||Math.abs(Math.log((parent.width/parent.height)/(w/h)))>.01)return new Response("Parent map or original proportions changed. Review the current artwork.",{status:409});
+    try{
+      const span=await artworkSpan(supabase,projectId,parent);
+      const towns=await refreshTowns(supabase,parent,span,w);
+      refreshScale=[mapScalePrompt(parent.scale,span,w),towns.length?
+        "Only retain settlements at these registered normalized centres, with these diameters. Remove all other settlements. "+JSON.stringify(towns):
+        "No eligible towns. Replace any urban textures, buildings and roads to invented settlements with matching natural terrain."].join(" ");
+    }catch{return new Response("Could not verify the map scale or placed settlements. Review the current map first.",{status:409});}
   }
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) return new Response("OpenRouter is not configured for map generation.", { status: 503 });
@@ -85,7 +96,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
     ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
-  if (kind === "world") parts.push("For original geography place a substantial mainland through the middle latitudes and interior longitudes. Spread secondary landforms across the remaining midlatitudes. Avoid corner clusters around an empty centre. Respect explicit plans and authored geography.");
+  if (kind === "world") parts.push(ATLAS_TERRAIN_ONLY,"For original geography place a substantial mainland through the middle latitudes and interior longitudes. Spread secondary landforms across the remaining midlatitudes. Avoid corner clusters around an empty centre. Respect explicit plans and authored geography.");
   const latN = Number(str("lat_north")), latS = Number(str("lat_south")), span = Number(str("span_km"));
   const mapLatitudes = globeMap ? cleanLatitudes({ north: 90, south: -90 })
     : str("lat_north") && Number.isFinite(latN) && Number.isFinite(latS) ? cleanLatitudes({ north: latN, south: latS }) : null;
@@ -138,7 +149,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     catch { return new Response("Invalid site coordinates or change list.", { status: 400 }); }
     image = await mapReference(form.get("image"));
     if (!image) return new Response("A valid crop of the current artwork is required.", { status: 400 });
-    const { data: map, error } = await supabase.from("maps").select("project_id,realm_id,scale,updated_at,image_path")
+    const { data: map, error } = await supabase.from("maps").select("id,project_id,realm_id,scale,updated_at,image_path,span_km,parent_map_id,width,height,visual_artwork")
       .eq("project_id", projectId).eq("id", mapId).maybeSingle();
     if (error || !map || !map.image_path || map.image_path !== str("basis_image_path") || map.updated_at !== str("basis_updated_at"))
       return new Response("Map changed. Review the current artwork again.", { status: 409 });
@@ -147,39 +158,54 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       .select("id,name,type,summary,properties,is_secret,project_id,realm_id,updated_at")
       .eq("project_id", projectId).eq("is_secret", false).in("id", ids) : { data: [], error: null };
     if (records.error) return new Response("Cannot verify placement lore.", { status: 409 });
-    try { parts.push(commitPatchPrompt(map, patch, records.data ?? [])); }
+    try { parts.push(commitPatchPrompt({...map,span_km:await artworkSpan(supabase,projectId,map),width:activeVisual(map)?.width??map.width}, patch, records.data ?? [])); }
     catch { return new Response("Lore changed. Review the selected placements again.", { status: 409 }); }
   } else if(refresh){
     image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
-    parts.push("Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary, settlement and route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Reduce fine child details to the parent scale; avoid painting individual buildings on world maps. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
+    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary and registered route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
     parts.push(
       "The input image is the creator's rough blockout sketch. Render it as a finished, fully painted map in the style above.",
-      SKETCH_LEGEND,
-      "MUST follow the sketch exactly: every coastline, island, river course and mountain ridge stays in the same position and shape; every stamp becomes a fitting feature at that exact spot. Do not add major landmasses or move anything; only add fine detail and texture. Do not draw the sketch symbols or flat colours themselves.",
+      ATLAS_TERRAIN_ONLY, SKETCH_LEGEND.replace("red house squares = towns","red house squares are unregistered guides to remove"),
+      "MUST follow the sketch exactly: every coastline, island, river course and mountain ridge stays in the same position and shape; keep physical stamps at their exact spots and remove all unregistered town and building stamps. Do not add major landmasses or move anything; only add fine detail and texture. Do not draw the sketch symbols or flat colours themselves.",
       str("sketch_summary") && `Sketch contains: ${str("sketch_summary")}.`, brief && `Creator's brief: ${brief}`, context && `Known world lore: ${context}`,
     );
   } else {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Choose a PNG, JPEG or WebP region reference under 12 MB.", { status: 400 });
-    parts.push(
-      `The input image is a cropped region of the parent map${placeName ? ` showing ${placeName}` : ""}. Redraw it as a far more detailed close-up map of the SAME area.`,
-      "MUST keep every coastline, lake, river course, mountain range and forest edge in exactly the same position and shape as the input; add finer terrain detail AND the requested lore features, including settlements missing from the parent image. Do not move or remove existing geography.",
-      "Coloured dots and lines are placement guides. Follow the registered artwork flags when supplied. Remove guide marks and codes from the finished image.",
-      placeSummary && `About this place: ${placeSummary}`, context && `Nearby lore: ${context}`, brief && `Creator's brief: ${brief}`,
-    );
     const detailRaw=form.get("detail_context");
-    if(detailRaw!==null){try{if(typeof detailRaw!=="string"||detailRaw.length>20000)throw Error("Invalid detail context");parts.push(detailContextPrompt(detailContextSchema.parse(JSON.parse(detailRaw))));}catch{return new Response("Invalid registered detail context.",{status:400});}}
-    if (kind === "settlement") {
-      const pop = Number(str("population"));
-      if (!Number.isFinite(pop) || pop <= 0) return new Response("A population is required for settlement maps.", { status: 400 });
-      const planning=form.get("settlement_planning");
-      if(planning!==null){try{if(typeof planning!=="string"||planning.length>2000)throw Error("Invalid settlement planning");const input=settlementPlanningInputSchema.parse(JSON.parse(planning));if(input.population!==pop)throw Error("Population changed");parts.push(detailedSettlementPrompt(planDetailedSettlement(input)));}catch{return new Response("Invalid settlement planning assumptions.",{status:400});}}
-      else parts.push(settlementPrompt(planSettlement({ population: pop, terrain: str("terrain"), type: str("settlement_type") })));
-      parts.push("The existing geography stays. Build the subject at its registered marker when supplied, otherwise in the selected area. Do not recenter a recorded settlement or duplicate existing infrastructure.");
+    const pixels=Number(size.split("x")[0]);
+    let detail:z.infer<typeof detailContextSchema>|undefined;
+    let population:number|null=null;
+    if(detailRaw!==null){
+      try{
+        if(typeof detailRaw!=="string"||detailRaw.length>20000)throw Error("Invalid detail context");
+        detail=detailContextSchema.parse(JSON.parse(detailRaw));
+      }catch{return new Response("Invalid registered detail context.",{status:400});}
+      try{population=await verifyDetailTowns(supabase,projectId,str("map_id"),str("crop"),detail,pixels);}
+      catch{return new Response("A settlement pin, its lore or the map scale changed. Reopen this area before generating.",{status:409});}
     }
+    parts.push(
+      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep every shoreline, island, river, mountain and forest in place.",
+      "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
+      detail?detailContextPrompt(detail,pixels):ATLAS_TERRAIN_ONLY,
+      placeName && "Area name for context only: "+placeName,
+      placeSummary && "About this place: "+placeSummary, context && "Nearby lore: "+context, brief && "Terrain direction: "+brief,
+    );
+    if (kind === "settlement" && detail) {
+      const planning=form.get("settlement_planning");
+      if(!population||population!==Number(str("population"))||mapDetailLevel(detail.scale??"settlement",detail.widthKm)!=="local")
+        return new Response("Choose a close-up of a saved settlement pin with a current population.",{status:409});
+      try{
+        if(typeof planning!=="string"||planning.length>2000)throw Error("Invalid settlement planning");
+        const input=settlementPlanningInputSchema.parse(JSON.parse(planning));
+        if(input.population!==population)throw Error("Population changed");
+        parts.push(detailedSettlementPrompt(planDetailedSettlement(input)),"Keep the subject at its registered position and diameter. Do not recenter or duplicate it.");
+      }catch{return new Response("Invalid settlement planning assumptions.",{status:400});}
+    }
+    parts.push("The settlement whitelist and geographic scale take precedence over every style, image and brief. No extra towns or villages.");
   }
   if (globeMap) parts.push(
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",

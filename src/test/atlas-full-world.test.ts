@@ -21,6 +21,7 @@ describe("full world artwork preparation",()=>{
   expect(result).toMatchObject({size:"2048x1024",aspectRatio:"2:1",resolution:"2K",guide:{mime:"image/png"}});
   expect(result.prompt).toContain("authoritative physical geography guide");
   expect(result.prompt).toContain("Two islands");
+  expect(result.prompt).toContain("Do not add towns, cities, villages, buildings");
   expect(imageSize(Buffer.from(result.guide.data,"base64"))).toMatchObject({width:1024,height:512,type:"png"});
  });
  it("rejects changed world, shape, or style settings",()=>{
@@ -48,7 +49,7 @@ it("keeps the selected alternative artwork model across the queued planning and 
  const artworkModel="bytedance-seed/seedream-5-5" as const;
  const snapshot={...raw,meta:{...meta,artworkModel}};
  expect(parseFullAtlasInput(snapshot,projectId).meta.artworkModel).toBe(artworkModel);
- expect(prepareFullAtlasArtwork(snapshot,{...meta,artworkModel,plan},projectId)).toMatchObject({artworkModel,aspectRatio:"2:1"});
+ expect(prepareFullAtlasArtwork(snapshot,{...meta,artworkModel,plan},projectId)).toMatchObject({artworkModel,aspectRatio:"2:1",prompt:expect.stringContaining("Do not add towns, cities, villages, buildings")});
  expect(()=>prepareFullAtlasArtwork(snapshot,{...meta,plan},projectId)).toThrow();
  expect(fullAtlasWorldInputSchema.safeParse({...base,artworkModel:"untrusted-model"}).success).toBe(false);
 });

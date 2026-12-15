@@ -62,7 +62,7 @@ export function propertyValues(entry: NavigationEntry, key: string): string[] {
   if (!Array.isArray(entry.properties)) return [];
   return entry.properties.flatMap((p) => p && typeof p.key === "string" && p.key.toLowerCase() === key.toLowerCase() && typeof p.value === "string" ? p.value.split(",").map((v: string) => v.trim()).filter(Boolean) : []);
 }
-export function permittedContent(entries: NavigationEntry[], projectId: string, canReadSecrets: boolean): NavigationEntry[] {
+export function permittedContent<T extends NavigationEntry>(entries: T[], projectId: string, canReadSecrets: boolean): T[] {
   return entries.filter((e) => e.project_id === projectId && (canReadSecrets || !e.is_secret));
 }
 const normal = (s: string) => s.trim().toLowerCase();

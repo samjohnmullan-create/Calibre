@@ -79,7 +79,7 @@ const village = {
   type: "settlement",
   is_secret: false,
   project_id: "project",
-  properties: [],
+  properties: [{ key: "Population", value: "1,200" }],
 } as unknown as LoreEntry;
 const pin = {
   id: "pin",
@@ -90,9 +90,9 @@ const pin = {
   is_secret: false,
   geometry: [[0.5, 0.5]],
 } as Feature;
-function open() {
-  db.lore = [village];
-  db.maps = [base, child];
+function open(entry = village, maps = [base, child]) {
+  db.lore = [entry];
+  db.maps = maps;
   db.pins = [pin];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   db.render.mockResolvedValue({ original: "original.webp", updated: "new.webp" });
@@ -102,7 +102,7 @@ function open() {
         open
         onOpenChange={() => {}}
         disabled={false}
-        map={base}
+        map={db.maps[0]}
         maps={db.maps}
         lore={db.lore}
         features={[pin]}
@@ -158,4 +158,41 @@ it("stops a stale selection before a paid request", async () => {
   fireEvent.click(generate);
   expect(await screen.findByRole("alert")).toHaveTextContent("positions changed");
   expect(db.render).not.toHaveBeenCalled();
+});
+
+it("keeps a settlement with no size as a pin without offering a paid preview", async () => {
+  open({ ...village, properties: [] });
+  expect(await screen.findByText("No artwork changes pending")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Settlements kept as pins"));
+  expect(screen.getAllByText(/Add a width/)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /Generate/ })).toBeNull();
+  expect(db.render).not.toHaveBeenCalled();
+});
+
+it("prices only the eligible child and uses its inherited span only for the render", async () => {
+  const parent = { ...base, span_km: 40000 };
+  const detail = {
+    ...child,
+    coverage: [
+      [0.25, 0.25],
+      [0.75, 0.25],
+      [0.75, 0.75],
+      [0.25, 0.75],
+    ],
+  };
+  open({ ...village, properties: [{ key: "Settlement width (km)", value: "12" }] }, [
+    parent,
+    detail,
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "All affected maps" }));
+  const generate = await screen.findByRole("button", { name: /Generate 1 preview/ });
+  expect(generate).toHaveAttribute("data-actions", "map");
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(generate);
+  await screen.findByAltText("Proposed artwork");
+  expect(db.render).toHaveBeenCalledOnce();
+  expect(db.render.mock.calls[0][0]).toMatchObject({ id: detail.id, span_km: 20000 });
+  fireEvent.click(screen.getByRole("button", { name: "Apply artwork" }));
+  await waitFor(() => expect(db.save).toHaveBeenCalledOnce());
+  expect(db.save.mock.calls[0][0].span_km).toBeUndefined();
 });

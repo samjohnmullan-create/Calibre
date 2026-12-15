@@ -1,3 +1,4 @@
+import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import {TENCENT_IMAGE_MODEL,type TencentAspectRatio,type TencentResolution} from "./cloud-artwork-models";
 import type {StyleRules} from "../map-styles";
 import type {WorldPlan} from "../world-plan";
@@ -31,8 +32,9 @@ export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean
   plan?`Retain ${plan.landmasses?.length??0} landmass outlines${coverage===null?"":`, about ${Math.round(coverage*100)}% of the rectangular image is land`}. Preserve the ocean gaps, including polar ocean; satellite realism describes surface treatment only.`:"",
   plan?.polarSettings?polarDirection(plan.polarSettings)+" Preserve pale blue sea ice over ocean. Never interpret it as permanent land.":"",
   globe?"Use one continuous seamless 2:1 equirectangular world texture; north pole at top, south pole at bottom, equator halfway down. The left and right edges are the same meridian. No globe curvature or interrupted hemispheres.":"Use the same flat, edge-to-edge top-down map projection as the input.",
-  "Render all physical features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
+  "Render only the supplied natural features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
   "Palette: "+bounded(JSON.stringify(rules.palette),240)+". Terrain style: "+bounded(rules.terrain,420)+". Linework: "+bounded(rules.linework,240)+". Texture: "+bounded(rules.texture,180)+". Style notes: "+bounded(rules.notes??"",180)+".",
   "Author's world direction (only where compatible with the fixed geography): "+bounded(brief,400),
+  ATLAS_TERRAIN_ONLY,
  ].join("\n\n");
 }

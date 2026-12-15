@@ -1,3 +1,4 @@
+import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {layeredRaster} from "../atlas-layered-render";
 import {SHORE_SAND,SHORE_ESTUARY} from "../atlas-coastal-materials";
@@ -88,6 +89,7 @@ export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:Wo
  plan?.polarSettings?polarDirection(plan.polarSettings)+" Floating sea ice is water.":"",
  "Render existing mountains as fine coherent ridges with valleys and foothills. Preserve the local environmental palette instead of a uniform green-brown world.",
  atlasEnvironmentPrompt(environment),
+ ATLAS_TERRAIN_ONLY,
  "Respect the selected art medium; muted or monochrome styles express the same differences through tones and texture. Do not output a generic world map."
  ].filter(Boolean).join("\n");
  const extra=direction?"Styling only, never new geography: "+bounded(direction,250):"";

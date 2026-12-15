@@ -3,6 +3,8 @@ import type { LoreArtChange } from "./ai/atlas-commit-patch";
 import { isBlankWorld } from "./atlas-blank";
 import { validMapTransform } from "./atlas-integrity";
 import { layerRevision } from "./atlas-layer-model";
+import { scaleWidthKm, settlementFootprint, type SettlementFootprint } from "./atlas-map-scale";
+import { spanOf } from "./distance";
 import { singleLocationType } from "./atlas-placement-history";
 import { MAX_VISUAL_REVISIONS, visualHistory, type ArtworkSites } from "./atlas-visual-revisions";
 import { isCanonical } from "./canon-status";
@@ -35,6 +37,7 @@ export type ArtEdit = LoreArtChange & {
   key: string;
   name: string;
   action: "Add" | "Move" | "Remove" | "Revise";
+  footprint?: SettlementFootprint;
 };
 export type LoreMapPlan = {
   map: MapRow;
@@ -43,6 +46,8 @@ export type LoreMapPlan = {
   changes: ArtEdit[];
   landMask?: Pt[][];
   deferred: number;
+  spanKm: number | null;
+  pinOnly: { name: string; reason: string }[];
   basis: string;
   approximate: boolean;
   first: boolean;
@@ -251,6 +256,7 @@ export function planLoreArtwork(
     return [{ pin, entry, origin, world: project(pin.geometry[0], origin.path) }];
   });
   const plans: LoreMapPlan[] = [];
+  const registeredMaps = [...index.values()];
   // A linked copy follows its source. Local independent placements take
   // priority on their own map. Older copies at the same spot collapse below.
   source.sort(
@@ -262,6 +268,12 @@ export function planLoreArtwork(
     const history = visualHistory(map),
       active = history?.revisions.find((r) => r.id === history.active);
     const baseline = active ? active.sites : history?.originalSites;
+    const previous = new Map(baseline?.map((s) => [s.key, s]));
+    const spanKm = spanOf(map.id, registeredMaps);
+    const widthKm = scaleWidthKm(map.scale, spanKm);
+    const pixels = active?.width ?? map.width;
+    const pinOnly: LoreMapPlan["pinOnly"] = [];
+    const sizes = new Map<string, SettlementFootprint>();
     const landMask = renderedLand(map, active?.terrain, areas);
     const rendered = (point: Pt) =>
       !landMask || landMask.some((ring) => pointInPolygon(point, ring));
@@ -295,13 +307,41 @@ export function planLoreArtwork(
       approximate ||= origin.approximate;
       used.add(key);
       coords.add(position);
-      sites.push({ key, entryId: entry.id, point, digest: digests.get(entry.id)! });
+      let digest = digests.get(entry.id)!;
+      if (entry.type === "settlement") {
+        const footprint = settlementFootprint(entry.properties, widthKm, pixels);
+        const old = previous.get(key);
+        if (!footprint || !footprint.pixels || footprint.pixels < 1) {
+          pinOnly.push({
+            name: entry.name,
+            reason: !footprint
+              ? "Add a width, area, population or tier in lore"
+              : !footprint.pixels
+                ? "Set the map width"
+                : "Smaller than one pixel here",
+          });
+          // Filtering a pin is not an instruction to erase previously approved
+          // artwork. Only offer cleanup if the old placement actually moved.
+          if (old?.entryId === entry.id && old.point.every((n, i) => n === point[i]))
+            sites.push(old);
+          continue;
+        }
+        sizes.set(key, footprint);
+        // Track physical scale changes for new renders without invalidating
+        // older, matching fingerprints that predate footprint tracking.
+        if (old?.digest !== digest) digest = layerRevision([digest, footprint.fraction]);
+      }
+      sites.push({ key, entryId: entry.id, point, digest });
     }
     sites.sort((a, b) => a.key.localeCompare(b.key));
     // Only charge for edits whose old or new footprint is rendered.
     // Moving off painted land can erase the old mark without drawing in the blank.
     const before = (baseline ?? []).filter((s) => rendered(s.point)),
       changes = diffSites(before, sites, names);
+    for (const edit of changes) {
+      const footprint = sizes.get(edit.key);
+      if (footprint) edit.footprint = footprint;
+    }
     const blocked =
       map.visual_artwork != null && !history
         ? "Artwork history needs review"
@@ -322,8 +362,12 @@ export function planLoreArtwork(
       blocked,
       landMask,
       deferred: deferred.size,
+      pinOnly,
+      spanKm,
       basis: layerRevision([
         map.id,
+        spanKm,
+        pixels,
         map.updated_at,
         map.image_path,
         history?.active,

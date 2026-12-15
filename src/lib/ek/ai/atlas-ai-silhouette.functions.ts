@@ -1,3 +1,4 @@
+import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import {readResolvedAtlasLore} from "../geographic-realm-data";
 import {createServerFn} from "@tanstack/react-start";
 import {z} from "zod";
@@ -98,7 +99,8 @@ export const generateAtlasArtworkFirst=createServerFn({method:"POST"}).middlewar
    "World and continent roles: "+coastlineRoleText(entries).slice(0,900),
    "Scoped geographic lore: "+silhouetteLoreText(entries).slice(0,1800),
    "Terrain lore: "+silhouetteLoreText(terrainLoreScope(all,setup.focusEntryId??null)).slice(0,1100),
-   "Visual treatment: "+rulesToPrompt(rules).slice(0,1000)+". Maintain clear blue water versus permanent land even if a style instruction conflicts."
+   "Visual treatment: "+rulesToPrompt(rules).slice(0,1000)+". Maintain clear blue water versus permanent land even if a style instruction conflicts.",
+   ATLAS_TERRAIN_ONLY
   ].join("\n");
   const {charged}=await import("./coins.server");
   return await charged(context.userId,"map_hd",async()=>{

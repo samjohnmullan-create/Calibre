@@ -16,7 +16,7 @@ const place=(id:string,type:string)=>({id,type,name:id,properties:[],summary:"Re
 const pin=(id:string)=>({id,lore_entry_id:id,kind:"marker",geometry:[[.33,.71]]} as Feature);
 const land={setting:"inland",elevationM:null,latitude:null,meanTemperatureC:null,coastKm:null,riverKm:null,lakeKm:null} as const;
 it("keeps the chosen site and town ahead of token clutter in a busy crop",()=>{
- const entries=[...Array.from({length:45},(_,i)=>place(String(i),"character")),place("Village","settlement"),place("Watchtower","landmark")];
+ const entries=[...Array.from({length:45},(_,i)=>place(String(i),"character")),{...place("Village","settlement"),properties:[{key:"Population",value:"920"}]},place("Watchtower","landmark")];
  const {context,guides}=detailContext(entries.map(e=>pin(e.id)),entries,entries.at(-1),land,false,"district");
  expect(guides.slice(0,2).map(g=>g.anchor.name)).toEqual(["Watchtower","Village"]);
  expect(context.focus?.code).toBe("A1");
