@@ -29,6 +29,9 @@ import {
   type BorderDivider,
   type BorderLevel,
 } from "@/lib/ek/atlas-border-planner";
+import { BorderSketch } from "./BorderSketch";
+import { useBorderSketch } from "./useBorderSketch";
+import { borderSections } from "@/lib/ek/atlas-border-drawing";
 import { bbox, type Pt } from "@/lib/ek/geometry";
 import { withRegionBoundaries } from "@/lib/ek/territories";
 import { loreBoundary } from "@/lib/ek/lore-drafts";
@@ -305,9 +308,7 @@ function Review(
   const suggested = Math.min(maxBorders, existing.length + candidates.length || 3);
   const [count, setCount] = useState(String(suggested)),
     [seed, setSeed] = useState(1);
-  const [traces, setTraces] = useState<Pt[][]>([]),
-    [drawing, setDrawing] = useState(false);
-  const [path, setPath] = useState<Pt[]>([]);
+  const baseline = useRef(String(suggested));
   const [links, setLinks] = useState<Record<number, string>>(() =>
     Object.fromEntries(candidates.map((e, i) => [i, e.id])),
   );
@@ -317,7 +318,15 @@ function Review(
   const width = map.width || 1000,
     height = map.height || 500;
   const [replay, setReplay] = useState<BorderDivider[] | undefined>();
-  const [history, setHistory] = useState<BorderDivider[][]>([]);
+  const [history, setHistory] = useState<
+    {
+      count: string;
+      baseline: string;
+      replay: BorderDivider[];
+      active: number;
+      chosenLine: number;
+    }[]
+  >([]);
   const [mode, setMode] = useState<"move" | "shape" | "insert" | "remove">("move");
   const [chosenLine, chooseLine] = useState(0);
   const [warning, warn] = useState("");
@@ -332,16 +341,17 @@ function Review(
     y: number;
   } | null>(null);
   const layout = useMemo(
-    () => (replay?: BorderDivider[]) =>
-      borderLayout(parent.geometry, Number(count), {
-        existing: existing.map((f) => f.geometry),
-        seed,
-        traces,
-        rivers: props.rivers,
-        aspect: width / height,
-        replay,
-      }),
-    [parent, count, seed, traces, existing, props.rivers, width, height],
+    () =>
+      (replay?: BorderDivider[], total = Number(count), undivided = false) =>
+        borderLayout(parent.geometry, total, {
+          existing: existing.map((f) => f.geometry),
+          seed,
+          undivided,
+          rivers: props.rivers,
+          aspect: width / height,
+          replay,
+        }),
+    [parent, count, seed, existing, props.rivers, width, height],
   );
   const geometry = useMemo(() => {
     try {
@@ -352,21 +362,75 @@ function Review(
     }
   }, [layout, replay, fixed.error]);
   const { parts, error, dividers } = geometry;
-  function reset() {
+  const sketch = useBorderSketch(parts, dividers, width, height, finishLine, warn);
+  const drawing = !!sketch.tool;
+  function clearTool() {
+    chooseLine(0);
+    setActive(0);
+    setMode("move");
+    sketch.choose(null);
+    cancelEdit();
+  }
+  function reset(total: string) {
+    baseline.current = total;
+    setCount(total);
     setReplay(undefined);
     setHistory([]);
-    chooseLine(0);
-    setMode("move");
-    setDrawing(false);
-    warn("");
-    dragging.current = null;
-    setDragPath(null);
+    clearTool();
+  }
+  function remember() {
+    const snapshot = { count, baseline: baseline.current, replay: dividers, active, chosenLine };
+    setHistory((old) => [...old.slice(-47), snapshot]);
+  }
+  function undo() {
+    const last = history.at(-1);
+    if (!last) return;
+    clearTool();
+    setHistory(history.slice(0, -1));
+    baseline.current = last.baseline;
+    setCount(last.count);
+    setReplay(last.replay);
+    setActive(last.active);
+    chooseLine(last.chosenLine);
+  }
+  function startUndivided() {
+    try {
+      const free = layout(undefined, 1, true);
+      const total = free.parts.length + existing.length;
+      if (!free.parts.length || total > maxBorders)
+        throw Error("No more land can be divided here.");
+      if (!error) remember();
+      clearTool();
+      setCount(String(total));
+      baseline.current = String(total);
+      setReplay([]);
+    } catch (e) {
+      warn(message(e));
+    }
+  }
+  function finishLine(line: Pt[]) {
+    try {
+      const sections = borderSections(parts, line);
+      const total = existing.length + parts.length + sections.length;
+      if (total > maxBorders) throw Error("This cut would exceed " + maxBorders + " divisions.");
+      // Replay every earlier edit and validate all new pieces as one operation.
+      const updated = layout([...dividers, ...sections], total);
+      remember();
+      setCount(String(total));
+      setReplay(updated.dividers);
+      setActive(sections[0].index);
+      chooseLine(dividers.length);
+      setMode("move");
+      sketch.choose(null);
+    } catch (e) {
+      warn(message(e));
+    }
   }
   function applyEdit(index: number, line: Pt[]) {
     const proposed = dividers.map((d, i) => (i === index ? { ...d, path: line } : d));
     try {
       const updated = layout(proposed);
-      setHistory((old) => [...old.slice(-19), dividers]);
+      remember();
       setReplay(updated.dividers);
       warn("");
     } catch {
@@ -464,21 +528,8 @@ function Review(
     h = (bounds.y1 - bounds.y0) * height,
     pad = Math.max(w, h) * 0.04;
   const points = (ring: Pt[]) => ring.map(([a, b]) => a * width + "," + b * height).join(" ");
-  const pointer = useRef<number | null>(null);
-  function draw(e: PointerEvent<SVGSVGElement>) {
-    const p = coordinate(e.currentTarget, e.clientX, e.clientY, width, height);
-    if (!p) return;
-    setPath((old) => {
-      const last = old[old.length - 1];
-      return old.length >= 120 ||
-        (last &&
-          Math.hypot(((last[0] - p[0]) * width) / w, ((last[1] - p[1]) * height) / h) < 0.015)
-        ? old
-        : [...old, p];
-    });
-  }
   async function save() {
-    if (busy.current || error || !parts.length || blocked) return;
+    if (busy.current || error || !parts.length || blocked || drawing || dragging.current) return;
     busy.current = true;
     setSaving(true);
     try {
@@ -589,17 +640,16 @@ function Review(
             min={1}
             max={maxBorders}
             value={count}
+            disabled={drawing}
             className={"mt-1 block " + box}
-            onChange={(e) => {
-              reset();
-              setCount(e.target.value);
-            }}
+            onChange={(e) => reset(e.target.value)}
           />
         </label>
         <Button
           variant="outline"
+          disabled={drawing}
           onClick={() => {
-            reset();
+            reset(count);
             setSeed((v) => v + 1);
           }}
         >
@@ -608,8 +658,70 @@ function Review(
       </div>
       <p className="text-xs text-muted-foreground">
         {existing.length} saved · {candidates.length} available in related lore · {parts.length}{" "}
-        proposed. Only new borders can be moved.
+        proposed.
       </p>
+      {!fixed.error && (!!error || parts.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Draw borders">
+          {(["line", "dots"] as const).map((t) => (
+            <Button
+              key={t}
+              variant={sketch.tool === t ? "default" : "outline"}
+              className="min-h-11 px-2 text-xs"
+              aria-pressed={sketch.tool === t}
+              size="sm"
+              disabled={!parts.length || existing.length + parts.length >= maxBorders}
+              onClick={() => {
+                if (sketch.tool === t) return;
+                cancelEdit();
+                sketch.choose(t);
+              }}
+            >
+              {t === "line" ? "Draw line" : "Tap points"}
+            </Button>
+          ))}
+          {!drawing && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11 px-2 text-xs"
+              disabled={!error && !dividers.length}
+              onClick={startUndivided}
+            >
+              Start undivided
+            </Button>
+          )}
+          {drawing && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11"
+              onClick={() => sketch.choose(null)}
+            >
+              Cancel
+            </Button>
+          )}
+        </div>
+      )}
+      {drawing && (
+        <div className="flex items-center gap-2">
+          <p className="flex-1 text-sm" role="status">
+            {sketch.tool === "line"
+              ? "Drag from one edge to another. Release when the end snaps to a coast or border."
+              : "Tap two edges for a straight border. Tap inland between them to add bends."}
+          </p>
+          {sketch.tool === "dots" && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 px-2"
+              disabled={!sketch.dots.length}
+              onClick={sketch.undo}
+            >
+              Undo point
+            </Button>
+          )}
+        </div>
+      )}
       {!drawing && dividers.length > 0 && (
         <>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Adjust proposed borders">
@@ -646,25 +758,17 @@ function Review(
               }[mode]
             }
           </p>
-          {warning && (
-            <p className="text-sm text-destructive" role="alert">
-              {warning}
-            </p>
-          )}
         </>
       )}
       <svg
+        aria-label="Border map"
         className={
-          "w-full max-h-[40dvh] rounded-lg bg-muted " +
+          "block w-full max-h-[48dvh] select-none rounded-lg bg-muted " +
           (drawing ? "touch-none cursor-crosshair" : "")
         }
         viewBox={[x - pad, y - pad, w + pad * 2, h + pad * 2].join(" ")}
         onPointerDown={(e) => {
-          if (!drawing || saving || !e.isPrimary || e.button !== 0) return;
-          pointer.current = e.pointerId;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          setPath([]);
-          draw(e);
+          if (!saving) sketch.down(e);
         }}
         onPointerMove={(e) => {
           const drag = dragging.current;
@@ -672,7 +776,7 @@ function Review(
             setDragPath(shifted(e, drag));
             return;
           }
-          if (pointer.current === e.pointerId) draw(e);
+          sketch.move(e);
         }}
         onPointerUp={(e) => {
           const drag = dragging.current;
@@ -683,22 +787,17 @@ function Review(
               applyEdit(drag.index, line);
             return;
           }
-          if (pointer.current !== e.pointerId) return;
-          pointer.current = null;
-          if (path.length > 1) {
-            reset();
-            setTraces((t) => [...t, path]);
-          }
-          setPath([]);
-          setDrawing(false);
+          sketch.up(e);
         }}
+        onPointerLeave={sketch.leave}
         onLostPointerCapture={(e) => {
-          if (e.target === e.currentTarget) cancelEdit();
+          if (e.target !== e.currentTarget) return;
+          if (dragging.current?.pointerId === e.pointerId) cancelEdit();
+          sketch.cancel(e);
         }}
-        onPointerCancel={() => {
-          cancelEdit();
-          pointer.current = null;
-          setPath([]);
+        onPointerCancel={(e) => {
+          if (dragging.current?.pointerId === e.pointerId) cancelEdit();
+          sketch.cancel(e);
         }}
       >
         {imageUrl && (
@@ -725,7 +824,7 @@ function Review(
           return (
             <g
               key={i}
-              className="cursor-pointer"
+              className={drawing ? "pointer-events-none" : "cursor-pointer"}
               onClick={() => {
                 if (!drawing) setActive(i);
               }}
@@ -823,54 +922,22 @@ function Review(
               />
             </g>
           ))}
-        {[...(error || drawing ? traces : []), path].map((p, i) => (
-          <polyline
-            key={i}
-            points={points(p)}
-            fill="none"
-            stroke="#ffe19b"
-            strokeWidth={2.5}
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
+        {drawing && <BorderSketch sketch={sketch} width={width} height={height} />}
       </svg>
-      <div className="flex flex-wrap gap-2">
-        <Button variant={drawing ? "default" : "outline"} onClick={() => setDrawing((v) => !v)}>
-          {drawing ? "Cancel trace" : "Trace a border"}
-        </Button>
-        {history.length > 0 && (
-          <>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setReplay(history[history.length - 1]);
-                setHistory(history.slice(0, -1));
-                warn("");
-              }}
-            >
-              Undo edit
-            </Button>
-            <Button variant="outline" onClick={reset}>
-              Reset borders
-            </Button>
-          </>
-        )}
-        {traces.length > 0 && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              reset();
-              setTraces((t) => t.slice(0, -1));
-            }}
-          >
-            Undo trace
-          </Button>
-        )}
-      </div>
-      {drawing && (
-        <p className="text-sm" role="status">
-          Drag a line from edge to edge. Atlas fills the remaining divisions around your trace.
+      {warning && (
+        <p className="text-sm text-destructive" role="alert">
+          {warning}
         </p>
+      )}
+      {!drawing && history.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={undo}>
+            Undo edit
+          </Button>
+          <Button variant="outline" onClick={() => reset(baseline.current)}>
+            Reset borders
+          </Button>
+        </div>
       )}
       {error ? (
         <p className="text-sm text-destructive" role="alert">

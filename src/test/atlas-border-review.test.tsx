@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Feature, Layer, MapRow } from "@/lib/ek/api";
+import { polygonArea } from "@/lib/ek/landmass";
+import { pointInPolygon } from "@/lib/ek/geometry";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
 const backend = vi.hoisted(() => ({ insert: vi.fn(), error: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({
@@ -16,6 +18,7 @@ vi.mock("@/lib/ek/api", () => ({
 }));
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 function open(changed = false, country = false) {
@@ -97,14 +100,22 @@ it("blocks a stale state preview after its country changes", async () => {
   expect(backend.insert).not.toHaveBeenCalled();
 });
 
-it("divides an unlinked landmass straight into states and edits a line before saving", async () => {
-  const saved = open();
-  fireEvent.click(screen.getByRole("button", { name: "States" }));
-  fireEvent.change(screen.getByLabelText("States in total"), { target: { value: "2" } });
-  const line = screen.getByLabelText("Border 1");
-  const svg = line.closest("svg")!;
+function borderMap() {
+  const svg = screen.getByLabelText("Border map") as unknown as SVGSVGElement;
+  svg.getBoundingClientRect = () => new DOMRect(0, 0, 1600, 900);
   svg.setPointerCapture = vi.fn();
-  Object.defineProperty(svg, "getScreenCTM", { value: () => ({ inverse: () => ({}) }) });
+  const identity = {
+    a: 1,
+    b: 0,
+    c: 0,
+    d: 1,
+    e: 0,
+    f: 0,
+    inverse() {
+      return this;
+    },
+  };
+  Object.defineProperty(svg, "getScreenCTM", { value: () => identity });
   vi.stubGlobal(
     "DOMPoint",
     class {
@@ -122,10 +133,44 @@ it("divides an unlinked landmass straight into states and edits a line before sa
       target,
       Object.assign(new MouseEvent("pointer" + event, { bubbles: true, clientX: x, clientY: y }), {
         pointerId: 1,
+        pointerType: "touch",
         isPrimary: true,
       }),
     );
   }
+  const tap = (x: number, y: number) => {
+    send(svg, "down", x, y);
+    send(svg, "up", x, y);
+  };
+  const vertical = () => {
+    button("Draw line");
+    send(svg, "down", 800, 3);
+    send(svg, "move", 800, 200);
+    send(svg, "move", 800, 530);
+    send(svg, "up", 800, 897);
+  };
+  return { svg, send, tap, vertical };
+}
+
+function button(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+function undivided() {
+  const saved = open();
+  button("Start undivided");
+  const total = screen.getByLabelText("Countries in total");
+  expect(total).toHaveValue(1);
+  expect(backend.insert).not.toHaveBeenCalled();
+  return { ...borderMap(), saved, total };
+}
+
+it("divides an unlinked landmass straight into states and edits a line before saving", async () => {
+  const saved = open();
+  fireEvent.click(screen.getByRole("button", { name: "States" }));
+  fireEvent.change(screen.getByLabelText("States in total"), { target: { value: "2" } });
+  const line = screen.getByLabelText("Border 1");
+  const { svg, send } = borderMap();
   const before = line.getAttribute("points");
   send(line, "down", 750, 300);
   send(svg, "move", 800, 300);
@@ -143,5 +188,125 @@ it("divides an unlinked landmass straight into states and edits a line before sa
   fireEvent.click(screen.getByRole("button", { name: "Save 2 new states" }));
   await waitFor(() => expect(saved).toHaveBeenCalledOnce());
   expect(backend.insert.mock.calls[0][0][0].style.atlas_border).toBe("state");
-  vi.unstubAllGlobals();
+});
+
+it("draws an editable divider then taps a T junction, retaining the untouched side and its name", async () => {
+  const { svg, send, tap, vertical, total, saved } = undivided();
+  vertical();
+  expect(total).toHaveValue(2);
+  const line = screen.getByLabelText("Border 1");
+  const original = line.getAttribute("points");
+  send(line, "down", 800, 300);
+  send(svg, "move", 760, 300);
+  send(svg, "up", 760, 300);
+  const shifted = screen.getByLabelText("Border 1").getAttribute("points");
+  expect(shifted).not.toEqual(original);
+  // Split the first proposal. Inserting instead of appending the new half
+  // would silently transfer the second proposal's name to the wrong side.
+  const second = Array.from(svg.querySelectorAll("text")).find((t) => t.textContent === "2")!;
+  const untouchedEast = Number(second.getAttribute("x")) > 760;
+  fireEvent.change(screen.getByLabelText("Country 2 name"), { target: { value: "Highbank" } });
+  const mid = untouchedEast ? 360 : 1180;
+  button("Tap points");
+  tap(untouchedEast ? 3 : 1597, 450);
+  tap(mid, 330);
+  button("Undo point");
+  tap(mid, 450);
+  expect(total).toHaveValue(2);
+  tap(untouchedEast ? 758 : 762, 450);
+  expect(total).toHaveValue(3);
+  expect(screen.getByLabelText("Border 1").getAttribute("points")).toEqual(shifted);
+  expect(screen.getByLabelText("Border 2")).toBeInTheDocument();
+  expect(screen.getByLabelText("Country 2 name")).toHaveValue("Highbank");
+  expect(backend.insert).not.toHaveBeenCalled();
+  button("Save 3 new countries");
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(backend.insert).toHaveBeenCalledOnce();
+  const rows = backend.insert.mock.calls[0][0] as Feature[];
+  expect(rows).toHaveLength(3);
+  const untouched = rows[1];
+  expect(untouched.label).toBe("Highbank");
+  expect(pointInPolygon([untouchedEast ? 0.8 : 0.2, 0.5], untouched.geometry)).toBe(true);
+  const area = untouchedEast ? 1 - 760 / 1600 : 760 / 1600;
+  expect(polygonArea(untouched.geometry)).toBeCloseTo(area, 5);
+  // Undoing a waypoint removed the bend, leaving two equal halves.
+  for (const row of rows.filter((r) => r !== untouched))
+    expect(polygonArea(row.geometry)).toBeCloseTo((1 - area) / 2, 4);
+});
+
+it("allows a two-tap border with no interior dots, undo and reset", () => {
+  const { tap, vertical, total } = undivided();
+  button("Tap points");
+  tap(4, 450);
+  tap(1598, 450);
+  expect(total).toHaveValue(2);
+  expect(screen.getByLabelText("Border 1")).toBeInTheDocument();
+  button("Undo edit");
+  expect(total).toHaveValue(1);
+  expect(screen.queryByLabelText("Border 1")).not.toBeInTheDocument();
+  vertical();
+  button("Reset borders");
+  expect(total).toHaveValue(1);
+  expect(screen.queryByLabelText("Border 1")).not.toBeInTheDocument();
+  expect(backend.insert).not.toHaveBeenCalled();
+});
+
+it("rejects a first tap in the interior and cancels an incomplete tap path without changing the proposals", () => {
+  const { tap, total, vertical } = undivided();
+  vertical();
+  const first = screen.getByLabelText("Border 1").getAttribute("points");
+  fireEvent.change(screen.getByLabelText("Country 1 name"), { target: { value: "Northgate" } });
+  button("Tap points");
+  tap(350, 300);
+  tap(400, 600);
+  tap(2, 350);
+  expect(total).toHaveValue(2);
+  tap(350, 450);
+  expect(screen.getByRole("button", { name: "Save 2 new countries" })).toBeDisabled();
+  button("Cancel");
+  expect(total).toHaveValue(2);
+  expect(screen.getByLabelText("Border 1").getAttribute("points")).toEqual(first);
+  expect(screen.getByLabelText("Country 1 name")).toHaveValue("Northgate");
+  expect(screen.getByRole("button", { name: "Save 2 new countries" })).toBeEnabled();
+  expect(backend.insert).not.toHaveBeenCalled();
+});
+
+it("cancels an interrupted freehand drag", () => {
+  const { svg, send, total } = undivided();
+  button("Draw line");
+  send(svg, "down", 400, 2);
+  send(svg, "move", 400, 550);
+  send(svg, "cancel", 400, 760);
+  send(svg, "up", 400, 898);
+  expect(total).toHaveValue(1);
+  expect(backend.insert).not.toHaveBeenCalled();
+});
+
+it("rejects a line that ends far from a border", () => {
+  const { svg, send, total } = undivided();
+  button("Draw line");
+  send(svg, "down", 800, 2);
+  send(svg, "move", 800, 260);
+  send(svg, "up", 800, 460);
+  expect(total).toHaveValue(1);
+  expect(backend.insert).not.toHaveBeenCalled();
+});
+
+it("applies a continuous line across two adjacent proposals as one undoable edit", () => {
+  const { svg, send, vertical, total } = undivided();
+  vertical();
+  expect(total).toHaveValue(2);
+  const first = screen.getByLabelText("Border 1").getAttribute("points");
+  button("Draw line");
+  send(svg, "down", 2, 420);
+  send(svg, "move", 400, 420);
+  send(svg, "move", 1150, 420);
+  send(svg, "up", 1598, 420);
+  expect(total).toHaveValue(4);
+  expect(screen.getByRole("button", { name: "Save 4 new countries" })).toBeEnabled();
+  button("Undo edit");
+  expect(total).toHaveValue(2);
+  expect(screen.getByLabelText("Border 1").getAttribute("points")).toEqual(first);
+  expect(screen.queryByLabelText("Border 2")).not.toBeInTheDocument();
+  expect(backend.insert).not.toHaveBeenCalled();
 });

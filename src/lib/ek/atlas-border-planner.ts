@@ -133,7 +133,7 @@ function openEnclaves(shape: Polygon, depth = 0): Pt[][] {
   return pieces.flatMap((p) => openEnclaves(p, depth + 1));
 }
 
-export type BorderDivider = { index: number; path: Pt[]; line: Pt[] };
+export type BorderDivider = { index: number; path: Pt[]; line: Pt[]; manual?: boolean };
 type Options = {
   existing?: Pt[][];
   rivers?: Pt[][];
@@ -141,6 +141,7 @@ type Options = {
   seed?: number;
   aspect?: number;
   replay?: BorderDivider[];
+  undivided?: boolean;
 };
 
 /** Recover only the common edge, stripping any trace beyond the parent.
@@ -188,6 +189,90 @@ function sharedLine(pair: Pt[][], path: Pt[]): Pt[] {
   output.push(line[line.length - 1]);
   return output;
 }
+
+// Position along the ring is edge index plus the fraction along that edge.
+// Reproject snapped points so that a trace cannot leave a hairline gap.
+type ShorePoint = { position: number; point: Pt };
+function shorePoint(ring: Pt[], p: Pt): ShorePoint | undefined {
+  let best: ShorePoint | undefined;
+  let distance = 2e-9;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i],
+      b = ring[(i + 1) % ring.length];
+    if (Math.hypot(p[0] - a[0], p[1] - a[1]) <= 2e-9) return { position: i, point: a };
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1];
+    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy);
+    if (!(t > 0 && t < 1)) continue;
+    const point = between(a, b, t),
+      d = Math.hypot(point[0] - p[0], point[1] - p[1]);
+    if (d <= distance) {
+      distance = d;
+      // Leave an exact machine-precision intersection untouched. Neighbours
+      // traversing this edge in reverse must share an identical junction.
+      best = { position: i + t, point: d < 1e-14 && p.every((v) => v >= 0 && v <= 1) ? p : point };
+    }
+  }
+  return best;
+}
+
+/** Follow the two actual boundary arcs instead of extending a line through
+ * a second headland or the opposite shore of an inlet. Both new polygons
+ * use the identical sequence of control points in opposite directions. */
+export function manualDivision(ring: Pt[], divider: BorderDivider, moved: boolean) {
+  let path = divider.path;
+  if (
+    path.length < 2 ||
+    path.length > MAX_APPROVED_COASTLINE_VERTICES ||
+    path.some((p) => p.length !== 2 || !p.every(Number.isFinite))
+  )
+    throw Error("Trace a continuous border between two edges.");
+  let start = shorePoint(ring, path[0]),
+    end = shorePoint(ring, path[path.length - 1]);
+  if (!start || !end) {
+    // A moved border can change the edge where a later divider ended.
+    // Only reclip a previously attached line. A new cut must begin on land edges.
+    const pair = moved && cut(ring, path);
+    if (!pair) throw Error("Start and finish on the outline of the selected area.");
+    path = sharedLine(pair, path);
+    start = shorePoint(ring, path[0]);
+    end = shorePoint(ring, path[path.length - 1]);
+  }
+  if (!start || !end || start.position === end.position)
+    throw Error("Connect two different points on the outline.");
+  const middle = path.slice(1, -1);
+  const line = [start.point, ...middle, end.point];
+  if (
+    middle.some((p) => !pointInPolygon(p, ring) || shorePoint(ring, p)) ||
+    line.some((p, i) => i > 0 && !pointInPolygon(between(line[i - 1], p, 0.5), ring))
+  )
+    throw Error("Stay inside the selected area until reaching the other edge.");
+  function arc(a: ShorePoint, b: ShorePoint, returnPath: Pt[]) {
+    const stop = b.position + (b.position < a.position ? ring.length : 0);
+    const points = [a.point];
+    for (let k = Math.floor(a.position) + 1; k < stop; k++) points.push(ring[k % ring.length]);
+    // The simple ring check catches self-crossings and segments passing
+    // through an inlet even when all sample points are inside.
+    const valid = loreBoundary(
+      "region",
+      [...points, b.point, ...returnPath],
+      MAX_APPROVED_COASTLINE_VERTICES,
+    );
+    if (!valid) throw Error("Trace one border without crossings or tiny fragments.");
+    return valid;
+  }
+  const pair = [arc(start, end, middle.slice().reverse()), arc(end, start, middle)];
+  if (Math.abs(polygonArea(pair[0]) + polygonArea(pair[1]) - polygonArea(ring)) > 1e-10)
+    throw Error("Keep the entire border inside the selected area.");
+  // Keep the first division on the same side as cut(), even if editing
+  // changes a polygon's starting vertex, size or winding.
+  const signed = ring.reduce((sum, p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return sum + p[0] * q[1] - p[1] * q[0];
+  }, 0);
+  if (signed > 0) pair.reverse();
+  return { pair, line };
+}
 export function planBorders(parent: Pt[], count: number, options: Options = {}) {
   return borderLayout(parent, count, options).parts;
 }
@@ -197,7 +282,9 @@ export function borderLayout(
   options: Options = {},
 ): { parts: Pt[][]; dividers: BorderDivider[] } {
   const dividers: BorderDivider[] = [];
-  const { existing = [], rivers = [], traces = [], seed = 1, aspect = 1 } = options;
+  const { existing = [], rivers = [], seed = 1, aspect = 1 } = options;
+  const replay = options.undivided ? [] : options.replay;
+  const traces = replay ? [] : (options.traces ?? []);
   if (!Number.isInteger(count) || count < 1 || count > maxBorders)
     throw Error("Choose between 1 and " + maxBorders + " divisions.");
   const outline = loreBoundary("region", parent, MAX_APPROVED_COASTLINE_VERTICES);
@@ -210,7 +297,7 @@ export function borderLayout(
     free = clipping.difference(free, poly(valid));
   }
   const parts = free.flatMap((shape) => openEnclaves(shape));
-  const total = count - existing.length;
+  const total = options.undivided ? parts.length : count - existing.length;
   if (total < parts.length)
     throw Error(
       "Choose at least " +
@@ -224,14 +311,30 @@ export function borderLayout(
     dividers.push({ index, path, line: sharedLine(pair, path) });
     parts.splice(index, 1, ...pair);
   }
-  for (const divider of options.replay ?? []) {
+  let moved = false;
+  for (const divider of replay ?? []) {
     const { index, path } = divider;
-    const pair = parts[index] && cut(parts[index], path);
+    if (!Number.isInteger(index) || !parts[index]) throw Error("Select an area to divide.");
+    const changed = (next: Pt[]) =>
+      divider.line.length !== next.length ||
+      divider.line.some((p, i) => p[0] !== next[i][0] || p[1] !== next[i][1]);
+    if (divider.manual) {
+      moved ||= changed(path);
+      const { pair, line } = manualDivision(parts[index], divider, moved);
+      dividers.push({ index, path: line, line, manual: true });
+      // Manual cuts are appended after generated divisions. Keep unrelated
+      // placements and their assigned names at their original indexes.
+      parts[index] = pair[0];
+      parts.push(pair[1]);
+      continue;
+    }
+    const pair = cut(parts[index], path);
     if (!pair) throw Error("That move would break another border. Try a smaller change.");
     divide(index, path, pair);
+    moved ||= changed(dividers[dividers.length - 1].line);
   }
   if (parts.length > total) throw Error("Reduce the number of borders first.");
-  for (const trace of options.replay ? [] : traces) {
+  for (const trace of traces) {
     let applied = false;
     for (let i = 0; i < parts.length; i++) {
       // Only extend a line that actually passes through this area.
