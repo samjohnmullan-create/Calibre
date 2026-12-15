@@ -1,4 +1,5 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { centreCamera, type CameraCentre } from "@/lib/ek/atlas-camera";
 import type { Pt } from "@/lib/ek/geometry";
 
 /** Max screen px per image px: beyond ~3× an image turns to visible blocks, so deeper detail comes from a zoomed-in child map. */
@@ -19,7 +20,7 @@ export const useViewport = () => useContext(VpCtx);
  * so vectors stay aligned at any zoom. Overlay coordinates are image pixels (normalised * W/H).
  */
 export const MapViewport = forwardRef<ViewportApi, {
-  imageUrl?: string | null; W: number; H: number; initialView?: View | null;
+  imageUrl?: string | null; W: number; H: number; initialView?: View | null; initialCamera?: CameraCentre | null;
   onViewChange?: (v: View) => void; onTap?: (p: Pt, e: PointerEvent | React.PointerEvent) => void; onDoubleTap?: (p: Pt) => void;
   overlay?: ReactNode; className?: string; cursor?: string; under?: ReactNode;
   /** Rendered beneath the map image in the same pixel space (e.g. dimmed parent map for edge context). */
@@ -27,7 +28,7 @@ export const MapViewport = forwardRef<ViewportApi, {
   placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
   onObjectStart?: (point: Pt, held: boolean) => boolean; onObjectMove?: (point: Pt) => void;
   onObjectEnd?: (point: Pt) => void; onObjectCancel?: () => void;
-}>(function MapViewport({ imageUrl, W, H, initialView, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
+}>(function MapViewport({ imageUrl, W, H, initialView, initialCamera, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ x: 0, y: 0, k: 0.1 });
   const viewRef = useRef(view); viewRef.current = view;
@@ -70,7 +71,8 @@ export const MapViewport = forwardRef<ViewportApi, {
       }
       inited.current = true;
       previousSize = next;
-      if (initialView) setView(initialView); else fit();
+      if (initialCamera) setView(centreCamera(initialCamera, next));
+      else if (initialView) setView(initialView); else fit();
     };
     init();
     const ro = new ResizeObserver(init); ro.observe(node);

@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
 import type { Feature, MapRow } from "@/lib/ek/api";
+import { captureCamera, centreCamera, type CameraCentre } from "@/lib/ek/atlas-camera";
+import type { LinkedStamps } from "@/components/ek/atlas/StampArtwork";
 import type { Pt } from "@/lib/ek/geometry";
 import {
   stampIcon,
@@ -38,7 +40,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function setup(existing: Feature[] = [], placementHeight?: (point: Pt) => number | null) {
+function setup(
+  existing: Feature[] = [],
+  placementHeight?: (point: Pt) => number | null,
+  initialCamera?: CameraCentre,
+  linked?: LinkedStamps,
+) {
   const onSave = vi.fn<(items: StampPlacement[]) => Promise<void>>().mockResolvedValue(undefined);
   const onClose = vi.fn();
   function view(m: MapRow) {
@@ -48,6 +55,8 @@ function setup(existing: Feature[] = [], placementHeight?: (point: Pt) => number
         imageUrl="signed"
         under={<span>Coast</span>}
         existing={existing}
+        initialCamera={initialCamera}
+        linked={linked}
         placementHeight={placementHeight}
         onSave={onSave}
         onClose={onClose}
@@ -351,4 +360,108 @@ it("retains terrain angle, locked choices, size and pending placements across co
   const batch = onSave.mock.calls[0][0];
   expect(batch.map((item) => item.icon)).toEqual([...expected, expected[1]]);
   expect(batch.map((item) => item.scale)).toEqual([1, 1.5, 1.5, 1.5]);
+});
+
+it("doubles both screen dimensions on pinch and returns to the original size on zoom out", () => {
+  const { stage, tap, pointer } = setup(
+    [
+      {
+        style: { icon: stampIcon("cave", 2), marker_scale: 1.5 },
+        geometry: [[0.4, 0.6]],
+      } as Feature,
+    ],
+    undefined,
+    { cx: 500, cy: 250, k: 1 },
+  );
+  tap(540);
+  const camera = stage.firstElementChild as HTMLElement;
+  const measure = () => {
+    const zoom = Number(camera.style.transform.match(/scale\(([^)]+)\)/)?.[1]);
+    return Array.from(stage.querySelectorAll("image"), (image) => {
+      // Check every transform between the map and the image, not just
+      // the SVG attributes. Inverse zoom here would turn art into a pin.
+      for (let node: Element | null = image; node && node !== camera; node = node.parentElement) {
+        expect(node.getAttribute("transform")).toBeNull();
+        expect((node as SVGElement).style.transform).toBe("");
+      }
+      return ["width", "height"].map((key) => Number(image.getAttribute(key)) * zoom);
+    });
+  };
+  const readout = screen.getByLabelText("Stamp width on screen");
+  expect(readout).toHaveTextContent("16 px");
+  expect(measure()).toEqual([
+    [24, 24],
+    [16, 16],
+  ]);
+  pointer("down", 400);
+  pointer("down", 600, 2);
+  pointer("move", 300);
+  pointer("move", 700, 2);
+  expect(readout).toHaveTextContent("32 px");
+  expect(measure()).toEqual([
+    [48, 48],
+    [32, 32],
+  ]);
+  pointer("move", 400);
+  pointer("move", 600, 2);
+  pointer("up", 600, 2);
+  pointer("up", 400);
+  expect(measure()).toEqual([
+    [24, 24],
+    [16, 16],
+  ]);
+  expect(screen.getByRole("slider", { name: "Stamp size" })).toHaveValue("1");
+});
+
+it("carries the same ground centre and pixel scale across different main and stamp view sizes", async () => {
+  const mainSize = { w: 760, h: 400 };
+  const snapshot = captureCamera({
+    size: () => mainSize,
+    getView: () => ({ x: -220, y: 0, k: 1 }),
+  });
+  expect(snapshot).toEqual({ cx: 600, cy: 200, k: 1 });
+  const { stage, tap, onSave, onClose } = setup([], undefined, snapshot!);
+  const camera = stage.firstElementChild as HTMLElement;
+  expect(camera.style.transform).toBe("translate(-100px, 50px) scale(1)");
+  click("Zoom in");
+  tap(500);
+  click(save);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][0][0].point).toEqual([0.6, 0.4]);
+  expect(centreCamera(onClose.mock.calls[0][0], mainSize)).toEqual({ x: -520, y: -100, k: 1.5 });
+  expect(captureCamera(null)).toBeNull();
+});
+
+it("keeps scaled parent and child stamps in view and excludes them from the saved batch", async () => {
+  const parent = {
+    id: "p",
+    kind: "marker",
+    layer_id: "natural",
+    style: { icon: stampIcon("forest", 0) },
+    childGeom: [[0.4, 0.5]],
+    stampProjection: { matrix: [2, 0, 0, 0, 2, 0], width: 1000, height: 500 },
+  };
+  const child = {
+    id: "c",
+    kind: "marker",
+    layer_id: "natural",
+    style: { icon: stampIcon("portal", 0) },
+    parentPt: [0.5, 0.3],
+    stampProjection: { matrix: [0.5, 0, 0, 0, 0.5, 0], width: 1000, height: 500 },
+  };
+  const links: LinkedStamps = {
+    parents: [parent as LinkedStamps["parents"][number]],
+    children: [child as LinkedStamps["children"][number]],
+    layers: new Map([["natural", { opacity: 0.5 }]]),
+  };
+  const { stage, tap, onSave, onClose } = setup([], undefined, { cx: 500, cy: 250, k: 1 }, links);
+  const [forest, portal] = stage.querySelectorAll("image");
+  expect(forest).toHaveAttribute("transform", "matrix(2 0 0 2 400 250)");
+  expect(forest).toHaveAttribute("opacity", "0.275");
+  expect(portal).toHaveAttribute("transform", "matrix(0.5 0 0 0.5 500 150)");
+  expect(portal).toHaveAttribute("opacity", "0.5");
+  tap(550);
+  click(save);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][0]).toHaveLength(1);
 });

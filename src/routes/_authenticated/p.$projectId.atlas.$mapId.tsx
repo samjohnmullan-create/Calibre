@@ -28,9 +28,11 @@ import { resourcesOf } from "@/lib/ek/economy";
 import { AUTO_FOUND_NOTE, MULTI_PLACE_TYPES, PLACE_PRESETS, anchorOf, enclosingEntries, foundInChanges, nearestMarker, presetOf } from "@/lib/ek/placement";
 import { isRealm, realmColor } from "@/lib/ek/realm";
 import { bannerPath } from "@/lib/ek/banner";
+import { captureCamera, centreCamera, type CameraCentre } from "@/lib/ek/atlas-camera";
+import { LinkedStampArtwork, StampArtwork } from "@/components/ek/atlas/StampArtwork";
 import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
 import { saveMapStamps } from "@/lib/ek/atlas-stamp-store";
-import { stampBounds, stampInfo, type StampPlacement, type StampProjection } from "@/lib/ek/atlas-stamps";
+import { stampSize, stampInfo, type StampPlacement, type StampProjection } from "@/lib/ek/atlas-stamps";
 import { tokenPath, TOKEN_DISPLAY_RADIUS } from "@/lib/ek/token";
 import { nestedRegionFeature, territoryGroup, withRegionBoundaries } from "@/lib/ek/territories";
 import { createEntry } from "@/lib/ek/api";
@@ -185,7 +187,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const navigate = useNavigate();
   const { focus, seed, terrain,year:routeYear,placeLore,flat,draw } = Route.useSearch();
   const blank=isBlankWorld(map);
-  const [stampSession,setStampSession]=useState<{original:MapRow;image:string}|null>(null);
+  const [stampSession,setStampSession]=useState<{original:MapRow;image:string;camera:CameraCentre|null}|null>(null);
   const [drawOpen,setDrawOpen]=useState(!!draw&&blank);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
@@ -1143,10 +1145,19 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const drawImage=visual?visualUrl??null:url??null;
   const canDesign=canReadSecrets&&mode==="edit"&&year===null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
+  const visibleParents = showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : [];
+  const visibleChildren = showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : [];
   function openStamps(){
     if(!canDesign||designBlocked||fogOn||!drawImage)return;
     switchAtlasView("all");
-    setStampSession({original:map,image:drawImage});
+    setStampSession({original:map,image:drawImage,camera:globeOpen?null:captureCamera(api.current)});
+  }
+  function closeStamps(centre:CameraCentre|null){
+    setStampSession(null);
+    const viewport = api.current;
+    if (centre && viewport && stampSession?.original.id===map.id && stampSession.original.image_path===map.image_path) {
+      viewport.setView(centreCamera(centre,viewport.size()));
+    }
   }
   async function saveStamps(items:StampPlacement[]){
     if(!stampSession||!canDesign||designBlocked||fogOn)throw Error("Reopen this map in edit mode to save stamps.");
@@ -1225,10 +1236,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>}
         {elev.sculptor}
         {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
-          placementHeight={elev.placementHeight}
+          placementHeight={elev.placementHeight} initialCamera={stampSession.camera}
+          linked={fogOn?undefined:{parents:visibleParents.filter(f=>!f.is_secret),children:visibleChildren.filter(f=>!f.is_secret),layers:layerById}}
           under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
-          onSave={saveStamps} onClose={()=>setStampSession(null)}/>}
+          onSave={saveStamps} onClose={closeStamps}/>}
         {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld relief={elev.placementUnder} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
@@ -1258,7 +1270,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : []} fromChildren={showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : []} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
           {elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1463,13 +1475,6 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
   const showMarkerLabels = markers.length < 25 || k > fitK * 1.6;
   const drawOrder=(f:Feature)=>f.kind==="area"?0:stampInfo(f.style?.icon)?1:f.kind==="line"?2:3;
   const sorted = [...features].sort((a,b)=>drawOrder(a)-drawOrder(b));
-  const projectedStamp = (f: Feature & { stampProjection: StampProjection }, point: Pt, opacity: number) => {
-    const stamp=f.kind==="marker" && stampInfo(f.style.icon);
-    if(!stamp) return null;
-    return <image key={f.id} href={stamp.image} aria-label={stamp.label}
-      {...stampBounds(point,markerScale(f),W,H,f.stampProjection)}
-      opacity={opacity * (layers.get(f.layer_id ?? "")?.opacity ?? 1)} />;
-  };
   const sharedSources = new Set(features.map((f) => f.style.region_feature_id).filter(Boolean));
   const areaLabels=placeAtlasAreaLabels(sorted.filter(f=>f.kind==="area"&&layers.get(f.layer_id??"")?.category!=="fog"&&!sharedSources.has(f.id)).map(f=>({id:f.id,name:nameOf(f),geometry:editGeom&&f.id===editId?editGeom:f.geometry,proposal:!!f.style.region_proposal&&!f.lore_entry_id,selected:f.id===selected})),W*k,H*k);
   return (
@@ -1495,10 +1500,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
           <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={13 * s} className="font-display" fill="white" letterSpacing={1.5 * s} style={{ paintOrder: "stroke" }} stroke="rgba(0,0,0,.7)" strokeWidth={3.5 * s}>{c.name}</text>
         </g>;
       })}
-      <g pointerEvents="none" clipPath="url(#map-stamps-clip)">
-        {inherited.map(f => projectedStamp(f,f.childGeom[0],0.55))}
-        {fromChildren.map(f => projectedStamp(f,f.parentPt,1))}
-      </g>
+      <LinkedStampArtwork links={{parents:inherited, children:fromChildren, layers}} W={W} H={H} clipPath="url(#map-stamps-clip)"/>
       {grid && <GridOverlay grid={grid} visible={visibleRect} />}
       {parentGrid && <ParentGridOverlay lines={parentGrid.lines} labels={parentGrid.labels} parentName={parentName} />}
       {sorted.map((f) => {
@@ -1532,11 +1534,10 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
         const [x, y] = [geom[0][0] * W, geom[0][1] * H];
         const ms = markerScale(f);
         const stamped=stampInfo(f.style.icon);
-        const bounds=stamped && stampBounds(geom[0],ms,W,H);
         const circular=!stamped&&(!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon)));
-        const artworkSize = bounds ? bounds.width * k : (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
+        const artworkSize = stamped ? stampSize(W,H,ms) * k : (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
         return <g key={f.id} data-marker-id={f.id} opacity={op}>
-          {stamped && bounds && <image href={stamped.image} {...bounds} clipPath="url(#map-stamps-clip)" aria-label={stamped.label}><title>{stamped.label}</title></image>}
+          {stamped && <StampArtwork icon={f.style.icon!} point={geom[0]} scale={ms} W={W} H={H} clipPath="url(#map-stamps-clip)"/>}
           {(!stamped || sel || f.lore_entry_id) && <g transform={`translate(${x} ${y}) scale(${s})`}>
           {sel && (circular?<circle r={artworkSize/2+3} fill="none" className="stroke-primary" strokeWidth={1.5}/>:<rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
           {!stamped && <g transform={`scale(${ms})`}>

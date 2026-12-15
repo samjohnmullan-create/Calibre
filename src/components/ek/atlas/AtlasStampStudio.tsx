@@ -18,7 +18,7 @@ import { displayArtworkPath } from "@/lib/ek/atlas-visual-revisions";
 import { markerScale } from "@/lib/ek/marker-editing";
 import {
   nextStampVariant,
-  stampBounds,
+  stampSize,
   stampGroups,
   stampInfo,
   stampIcon,
@@ -29,6 +29,13 @@ import {
   type StampPlacement,
   type StampView,
 } from "@/lib/ek/atlas-stamps";
+import { captureCamera, type CameraCentre } from "@/lib/ek/atlas-camera";
+import {
+  LinkedStampArtwork,
+  StampArtwork,
+  type GroundStamp,
+  type LinkedStamps,
+} from "./StampArtwork";
 import { MapViewport, useViewport, type ViewportApi } from "./MapViewport";
 
 type Props = {
@@ -38,7 +45,9 @@ type Props = {
   existing: Feature[];
   placementHeight?: (point: Pt) => number | null;
   onSave: (stamps: StampPlacement[]) => Promise<void>;
-  onClose: () => void;
+  onClose: (camera: CameraCentre | null) => void;
+  initialCamera?: CameraCentre | null;
+  linked?: LinkedStamps;
 };
 const inside = (p: Pt) => p.every((n) => n >= 0 && n <= 1);
 const variants = [0, 1, 2, 3];
@@ -49,29 +58,23 @@ type Choice = { kind: StampKind; locked: number | null };
 // ground coordinates. MapViewport already applies the camera transform.
 function StampLayer({
   stamps,
+  linked,
   preview,
 }: {
-  stamps: StampPlacement[];
+  stamps: GroundStamp[];
+  linked?: LinkedStamps;
   preview: StampPlacement | null;
 }) {
   const { W, H } = useViewport();
   const artwork = useMemo(
-    () =>
-      stamps.map(({ point, icon, scale }, key) => (
-        <image key={key} href={stampImage(icon)} {...stampBounds(point, scale, W, H)} />
-      )),
+    () => stamps.map((item, key) => <StampArtwork key={key} {...item} W={W} H={H} />),
     [stamps, W, H],
   );
   return (
     <svg width={W} height={H} overflow="hidden" pointerEvents="none" aria-hidden>
+      {linked && <LinkedStampArtwork links={linked} W={W} H={H} />}
       {artwork}
-      {preview && (
-        <image
-          opacity={0.7}
-          href={stampImage(preview.icon)}
-          {...stampBounds(preview.point, preview.scale, W, H)}
-        />
-      )}
+      {preview && <StampArtwork {...preview} W={W} H={H} opacity={0.7} />}
     </svg>
   );
 }
@@ -81,6 +84,8 @@ export function AtlasStampStudio({
   imageUrl,
   under,
   existing,
+  linked,
+  initialCamera,
   placementHeight,
   onSave,
   onClose,
@@ -108,20 +113,27 @@ export function AtlasStampStudio({
     setChoices((old) => ({ ...old, [group]: { kind, locked } }));
   }
   const [scale, setScale] = useState(1);
+  const [zoom, setZoom] = useState(initialCamera?.k ?? 0);
+  const pixelWidth = stampSize(map.width ?? 1, map.height ?? 1, scale) * zoom;
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
   const blocked = stale || saving;
   const stamps = useMemo(() => {
-    const saved: StampPlacement[] = [];
+    const saved: GroundStamp[] = [];
     for (const f of existing) {
       const icon = f.style?.icon;
       if (icon && stampImage(icon) && f.geometry[0])
-        saved.push({ icon, point: f.geometry[0], scale: markerScale(f) });
+        saved.push({
+          icon,
+          point: f.geometry[0],
+          scale: markerScale(f),
+          opacity: linked?.layers.get(f.layer_id ?? "")?.opacity,
+        });
     }
     return [...saved, ...pending];
-  }, [existing, pending]);
+  }, [existing, pending, linked]);
   const icon = stampIcon(kind, locked ?? sample, view);
   const dirty = pending.length > 0;
   const full = pending.length >= 200;
@@ -156,8 +168,11 @@ export function AtlasStampStudio({
     setSample(nextStampVariant(previous));
     setError("");
   }
+  function leave() {
+    onClose(stale ? null : captureCamera(camera.current));
+  }
   function close() {
-    if (!lock.current && (!dirty || window.confirm("Discard your unsaved stamps?"))) onClose();
+    if (!lock.current && (!dirty || window.confirm("Discard your unsaved stamps?"))) leave();
   }
   async function save() {
     if (lock.current || blocked || !dirty) return;
@@ -166,7 +181,7 @@ export function AtlasStampStudio({
     setError("");
     try {
       await onSave(pending);
-      onClose();
+      leave();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save stamps. Try again.");
     } finally {
@@ -310,18 +325,23 @@ export function AtlasStampStudio({
             >
               <MapViewport
                 ref={camera}
+                initialCamera={initialCamera}
                 imageUrl={imageUrl}
                 W={map.width ?? 1}
                 H={map.height ?? 1}
                 under={under}
                 singleTapMode
                 cursor="crosshair"
-                onViewChange={() => setCursor(null)}
+                onViewChange={(view) => {
+                  setCursor(null);
+                  setZoom(view.k);
+                }}
                 onTap={place}
                 onHover={(p) => setCursor(p && inside(p) ? p : null)}
                 overlay={
                   <StampLayer
                     stamps={stamps}
+                    linked={linked}
                     preview={!blocked && !full && cursor ? { point: cursor, icon, scale } : null}
                   />
                 }
@@ -459,7 +479,14 @@ export function AtlasStampStudio({
                 className="h-10 min-w-0 flex-1 accent-primary"
                 onChange={(e) => setScale(Number(e.target.value))}
               />
-              <span className="w-10 text-right tabular-nums">{Math.round(scale * 100)}%</span>
+              <span className="min-w-10 text-right tabular-nums">{Math.round(scale * 100)}%</span>
+              <span
+                className="min-w-14 text-right text-muted-foreground tabular-nums"
+                title="Stamp width on screen"
+                aria-label="Stamp width on screen"
+              >
+                {pixelWidth < 1 ? "<1" : Math.round(pixelWidth)} px
+              </span>
             </label>
             {full ? (
               <p role="status" className="text-xs">
