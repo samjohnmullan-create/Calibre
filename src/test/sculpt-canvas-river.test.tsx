@@ -1,0 +1,188 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SculptCanvas } from "@/components/ek/atlas/SculptCanvas";
+import type { Pt } from "@/lib/ek/geometry";
+
+// The map sits inside a taller phone viewport, with 100 px of space above and below.
+const bounds = { left: 10, top: 22, width: 400, height: 400 } as DOMRect;
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(bounds);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+type Mode = "draw" | "downhill" | "brush";
+function setup(initial: Mode = "draw") {
+  const width = 80,
+    height = 40;
+  const land = new Uint8Array(width * height).fill(1);
+  land.fill(0, 30 * width);
+  const field = new Float32Array(width * height).fill(350);
+  const onStroke = vi.fn(),
+    onDrawing = vi.fn(),
+    onCommit = vi.fn();
+  function view(mode: Mode, points: Pt[] = [], tilt = false, disabled = false) {
+    return (
+      <SculptCanvas
+        land={land}
+        field={field}
+        width={width}
+        height={height}
+        riverInput={mode === "brush" ? undefined : { mode, points, onStroke }}
+        review={mode !== "brush"}
+        onCommit={onCommit}
+        onDrawing={onDrawing}
+        brush={{ tool: "raise", radius: 10, strength: 0.5, target: 0 }}
+        rivers={[]}
+        selected={-1}
+        falls={[]}
+        tilt={tilt}
+        onTilt={vi.fn()}
+        disabled={disabled}
+      />
+    );
+  }
+  const { rerender } = render(view(initial));
+  const stage = screen.getByRole("application");
+  stage.setPointerCapture = vi.fn();
+  function pointer(type: string, x: number, y: number, id = 1) {
+    fireEvent(
+      stage,
+      Object.assign(
+        new MouseEvent("pointer" + type, {
+          bubbles: true,
+          clientX: bounds.left + x,
+          clientY: bounds.top + 100 + y,
+        }),
+        { pointerId: id, pointerType: "touch" },
+      ),
+    );
+  }
+  const tap = (x: number, y: number) => {
+    pointer("down", x, y);
+    pointer("up", x, y);
+  };
+  return {
+    stage,
+    pointer,
+    tap,
+    onStroke,
+    onDrawing,
+    onCommit,
+    refresh: (...args: Parameters<typeof view>) => rerender(view(...args)),
+  };
+}
+
+it("previews a drag from a tapped source and submits only the new points, including the mouth over water", async () => {
+  const { stage, pointer, refresh, onStroke, onCommit, onDrawing } = setup();
+  pointer("down", 100, 50);
+  pointer("move", 102, 51);
+  pointer("up", 101, 51);
+  expect(onStroke).toHaveBeenCalledWith([[0.25, 0.25]]);
+  refresh("draw", [[0.25, 0.25]]);
+  const preview = () => stage.querySelector("[data-river-draft] polyline");
+  expect(preview()).toBeNull();
+  pointer("down", 150, 75);
+  pointer("move", 200, 100);
+  await waitFor(() => expect(preview()).toHaveAttribute("points", "20,10 30,15 40,20"));
+  expect(onDrawing).toHaveBeenLastCalledWith(true);
+  expect(onStroke).toHaveBeenCalledTimes(1);
+  pointer("up", 300, 175);
+  expect(onStroke).toHaveBeenLastCalledWith([
+    [0.375, 0.375],
+    [0.5, 0.5],
+    [0.75, 0.875],
+  ]);
+  expect(onDrawing).toHaveBeenLastCalledWith(false);
+  refresh("draw", [
+    [0.25, 0.25],
+    [0.375, 0.375],
+    [0.5, 0.5],
+    [0.75, 0.875],
+  ]);
+  expect(preview()).toHaveAttribute("points", "20,10 30,15 40,20 60,35");
+  expect(stage.querySelectorAll("[data-river-draft] circle")).toHaveLength(2);
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("ignores starts in the margin, finishes at the map edge and drops cancellations and pinches", () => {
+  const { stage, pointer, tap, onStroke, onCommit, onDrawing } = setup();
+  tap(50, -50);
+  pointer("down", 100, 50);
+  pointer("move", 200, 100);
+  pointer("cancel", 200, 100);
+  expect(stage.querySelector("[data-river-draft]")).toBeNull();
+  expect(onDrawing).toHaveBeenLastCalledWith(false);
+  pointer("down", 200, 100);
+  pointer("up", 350, 245);
+  expect(onStroke).toHaveBeenCalledExactlyOnceWith([
+    [0.5, 0.5],
+    [0.875, 1],
+  ]);
+  pointer("down", 100, 100);
+  pointer("move", 140, 90);
+  pointer("down", 300, 100, 2);
+  pointer("move", 390, 100, 2);
+  pointer("up", 390, 100, 2);
+  pointer("up", 140, 90);
+  expect(screen.getByRole("button", { name: "Zoom out" })).toBeEnabled();
+  expect(onStroke).toHaveBeenCalledTimes(1);
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("starts downhill on tap only, and pans on drag even if the finger comes back", () => {
+  const { tap, pointer, onStroke, onCommit } = setup("downhill");
+  pointer("down", 125, 50);
+  pointer("move", 200, 50);
+  pointer("up", 125, 50);
+  pointer("down", 125, 50);
+  pointer("up", 200, 50);
+  expect(onStroke).not.toHaveBeenCalled();
+  tap(300, 100);
+  expect(onStroke).toHaveBeenCalledExactlyOnceWith([[0.75, 0.5]]);
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  pointer("down", 200, 100);
+  pointer("move", 280, 100);
+  pointer("up", 280, 100);
+  tap(280, 100);
+  expect(onStroke).toHaveBeenLastCalledWith([[0.5, 0.5]]);
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("resets hand pan on entering draw mode and keeps keyboard river placement separate from terrain", () => {
+  const { stage, tap, onStroke, refresh, onCommit } = setup("brush");
+  const pan = screen.getByRole("button", { name: "Pan map" });
+  fireEvent.click(pan);
+  expect(pan).toHaveAttribute("aria-pressed", "true");
+  refresh("draw");
+  expect(pan).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(stage, { key: "Enter" });
+  expect(onStroke).toHaveBeenCalledExactlyOnceWith([[0.5, 0.5]]);
+  fireEvent.keyDown(stage, { key: "ArrowRight" });
+  fireEvent.keyDown(stage, { key: " " });
+  expect(onStroke).toHaveBeenLastCalledWith([[0.5125, 0.5]]);
+  fireEvent.click(pan);
+  tap(150, 50);
+  refresh("downhill", [], true);
+  tap(150, 50);
+  fireEvent.keyDown(stage, { key: "Enter" });
+  refresh("draw", [], false, true);
+  tap(150, 50);
+  fireEvent.keyDown(stage, { key: " " });
+  expect(onStroke).toHaveBeenCalledTimes(2);
+  expect(onCommit).not.toHaveBeenCalled();
+});

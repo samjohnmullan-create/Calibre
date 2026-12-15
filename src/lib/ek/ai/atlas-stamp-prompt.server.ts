@@ -1,0 +1,96 @@
+import type { clientFromRequest } from "./user-client.server";
+import { pointInPolygon, type Pt } from "../geometry";
+import { readAllPages } from "../pagination";
+import { stampInfo } from "../atlas-stamps";
+
+type Db = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
+type Crop = { x0: number; y0: number; x1: number; y1: number };
+type Placement = { geometry: unknown; style: unknown; layer_id: string | null };
+const whole = { x0: 0, y0: 0, x1: 1, y1: 1 };
+
+// Never include user marker labels, notes, lore or image paths in the guide.
+// Coordinates use the same crop (including padding) as the generator's image.
+export async function terrainStampPrompt(
+  db: Db,
+  projectId: string,
+  mapId: string,
+  crop: Crop = whole,
+  ring?: Pt[],
+) {
+  const { x0, y0, x1, y1 } = crop;
+  if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0)
+    throw Error("Invalid map stamp crop.");
+  const rows = await readAllPages<Placement>(async (offset, size) => {
+    const result = await db
+      .from("map_features")
+      .select("geometry,style,layer_id")
+      .eq("project_id", projectId)
+      .eq("map_id", mapId)
+      .eq("kind", "marker")
+      .eq("is_secret", false)
+      .is("lore_entry_id", null)
+      .is("valid_from", null)
+      .is("valid_to", null)
+      .like("style->>icon", "terrain-%")
+      .order("id")
+      .range(offset, offset + size - 1);
+    if (result.error || !result.data) throw Error("Could not read placed map stamps.");
+    return result.data;
+  });
+  if (!rows.length) return "";
+  const layers = await db
+    .from("overlay_layers")
+    .select("id,category,visible")
+    .eq("project_id", projectId);
+  if (layers.error || !layers.data) throw Error("Could not verify map stamp visibility.");
+  const allowed = new Set(
+    layers.data.filter((l) => l.visible && l.category !== "fog").map((l) => l.id),
+  );
+  const groups = new Map<string, number[][]>();
+  for (const row of rows) {
+    if (row.layer_id !== null && !allowed.has(row.layer_id)) continue;
+    const style = row.style as { icon?: string; marker_scale?: number } | null;
+    const info = stampInfo(style?.icon);
+    const p = Array.isArray(row.geometry) ? row.geometry[0] : null;
+    if (
+      !info ||
+      !Array.isArray(p) ||
+      p.length !== 2 ||
+      !p.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+    )
+      continue;
+    const [x, y] = p;
+    if (x < x0 || x > x1 || y < y0 || y > y1 || (ring && !pointInPolygon([x, y], ring))) continue;
+    const size =
+      typeof style?.marker_scale === "number" && Number.isFinite(style.marker_scale)
+        ? Math.max(0.5, Math.min(4, style.marker_scale))
+        : 1;
+    const key = info.name + " / " + info.label;
+    const list = groups.get(key) ?? [];
+    list.push([
+      +((x - x0) / (x1 - x0)).toFixed(5),
+      +((y - y0) / (y1 - y0)).toFixed(5),
+      +size.toFixed(2),
+    ]);
+    groups.set(key, list);
+  }
+  if (!groups.size) return "";
+  // Bound the request for very large maps. Preserve rare kinds before filling
+  // the remaining budget with a proportional sample of dense stamp clusters.
+  const total = [...groups.values()].reduce((n, g) => n + g.length, 0);
+  const entries = Array.from(groups, ([label, places]) => {
+    const count =
+      total <= 256 ? places.length : 1 + Math.floor(((256 - groups.size) * places.length) / total);
+    return [
+      label,
+      places.filter(
+        (_, i) =>
+          Math.floor((i * count) / places.length) !== Math.floor(((i - 1) * count) / places.length),
+      ),
+    ];
+  });
+  return (
+    "Registered natural terrain. Each named group contains [x,y,relative prominence] in this image, normalized from top left. Preserve positions, blend these features into the terrain, and respect water and elevation. Use natural dimensions at map scale. Keep tiny caves invisible at continental scale. Never print these labels or icons. Terrain placements never authorize any buildings or settlements. " +
+    JSON.stringify(Object.fromEntries(entries))
+  );
+}

@@ -11,7 +11,7 @@ import { applyAffine, rectToAffine } from "../geometry";
 
 type Client = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
 const coord = z.number().min(0).max(1);
-const rect = z
+export const detailCropSchema = z
   .object({ x0: coord, y0: coord, x1: coord, y1: coord })
   .refine((r) => r.x0 < r.x1 && r.y0 < r.y1);
 
@@ -41,7 +41,7 @@ export async function verifyDetailTowns(
 ) {
   const towns = ctx.anchors.filter((a) => a.type === "settlement" && a.artwork);
   if (!towns.length) return null;
-  const region = rect.parse(JSON.parse(crop));
+  const region = detailCropSchema.parse(JSON.parse(crop));
   const tf = rectToAffine(region);
   const ids = towns.map((t) => z.string().uuid().parse(t.placementId));
   const [source, pins] = await Promise.all([

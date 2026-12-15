@@ -10,6 +10,7 @@ import { paintedRelief } from "@/lib/ek/sculpt-painted";
 import type { SculptTool, SculptBrush } from "@/lib/ek/sculpt-brush";
 import { carveGorge, profileRiver } from "@/lib/ek/sculpt-river";
 import { startSculpt, finishSculpt, sculptHistory } from "@/lib/ek/sculpt-session";
+import { useRiverDrawing } from "./RiverDrawing";
 import { SculptCanvas } from "./SculptCanvas";
 
 export type SculptSource = {
@@ -21,6 +22,7 @@ export type SculptSource = {
   spanKm: number | null;
   features: readonly Feature[];
   rivers: Hydrology["rivers"];
+  lakes?: Hydrology["lakes"];
   waterBasis: string;
 };
 type Props = {
@@ -28,7 +30,13 @@ type Props = {
   source: SculptSource | null;
   problem: string;
   onClose: () => void;
-  onSave: (next: ElevationModel, source: SculptSource) => Promise<void>;
+  startRiver?: boolean;
+  onSave: (
+    next: ElevationModel,
+    source: SculptSource,
+    added?: Hydrology["rivers"],
+    terrainChanged?: boolean,
+  ) => Promise<void | { savedTerrain: ElevationModel; message: string }>;
 };
 const tools = [
   ["raise", "Raise", ArrowUp],
@@ -101,7 +109,7 @@ export function TerrainSculptor(props: Props) {
         }}
       >
         <DialogContent>
-          <DialogTitle>Sculpt terrain</DialogTitle>
+          <DialogTitle>{props.startRiver ? "Draw a river" : "Sculpt terrain"}</DialogTitle>
           <DialogDescription>
             {props.problem || "Preparing the land and elevation grid…"}
           </DialogDescription>
@@ -110,7 +118,12 @@ export function TerrainSculptor(props: Props) {
       </Dialog>
     );
   return (
-    <Studio {...props} source={source} stale={!props.source || !sameSource(source, props.source)} />
+    <Studio
+      {...props}
+      source={source}
+      onPartial={(saved) => setSource({ ...source, model: saved, basis: JSON.stringify(saved) })}
+      stale={!props.source || !sameSource(source, props.source)}
+    />
   );
 }
 
@@ -118,9 +131,11 @@ function Studio({
   source,
   name,
   stale,
+  onPartial,
+  startRiver,
   onClose,
   onSave,
-}: Props & { source: SculptSource; stale: boolean }) {
+}: Props & { source: SculptSource; stale: boolean; onPartial: (saved: ElevationModel) => void }) {
   const { model, land, width, height, rivers, features, spanKm } = source;
   const [session] = useState(() => startSculpt(model, land, width, height));
   const [{ past, field, future }, commit] = useReducer(sculptHistory, {
@@ -139,20 +154,50 @@ function Studio({
     [saving, setSaving] = useState(false);
   const [river, setRiver] = useState(-1),
     [err, setErr] = useState("");
-  const [panel, setPanel] = useState<"brush" | "water">("brush");
+  const [panel, setPanel] = useState<"brush" | "water" | "river">(startRiver ? "river" : "brush");
+  const sketch = useRiverDrawing(field, land, width, height, rivers, source.lakes ?? [], setErr);
+  const editingRiver = panel === "river";
+  const channels = sketch.course ? [...sketch.base, sketch.course] : sketch.base;
+  const [savedField, setSavedField] = useState<Float32Array>(session.original);
+  function newRiver() {
+    setPanel("river");
+    setTilt(false);
+    setRiver(-1);
+    setErr("");
+  }
+  function review() {
+    if (!channels.length) {
+      newRiver();
+      return;
+    }
+    setPanel("water");
+    setTilt(false);
+    setRiver(channels.length - 1);
+    setErr("");
+  }
   const lock = useRef(false);
   const [suggested] = useState(() =>
     features.length ? paintedRelief(features, land, width, height) : null,
   );
-  const changed =
-    field !== session.original &&
+  const terrainChanged =
+    field !== savedField &&
     field.some(
       (n, i) =>
-        Math.round(n - session.anchors[i]) !== Math.round(session.original[i] - session.anchors[i]),
+        Math.round(n - session.anchors[i]) !== Math.round(savedField[i] - session.anchors[i]),
     );
+  const incomplete = sketch.points.length === 1;
+  const changed = terrainChanged || !!sketch.added.length || incomplete;
   const blocked = stale || saving || drawing;
+  const saveLabel =
+    sketch.added.length || incomplete || (editingRiver && !terrainChanged)
+      ? terrainChanged
+        ? "Save both"
+        : sketch.added.length + Number(incomplete) > 1
+          ? "Save rivers"
+          : "Save river"
+      : "Save elevation";
   const high = useMemo(() => Math.round(field.reduce((a, b) => Math.max(a, b), 0)), [field]);
-  const channel = rivers[river];
+  const channel = editingRiver ? sketch.course : channels[river];
   const analysis = useMemo(
     () => (channel ? profileRiver(field, land, width, height, channel.pts, spanKm) : null),
     [field, land, width, height, channel, spanKm],
@@ -166,7 +211,7 @@ function Studio({
   const lift = !!suggested && suggested.some((n, i) => n > field[i]);
   function close() {
     if (lock.current || drawing) return;
-    if (!changed || window.confirm("Discard unsaved elevation changes?")) onClose();
+    if (!changed || window.confirm("Discard unsaved map changes?")) onClose();
   }
   useEffect(() => {
     if (!changed) return;
@@ -189,12 +234,23 @@ function Studio({
     }));
   }
   async function save() {
-    if (lock.current || blocked || !changed) return;
+    if (lock.current || blocked || !changed || incomplete) return;
     lock.current = true;
     setSaving(true);
     setErr("");
     try {
-      await onSave(finishSculpt(session, field), source);
+      const result = await onSave(
+        terrainChanged ? finishSculpt(session, field) : source.model,
+        source,
+        sketch.added,
+        terrainChanged,
+      );
+      if (result) {
+        setSavedField(field);
+        onPartial(result.savedTerrain);
+        setErr("Elevation saved. River changes are still pending. " + result.message);
+        return;
+      }
       onClose();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save terrain.");
@@ -226,7 +282,9 @@ function Studio({
       >
         <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-1 pl-3 pr-12">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate text-sm sm:text-base">Sculpt terrain</DialogTitle>
+            <DialogTitle className="truncate text-sm sm:text-base">
+              {editingRiver ? "Draw a river" : "Sculpt terrain"}
+            </DialogTitle>
             <DialogDescription className="truncate text-xs">
               {name} · {high.toLocaleString()} m high
             </DialogDescription>
@@ -235,10 +293,10 @@ function Studio({
             type="button"
             size="sm"
             className="h-10"
-            disabled={blocked || !changed}
+            disabled={blocked || !changed || incomplete}
             onClick={() => void save()}
           >
-            {saving ? "Saving…" : "Save elevation"}
+            {saving ? "Saving…" : saveLabel}
           </Button>
         </header>
         {(err || stale) && (
@@ -267,7 +325,12 @@ function Studio({
             review={panel === "water"}
             tilt={tilt}
             onTilt={setTilt}
-            rivers={rivers}
+            riverInput={
+              editingRiver
+                ? { points: sketch.points, mode: sketch.mode, onStroke: sketch.stroke }
+                : undefined
+            }
+            rivers={editingRiver ? sketch.base : channels}
             selected={river}
             falls={analysis?.falls.map((f) => f.point) ?? []}
           />
@@ -288,13 +351,12 @@ function Studio({
               </Button>
               <Button
                 size="sm"
-                variant={panel === "water" ? "secondary" : "ghost"}
+                variant={panel !== "brush" ? "secondary" : "ghost"}
                 className="h-10 flex-1"
                 disabled={blocked}
                 onClick={() => {
-                  setPanel("water");
-                  setRiver(rivers.length ? 0 : -1);
-                  setTilt(false);
+                  if (sketch.points.length && !editingRiver) newRiver();
+                  else review();
                 }}
               >
                 Rivers
@@ -303,10 +365,11 @@ function Studio({
                 size="icon"
                 variant="ghost"
                 className="size-10"
-                aria-label="Undo terrain change"
-                disabled={!past.length || blocked}
+                aria-label={editingRiver ? "Undo river change" : "Undo terrain change"}
+                disabled={(editingRiver ? !sketch.canUndo : !past.length) || blocked}
                 onClick={() => {
-                  commit("undo");
+                  if (editingRiver) sketch.undo();
+                  else commit("undo");
                   setErr("");
                 }}
               >
@@ -316,10 +379,11 @@ function Studio({
                 size="icon"
                 variant="ghost"
                 className="size-10"
-                aria-label="Redo terrain change"
-                disabled={!future.length || blocked}
+                aria-label={editingRiver ? "Redo river change" : "Redo terrain change"}
+                disabled={(editingRiver ? !sketch.canRedo : !future.length) || blocked}
                 onClick={() => {
-                  commit("redo");
+                  if (editingRiver) sketch.redo();
+                  else commit("redo");
                   setErr("");
                 }}
               >
@@ -338,7 +402,7 @@ function Studio({
                 {panel === "brush" ? (
                   <>
                     <div
-                      className="grid grid-cols-5 gap-1"
+                      className="grid grid-cols-3 min-[370px]:grid-cols-6 md:grid-cols-3 gap-1"
                       role="group"
                       aria-label="Elevation brushes"
                     >
@@ -355,6 +419,15 @@ function Studio({
                           {label}
                         </Button>
                       ))}
+                      <Button
+                        type="button"
+                        className="h-14 min-w-0 flex-col gap-1 px-0 text-[11px]"
+                        variant="outline"
+                        onClick={newRiver}
+                      >
+                        <Waves className="size-4 text-sky-500" />
+                        River
+                      </Button>
                     </div>
                     <div className="grid grid-cols-2 gap-x-4 md:grid-cols-1">
                       <Range
@@ -415,8 +488,31 @@ function Studio({
                       {suggested ? " Lift uses your painted mountains, cliffs and volcanoes." : ""}
                     </p>
                   </>
-                ) : rivers.length ? (
+                ) : editingRiver ? (
                   <>
+                    {sketch.controls}
+                    {analysis && !!analysis.ascentM && (
+                      <p className="text-xs">
+                        This course climbs {analysis.ascentM.toLocaleString()} m. You can adjust the
+                        terrain or review the course.
+                      </p>
+                    )}
+                    {!!channels.length && (
+                      <Button
+                        type="button"
+                        className="w-full min-h-10"
+                        variant="ghost"
+                        onClick={review}
+                      >
+                        Review rivers &amp; carve
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Button type="button" className="w-full min-h-11" onClick={newRiver}>
+                      {sketch.points.length ? "Continue drawing" : "+ River"}
+                    </Button>
                     <select
                       className="h-11 w-full rounded border bg-background p-1 text-sm"
                       aria-label="River to review"
@@ -426,7 +522,7 @@ function Studio({
                         setErr("");
                       }}
                     >
-                      {rivers.map((r, i) => (
+                      {channels.map((r, i) => (
                         <option key={i} value={i}>
                           {r.name || "River " + (i + 1)}
                         </option>
@@ -452,21 +548,25 @@ function Studio({
                       Carve gorge
                     </Button>
                     <p className="text-xs text-muted-foreground">
-                      Cuts downhill along the saved route from its first point. Undo to compare
+                      Cuts downhill along the selected route from its first point. Undo to compare
                       before saving. River positions stay fixed.
                     </p>
                   </>
-                ) : (
-                  <p className="p-2 text-xs leading-relaxed">
-                    Save a river in Rivers &amp; lakes first. Use Follow downhill there to find a
-                    course from its source.
-                  </p>
                 )}
               </fieldset>
             )}
             <p className="border-t pt-2 text-[11px] text-muted-foreground">
-              {changed ? "Unsaved changes · " : ""}Saving updates physical terrain. Redraw artwork
-              separately.
+              {incomplete
+                ? "Add a second point or clear the river to save. "
+                : sketch.added.length
+                  ? sketch.added.length +
+                    " unsaved river" +
+                    (sketch.added.length > 1 ? "s" : "") +
+                    ". "
+                  : terrainChanged
+                    ? "Unsaved elevation. "
+                    : ""}
+              Artwork is redrawn separately.
             </p>
           </div>
         </div>

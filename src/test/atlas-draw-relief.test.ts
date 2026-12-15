@@ -158,6 +158,10 @@ it.each([
       const q = {
         select: () => q,
         eq: () => q,
+        is: () => q,
+        like: () => q,
+        order: () => q,
+        range: async () => ({data:[]}),
         maybeSingle: () =>
           Promise.resolve({
             data:

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TerrainSculptor, type SculptSource } from "@/components/ek/atlas/TerrainSculptor";
+import type { Hydrology } from "@/lib/ek/hydrology";
 import type { Feature } from "@/lib/ek/api";
 import { cleanModel, heightAt, type ElevationModel } from "@/lib/ek/elevation";
 import type { Pt } from "@/lib/ek/geometry";
@@ -52,7 +53,14 @@ function setup(overrides: Partial<SculptSource> = {}) {
     ...overrides,
   };
   const onSave = vi
-    .fn<(model: ElevationModel, basis: SculptSource) => Promise<void>>()
+    .fn<
+      (
+        model: ElevationModel,
+        basis: SculptSource,
+        added?: Hydrology["rivers"],
+        terrainChanged?: boolean,
+      ) => Promise<void>
+    >()
     .mockResolvedValue(undefined);
   const onClose = vi.fn();
   const view = (s: SculptSource) => (
@@ -243,4 +251,47 @@ it("preserves a draft on an equivalent refresh and blocks a save after the water
   expect(button(save)).toBeDisabled();
   click(save);
   expect(onSave).not.toHaveBeenCalled();
+});
+
+it("adds several named rivers with freehand and tap input, undo, and a single save", async () => {
+  const { pointer, tap, onSave, onClose } = setup();
+  click("River");
+  pointer("down", 10);
+  pointer("move", 21, 10);
+  pointer("up", 40);
+  fireEvent.change(screen.getByRole("textbox", { name: "River name" }), {
+    target: { value: "Afon" },
+  });
+  expect(button("Save river")).toBeEnabled();
+  click("Another river");
+  tap(30);
+  expect(button("Save rivers")).toBeDisabled();
+  tap(70);
+  click("Undo river change");
+  expect(button("Save rivers")).toBeDisabled();
+  click("Redo river change");
+  click("Brushes");
+  click("Save rivers");
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][2]).toEqual([
+    { name: "Afon", pts: [point(10), point(21, 10), point(40)] },
+    { name: "", pts: [point(30), point(70)] },
+  ]);
+  expect(onSave.mock.calls[0][3]).toBe(false);
+});
+it("routes a single tapped source to water and can undo without altering the ground", () => {
+  const land = new Uint8Array(width * height).fill(1);
+  for (let y = 0; y < height; y++) land[y * width + 79] = 0;
+  const { tap } = setup({ land });
+  click("Rivers");
+  tap(60);
+  expect(button("Save river")).toBeDisabled();
+  click("Follow downhill");
+  expect(screen.getByText(/river reached water/)).toBeVisible();
+  expect(button("Save river")).toBeEnabled();
+  click("Undo river change");
+  expect(button("Save river")).toBeDisabled();
+  click("Clear current river");
+  click("Brushes");
+  expect(button(save)).toBeDisabled();
 });

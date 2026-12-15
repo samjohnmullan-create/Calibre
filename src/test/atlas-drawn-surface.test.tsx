@@ -16,6 +16,7 @@ import {
   type ElevationModel,
 } from "@/lib/ek/elevation";
 import type { Pt } from "@/lib/ek/geometry";
+import { hydrologyPath, type Hydrology } from "@/lib/ek/hydrology";
 import { makeWorldPlan } from "@/lib/ek/world-plan";
 
 const reads = vi.hoisted(() => ({
@@ -203,6 +204,7 @@ function Physical({ drawing }: { drawing?: DrawnSurface | "pending" }) {
     <>
       {state.panel}
       {state.sculptor}
+      <button onClick={() => state.openSculpt("river")}>River shortcut</button>
       <button onClick={() => state.editTap([0.2, 0.2])}>Tap land</button>
       <output>
         {state.geography?.landmasses?.length ?? 0} land · {state.geography?.lakes.length ?? 0} lakes
@@ -262,9 +264,10 @@ it("surveys the rendered pixels while keeping the original map registration", as
   expect(reads.signedUrl).toHaveBeenCalledExactlyOnceWith(path);
 });
 
-it("reopens and saves two sculpt sessions on the drawn land and refuses a later stale save", async () => {
-  // Keep the real storage read and cleanModel path. The second draft must compare
-  // the cached model with a fresh parse of the bytes uploaded by the first one.
+const file = elevationPath(map.project_id, map.id);
+const waterFile = hydrologyPath(map.project_id, map.id);
+
+async function openPhysicalEditor(water?: Hydrology) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -283,14 +286,21 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
     } as unknown as CanvasRenderingContext2D;
   });
   const client = new QueryClient();
-  const file = elevationPath(map.project_id, map.id);
   const files = new Map<string, string>();
+  if (water) files.set(waterFile, JSON.stringify(water));
+  let failNextWater = false;
   const bucket = {
-    list: async () => ({
-      data: [...files.keys()].map((key) => ({ name: key.split("/").at(-1)! })),
+    list: async (folder = "") => ({
+      data: [...files.keys()]
+        .filter((key) => key.startsWith(folder + "/"))
+        .map((key) => ({ name: key.split("/").at(-1)! })),
     }),
     download: async (key: string) => ({ data: { text: async () => files.get(key) } }),
     upload: vi.fn(async (key: string, blob: Blob) => {
+      if (key === waterFile && failNextWater) {
+        failNextWater = false;
+        return { error: new Error("Storage busy") };
+      }
       // jsdom implements FileReader, but lacks Blob.text().
       const text = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -304,7 +314,8 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
   };
   reads.bucket.mockReturnValue(bucket);
   reads.single.mockResolvedValue({ data: rendered, error: null });
-  reads.loadWater.mockResolvedValue(null);
+  const api = await vi.importActual<typeof import("@/lib/ek/map-files")>("@/lib/ek/map-files");
+  reads.loadWater.mockImplementation(api.loadWater);
   reads.features.mockResolvedValue([feature]);
   reads.layers.mockResolvedValue([
     { id: feature.layer_id, project_id: map.project_id, category: "landmass", visible: true },
@@ -314,7 +325,20 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
       <Physical drawing={drawnSurface(rendered, [feature], false)} />
     </QueryClientProvider>,
   );
+  await waitFor(() => expect(screen.getByRole("button", { name: /Sculpt terrain/ })).toBeEnabled());
+  return {
+    client,
+    files,
+    bucket,
+    failWater: () => {
+      failNextWater = true;
+    },
+  };
+}
 
+it("reopens and saves two sculpt sessions on the drawn land and refuses a later stale save", async () => {
+  // A second draft compares its cache against a fresh parse of the uploaded bytes.
+  const { client, files, bucket } = await openPhysicalEditor();
   async function raiseAndSave() {
     const open = screen.getByRole("button", { name: /Sculpt terrain/ });
     await waitFor(() => expect(open).toBeEnabled());
@@ -351,4 +375,110 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
   expect([...files.keys()]).toEqual([file]);
   expect(reads.bucket.mock.calls.every(([bucket]) => bucket === "project-files")).toBe(true);
   expect(reads.estimate).not.toHaveBeenCalled();
+});
+
+const existingWater: Hydrology = {
+  version: 1,
+  sourceImagePath: image,
+  lakes: [
+    {
+      name: "Western lake",
+      pts: [
+        [0.2, 0.3],
+        [0.3, 0.3],
+        [0.3, 0.4],
+        [0.2, 0.4],
+      ],
+    },
+  ],
+  rivers: [
+    {
+      name: "Eastern river",
+      pts: [
+        [0.526, 0.2],
+        [0.526, 0.9],
+      ],
+    },
+  ],
+};
+
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+async function startRiver(raise: boolean) {
+  press(raise ? /Sculpt terrain/ : "River shortcut");
+  const canvas = await screen.findByRole("application", { name: "Terrain sculpting canvas" });
+  if (raise) {
+    fireEvent.keyDown(canvas, { key: " " });
+    press("River");
+  }
+  return canvas;
+}
+async function drawTributary(raise = false) {
+  const canvas = await startRiver(raise);
+  fireEvent.keyDown(canvas, { key: " " });
+  fireEvent.keyDown(canvas, { key: "ArrowRight", shiftKey: true });
+  fireEvent.keyDown(canvas, { key: "ArrowRight", shiftKey: true });
+  fireEvent.keyDown(canvas, { key: " " });
+}
+
+it("draws a tributary directly from the map without creating elevation or replacing existing water", async () => {
+  const { files, bucket, client } = await openPhysicalEditor(existingWater);
+  await drawTributary();
+  press("Save river");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const water: Hydrology = JSON.parse(files.get(waterFile)!);
+  expect(water.sourceImagePath).toBe(image);
+  expect(water.lakes).toEqual(existingWater.lakes);
+  expect(water.rivers[0]).toEqual(existingWater.rivers[0]);
+  expect(water.rivers).toHaveLength(2);
+  expect(water.rivers[1].pts[0]).toEqual([0.5, 0.5]);
+  expect(water.rivers[1].pts.at(-1)![0]).toBeCloseTo(0.526, 3);
+  expect(client.getQueryData(["hydrology", waterFile])).toEqual(water);
+  expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([waterFile]);
+  expect(reads.estimate).not.toHaveBeenCalled();
+});
+
+it("routes a first river from an unsaved peak to the coast and saves both layers in one action", async () => {
+  const { files, bucket } = await openPhysicalEditor();
+  const canvas = await startRiver(true);
+  press("Follow downhill");
+  fireEvent.keyDown(canvas, { key: " " });
+  expect(bucket.upload).not.toHaveBeenCalled();
+  press("Save both");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const terrain: ElevationModel = JSON.parse(files.get(file)!);
+  const water: Hydrology = JSON.parse(files.get(waterFile)!);
+  expect(water.rivers).toHaveLength(1);
+  const { pts } = water.rivers[0];
+  expect(pts[0]).toEqual([0.5, 0.5]);
+  const mouth = pts.at(-1)!;
+  expect(mouth.some((n) => n < 0.1 || n > 0.9)).toBe(true);
+  expect(heightAt(terrain, ...pts[0])).toBeGreaterThan(heightAt(terrain, ...mouth) + 400);
+  expect(bucket.upload).toHaveBeenCalledTimes(2);
+});
+
+it("checks fresh water before writing either part of a combined save", async () => {
+  const { files, bucket } = await openPhysicalEditor(existingWater);
+  await drawTributary(true);
+  const external = JSON.stringify({ ...existingWater, rivers: [] });
+  files.set(waterFile, external);
+  press("Save both");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/water.*chang/i);
+  expect(files.get(waterFile)).toEqual(external);
+  expect(bucket.upload).not.toHaveBeenCalled();
+});
+
+it("keeps an unsaved river available for retry after elevation was already written", async () => {
+  const { files, bucket, failWater } = await openPhysicalEditor(existingWater);
+  await drawTributary(true);
+  failWater();
+  press("Save both");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/elevation|terrain/i);
+  const savedHeight = files.get(file)!;
+  expect(heightAt(JSON.parse(savedHeight), 0.5, 0.5)).toBeGreaterThan(400);
+  expect(JSON.parse(files.get(waterFile)!)).toEqual(existingWater);
+  press("Save river");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(files.get(file)).toEqual(savedHeight);
+  expect(JSON.parse(files.get(waterFile)!).rivers).toHaveLength(2);
+  expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([file, waterFile, waterFile]);
 });

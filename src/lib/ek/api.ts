@@ -78,7 +78,9 @@ export const layersQuery = (projectId: string) => queryOptions({ queryKey: qk.la
 export function useLayers(projectId: string) { return useQuery(layersQuery(projectId)); }
 export const featuresQuery = (mapId: string) => queryOptions({
   queryKey: qk.features(mapId),
-  queryFn: async () => unwrap(await supabase.from("map_features").select("*").eq("map_id", mapId).order("sort")) as unknown as Feature[],
+  queryFn: ({signal}) => readAllPages<Feature>(async(offset,size) =>
+    unwrap(await supabase.from("map_features").select("*").eq("map_id", mapId)
+      .order("sort").order("id").range(offset,offset+size-1).abortSignal(signal)) as unknown as Feature[]),
 });
 export function useFeatures(mapId: string) { return useQuery(featuresQuery(mapId)); }
 export function useEntryFeatures(entryId: string) {

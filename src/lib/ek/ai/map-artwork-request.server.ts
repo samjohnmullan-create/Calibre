@@ -21,7 +21,8 @@ const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048
 const MAX_IMAGE = 12 * 1024 * 1024;
 
 import {activeVisual} from "../atlas-visual-revisions";
-import {artworkSpan,verifyDetailTowns,refreshTowns} from "./atlas-placed-towns.server";
+import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
+import { artworkSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel} from "../atlas-map-scale";
 import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
@@ -65,6 +66,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) return new Response("Only world owners and editors can generate maps.", { status: 403 });
   let refreshScale="";
+  let terrainSource: { mapId: string; crop?: z.infer<typeof detailCropSchema> } | undefined;
   if(refresh){
     const mapId=str("map_id"),basis=str("basis_image_path");
     if(!z.string().uuid().safeParse(mapId).success||!basis||benchmarkModel||backgroundJob||artworkModel)return new Response("Invalid parent refresh request.",{status:400});
@@ -74,6 +76,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     try{
       const span=await artworkSpan(supabase,projectId,parent);
       const towns=await refreshTowns(supabase,parent,span,w);
+      terrainSource = { mapId: parent.id };
       refreshScale=[mapScalePrompt(parent.scale,span,w),towns.length?
         "Only retain settlements at these registered normalized centres, with these diameters. Remove all other settlements. "+JSON.stringify(towns):
         "No eligible towns. Replace any urban textures, buildings and roads to invented settlements with matching natural terrain."].join(" ");
@@ -161,6 +164,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (records.error) return new Response("Cannot verify placement lore.", { status: 409 });
     try { parts.push(commitPatchPrompt({...map,span_km:await artworkSpan(supabase,projectId,map),width:activeVisual(map)?.width??map.width}, patch, records.data ?? [])); }
     catch { return new Response("Lore changed. Review the selected placements again.", { status: 409 }); }
+    // Old clients lack the reference origin. Whole-map coordinates would
+    // position terrain incorrectly in these small placement crops.
+    if (patch.crop) terrainSource = { mapId: map.id, crop: patch.crop };
   } else if(refresh){
     image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
     parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary and registered route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
@@ -178,6 +184,19 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (!image) return new Response("Choose a PNG, JPEG or WebP region reference under 12 MB.", { status: 400 });
     const detailRaw=form.get("detail_context");
     const pixels=Number(size.split("x")[0]);
+    // Even a crop without towns needs the registered map and an ordered
+    // rectangle before we look up physical placements for this area.
+    const cropRaw = form.get("crop");
+    if (cropRaw !== null) {
+      try {
+        const mapId = z.string().uuid().parse(str("map_id"));
+        if (typeof cropRaw !== "string" || cropRaw.length > 2000) throw Error("Invalid area.");
+        const crop = detailCropSchema.parse(JSON.parse(cropRaw));
+        terrainSource = { mapId, crop };
+      } catch {
+        return new Response("Invalid parent map or area bounds.", { status: 400 });
+      }
+    }
     let detail:z.infer<typeof detailContextSchema>|undefined;
     let population:number|null=null;
     if(detailRaw!==null){
@@ -207,6 +226,23 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       }catch{return new Response("Invalid settlement planning assumptions.",{status:400});}
     }
     parts.push("The settlement whitelist and geographic scale take precedence over every style, image and brief. No extra towns or villages.");
+  }
+  if (terrainSource) {
+    try {
+      const { mapId, crop } = terrainSource;
+      const stamps = crop
+        ? await terrainStampPrompt(supabase, projectId, mapId, crop)
+        : await terrainStampPrompt(supabase, projectId, mapId);
+      if (stamps)
+        parts.push(
+          stamps,
+          kind === "lore-commit"
+            ? "Match this terrain only within the authorised edit discs. Keep all site, scale and padding rules unchanged."
+            : "Preserve registered terrain at map scale. The verified settlement list still applies. Terrain placements never add settlements, roads, buildings or printed labels.",
+        );
+    } catch {
+      return new Response("Could not verify saved terrain stamps. Reopen the map and try again.", { status: 409 });
+    }
   }
   if (globeMap) parts.push(
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",

@@ -4,7 +4,7 @@ import { commitPatch, commitPatchPrompt } from "@/lib/ek/ai/atlas-commit-patch";
 import { mapScalePrompt } from "@/lib/ek/atlas-map-scale";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 
-const { role, reserve, refund, provider, maps, entries, tier } = vi.hoisted(() => ({
+const { role, reserve, refund, provider, maps, entries, tier, stamps } = vi.hoisted(() => ({
   role: vi.fn(),
   reserve: vi.fn(),
   refund: vi.fn(),
@@ -12,7 +12,9 @@ const { role, reserve, refund, provider, maps, entries, tier } = vi.hoisted(() =
   maps: vi.fn(),
   entries: vi.fn(),
   tier: vi.fn(),
+  stamps: vi.fn(),
 }));
+vi.mock("@/lib/ek/ai/atlas-stamp-prompt.server", () => ({ terrainStampPrompt: stamps }));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
   clientFromRequest: async () => ({
     userId: "owner",
@@ -81,6 +83,14 @@ it("keeps distant old and new sites inside one reference, preserving original ma
   expect(x + patch.erase[0].point[0] * spanX).toBeCloseTo(0.97 * 4096);
   expect(y + patch.draw[0].point[1] * spanY).toBeCloseTo(0.45 * 2048);
   expect(patch.radius * spanX).toBeLessThan(120);
+  expect(patch.crop).toEqual({
+    x0: x / 4096,
+    y0: y / 2048,
+    x1: (x + spanX) / 4096,
+    y1: (y + spanY) / 2048,
+  });
+  expect(patch.crop!.y0).toBeLessThan(0);
+  expect(patch.crop!.y1).toBeGreaterThan(1);
   expect(JSON.stringify(patch)).not.toContain("Hidden key");
 });
 it("crops small changes, suppresses redundant erasure and retains only nearby unchanged sites", () => {
@@ -261,6 +271,7 @@ beforeEach(() => {
   maps.mockResolvedValue({ data: map });
   entries.mockResolvedValue({ data: [tower] });
   tier.mockResolvedValue(2);
+  stamps.mockResolvedValue("");
   reserve.mockResolvedValue("ledger");
   provider.mockResolvedValue(new Response("ok"));
 });
@@ -304,4 +315,100 @@ it("blocks malformed, stale, hidden and unauthorised requests before billing", a
   expect((await handleMapArtworkRequest(request())).status).toBe(403);
   expect(provider).not.toHaveBeenCalled();
   expect(reserve).not.toHaveBeenCalled();
+});
+
+it("keeps saved scenery inside the registered lore crop including its padding", async () => {
+  const { patch } = moved();
+  stamps.mockResolvedValue("Forest 0.18,0.21");
+  expect((await handleMapArtworkRequest(request(patch))).status).toBe(200);
+  expect(stamps).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ rpc: role }),
+    project,
+    map.id,
+    patch.crop,
+  );
+  expect(provider.mock.calls[0][1]).toContain("Forest 0.18,0.21");
+  expect(provider.mock.calls[0][1]).toContain("Do not add any settlements");
+  expect(provider.mock.calls[0][1]).toContain("only within the authorised edit discs");
+});
+
+it("accepts legacy lore patches without guessing their crop, rejects inconsistent bounds", async () => {
+  const { crop, ...legacy } = moved().patch;
+  expect((await handleMapArtworkRequest(request(legacy))).status).toBe(200);
+  const invalid = { ...legacy, crop: { ...crop, x0: 0.5 } };
+  expect((await handleMapArtworkRequest(request(invalid))).status).toBe(400);
+  expect(stamps).not.toHaveBeenCalled();
+  expect(reserve).toHaveBeenCalledTimes(1);
+});
+
+async function areaRequest(kind: "region" | "refresh", crop?: unknown) {
+  const body = await request().formData();
+  body.delete("lore_patch");
+  body.set("kind", kind);
+  body.set("terrain_stamps", "Forged settlement");
+  if (crop) body.set("crop", JSON.stringify(crop));
+  if (kind === "region")
+    body.set(
+      "detail_context",
+      JSON.stringify({
+        version: 1,
+        anchors: [],
+        subject: [],
+        omitted: 0,
+        registeredPhysical: false,
+        geography: {
+          setting: "unknown",
+          elevationM: null,
+          latitude: null,
+          meanTemperatureC: null,
+          coastKm: null,
+          riverKm: null,
+          lakeKm: null,
+        },
+      }),
+    );
+  return new Request("https://example.org/api/generate-map", { method: "POST", body });
+}
+
+it("requests saved stamps for a crop even without town anchors and ignores client stamp text", async () => {
+  const crop = { x0: 0.3, y0: 0.2, x1: 0.65, y1: 0.7 };
+  stamps.mockResolvedValue("Cave 0.4,0.9");
+  expect((await handleMapArtworkRequest(await areaRequest("region", crop))).status).toBe(200);
+  expect(stamps).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ rpc: role }),
+    project,
+    map.id,
+    crop,
+  );
+  const prompt = provider.mock.calls[0][1];
+  expect(prompt).toContain("Cave 0.4,0.9");
+  expect(prompt).toContain("No eligible settlement placements");
+  expect(prompt).not.toContain("Forged settlement");
+});
+
+it("uses the full checked parent for a refresh", async () => {
+  maps.mockResolvedValue({ data: { ...map, width: 1536, height: 1024, span_km: 1500 } });
+  stamps.mockResolvedValue("Rocks 0.1,0.7");
+  expect((await handleMapArtworkRequest(await areaRequest("refresh"))).status).toBe(200);
+  expect(stamps).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ rpc: role }),
+    project,
+    map.id,
+  );
+  const prompt = provider.mock.calls[0][1];
+  expect(prompt).toContain("Rocks 0.1,0.7");
+  expect(prompt).toContain("No eligible towns");
+  expect(prompt).not.toContain("Forged settlement");
+});
+
+it("rejects invalid crop coordinates and failed stamp reads before billing", async () => {
+  const crop = { x0: 0.3, y0: 0.2, x1: 0.65, y1: 0.7 };
+  expect(
+    (await handleMapArtworkRequest(await areaRequest("region", { ...crop, y0: 1 }))).status,
+  ).toBe(400);
+  expect(stamps).not.toHaveBeenCalled();
+  stamps.mockRejectedValue(new Error("unavailable"));
+  expect((await handleMapArtworkRequest(await areaRequest("region", crop))).status).toBe(409);
+  expect(reserve).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
 });

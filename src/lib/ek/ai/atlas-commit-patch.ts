@@ -29,6 +29,15 @@ type Entry = Pick<
 const point = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 const entry = z.object({ entryId: z.string().uuid(), version: z.string().min(1).max(64) }).strict();
 const mark = z.object({ point, subject: entry.nullable() }).strict();
+// A wider reference can include centred padding beyond the map. Preserve
+// that padding in the coordinate transform used for local terrain guides.
+const edge = z.number().min(-512).max(513);
+const validExtent = (a: number, b: number) =>
+  a < b && ((a >= -1e-8 && b <= 1 + 1e-8) || Math.abs(a + b - 1) <= 1e-8);
+const commitCrop = z
+  .object({ x0: edge, y0: edge, x1: edge, y1: edge })
+  .strict()
+  .refine((r) => validExtent(r.x0, r.x1) && validExtent(r.y0, r.y1));
 export const commitPatchSchema = z
   .object({
     erase: z.array(mark).max(80),
@@ -37,9 +46,15 @@ export const commitPatchSchema = z
     radius: z.number().positive().max(0.5),
     // Portion of the full map spanned by the reference, including grey padding.
     cropFraction: z.number().positive().max(1024).optional(),
+    crop: commitCrop.optional(),
   })
   .strict()
-  .refine((p) => p.draw.length + p.erase.length > 0);
+  .refine((p) => p.draw.length + p.erase.length > 0)
+  .refine(
+    (p) =>
+      !p.crop ||
+      (p.cropFraction !== undefined && Math.abs(p.crop.x1 - p.crop.x0 - p.cropFraction) <= 1e-8),
+  );
 type Patch = z.infer<typeof commitPatchSchema>;
 const physical = new Set([
   "settlement",
@@ -186,6 +201,7 @@ export function commitPatch(
     draw: draw.map((m) => ({ ...m, point: local(m.point) })),
     radius: r / spanX,
     cropFraction: spanX / width,
+    crop: { x0: x / width, y0: y / height, x1: (x + spanX) / width, y1: (y + spanY) / height },
     keep,
   });
   return { x, y, spanX, spanY, outW, outH, patch };

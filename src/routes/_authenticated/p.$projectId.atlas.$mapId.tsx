@@ -28,6 +28,9 @@ import { resourcesOf } from "@/lib/ek/economy";
 import { AUTO_FOUND_NOTE, MULTI_PLACE_TYPES, PLACE_PRESETS, anchorOf, enclosingEntries, foundInChanges, nearestMarker, presetOf } from "@/lib/ek/placement";
 import { isRealm, realmColor } from "@/lib/ek/realm";
 import { bannerPath } from "@/lib/ek/banner";
+import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
+import { saveMapStamps } from "@/lib/ek/atlas-stamp-store";
+import { stampInfo, stampImage, type StampPlacement } from "@/lib/ek/atlas-stamps";
 import { tokenPath, TOKEN_DISPLAY_RADIUS } from "@/lib/ek/token";
 import { nestedRegionFeature, territoryGroup, withRegionBoundaries } from "@/lib/ek/territories";
 import { createEntry } from "@/lib/ek/api";
@@ -181,6 +184,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const navigate = useNavigate();
   const { focus, seed, terrain,year:routeYear,placeLore,flat,draw } = Route.useSearch();
   const blank=isBlankWorld(map);
+  const [stampSession,setStampSession]=useState<{original:MapRow;image:string}|null>(null);
   const [drawOpen,setDrawOpen]=useState(!!draw&&blank);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
@@ -503,7 +507,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const markerEditable = !!selectedF && canEditMarker(selectedF, layers, canReadSecrets && mode === "edit");
   const inspectorVisible = !globeOpen && !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
   useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); if (!selected || markerDrag.current?.feature.id !== selected) cancelMarkerEdit(); }, [selected]);
-  const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? "";
+  const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? stampInfo(f.style?.icon)?.label ?? "";
 
   const yearsAll = [...features.filter(f=>featureYearAllowed(f,permittedLore,null,canReadSecrets)).flatMap(f=>[f.valid_from,f.valid_to]),...projectedLore.filter(e=>features.some(f=>f.lore_entry_id===e.id&&featureYearAllowed(f,permittedLore,null,canReadSecrets))).flatMap(e=>[e.start_year,e.end_year]),year].filter((y): y is number => typeof y==="number"&&Number.isFinite(y));
   const minY = yearsAll.length ? Math.max(-1000000000,Math.min(1000000000,Math.floor(Math.min(...yearsAll))-10)) : 0, maxY = yearsAll.length ? Math.max(-1000000000,Math.min(1000000000,Math.ceil(Math.max(...yearsAll))+10)) : 1000;
@@ -1127,10 +1131,23 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const drawImage=visual?visualUrl??null:url??null;
   const canDesign=canReadSecrets&&mode==="edit"&&year===null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
-  function openTerrainSculpt(){
+  function openStamps(){
+    if(!canDesign||designBlocked||fogOn||!drawImage)return;
+    switchAtlasView("all");
+    setStampSession({original:map,image:drawImage});
+  }
+  async function saveStamps(items:StampPlacement[]){
+    if(!stampSession||!canDesign||designBlocked||fogOn)throw Error("Reopen this map in edit mode to save stamps.");
+    const added=await saveMapStamps(qc,stampSession.original,items);
+    revealPersonalLayer(added[0].layer_id??ATLAS_UNLAYERED_OVERLAY);
+    setPast(old=>[...old,...added.map(f=>({t:"create" as const,f}))].slice(-50));
+    setFuture([]);
+    toast.success(added.length===1?"Stamp saved":added.length+" stamps saved");
+  }
+  function openTerrainSculpt(entry:"brush"|"river"="brush"){
     if(drawOpen)closeDrawing();
     switchAtlasView("elevation");
-    elev.openSculpt();
+    elev.openSculpt(entry);
   }
   function openBorders(id:string|null){
     if(drawOpen)closeDrawing();
@@ -1185,14 +1202,20 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        {canDesign&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[400px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
+        {canDesign&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[500px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
-          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={openTerrainSculpt}>Sculpt</Button>
+          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt()}>Sculpt</Button>
+          {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("river")}>River</Button>}
+          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Stamps</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>openBorders(selected)}>Borders</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
         </div>}
         {elev.sculptor}
+        {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
+          under={blank&&!fogOn?<ChartedLand features={charted} rendered={visual?.terrain}/>:null}
+          existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
+          onSave={saveStamps} onClose={()=>setStampSession(null)}/>}
         {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
@@ -1274,6 +1297,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
               {group==="select"&&<div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Tap to select a place or boundary. Hold a pin, then drag to move it.</p><div className="grid grid-cols-2 gap-1.5">{globeOpen?<><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("places")}>Find places</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("regions")}>Boundaries</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("survey")}>Inspect surface</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("journey")}>Measure distance</Button></>:<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button>}<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Plan journey</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"trade"})}>Trade</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"ecology"})}>Ecology</Button></div><details className="rounded border p-2"><summary className="cursor-pointer py-1 text-xs font-medium">Search all Atlas tools</summary><AtlasTaskMenu surface={globeOpen?"globe":"flat"} canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={workspaceBlocked}/></details></div>}
               {!globeOpen&&group === "place" && <>
+                {canDesign&&<Button variant="outline" className="h-11 w-full" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Terrain stamps</Button>}
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 <details className="w-full rounded border p-2"><summary className="cursor-pointer min-h-9 flex items-center text-sm font-medium">Create new lore or annotation</summary><div className="flex flex-wrap gap-1">{PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}{(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}</div></details>
                 {livePlaces&&<details className="w-full rounded border p-2 text-xs"><summary className="cursor-pointer font-medium py-1">Live lore placement inbox · {livePlaces.newSites.length+livePlaces.newAreas.length} unmapped · {livePlaces.needsHome.length+livePlaces.review.length} need review</summary><p className="my-2 text-muted-foreground">This list follows current lore, including newly created entries and changed geographic parents. Saved markers never move automatically.</p>{([["Unmapped places",livePlaces.newSites],["Unmapped areas",livePlaces.newAreas],["Missing or conflicting geographic home",livePlaces.needsHome]] as const).filter(([,items])=>items.length).map(([label,items])=><details key={label} className="mb-1"><summary>{label} ({items.length})</summary><div className="max-h-32 overflow-auto">{items.map(e=><Link key={e.id} className="block py-1 underline" to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}}>{e.name}</Link>)}</div></details>)}{livePlaces.review.length>0&&<details><summary>Existing positions to review ({livePlaces.review.length})</summary><div className="max-h-36 overflow-auto">{livePlaces.review.map(({entry,reason})=><div key={entry.id} className="py-1"><Link className="underline font-medium" to="/p/$projectId/lore/$entryId" params={{projectId,entryId:entry.id}}>{entry.name}</Link><p className="text-muted-foreground">{reason}</p></div>)}</div></details>}</details>}
@@ -1419,9 +1443,10 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
   const { k, W, H } = useViewport();
   const s = 1 / k;
   const P = (p: Pt) => `${p[0] * W},${p[1] * H}`;
-  const markers = features.filter((f) => f.kind === "marker");
+  const markers = features.filter((f) => f.kind === "marker"&&!stampInfo(f.style?.icon));
   const showMarkerLabels = markers.length < 25 || k > fitK * 1.6;
-  const sorted = [...features].sort((a, b) => (a.kind === "area" ? 0 : a.kind === "line" ? 1 : 2) - (b.kind === "area" ? 0 : b.kind === "line" ? 1 : 2));
+  const drawOrder=(f:Feature)=>f.kind==="area"?0:stampInfo(f.style?.icon)?1:f.kind==="line"?2:3;
+  const sorted = [...features].sort((a,b)=>drawOrder(a)-drawOrder(b));
   const sharedSources = new Set(features.map((f) => f.style.region_feature_id).filter(Boolean));
   const areaLabels=placeAtlasAreaLabels(sorted.filter(f=>f.kind==="area"&&layers.get(f.layer_id??"")?.category!=="fog"&&!sharedSources.has(f.id)).map(f=>({id:f.id,name:nameOf(f),geometry:editGeom&&f.id===editId?editGeom:f.geometry,proposal:!!f.style.region_proposal&&!f.lore_entry_id,selected:f.id===selected})),W*k,H*k);
   return (
@@ -1479,7 +1504,8 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
         const [x, y] = [geom[0][0] * W, geom[0][1] * H];
         const ms = markerScale(f);
         const circular=!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon));
-        const artworkSize = (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
+        const stamped=stampInfo(f.style.icon);
+        const artworkSize = (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f)||stamped ? 32 : 20) * ms;
         return <g key={f.id} data-marker-id={f.id} transform={`translate(${x} ${y}) scale(${s})`} opacity={op}>
           {sel && (circular?<circle r={artworkSize/2+3} fill="none" className="stroke-primary" strokeWidth={1.5}/>:<rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
           <g transform={`scale(${ms})`}>
@@ -1487,7 +1513,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
           </g>
           {resourcesFor(f).slice(0, 5).map((id, i, arr) => { const r = symbolOf(id); return r ? <g key={id} transform={`translate(${(i - (arr.length - 1) / 2) * 17} 20)`}>
             <circle r={8} className="fill-background" stroke={color} strokeWidth={1.5} /><r.icon x={-5} y={-5} width={10} height={10} color={color} strokeWidth={2.5} /></g> : null; })}
-          {(showMarkerLabels || sel) && name && <text x={artworkSize / 2 + 5} y={4} fontSize={13} fontWeight={600} fill="white" stroke="rgba(0,0,0,.65)" strokeWidth={3.5} style={{ paintOrder: "stroke" }}>{name}</text>}
+          {((showMarkerLabels && !stamped) || sel) && name && <text x={artworkSize / 2 + 5} y={4} fontSize={13} fontWeight={600} fill="white" stroke="rgba(0,0,0,.65)" strokeWidth={3.5} style={{ paintOrder: "stroke" }}>{name}</text>}
         </g>;
       })}
       {fog && <g mask="url(#fog-mask)" pointerEvents="none" opacity={fog.opaque ? 0.96 : 0.55}>
@@ -1509,7 +1535,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
           if (f.kind === "area") return <polygon key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill={suppressAreaFills ? "none" : c} fillOpacity={(f.style.fill ?? 0.2) * op} stroke={c} strokeOpacity={op} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />;
           if (f.kind === "line") return <polyline key={`c${f.id}`} points={f.parentGeom.map(P).join(" ")} fill="none" stroke={c} strokeOpacity={op} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
           return <g key={`c${f.id}`} opacity={op} transform={`translate(${f.parentPt[0] * W} ${f.parentPt[1] * H}) scale(${s})`}><g transform={`scale(${markerScale(f)})`}><MarkerArt type={typeOf(f)} token={tokenPathOf(f)} banner={bannerPathOf(f)} name={nameOf(f)} icon={f.style.icon} color={c} /></g>
-            {showMarkerLabels && <text x={17 * markerScale(f) + 5} y={4} fontSize={11} className="fill-foreground stroke-background" strokeWidth={3} style={{ paintOrder: "stroke" }}>{nameOf(f)}</text>}</g>; })}
+            {showMarkerLabels && !stampInfo(f.style.icon) && <text x={17 * markerScale(f) + 5} y={4} fontSize={11} className="fill-foreground stroke-background" strokeWidth={3} style={{ paintOrder: "stroke" }}>{nameOf(f)}</text>}</g>; })}
       </g>}
       {ghosts.map((g, i) => (
         <g key={`g${i}`} pointerEvents="none">
@@ -1564,6 +1590,8 @@ function MapBanner({ path, name, x, y, size }: { path?: string; name: string; x:
 }
 
 function MarkerArt({ type, token, banner, name, icon, color }: { type?: string; token?: string; banner?: string; name: string; icon?: string; color: string }) {
+  const stamp=stampInfo(icon);
+  if (stamp) return <image href={stampImage(icon)} x={-16} y={-16} width={32} height={32} aria-label={stamp.label}><title>{stamp.label}</title></image>;
   if (token) return <TokenArtworkSvg path={token} type={type??""} name={name} fill={color}/>;
   if (banner) return <MapBanner path={banner} name={name} x={-16} y={-16} size={32} />;
   const symbol = symbolOf(icon);
