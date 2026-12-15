@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AtlasStampStudio } from "@/components/ek/atlas/AtlasStampStudio";
 import type { Feature, MapRow } from "@/lib/ek/api";
-import { stampIcon, stampImage, type StampPlacement } from "@/lib/ek/atlas-stamps";
+import {
+  stampIcon,
+  stampImage,
+  stampInfo,
+  stampKinds,
+  type StampPlacement,
+} from "@/lib/ek/atlas-stamps";
 
 const map = {
   id: "m",
@@ -226,4 +232,71 @@ it("keeps the stamp centred and the icon size constant when zooming", () => {
   expect(width() * 1.5).toBeCloseTo(initial);
   expect(centre()).toBeCloseTo(500);
   expect(icons()).toEqual(original);
+});
+
+it("browses all 24 new families and offers four labelled top-down images for each", () => {
+  setup();
+  click("Angled");
+  for (const group of ["biomes", "fantasy"] as const) {
+    click(group === "biomes" ? "Biomes" : "Fantasy");
+    expect(screen.queryByRole("group", { name: "Stamp view" })).toBeNull();
+    const kinds = within(screen.getByRole("group", { name: "Stamp type" })).getAllByRole("button");
+    const entries = stampKinds.filter((entry) => entry.group === group);
+    expect(kinds).toHaveLength(12);
+    const list = within(screen.getByRole("group", { name: "Stamp variation" }));
+    for (const [index, { id, name }] of entries.entries()) {
+      const tile = kinds[index];
+      expect(tile).toHaveAccessibleName(name);
+      expect(tile.querySelector("img")).toHaveAttribute("src", stampImage(stampIcon(id, 0)));
+      fireEvent.click(tile);
+      expect(tile).toHaveAttribute("aria-pressed", "true");
+      const variants = list.getAllByRole("button").slice(1);
+      expect(variants).toHaveLength(4);
+      variants.forEach((choice, n) => {
+        const info = stampInfo(stampIcon(id, n, "overhead"))!;
+        expect(choice).toHaveAttribute("title", info.label);
+        expect(choice.querySelector("img")).toHaveAttribute("src", info.image);
+      });
+    }
+  }
+});
+
+it("retains terrain angle, locked choices, size and pending placements across collections", async () => {
+  const { tap, icons, onSave, onClose } = setup();
+  click("Angled");
+  click("Grove");
+  click("Variation 2");
+  tap(405);
+  click("Biomes");
+  click("Dunes");
+  click("Variation 4");
+  fireEvent.change(screen.getByRole("slider", { name: "Stamp size" }), {
+    target: { value: "1.5" },
+  });
+  tap(500);
+  click("Fantasy");
+  click("Crystals");
+  expect(button("Random")).toHaveAttribute("aria-pressed", "true");
+  click("Variation 3");
+  tap(595);
+  const expected = [
+    stampIcon("grove", 1, "angled"),
+    stampIcon("dunes", 3),
+    stampIcon("crystals", 2),
+  ];
+  expect(icons()).toEqual(expected.map(stampImage));
+  click("Terrain");
+  expect(button("Angled")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Grove")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Variation 2")).toHaveAttribute("aria-pressed", "true");
+  click("Biomes");
+  expect(button("Dunes")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Variation 4")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText(stampInfo(expected[1])!.label)).toBeVisible();
+  tap(690);
+  click(save);
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  const batch = onSave.mock.calls[0][0];
+  expect(batch.map((item) => item.icon)).toEqual([...expected, expected[1]]);
+  expect(batch.map((item) => item.scale)).toEqual([1, 1.5, 1.5, 1.5]);
 });

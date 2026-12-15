@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Maximize, Minus, Plus, Redo2, Shuffle, Undo2 } from "lucide-react";
+import {
+  Leaf,
+  Maximize,
+  Minus,
+  Mountain,
+  Plus,
+  Redo2,
+  Shuffle,
+  Sparkles,
+  Undo2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { Feature, MapRow } from "@/lib/ek/api";
@@ -8,10 +18,12 @@ import { displayArtworkPath } from "@/lib/ek/atlas-visual-revisions";
 import { markerScale } from "@/lib/ek/marker-editing";
 import {
   nextStampVariant,
+  stampGroups,
   stampInfo,
   stampIcon,
   stampImage,
   stampKinds,
+  type StampGroup,
   type StampKind,
   type StampPlacement,
   type StampView,
@@ -28,6 +40,8 @@ type Props = {
 };
 const inside = (p: Pt) => p.every((n) => n >= 0 && n <= 1);
 const variants = [0, 1, 2, 3];
+const groupIcons = { terrain: Mountain, biomes: Leaf, fantasy: Sparkles };
+type Choice = { kind: StampKind; locked: number | null };
 
 // Match the main map's marker scale. The centre is in map coordinates and
 // remains registered when panning, zooming or rotating a phone.
@@ -72,10 +86,17 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
     map.height !== original.height;
   const [pending, setPending] = useState<StampPlacement[]>([]);
   const [redo, setRedo] = useState<StampPlacement[]>([]);
-  const [kind, setKind] = useState<StampKind>("forest");
-  const [view, setView] = useState<StampView>("overhead");
+  const [group, setGroup] = useState<StampGroup>("terrain");
+  const [choices, setChoices] = useState<Partial<Record<StampGroup, Choice>>>({});
+  const [terrainView, setTerrainView] = useState<StampView>("overhead");
   const [sample, setSample] = useState(() => nextStampVariant());
-  const [locked, setLocked] = useState<number | null>(null);
+  // Remember the last stamp in each collection, including a pinned variation.
+  const kinds = stampKinds.filter((item) => item.group === group);
+  const { kind, locked } = choices[group] ?? { kind: kinds[0].id, locked: null };
+  const view = group === "terrain" ? terrainView : "overhead";
+  function choose(kind: StampKind, locked: number | null) {
+    setChoices((old) => ({ ...old, [group]: { kind, locked } }));
+  }
   const [scale, setScale] = useState(1);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [error, setError] = useState("");
@@ -176,7 +197,7 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
             {stale ? "The map changed. Reopen Stamps to use its current artwork." : error}
           </p>
         )}
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row landscape:flex-row">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex shrink-0 justify-between border-b px-1">
               <div className="flex">
@@ -201,6 +222,9 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
                   <Redo2 />
                 </Button>
               </div>
+              <span className="hidden self-center text-xs text-muted-foreground min-[355px]:block landscape:max-md:hidden">
+                Tap to place
+              </span>
               <div className="flex">
                 <Button
                   size="icon"
@@ -282,17 +306,38 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
               />
             </div>
           </div>
-          <div className="max-h-[44dvh] shrink-0 overflow-y-auto overscroll-contain border-t px-3 pt-2 pb-[max(.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l md:pt-4">
-            <fieldset className="min-w-0 space-y-2" disabled={blocked}>
-              <p className="text-xs text-muted-foreground">
-                {full
-                  ? "Save these 200 stamps before placing more."
-                  : "Tap to place. Drag to pan or pinch to zoom."}
-              </p>
+          <fieldset
+            className="flex h-[min(52dvh,25rem)] min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-t bg-background px-2 pt-1.5 pb-[max(.375rem,env(safe-area-inset-bottom))] md:h-auto md:w-[22rem] md:gap-2 md:border-t-0 md:border-l md:px-3 md:pt-3 landscape:h-auto landscape:max-md:w-72 landscape:max-md:border-t-0 landscape:max-md:border-l"
+            disabled={blocked}
+          >
+            <div
+              role="group"
+              aria-label="Stamp collection"
+              className="grid shrink-0 grid-cols-3 gap-1 rounded-lg bg-muted p-1"
+            >
+              {stampGroups.map(({ id, name }) => {
+                const Icon = groupIcons[id];
+                return (
+                  <Button
+                    key={id}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={group === id}
+                    className="h-10 min-w-0 gap-1 px-1 text-xs aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
+                    onClick={() => setGroup(id)}
+                  >
+                    <Icon aria-hidden className="size-3.5" />
+                    {name}
+                  </Button>
+                );
+              })}
+            </div>
+            {group === "terrain" && (
               <div
                 role="group"
                 aria-label="Stamp view"
-                className="grid grid-cols-2 gap-1 rounded-md border p-1"
+                className="grid shrink-0 grid-cols-2 gap-1 p-0.5"
               >
                 {(["overhead", "angled"] as const).map((option) => (
                   <Button
@@ -301,92 +346,116 @@ export function AtlasStampStudio({ map, imageUrl, under, existing, onSave, onClo
                     className="min-h-10 aria-pressed:ring-1 aria-pressed:ring-primary"
                     variant={view === option ? "secondary" : "ghost"}
                     aria-pressed={view === option}
-                    onClick={() => setView(option)}
+                    onClick={() => setTerrainView(option)}
                   >
                     {option === "overhead" ? "Overhead" : "Angled"}
                   </Button>
                 ))}
               </div>
-              <div role="group" aria-label="Stamp type" className="grid grid-cols-4 gap-1">
-                {stampKinds.map(({ id, name }) => (
-                  <Button
-                    variant={kind === id ? "secondary" : "outline"}
-                    aria-pressed={kind === id}
-                    className="h-16 min-w-0 flex-col gap-0 px-0 py-1 text-xs aria-pressed:ring-1 aria-pressed:ring-primary"
-                    key={id}
-                    onClick={() => {
-                      if (id === kind) return;
-                      setKind(id);
-                      setLocked(null);
-                    }}
-                  >
-                    <img
-                      alt=""
-                      src={stampImage(stampIcon(id, 0, view))}
-                      className="size-10 object-contain"
-                    />
-                    {name}
-                  </Button>
-                ))}
-              </div>
-              <div role="group" aria-label="Stamp variation" className="grid grid-cols-5 gap-1">
+            )}
+            <div
+              key={group}
+              role="group"
+              aria-label="Stamp type"
+              className="grid min-h-[4.25rem] grow grid-cols-4 content-start gap-1 overflow-y-auto overscroll-contain p-0.5 md:grow-0 landscape:grow-0"
+            >
+              {kinds.map(({ id, name }) => (
                 <Button
-                  variant={locked === null ? "secondary" : "outline"}
-                  aria-pressed={locked === null}
-                  className="h-12 min-w-0 flex-col gap-0 px-0 text-[11px] aria-pressed:ring-1 aria-pressed:ring-primary"
-                  onClick={() => setLocked(null)}
+                  type="button"
+                  variant={kind === id ? "secondary" : "outline"}
+                  aria-pressed={kind === id}
+                  className="h-[3.875rem] min-w-0 flex-col gap-0 px-0.5 py-0.5 text-[11px] leading-3 whitespace-normal aria-pressed:ring-1 aria-pressed:ring-primary md:h-[4.5rem] [@media(max-height:760px)]:h-[3.125rem]"
+                  key={id}
+                  onClick={() => {
+                    if (id !== kind) choose(id, null);
+                  }}
                 >
-                  <Shuffle />
-                  Random
+                  <img
+                    alt=""
+                    src={stampImage(stampIcon(id, 0, view))}
+                    className="size-9 object-contain md:size-11 [@media(max-height:760px)]:size-8"
+                  />
+                  <span className="line-clamp-2 max-w-full break-words">{name}</span>
                 </Button>
-                {variants.map((n) => (
-                  <Button
-                    key={n}
-                    variant={locked === n ? "secondary" : "outline"}
-                    aria-label={"Variation " + (n + 1)}
-                    title={stampInfo(stampIcon(kind, n, view))?.label}
-                    aria-pressed={locked === n}
-                    className="relative h-12 min-w-0 px-0 py-1 aria-pressed:ring-1 aria-pressed:ring-primary"
-                    onClick={() => setLocked(n)}
-                  >
-                    <img
-                      alt=""
-                      src={stampImage(stampIcon(kind, n, view))}
-                      className="size-10 object-contain"
+              ))}
+            </div>
+            <div
+              className="flex min-h-7 shrink-0 items-center gap-1.5 border-t pt-1 text-xs font-medium"
+              aria-live="polite"
+            >
+              <img className="size-6 shrink-0 object-contain" alt="" src={stampImage(icon)} />
+              <span className="text-muted-foreground">{locked === null ? "Next" : "Selected"}</span>
+              <span>{stampInfo(icon)?.label}</span>
+            </div>
+            <div
+              role="group"
+              aria-label="Stamp variation"
+              className="grid shrink-0 grid-cols-5 gap-1 p-0.5"
+            >
+              <Button
+                variant={locked === null ? "secondary" : "outline"}
+                aria-pressed={locked === null}
+                className="h-12 min-w-0 flex-col gap-0 px-0 text-[11px] aria-pressed:ring-1 aria-pressed:ring-primary"
+                onClick={() => choose(kind, null)}
+              >
+                <Shuffle />
+                Random
+              </Button>
+              {variants.map((n) => (
+                <Button
+                  key={n}
+                  variant={locked === n ? "secondary" : "outline"}
+                  aria-label={"Variation " + (n + 1)}
+                  title={stampInfo(stampIcon(kind, n, view))?.label}
+                  aria-pressed={locked === n}
+                  className="relative h-12 min-w-0 px-0 py-1 aria-pressed:ring-1 aria-pressed:ring-primary"
+                  onClick={() => choose(kind, n)}
+                >
+                  <img
+                    alt=""
+                    src={stampImage(stampIcon(kind, n, view))}
+                    className="size-10 object-contain"
+                  />
+                  {locked === null && sample === n && (
+                    <span
+                      className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+                      title="Next stamp"
                     />
-                    {locked === null && sample === n && (
-                      <span
-                        className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
-                        title="Next stamp"
-                      />
-                    )}
-                  </Button>
-                ))}
-              </div>
-              <div className="text-xs font-medium" aria-live="polite">
-                {locked === null ? "Next" : "Selected"} · {stampInfo(icon)?.label}
-              </div>
-              <label className="flex items-center gap-2 text-xs">
-                Size
-                <input
-                  type="range"
-                  aria-label="Stamp size"
-                  min={0.5}
-                  max={3}
-                  step={0.1}
-                  value={scale}
-                  className="h-10 min-w-0 flex-1 accent-primary"
-                  onChange={(e) => setScale(Number(e.target.value))}
-                />
-                <span className="w-10 text-right tabular-nums">{Math.round(scale * 100)}%</span>
-              </label>
-              <p className="text-xs text-muted-foreground">
+                  )}
+                </Button>
+              ))}
+            </div>
+            <label className="flex shrink-0 items-center gap-2 px-0.5 text-xs">
+              Size
+              <input
+                type="range"
+                aria-label="Stamp size"
+                min={0.5}
+                max={3}
+                step={0.1}
+                value={scale}
+                className="h-10 min-w-0 flex-1 accent-primary"
+                onChange={(e) => setScale(Number(e.target.value))}
+              />
+              <span className="w-10 text-right tabular-nums">{Math.round(scale * 100)}%</span>
+            </label>
+            {full ? (
+              <p role="status" className="text-xs">
+                Save these 200 stamps before placing more.
+              </p>
+            ) : (
+              <p
+                className={
+                  "text-xs leading-relaxed text-muted-foreground md:block " +
+                  (group === "terrain" ? "[@media(max-height:720px)]:hidden" : "hidden")
+                }
+              >
                 {locked === null
                   ? "Random picks a new variation each tap. Choose a thumbnail to repeat it."
                   : "Variation " + (locked + 1) + " stays selected. Tap Random to mix variations."}
               </p>
-            </fieldset>
-          </div>
+            )}
+          </fieldset>
         </div>
       </DialogContent>
     </Dialog>

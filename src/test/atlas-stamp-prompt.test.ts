@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { imageSize } from "image-size";
@@ -11,16 +12,29 @@ import {
   stampKinds,
 } from "@/lib/ek/atlas-stamps";
 
-it("ships 32 separate transparent images and names with no paths sourced from user text", () => {
+it("ships 112 overhead and 16 angled transparent images with unique names and trusted paths", () => {
   const labels = new Set(),
-    images = new Set();
-  for (const view of ["overhead", "angled"] as const)
-    for (const { id } of stampKinds)
+    images = new Set(),
+    hashes = new Set();
+  let overhead = 0;
+  for (const [group, count] of [
+    ["terrain", 4],
+    ["biomes", 12],
+    ["fantasy", 12],
+  ] as const)
+    expect(stampKinds.filter((kind) => kind.group === group)).toHaveLength(count);
+  for (const { id, group } of stampKinds) {
+    const views = group === "terrain" ? (["overhead", "angled"] as const) : (["overhead"] as const);
+    if (group !== "terrain") expect(stampInfo(stampIcon(id, 0, "angled"))).toBeUndefined();
+    for (const view of views)
       for (let i = 0; i < 4; i++) {
         const icon = stampIcon(id, i, view);
         const info = stampInfo(icon)!;
-        expect(info).toMatchObject({ kind: id, variant: i, view });
+        expect(info).toMatchObject({ kind: id, variant: i, view, group });
+        expect(info.image).toBe(`/atlas-stamps/${view}-${id}-${i}.webp`);
+        if (view === "overhead") overhead++;
         const data = readFileSync("public" + info.image);
+        hashes.add(createHash("sha256").update(data).digest("hex"));
         expect(imageSize(data)).toMatchObject({ width: 288, height: 288, type: "webp" });
         expect(data.includes(Buffer.from("ALPH"))).toBe(true);
         labels.add(info.label);
@@ -29,8 +43,11 @@ it("ships 32 separate transparent images and names with no paths sourced from us
         expect([0, 1, 2, 3]).toContain(fresh);
         expect(fresh).not.toBe(i);
       }
-  expect(labels.size).toBe(32);
-  expect(images.size).toBe(32);
+  }
+  expect(overhead).toBe(112);
+  expect(labels.size).toBe(128);
+  expect(images.size).toBe(128);
+  expect(hashes.size).toBe(128);
   expect(stampImage("https://other.invalid")).toBeUndefined();
   expect(stampImage("terrain-overhead-cave-4")).toBeUndefined();
 });

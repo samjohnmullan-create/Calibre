@@ -1,49 +1,298 @@
 import type { Pt } from "./geometry";
 
 export type StampPlacement = { point: Pt; icon: string; scale: number };
-export const stampKinds = [
-  { id: "forest", name: "Forest" },
-  { id: "cave", name: "Cave" },
-  { id: "rocks", name: "Rocks" },
-  { id: "grove", name: "Grove" },
+export const stampGroups = [
+  { id: "terrain", name: "Terrain" },
+  { id: "biomes", name: "Biomes" },
+  { id: "fantasy", name: "Fantasy" },
 ] as const;
-export type StampKind = (typeof stampKinds)[number]["id"];
+export type StampGroup = (typeof stampGroups)[number]["id"];
 export type StampView = "overhead" | "angled";
-export function stampIcon(kind: StampKind, variant: number, view: StampView = "overhead") {
-  return "terrain-" + view + "-" + kind + "-" + variant;
-}
+type Variants = readonly [string, string, string, string];
+type StampFamily = {
+  id: string;
+  name: string;
+  group: StampGroup;
+  overhead: Variants;
+  angled?: Variants;
+};
 
-// One catalogue supplies names to the picker, marker inspector and map builder.
-// Never treat arbitrary icon metadata as a URL, label or model instruction.
-const descriptions = {
-  overhead: {
-    forest: ["Blue pine forest", "Dense oak forest", "Dark fir forest", "Autumn beech forest"],
-    cave: [
+// The order of each row is persisted in map_features.style.icon. Add new
+// identities instead of reusing an old variant when changing the catalogue.
+const families = [
+  {
+    id: "forest",
+    name: "Forest",
+    group: "terrain",
+    overhead: ["Blue pine forest", "Dense oak forest", "Dark fir forest", "Autumn beech forest"],
+    angled: ["Spruce forest", "Old oak forest", "Mixed pine and birch forest", "Fir forest"],
+  },
+  {
+    id: "cave",
+    name: "Cave",
+    group: "terrain",
+    overhead: [
       "Rock fissure cave",
       "Mossy sinkhole cave",
       "Twin cave openings",
       "Root-lined cave opening",
     ],
-    rocks: ["Granite ridge", "Mossy boulder field", "Slate outcrop", "Pale limestone slabs"],
-    grove: ["Leafy grove", "Scattered mixed grove", "Oak grove", "Pine and oak grove"],
+    angled: ["Low limestone cave", "Cliff cleft cave", "Triangular cave mouth", "Round rocky cave"],
   },
-  angled: {
-    forest: ["Spruce forest", "Old oak forest", "Mixed pine and birch forest", "Fir forest"],
-    cave: ["Low limestone cave", "Cliff cleft cave", "Triangular cave mouth", "Round rocky cave"],
-    rocks: ["Slanted crags", "Weathered rock ledges", "Jagged stone spires", "Low boulders"],
-    grove: ["Small oak grove", "Birch grove", "Sunlit broadleaf grove", "Open woodland grove"],
+  {
+    id: "rocks",
+    name: "Rocks",
+    group: "terrain",
+    overhead: ["Granite ridge", "Mossy boulder field", "Slate outcrop", "Pale limestone slabs"],
+    angled: ["Slanted crags", "Weathered rock ledges", "Jagged stone spires", "Low boulders"],
   },
-};
+  {
+    id: "grove",
+    name: "Grove",
+    group: "terrain",
+    overhead: ["Leafy grove", "Scattered mixed grove", "Oak grove", "Pine and oak grove"],
+    angled: ["Small oak grove", "Birch grove", "Sunlit broadleaf grove", "Open woodland grove"],
+  },
+  {
+    id: "dunes",
+    name: "Dunes",
+    group: "biomes",
+    overhead: ["Crescent dunes", "Pale linear dunes", "Orange star dunes", "Golden sand waves"],
+  },
+  {
+    id: "oasis",
+    name: "Oasis",
+    group: "biomes",
+    overhead: ["Crescent oasis", "Twin desert pools", "Palm spring", "Turquoise lagoon oasis"],
+  },
+  {
+    id: "savanna",
+    name: "Savanna",
+    group: "biomes",
+    overhead: [
+      "Scattered acacias",
+      "Umbrella tree stand",
+      "Savanna watering hole",
+      "Stony dry savanna",
+    ],
+  },
+  {
+    id: "badlands",
+    name: "Badlands",
+    group: "biomes",
+    overhead: ["Red sandstone canyons", "Ochre mesa", "Hoodoo pinnacles", "Winding dry canyon"],
+  },
+  {
+    id: "rainforest",
+    name: "Rainforest",
+    group: "biomes",
+    overhead: [
+      "Emerald jungle canopy",
+      "Tropical palm forest",
+      "Crimson flowering rainforest",
+      "Rainforest stream",
+    ],
+  },
+  {
+    id: "marsh",
+    name: "Marsh",
+    group: "biomes",
+    overhead: ["Reed and peat marsh", "Lotus wetland", "Winding sedge marsh", "Rush-lined pools"],
+  },
+  {
+    id: "mangrove",
+    name: "Mangroves",
+    group: "biomes",
+    overhead: [
+      "Mangrove fingers",
+      "Mangrove islets",
+      "Sheltered mangrove pool",
+      "Brackish mangrove channel",
+    ],
+  },
+  {
+    id: "meadow",
+    name: "Meadow",
+    group: "biomes",
+    overhead: ["Daisy meadow", "Poppy meadow", "Lavender meadow", "Buttercup meadow"],
+  },
+  {
+    id: "taiga",
+    name: "Taiga",
+    group: "biomes",
+    overhead: ["Snowy pine canopy", "Snow-dusted firs", "Frozen forest pond", "Rocky snow forest"],
+  },
+  {
+    id: "glacier",
+    name: "Glacier",
+    group: "biomes",
+    overhead: ["Blue ice crevasses", "Glacier tongue", "Glacial moulin", "Fractured ice field"],
+  },
+  {
+    id: "tundra",
+    name: "Tundra",
+    group: "biomes",
+    overhead: ["Ochre lichen tundra", "Tundra melt pools", "Russet heath", "Snow and moss tundra"],
+  },
+  {
+    id: "volcano",
+    name: "Volcano",
+    group: "biomes",
+    overhead: ["Lava lake crater", "Basalt fissures", "Twin volcanic vents", "Winding lava flow"],
+  },
+  {
+    id: "crystals",
+    name: "Crystals",
+    group: "fantasy",
+    overhead: [
+      "Sapphire crystal blades",
+      "Amethyst geode",
+      "Emerald crystal cluster",
+      "Amber crystal spires",
+    ],
+  },
+  {
+    id: "mushrooms",
+    name: "Mushrooms",
+    group: "fantasy",
+    overhead: [
+      "Crimson giant toadstools",
+      "Luminous blue mushrooms",
+      "Violet shelf fungi",
+      "Golden giant chanterelles",
+    ],
+  },
+  {
+    id: "worldtree",
+    name: "World tree",
+    group: "fantasy",
+    overhead: [
+      "Golden world tree",
+      "Silver moon tree",
+      "Giant blossom tree",
+      "Luminous teal sacred oak",
+    ],
+  },
+  {
+    id: "skyisle",
+    name: "Sky isles",
+    group: "fantasy",
+    overhead: [
+      "Floating forest isle",
+      "Snowy sky island",
+      "Levitating crystal isle",
+      "Shattered floating isles",
+    ],
+  },
+  {
+    id: "ruins",
+    name: "Ruins",
+    group: "fantasy",
+    overhead: [
+      "Vine-covered ruined walls",
+      "Ruined amphitheatre",
+      "Fallen courtyard columns",
+      "Sunken jungle ruins",
+    ],
+  },
+  {
+    id: "henges",
+    name: "Henges",
+    group: "fantasy",
+    overhead: [
+      "Standing stone ring",
+      "Double stone circle",
+      "Broken heather henge",
+      "Obsidian stone circle",
+    ],
+  },
+  {
+    id: "portal",
+    name: "Portals",
+    group: "fantasy",
+    overhead: ["Blue vortex portal", "Violet void gate", "Emerald whirlpool portal", "Solar gate"],
+  },
+  {
+    id: "altar",
+    name: "Altars",
+    group: "fantasy",
+    overhead: ["Flame altar", "Obsidian crystal altar", "Mossy blossom altar", "Marble sun altar"],
+  },
+  {
+    id: "fossil",
+    name: "Fossils",
+    group: "fantasy",
+    overhead: [
+      "Horned dragon skull",
+      "Dragon ribs and spine",
+      "Coiled dragon fossil",
+      "Long-snouted dragon skull",
+    ],
+  },
+  {
+    id: "nest",
+    name: "Nests",
+    group: "fantasy",
+    overhead: [
+      "Ruby dragon eggs",
+      "Turquoise dragon eggs",
+      "Golden dragon nest",
+      "Violet dragon nest",
+    ],
+  },
+  {
+    id: "rift",
+    name: "Rifts",
+    group: "fantasy",
+    overhead: [
+      "Violet rift",
+      "Emerald lightning chasm",
+      "Starry void fissure",
+      "Burning crimson rift",
+    ],
+  },
+  {
+    id: "blight",
+    name: "Blight",
+    group: "fantasy",
+    overhead: [
+      "Ash-grey deadwood",
+      "Ghost light forest",
+      "Blood-red brambles",
+      "Blighted spectral wood",
+    ],
+  },
+] as const satisfies readonly StampFamily[];
+export type StampKind = (typeof families)[number]["id"];
+export const stampKinds = families.map(({ id, name, group }) => ({ id, name, group }));
+export function stampIcon(kind: StampKind, variant: number, view: StampView = "overhead") {
+  return "terrain-" + view + "-" + kind + "-" + variant;
+}
+
+// One fixed, trusted vocabulary for thumbnails, the inspector and generation.
+// Unknown icons cannot supply URLs, labels or instructions to the renderer.
 const catalogue = new Map<
   string,
-  { kind: StampKind; name: string; label: string; image: string; view: StampView; variant: number }
+  {
+    kind: StampKind;
+    group: StampGroup;
+    name: string;
+    label: string;
+    image: string;
+    view: StampView;
+    variant: number;
+  }
 >();
-for (const { id, name } of stampKinds) {
+for (const family of families) {
+  const { id, name, group } = family;
   for (const view of ["overhead", "angled"] as const) {
-    descriptions[view][id].forEach((label, variant) => {
+    const variants =
+      view === "overhead" ? family.overhead : "angled" in family ? family.angled : undefined;
+    variants?.forEach((label, variant) => {
       catalogue.set(stampIcon(id, variant, view), {
         kind: id,
         name,
+        group,
         label,
         view,
         variant,

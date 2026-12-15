@@ -1,7 +1,7 @@
 import type { clientFromRequest } from "./user-client.server";
 import { pointInPolygon, type Pt } from "../geometry";
 import { readAllPages } from "../pagination";
-import { stampInfo } from "../atlas-stamps";
+import { stampInfo, type StampGroup } from "../atlas-stamps";
 
 type Db = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
 type Crop = { x0: number; y0: number; x1: number; y1: number };
@@ -47,6 +47,8 @@ export async function terrainStampPrompt(
     layers.data.filter((l) => l.visible && l.category !== "fog").map((l) => l.id),
   );
   const groups = new Map<string, number[][]>();
+  const subjects = new Set<StampGroup>();
+  let ruins = false;
   for (const row of rows) {
     if (row.layer_id !== null && !allowed.has(row.layer_id)) continue;
     const style = row.style as { icon?: string; marker_scale?: number } | null;
@@ -65,7 +67,13 @@ export async function terrainStampPrompt(
       typeof style?.marker_scale === "number" && Number.isFinite(style.marker_scale)
         ? Math.max(0.5, Math.min(4, style.marker_scale))
         : 1;
-    const key = info.name + " / " + info.label;
+    // Decide the rules only after visibility, crop and coastline checks. A
+    // hidden landmark must not influence the rendering of another area.
+    subjects.add(info.group);
+    if (info.kind === "ruins") ruins = true;
+    const prefix =
+      info.group === "biomes" ? "Biome / " : info.group === "fantasy" ? "Fantasy / " : "";
+    const key = prefix + info.name + " / " + info.label;
     const list = groups.get(key) ?? [];
     list.push([
       +((x - x0) / (x1 - x0)).toFixed(5),
@@ -89,8 +97,17 @@ export async function terrainStampPrompt(
       ),
     ];
   });
-  return (
-    "Registered natural terrain. Each named group contains [x,y,relative prominence] in this image, normalized from top left. Preserve positions, blend these features into the terrain, and respect water and elevation. Use natural dimensions at map scale. Keep tiny caves invisible at continental scale. Never print these labels or icons. Terrain placements never authorize any buildings or settlements. " +
-    JSON.stringify(Object.fromEntries(entries))
-  );
+  return [
+    "Registered terrain. Each group lists [x,y,relative prominence] in this image, normalized from top left. Match these positions and preserve coastlines, rivers and elevation.",
+    subjects.has("biomes") &&
+      "Blend each biome into the local vegetation, soil and relief. Merge nearby matching patches with irregular, gradual transitions. Avoid hard borders or repeated tiles.",
+    subjects.has("fantasy") &&
+      "Show fantasy landmarks only at their listed locations. Integrate each into the landscape, matching the overhead view, light and shadows. Keep every listed instance distinct. Do not invent extra landmarks.",
+    ruins &&
+      "Limit registered ruins to weathered stone traces embedded in the ground. Leave them uninhabited.",
+    "Use real dimensions at map scale. Omit subpixel details on world and continental maps. Never enlarge small features to icon size or print these labels. Stamps never authorize buildings, settlements or roads.",
+    JSON.stringify(Object.fromEntries(entries)),
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
