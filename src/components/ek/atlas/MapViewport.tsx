@@ -24,7 +24,7 @@ export const MapViewport = forwardRef<ViewportApi, {
   /** Rendered beneath the map image in the same pixel space (e.g. dimmed parent map for edge context). */
   behind?: ReactNode; animating?: boolean;
   placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
-  onObjectStart?: (point: Pt) => boolean; onObjectMove?: (point: Pt) => void;
+  onObjectStart?: (point: Pt, held: boolean) => boolean; onObjectMove?: (point: Pt) => void;
   onObjectEnd?: (point: Pt) => void; onObjectCancel?: () => void;
 }>(function MapViewport({ imageUrl, W, H, initialView, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
   const el = useRef<HTMLDivElement>(null);
@@ -114,12 +114,37 @@ export const MapViewport = forwardRef<ViewportApi, {
   }, [zoomAt, setView]);
 
 
+  const hold = useRef<number | undefined>(undefined);
+  const startObject = useRef(onObjectStart);
+  startObject.current = onObjectStart;
+  function clearHold() {
+    window.clearTimeout(hold.current);
+    hold.current = undefined;
+  }
+  function cancelGesture() {
+    clearHold();
+    if (objectGesture.current) onObjectCancel?.();
+    objectGesture.current = false;
+    pointers.current.clear();
+    gesture.current = null;
+  }
+  useEffect(() => clearHold, []);
   function onPointerDown(e: React.PointerEvent) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pts = [...pointers.current.values()];
-    if (pts.length === 1) { gesture.current = { moved: false, startX: e.clientX, startY: e.clientY, startView: viewRef.current }; objectGesture.current = onObjectStart?.(toNorm(e.clientX, e.clientY)) ?? false; }
+    clearHold();
+    if (pts.length === 1) { gesture.current = { moved: false, startX: e.clientX, startY: e.clientY, startView: viewRef.current };
+      const point = toNorm(e.clientX, e.clientY);
+      objectGesture.current = onObjectStart?.(point, false) ?? false;
+      if (!objectGesture.current && onObjectStart && !placementMode && !singleTapMode) {
+        hold.current = window.setTimeout(() => {
+          if (gesture.current && !gesture.current.moved && pointers.current.size === 1)
+            objectGesture.current = startObject.current?.(point, true) ?? false;
+        }, 400);
+      }
+    }
     else if (pts.length === 2) {
       if (objectGesture.current) onObjectCancel?.(); objectGesture.current = false;
       const r = el.current!.getBoundingClientRect();
@@ -142,13 +167,14 @@ export const MapViewport = forwardRef<ViewportApi, {
       setView({ k, x: mid.x - (g.mid.x - g.startView.x) * f, y: mid.y - (g.mid.y - g.startView.y) * f });
     } else if (pts.length === 1) {
       const dx = e.clientX - g.startX, dy = e.clientY - g.startY;
-      if (!g.moved && Math.hypot(dx, dy) > 6) g.moved = true;
+      if (!g.moved && Math.hypot(dx, dy) > 6) { clearHold(); g.moved = true; }
       if (g.moved && objectGesture.current) onObjectMove?.(toNorm(e.clientX, e.clientY));
       else if (g.moved && !placementMode) setView({ ...g.startView, x: g.startView.x + dx, y: g.startView.y + dy });
     }
   }
   function onPointerUp(e: React.PointerEvent) {
     const g = gesture.current;
+    clearHold();
     const wasSingle = pointers.current.size === 1;
     pointers.current.delete(e.pointerId);
     if (pointers.current.size === 0) {
@@ -169,7 +195,9 @@ export const MapViewport = forwardRef<ViewportApi, {
 
   return (
     <div ref={el} className={"map-stage relative h-full w-full overflow-hidden bg-canvas " + (className ?? "")} style={{ cursor: cursor ?? "grab" }}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => onHover?.(null)} onPointerCancel={() => { if (objectGesture.current) onObjectCancel?.(); objectGesture.current = false; pointers.current.clear(); gesture.current = null; }}>
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={() => onHover?.(null)} onPointerCancel={cancelGesture}
+      onLostPointerCapture={e => { if (pointers.current.has(e.pointerId)) cancelGesture(); }}
+      onContextMenu={e => { if (pointers.current.size) e.preventDefault(); }}>
       <div className="absolute left-0 top-0 origin-top-left" style={{ width: W, height: H, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transition: animating ? "transform 420ms cubic-bezier(.4,0,.2,1)" : undefined }}>
         {behind}
         {imageUrl && <img src={imageUrl} alt="" draggable={false} width={W} height={H} className="pointer-events-none relative block h-full w-full max-w-none select-none" />}

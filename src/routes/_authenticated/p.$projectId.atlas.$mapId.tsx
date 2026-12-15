@@ -470,7 +470,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const regionParent = features.find((f) => f.id === regionParentId && f.kind === "area") ?? null;
   const markerEditable = !!selectedF && canEditMarker(selectedF, layers, canReadSecrets && mode === "edit");
   const inspectorVisible = !globeOpen && !!selectedF && tool === "select" && !picker && !inspectorCollapsed;
-  useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); setMarkerPreview(null); markerDrag.current = null; }, [selected]);
+  useEffect(() => { setInspectorCollapsed(features.find(f => f.id === selected)?.kind === "marker" && newId !== selected); if (!selected || markerDrag.current?.feature.id !== selected) cancelMarkerEdit(); }, [selected]);
   const nameOf = (f: Feature) => (f.lore_entry_id ? lore.find((e) => e.id === f.lore_entry_id)?.name : null) ?? f.label ?? "";
 
   const yearsAll = [...features.filter(f=>featureYearAllowed(f,permittedLore,null,canReadSecrets)).flatMap(f=>[f.valid_from,f.valid_to]),...projectedLore.filter(e=>features.some(f=>f.lore_entry_id===e.id&&featureYearAllowed(f,permittedLore,null,canReadSecrets))).flatMap(e=>[e.start_year,e.end_year]),year].filter((y): y is number => typeof y==="number"&&Number.isFinite(y));
@@ -539,8 +539,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   async function redo() { const op = future[0]; if (!op || !historyAllowed(op)) return; markerSaving.current = true; setMarkerBusy(true); try { await store.apply(op); setFuture(future.slice(1)); setPast([...past, op]); } catch (e) { toast.error((e as Error).message); } finally { markerSaving.current = false; setMarkerBusy(false); } }
 
   function cancelMarkerEdit() { markerDrag.current = null; setMarkerPreview(null); }
-  async function saveMarker(op: Op) {
-    if (!selectedF || !markerEditable || markerSaving.current) return;
+  async function saveMarker(op: Op, target = selectedF) {
+    if (!target || !canEditMarker(target, layers, canReadSecrets && mode === "edit") || markerSaving.current) return;
     if (op.t === "update" && op.after.layer_id && !markerLayers(layers, lens).some(l => l.id === op.after.layer_id)) return;
     markerSaving.current = true; setMarkerBusy(true);
     try {
@@ -551,11 +551,29 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     } catch (e) { toast.error(`Marker was not saved: ${(e as Error).message}`); }
     finally { markerSaving.current = false; setMarkerBusy(false); cancelMarkerEdit(); }
   }
-  function startMarkerDrag(p: Pt) {
-    if (elev.editActive || !selectedF || !markerEditable || markerSaving.current || tool !== "select" || inspectorVisible || markerPreview) return false;
-    const k = api.current?.getView().k ?? 1;
-    if (!hitTestAll(visible, p, W, H, k).some(f => f.id === selectedF.id)) return false;
-    markerDrag.current = { feature: selectedF, start: p }; return true;
+  function savePosition(feature: Feature, point: Pt) {
+    const current = visible.find(f => f.id === feature.id);
+    if (!current || current.updated_at !== feature.updated_at || !canEditMarker(current, layers, canReadSecrets && mode === "edit")) {
+      cancelMarkerEdit();
+      toast.info("The marker changed or is locked. Move it again.");
+      return;
+    }
+    void saveMarker({ t: "update", id: current.id, before: { geometry: current.geometry }, after: { geometry: [point] } }, current);
+  }
+  function startMarkerDrag(p: Pt, held: boolean) {
+    if (globeOpen || workspaceBlocked || picker || elev.editActive || markerSaving.current || tool !== "select") return false;
+    const hits = hitTestAll(visible, p, W, H, api.current?.getView().k ?? 1);
+    const feature = held ? hits.find(f => f.kind === "marker") : hits.find(f => f.id === selected && !inspectorVisible);
+    if (!feature || !canEditMarker(feature, layers, canReadSecrets && mode === "edit")) return false;
+    markerDrag.current = { feature, start: p };
+    if (held) {
+      setNewId(null);
+      setSelected(feature.id);
+      setInspectorCollapsed(true);
+      setCommandsOpen(false);
+      setMarkerPreview(feature);
+    }
+    return true;
   }
   function moveMarker(p: Pt) {
     const d = markerDrag.current; if (!d) return;
@@ -564,7 +582,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   function endMarkerDrag(p: Pt) {
     const d = markerDrag.current; if (!d) return;
     markerDrag.current = null;
-    void saveMarker({ t: "update", id: d.feature.id, before: { geometry: d.feature.geometry }, after: { geometry: [movedMarker(d.feature.geometry[0], d.start, p)] } });
+    savePosition(d.feature, movedMarker(d.feature.geometry[0], d.start, p));
   }
   useEffect(() => {
     const escape = (e: KeyboardEvent) => { if (!globeOpen && e.key === "Escape") cancelMarkerEdit(); };
@@ -998,7 +1016,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       if (!entry) continue;
       const entryId = entry.id;
       globePlaces.push({
-        id: f.id, name: entry.name, kind: entry.type, point: f.geometry[0], artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
+        id: f.id, name: entry.name, kind: entry.type, point: f.geometry[0],
+        moveTo: !workspaceBlocked && !markerBusy && canEditMarker(f, layers, canReadSecrets && mode === "edit") ? point => savePosition(f, point) : undefined, artwork: tokenPath(entry.properties) ?? bannerPath(entry.properties),
         open: () => navigate({ to: "/p/$projectId/lore/$entryId", params: { projectId, entryId } }),
         inspect:()=>{if(workspaceBlocked)return;switchAtlasView("all");setNewId(null);setSelected(f.id);setInspectorCollapsed(false);setCommandsOpen(false);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));},
       });
@@ -1154,7 +1173,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
             </Select>}
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
-              {group==="select"&&<div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Select a place or boundary directly on the map.</p><div className="grid grid-cols-2 gap-1.5">{globeOpen?<><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("places")}>Find places</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("regions")}>Boundaries</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("survey")}>Inspect surface</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("journey")}>Measure distance</Button></>:<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button>}<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Plan journey</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"trade"})}>Trade</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"ecology"})}>Ecology</Button></div><details className="rounded border p-2"><summary className="cursor-pointer py-1 text-xs font-medium">Search all Atlas tools</summary><AtlasTaskMenu surface={globeOpen?"globe":"flat"} canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={workspaceBlocked}/></details></div>}
+              {group==="select"&&<div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Tap to select a place or boundary. Hold a pin, then drag to move it.</p><div className="grid grid-cols-2 gap-1.5">{globeOpen?<><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("places")}>Find places</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("regions")}>Boundaries</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("survey")}>Inspect surface</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("journey")}>Measure distance</Button></>:<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button>}<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Plan journey</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"trade"})}>Trade</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"ecology"})}>Ecology</Button></div><details className="rounded border p-2"><summary className="cursor-pointer py-1 text-xs font-medium">Search all Atlas tools</summary><AtlasTaskMenu surface={globeOpen?"globe":"flat"} canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={workspaceBlocked}/></details></div>}
               {!globeOpen&&group === "place" && <>
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 <details className="w-full rounded border p-2"><summary className="cursor-pointer min-h-9 flex items-center text-sm font-medium">Create new lore or annotation</summary><div className="flex flex-wrap gap-1">{PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}{(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}</div></details>

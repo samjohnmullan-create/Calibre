@@ -131,8 +131,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (!image) return new Response("Choose a PNG, JPEG or WebP region reference under 12 MB.", { status: 400 });
     parts.push(
       `The input image is a cropped region of the parent map${placeName ? ` showing ${placeName}` : ""}. Redraw it as a far more detailed close-up map of the SAME area.`,
-      "MUST keep every coastline, lake, river course, mountain range and forest edge in exactly the same position and shape as the input; you may only ADD finer detail (smaller streams, hills, groves, fields, paths) between them. Do not move, add or remove major features.",
-      "Any coloured dots or lines in the input are placement guides for existing places — keep a fitting feature at those exact spots but do not draw the guide marks themselves.",
+      "MUST keep every coastline, lake, river course, mountain range and forest edge in exactly the same position and shape as the input; add finer terrain detail AND the requested lore features, including settlements missing from the parent image. Do not move or remove existing geography.",
+      "Coloured dots and lines are placement guides. Follow the registered artwork flags when supplied. Remove guide marks and codes from the finished image.",
       placeSummary && `About this place: ${placeSummary}`, context && `Nearby lore: ${context}`, brief && `Creator's brief: ${brief}`,
     );
     const detailRaw=form.get("detail_context");

@@ -18,7 +18,7 @@ import {pointInPolygon,type Pt} from "@/lib/ek/geometry";
 import {globeBoundaryPaths} from "@/lib/ek/globe-boundaries";
 export type GlobeRegion={id:string;name:string;geometry:Pt[];note?:string|null;color?:string;dashed:boolean;open:()=>void};
 export type GlobePanel="places"|"survey"|"journey"|"regions"|"circulation"|"seasonalWater"|null;
-export type GlobePlace={id:string;name:string;point:Pt;artwork?:string;kind?:string;open:()=>void;inspect?:()=>void};
+export type GlobePlace={id:string;name:string;point:Pt;artwork?:string;kind?:string;open:()=>void;inspect?:()=>void;moveTo?:(point:Pt)=>void};
 function PlaceIcon({artwork}:{artwork?:string}){const {data:url}=useSignedUrl(artwork);const [failed,setFailed]=useState<string>();return url&&url!==failed?<img src={url} alt="" draggable={false} onError={()=>setFailed(url)} className="h-full w-full object-contain p-0.5"/>:<MapPin className="h-4 w-4"/>;}
 const clampZoom=(z:number)=>Math.min(2.5,Math.max(.75,z));
 const coord=(p:Pt,fit:Pt)=>{const [lon,lat]=globeCoordinates(p,fit);return Math.abs(lat).toFixed(1)+"°"+(lat<0?" S":" N")+" · "+Math.abs(lon).toFixed(1)+"°"+(lon<0?" W":" E");};
@@ -51,7 +51,7 @@ export function GlobePreview({imageUrl,imageError,reducedMotion,places,regions=[
  useEffect(()=>{if(ready&&survey)renderer.current?.setWeatherSeason(seasonalEnabled&&seasonalAvailable?seasonalPhase:null,seasonalField);},[ready,survey,seasonalEnabled,seasonalAvailable,seasonalPhase,seasonalField]);
  useEffect(()=>{const engine=renderer.current;if(!ready||!engine)return;engine.draw(view,elapsed.current,weatherVisible);if(!moving)return;let frame=0,last:number|null=null;const draw=(now:number)=>{if(last===null)last=now;const step=now-last;if(step>=32){last=now;elapsed.current+=Math.min(step,65)/1000*weatherSpeed;engine.draw(view,elapsed.current,weatherVisible);}frame=requestAnimationFrame(draw);};frame=requestAnimationFrame(draw);return()=>cancelAnimationFrame(frame);},[moving,ready,weatherVisible,size,survey,activeSurface,view,seasonalField,weatherSpeed]);
  function choose(point:Pt){if(panel==="journey"){setJourney(old=>old.length===2?[point]:[...old,point]);}else{setProbe(point);setPanel("survey");} }
- function down(e:PointerEvent<HTMLCanvasElement>){if(e.button!==0||!ready||pointers.current.size>=2)return;e.currentTarget.setPointerCapture(e.pointerId);pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.current.size===1){tap.current={id:e.pointerId,x:e.clientX,y:e.clientY};moved.current=false;}else{moved.current=true;tap.current=null;}}
+ function down(e:PointerEvent<HTMLCanvasElement>){cancelPin();if(e.button!==0||!ready||pointers.current.size>=2)return;e.currentTarget.setPointerCapture(e.pointerId);pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.current.size===1){tap.current={id:e.pointerId,x:e.clientX,y:e.clientY};moved.current=false;}else{moved.current=true;tap.current=null;}}
  function move(e:PointerEvent<HTMLCanvasElement>){const old=pointers.current.get(e.pointerId);if(!old)return;const next={x:e.clientX,y:e.clientY};const other=[...pointers.current.entries()].find(([id])=>id!==e.pointerId)?.[1];pointers.current.set(e.pointerId,next);if(other){const before=Math.hypot(old.x-other.x,old.y-other.y),after=Math.hypot(next.x-other.x,next.y-other.y);if(before>8&&after>8)setView(v=>({...v,zoom:clampZoom(v.zoom*after/before)}));return;}if(tap.current&&Math.hypot(next.x-tap.current.x,next.y-tap.current.y)>6)moved.current=true;if(!moved.current)return;setView(v=>turnGlobe(v,(old.x-next.x)/globeRadius(size.width,size.height,v.zoom),(next.y-old.y)/globeRadius(size.width,size.height,v.zoom)));}
  function up(e:PointerEvent<HTMLCanvasElement>){const candidate=tap.current;const single=pointers.current.size===1;pointers.current.delete(e.pointerId);tap.current=null;if(single&&candidate?.id===e.pointerId&&!moved.current&&fit&&(panel==="survey"||panel==="journey"||panel==="regions"||panel===null)){const b=e.currentTarget.getBoundingClientRect(),r=globeRadius(size.width,size.height,view.zoom),p=pointFromGlobe((e.clientX-b.left-b.width/2)/r,(b.height/2-e.clientY+b.top)/r,view,fit);if(p){if(panel==="regions"||panel===null){const hits=showRegions?regions.filter(r=>pointInPolygon(p,r.geometry)):[];if(hits.length){setPanel("regions");setSelectedRegion(hits.length===1?hits[0]!.id:null);}else if(panel==="regions")setSelectedRegion(null);}else choose(p);}}}
  const zoom=(n:number)=>setView(v=>({...v,zoom:clampZoom(v.zoom*n)}));
@@ -60,6 +60,51 @@ export function GlobePreview({imageUrl,imageError,reducedMotion,places,regions=[
  const seasonalSample=survey&&probe&&seasonalField?sampleSeasonalGlobe(survey,seasonalField,probe):null;
  const angle=journey.length===2&&fit?greatCircleAngle(journey[0],journey[1],fit)*180/Math.PI:null,mode=TRAVEL.find(t=>t.id===travel)??TRAVEL[0];
  const position=(p:Pt)=>{if(!fit)return null;const pr=projectOnGlobe(p,view,fit),left=size.width/2+pr.x*radius,top=size.height/2-pr.y*radius;return pr.depth>.06&&left>10&&top>10&&left<size.width-10&&top<size.height-10?{left,top}:null;};
+ const pin = useRef<{id:string;pointer:number;x:number;y:number;timer:number;held:boolean;moved:boolean}|null>(null);
+ const [ghost,setGhost]=useState<{id:string;dx:number;dy:number}|null>(null);
+ const ignoreClick=useRef(false);
+ function cancelPin(){
+   if(pin.current) window.clearTimeout(pin.current.timer);
+   pin.current=null;
+   setGhost(null);
+ }
+ useEffect(()=>{
+   const cancel=(e:KeyboardEvent)=>{if(e.key==="Escape")cancelPin();};
+   window.addEventListener("keydown",cancel);
+   return ()=>{window.removeEventListener("keydown",cancel);if(pin.current)window.clearTimeout(pin.current.timer);};
+ },[]);
+ function pinDown(e:PointerEvent<HTMLButtonElement>,p:GlobePlace){
+   ignoreClick.current=false;
+   if(pin.current || pointers.current.size){cancelPin();return;}
+   if(!p.moveTo || e.button!==0 || !e.isPrimary)return;
+   e.currentTarget.setPointerCapture(e.pointerId);
+   const d={id:p.id,pointer:e.pointerId,x:e.clientX,y:e.clientY,timer:0,held:false,moved:false};
+   pin.current=d;
+   d.timer=window.setTimeout(()=>{
+     d.held=true;
+     ignoreClick.current=true;
+     setGhost({id:p.id,dx:0,dy:0});
+   },400);
+ }
+ function pinMove(e:PointerEvent<HTMLButtonElement>){
+   const d=pin.current;
+   if(!d||d.pointer!==e.pointerId)return;
+   const dx=e.clientX-d.x,dy=e.clientY-d.y;
+   if(!d.moved&&Math.hypot(dx,dy)<=6)return;
+   ignoreClick.current=true;
+   if(!d.held){cancelPin();return;}
+   d.moved=true;
+   setGhost({id:d.id,dx,dy});
+ }
+ function pinUp(e:PointerEvent<HTMLButtonElement>,p:GlobePlace){
+   const d=pin.current;
+   if(!d||d.pointer!==e.pointerId)return;
+   cancelPin();
+   if(!fit||!d.held||!d.moved||d.id!==p.id||!p.moveTo)return;
+   const origin=projectOnGlobe(p.point,view,fit);
+   const point=pointFromGlobe(origin.x+(e.clientX-d.x)/radius,origin.y-(e.clientY-d.y)/radius,view,fit);
+   if(point){p.moveTo(point);if(selected===p.id)setProbe(point);}
+ }
  const selectPanel=(value:typeof panel)=>setPanel(p=>p===value?null:value);
  const displayControls=<div className="space-y-2"><label className="flex flex-1 min-w-0 items-center gap-2 text-xs"><span className="shrink-0">Surface</span><select aria-label="Globe surface" value={activeSurface} onChange={e=>setSurface(e.target.value as GlobeSurface)} className="min-h-11 min-w-0 flex-1 rounded border bg-background px-2">{GLOBE_SURFACES.map(s=><option key={s.id} value={s.id} disabled={s.id!=="artwork"&&(!modelReady||(s.id==="elevation"&&!survey?.hasElevation))}>{s.label}</option>)}</select></label><p className="text-sm font-medium">Globe display</p><p className="text-xs text-muted-foreground">Master visibility for this globe. Use Layers for individual map layers.</p>
  <label className="flex items-center gap-2 min-h-10 text-sm"><input type="checkbox" checked={showPlaces} onChange={e=>setShowPlaces(e.target.checked)}/>Place markers</label>
@@ -78,7 +123,10 @@ export function GlobePreview({imageUrl,imageError,reducedMotion,places,regions=[
  {fit&&showRegions&&boundaries.length>0&&<svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true">
  {boundaries.map(({region:r,paths})=>{const d=paths.map(path=>path.map(([x,y],i)=>(i?"L":"M")+(size.width/2+x*radius).toFixed(2)+" "+(size.height/2-y*radius).toFixed(2)).join(" ")).join(" ");return <g key={r.id}><path d={d} fill="none" stroke="#18232e" strokeWidth={3.5} strokeOpacity={.8} strokeLinejoin="round" strokeDasharray={r.dashed?"6 4":undefined}/><path d={d} fill="none" stroke={r.id===selectedRegion?"#ffffff":r.color??"#f8d99a"} strokeWidth={r.id===selectedRegion?2.8:1.8} strokeLinejoin="round" strokeDasharray={r.dashed?"6 4":undefined}/></g>;})}
  </svg>}
- {fit&&showPlaces&&permitted.slice(0,1000).map(p=>{const pos=position(p.point);return pos&&<button key={p.id} type="button" title={p.name} aria-label={"Select "+p.name} onClick={()=>{focus(p);setPanel("places");}} className="group absolute grid h-10 w-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-white focus-visible:ring-2 focus-visible:ring-sky-200" style={pos}><span className={"grid h-8 w-8 place-items-center overflow-hidden rounded-full border bg-slate-950/85 shadow-lg "+(selected===p.id?"border-sky-300 ring-2 ring-sky-400":"border-white/50")}><PlaceIcon artwork={p.artwork}/></span><span className={"pointer-events-none absolute bottom-full z-10 max-w-32 truncate rounded bg-slate-950 px-2 py-1 text-xs "+(selected===p.id?"block":"hidden group-hover:block group-focus-visible:block")}>{p.name}</span></button>;})}
+ {fit&&showPlaces&&permitted.slice(0,1000).map(p=>{const pos=position(p.point),drag=ghost?.id===p.id?ghost:null;return pos&&<button key={p.id} type="button" title={p.moveTo?p.name+" · Hold and drag to move":p.name} aria-label={"Select "+p.name}
+ onPointerDown={e=>pinDown(e,p)} onPointerMove={pinMove} onPointerUp={e=>pinUp(e,p)}
+ onPointerCancel={cancelPin} onLostPointerCapture={cancelPin} onContextMenu={e=>{if(p.moveTo)e.preventDefault();}}
+ onClick={e=>{if(e.detail&&ignoreClick.current)return;focus(p);setPanel("places");}} className="group touch-none select-none absolute grid h-10 w-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-white focus-visible:ring-2 focus-visible:ring-sky-200" style={drag?{left:pos.left+drag.dx,top:pos.top+drag.dy,zIndex:20,cursor:"grabbing"}:pos}><span className={"grid h-8 w-8 place-items-center overflow-hidden rounded-full border bg-slate-950/85 shadow-lg "+(drag||selected===p.id?"border-sky-300 ring-2 ring-sky-400":"border-white/50")}><PlaceIcon artwork={p.artwork}/></span><span className={"pointer-events-none absolute bottom-full z-10 max-w-32 truncate rounded bg-slate-950 px-2 py-1 text-xs "+(selected===p.id?"block":"hidden group-hover:block group-focus-visible:block")}>{p.name}</span></button>;})}
  {probe&&panel==="survey"&&(()=>{const pos=position(probe);return pos&&<span style={pos} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-sky-600 h-4 w-4"/>;})()}
  {panel==="journey"&&journey.map((p,i)=>{const pos=position(p);return pos&&<span key={i} style={pos} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-700 border border-white px-2 text-white text-xs">{i?"B":"A"}</span>;})}
  {(!ready||problem)&&<div className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-slate-200" role="status">{problem||"Loading globe artwork…"}</div>}
