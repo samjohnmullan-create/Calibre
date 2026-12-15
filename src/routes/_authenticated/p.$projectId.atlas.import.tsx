@@ -1,3 +1,4 @@
+import {BlankMapForm} from "@/components/ek/atlas/BlankMapForm";
 import {readResolvedAtlasLore} from "@/lib/ek/geographic-realm-data";
 import {applyReviewedWaterNames} from "@/lib/ek/atlas-named-water";
 import {readNamedWorldImport,prepareNamedImportLayers,saveNamedWorldFeatures} from "@/lib/ek/atlas-named-world-import-data";
@@ -33,7 +34,7 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/import")({
   staticData: { sitemap: false },
-  validateSearch: (s: Record<string, unknown>): { mapId?: string; parent?: string; create?: boolean } => ({ ...(s.create === true || s.create === "true" ? { create: true } : {}), ...(typeof s.mapId === "string" ? { mapId: s.mapId } : {}), ...(typeof s.parent === "string" ? { parent: s.parent } : {}) }),
+  validateSearch: (s: Record<string, unknown>): { mapId?: string; parent?: string; create?: boolean; blank?: boolean } => ({ ...(s.blank===true||s.blank==="true"?{blank:true}:{}), ...(s.create === true || s.create === "true" ? { create: true } : {}), ...(typeof s.mapId === "string" ? { mapId: s.mapId } : {}), ...(typeof s.parent === "string" ? { parent: s.parent } : {}) }),
   head: () => ({ meta: [{"title": "Map builder — Forge & Ink"}, {"name": "description", "content": "Create or import a world map and connect it to your atlas."}, {"property": "og:title", "content": "Map builder — Forge & Ink"}, {"property": "og:description", "content": "Create or import a world map and connect it to your atlas."}, {"property": "og:type", "content": "website"}, {"name": "twitter:card", "content": "summary_large_image"}] }),
   component: ImportWizard,
 });
@@ -42,7 +43,7 @@ const scaleToType: Record<string, string> = { world: "world", continent: "contin
 
 function ImportWizard() {
   const { projectId } = Route.useParams();
-  const { mapId: editId, parent: parentParam, create } = Route.useSearch();
+  const { mapId: editId, parent: parentParam, create, blank } = Route.useSearch();
   const { data: maps = [] } = useMaps(projectId);
   const { data: realms = [] } = useRealms(projectId);
   const { data: lore = [] } = useLoreIndex(projectId);
@@ -277,6 +278,8 @@ function ImportWizard() {
     }finally{finishing.current=false;}
   }
 
+  if (blank && !editId && !parentParam) return <BlankMapForm projectId={projectId}/>;
+
   const next = () => setStep(current => adjacentAtlasImportStep(steps, current, 1));
   const back = () => setStep(current => adjacentAtlasImportStep(steps, current, -1));
 
@@ -292,6 +295,7 @@ function ImportWizard() {
           {step !== "source" && <p className="mt-1 text-sm text-muted-foreground">{step === "review" ? "Check the map and its links, then save it to your Atlas." : step === "position" ? "Choose where this map sits inside its parent." : step === "align" ? "Match landmarks for a more accurate fit, or continue without them." : "Confirm its name, world and lore link in one place."}</p>}
           {step === "source" && !building && <p className="mt-1 text-sm text-muted-foreground">Choose your image, add its details, then save it to your Atlas.</p>}
         </div>
+        {!editId && !parentParam && step === "source" && <Button asChild variant="outline"><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{blank:true}}>Draw a world</Link></Button>}
         {!editId && step === "source" && <Button variant="ghost" size="sm" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ ...(parentParam ? { parent: parentParam } : {}), ...(!building ? { create: true } : {}) }}>{building ? "Import an existing map" : "Create a map with Spark"}</Link></Button>}
       </div>
       {!(building && step === "source") && <nav aria-label="Map save progress" className="mt-4"><ol className="flex flex-wrap gap-2 text-xs">
@@ -366,7 +370,7 @@ function ImportWizard() {
              {gen?.worldPlan?.generationOverlays?.namedSites&&<p>{gen.worldPlan.generationOverlays.namedSites.items.filter(s=>s.point).length} reviewed named sites will import as linked map markers. Unresolved sites remain in lore.</p>}
              {!!gen?.worldPlan?.generationOverlays?.lorePlacements?.items.length&&<p>{gen.worldPlan.generationOverlays.lorePlacements.items.length} linked lore placements with historical validity will be imported. Their selected world calendar must match this map.</p>}
             <p>{loreId ? `Linked to ${lore.find((e) => e.id === loreId)?.name ?? name}` : createLore ? "A new lore entry will be created" : "No lore link"}</p>
-            <p className="border-t pt-3 text-xs text-muted-foreground">After saving, open the map to add markers, routes and labels or explore the globe.</p>
+            <p className="border-t pt-3 text-xs text-muted-foreground">{scale==="world"&&!editId ? <>After saving, open <strong>Borders</strong> to divide continents into countries and states. Use <strong>Place lore</strong> to drag locations from your library onto the map.</> : "After saving, open the map to add markers, routes and labels or explore the globe."}</p>
             </div>
           </div>
         )}

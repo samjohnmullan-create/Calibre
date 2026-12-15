@@ -1,0 +1,355 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { SparkButton } from "../SparkButton";
+import { DrawCanvas } from "./DrawCanvas";
+import { type Feature, type MapRow, type Layer, type LoreEntry, qk } from "@/lib/ek/api";
+import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { layerRevision } from "@/lib/ek/atlas-layer-model";
+import { activeVisual, visualHistory, MAX_VISUAL_REVISIONS } from "@/lib/ek/atlas-visual-revisions";
+import { saveVisualArtwork } from "@/lib/ek/atlas-visual-storage";
+import { pointInPolygon } from "@/lib/ek/geometry";
+import {
+  checkDrawings,
+  drawingBasis,
+  drawingLocks,
+  isDrawn,
+  loadDrawingState,
+  readDrawing,
+  saveDrawings,
+  selectableContinents,
+} from "@/lib/ek/atlas-drawing-store";
+import { renderDrawLand } from "@/lib/ek/ai/atlas-draw-render";
+import { paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+
+type DrawProps = {
+  map: MapRow;
+  features: Feature[];
+  layers: Layer[];
+  lore: LoreEntry[];
+  imageUrl: string | null;
+  selectedId: string | null;
+  onClose: () => void;
+  onBorders: (id: string) => void;
+};
+export function DrawWorld({
+  map,
+  features,
+  layers,
+  lore,
+  imageUrl,
+  selectedId,
+  onClose,
+  onBorders,
+}: DrawProps) {
+  const qc = useQueryClient();
+  const [start] = useState(map);
+  const [lands, setLands] = useState<DrawLand[]>(() =>
+    features.flatMap((f) => readDrawing(f) ?? []),
+  );
+  const [selected, setSelected] = useState<string | null>(
+    () => lands.find((l) => l.id === selectedId)?.id ?? lands[0]?.id ?? null,
+  );
+  const [saved, setSaved] = useState(() => layerRevision(lands));
+  const [basis, setBasis] = useState(() => drawingBasis(features));
+  const [draft, setDraft] = useState(false);
+  const [busy, setBusy] = useState(""),
+    [error, setError] = useState("");
+  const [preview, setPreview] = useState<string | null>(null),
+    [zoomed, setZoomed] = useState(false);
+  const running = useRef(false);
+  const active = lands.find((l) => l.id === selected);
+  const digest = useMemo(() => layerRevision(lands), [lands]);
+  const dirty = digest !== saved;
+  const changed = map.updated_at !== start.updated_at;
+  const history = useMemo(() => visualHistory(start), [start]);
+  const shown = history?.revisions.find((r) => r.id === history.active);
+  const rendered = useMemo(() => shown?.terrain ?? {}, [shown]);
+  const locked = useMemo(() => drawingLocks(start, features, layers), [start, features, layers]);
+  const continents = useMemo(() => selectableContinents(map, lore), [map, lore]);
+  const ready = !!active && rendered[active.id] === landDigest(active);
+  const disabled = !!busy || draft || changed;
+  const full = (history?.revisions.length ?? 0) >= MAX_VISUAL_REVISIONS;
+  const invalid = features.some(
+    (f) =>
+      isDrawn(f) &&
+      (!readDrawing(f) || !layers.some((l) => l.id === f.layer_id && l.visible && !l.locked)),
+  );
+  useEffect(() => {
+    if (!dirty && !draft && !busy && !preview) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [dirty, draft, busy, preview]);
+  function close() {
+    if (running.current) return;
+    if (preview && !window.confirm("Discard this paid preview? Your saved drawing will remain."))
+      return;
+    if ((dirty || draft) && !window.confirm("Discard unsaved drawing changes?")) return;
+    onClose();
+  }
+  function edit(data: Partial<DrawLand>) {
+    setLands((old) => old.map((l) => (l.id === selected ? { ...l, ...data } : l)));
+  }
+  async function run(task: "save" | "borders" | "render" | "apply") {
+    if (running.current || disabled || invalid) return;
+    running.current = true;
+    setError("");
+    setBusy("Checking drawing…");
+    try {
+      if (dirty) {
+        setBusy("Saving outlines and terrain…");
+        const current = await saveDrawings(qc, start, basis, lands);
+        setBasis(current);
+        setSaved(digest);
+        void qc.invalidateQueries({
+          predicate: (q) =>
+            ["childFeatures", "entryFeatures", "atlas-shared-context", "enclosingAreas"].includes(
+              String(q.queryKey[0]),
+            ),
+        });
+      } else {
+        const fresh = await loadDrawingState(qc, start);
+        if (drawingBasis(fresh.features) !== basis)
+          throw Error("Outlines changed. Reopen the drawing.");
+        checkDrawings(start, fresh.features, fresh.layers, fresh.lore, lands);
+      }
+      if (task === "save") {
+        toast.success("Drawing saved");
+        onClose();
+        return;
+      }
+      if (!active) return;
+      if (task === "borders") {
+        onBorders(active.id);
+        return;
+      }
+      if (task === "render" && imageUrl) {
+        setBusy("Rendering " + active.name + " · Keep this window open");
+        setPreview(
+          await renderDrawLand(
+            start,
+            active,
+            imageUrl,
+            lands.filter((l) => l.id !== active.id),
+          ),
+        );
+        return;
+      }
+      if (task === "apply" && preview) {
+        setBusy("Saving artwork…");
+        // Redrawing a continent replaces any painted sites inside it. Offer them
+        // again through Commit lore. Keep all other continents' records.
+        const sites = (shown?.sites ?? (shown ? [] : history?.originalSites) ?? []).filter(
+          (s) => !pointInPolygon(s.point, active.ring),
+        );
+        await saveVisualArtwork(start, [], preview, "terrain", shown?.children ?? [], sites, {
+          ...rendered,
+          [active.id]: landDigest(active),
+        });
+        await qc.invalidateQueries({ queryKey: qk.maps(map.project_id) });
+        toast.success(active.name + " rendered. Check Commit lore for any places to paint.");
+        onClose();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The drawing could not be saved.");
+      void qc.invalidateQueries({ queryKey: qk.features(map.id) });
+    } finally {
+      running.current = false;
+      setBusy("");
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v) close();
+      }}
+    >
+      <DialogContent
+        className="flex h-[99dvh] min-h-0 w-screen max-w-none flex-col gap-0 overflow-hidden p-0"
+        style={{ maxWidth: "100vw", width: "100vw", maxHeight: "100dvh", padding: 0 }}
+      >
+        <header className="flex min-h-14 flex-wrap items-center gap-1 border-b py-1 pl-3 pr-12">
+          <DialogTitle className="mr-auto max-w-[42vw] truncate text-base">
+            {preview ? "Review terrain" : map.name}
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            Outline continents, paint terrain and review each landmass before applying it.
+          </DialogDescription>
+          {!preview && (
+            <Button
+              size="sm"
+              className="min-h-10"
+              variant="outline"
+              disabled={disabled || invalid}
+              onClick={() => void run("save")}
+            >
+              Save &amp; close
+            </Button>
+          )}
+        </header>
+        {(changed || invalid || error || full) && (
+          <p role="alert" className="bg-destructive/10 px-3 py-2 text-sm">
+            {changed
+              ? "Artwork changed. Reopen this map before drawing."
+              : invalid
+                ? "A drawing is invalid or its layer is locked or hidden. Check the landmass layer before editing."
+                : error || "Artwork history is full. Drawing changes can still be saved."}
+          </p>
+        )}
+        {busy && (
+          <div role="status" className="bg-primary/10 p-2 text-center text-sm">
+            {busy}
+          </div>
+        )}
+        {preview ? (
+          <div className="min-h-0 flex-1 overflow-auto bg-muted">
+            <button
+              type="button"
+              className={zoomed ? "block" : "block size-full"}
+              onClick={() => setZoomed(!zoomed)}
+              aria-label="Toggle full resolution"
+            >
+              <img
+                className={zoomed ? "max-w-none" : "size-full object-contain"}
+                src={preview}
+                alt={"Proposed terrain for " + active?.name}
+              />
+            </button>
+          </div>
+        ) : (
+          <DrawCanvas
+            lands={lands}
+            onChange={setLands}
+            selected={selected}
+            onSelect={setSelected}
+            imageUrl={imageUrl}
+            rendered={rendered}
+            lockedIds={locked}
+            disabled={!!busy || changed || invalid}
+            onDraft={setDraft}
+          />
+        )}
+        <footer className="flex flex-wrap items-center gap-2 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs">
+          {preview ? (
+            <>
+              <span className="mr-auto">
+                Tap the image for full resolution. Check the coastline and placement.
+              </span>
+              <Button
+                variant="outline"
+                disabled={!!busy}
+                onClick={() => {
+                  setPreview(null);
+                  setZoomed(false);
+                }}
+              >
+                Discard preview
+              </Button>
+              <Button disabled={disabled} onClick={() => void run("apply")}>
+                Apply terrain
+              </Button>
+            </>
+          ) : active ? (
+            <>
+              <input
+                className="h-10 w-28 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
+                aria-label="Continent name"
+                maxLength={120}
+                value={active.name}
+                disabled={disabled}
+                onChange={(e) => edit({ name: e.target.value })}
+              />
+              <select
+                aria-label="Link continent lore"
+                className="h-10 w-32 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
+                value={active.loreId ?? ""}
+                disabled={disabled}
+                onChange={(e) =>
+                  edit({
+                    loreId: e.target.value || null,
+                    ...(e.target.value
+                      ? {
+                          name: continents.find((c) => c.id === e.target.value)!.name.slice(0, 120),
+                        }
+                      : {}),
+                  })
+                }
+              >
+                <option value="">Link lore…</option>
+                {continents.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <span className="text-muted-foreground">
+                {ready ? "Rendered" : dirty ? "Unsaved" : "Charted"}
+                {locked.has(active.id) ? " · Coast locked" : ""}
+              </span>
+              <Button
+                size="sm"
+                className="min-h-10"
+                variant="outline"
+                disabled={disabled || invalid}
+                onClick={() => void run("borders")}
+              >
+                Divide land
+              </Button>
+              <SparkButton
+                size="sm"
+                actions={["map_hd"]}
+                disabled={disabled || invalid || !imageUrl || full}
+                onClick={() => void run("render")}
+              >
+                {ready ? "Redraw terrain" : "Render terrain"}
+              </SparkButton>
+              {rendered[active.id] && (
+                <span className="text-muted-foreground">
+                  Redrawing replaces this continent’s painted details. Its pins stay saved.
+                </span>
+              )}
+            </>
+          ) : (
+            <span>Draw land to begin. Everything outside your coastline stays uncharted.</span>
+          )}
+        </footer>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ChartedLand({
+  features,
+  rendered,
+}: {
+  features: Feature[];
+  rendered?: Record<string, string>;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 1920, 960);
+    for (const f of features) {
+      if (rendered?.[f.id]) continue;
+      const land = readDrawing(f);
+      if (land) paintLandGuide(ctx, land);
+    }
+  }, [features, rendered]);
+  return (
+    <canvas
+      className="pointer-events-none absolute inset-0 size-full"
+      ref={ref}
+      width={1920}
+      height={960}
+      aria-hidden
+    />
+  );
+}

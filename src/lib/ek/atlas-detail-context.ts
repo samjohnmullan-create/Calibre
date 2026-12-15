@@ -50,6 +50,9 @@ export function clippedDetailFeatures(features:readonly Feature[],transform:Affi
    // every pixel of the new map. Physical land is handled separately.
    if(f.kind==="area"&&geometry.length===4&&geometry.every(p=>p.every(v=>v===0||v===1)))continue;
    const {region_feature_id:_,history_group:__,...style}=f.style??{};
+   // Brush positions and border parents belong to the source map.
+   Reflect.deleteProperty(style,"atlas_draw");
+   Reflect.deleteProperty(style,"atlas_parent");
    out.push({...f,id:f.id+":"+i,geometry,style});
   }
  }

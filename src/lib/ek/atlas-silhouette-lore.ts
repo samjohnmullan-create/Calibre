@@ -4,13 +4,21 @@ import type {PolarSettings} from "./polar-settings";
 export type CoastlineLoreEntry={id:string;type:string;name:string;realm_id:string|null;summary?:string|null;is_secret?:boolean|null;properties?:unknown};
 /** No cross-realm or secret facts. Without an explicit selected world,
  * only auto-select when there is one unambiguous world/realm. */
-export function coastlineLoreScope(entries:readonly CoastlineLoreEntry[],focusEntryId:string|null){
+export function coastlineLoreForWorld(entries:readonly CoastlineLoreEntry[],focusEntryId:string|null){
  const safe=entries.filter(e=>publicCanonical(e)&&(e.type==="world"||e.type==="continent"));
- return atlasGeographicScope(safe,focusEntryId).sort((a,b)=>a.type==="world"?-1:b.type==="world"?1:a.name.localeCompare(b.name)).slice(0,25);
+ return atlasGeographicScope(safe,focusEntryId).sort((a,b)=>a.type==="world"?-1:b.type==="world"?1:a.name.localeCompare(b.name));
+}
+/** Bound provider context only after the builder has counted all eligible mainlands. */
+export function coastlineLoreScope(entries:readonly CoastlineLoreEntry[],focusEntryId:string|null){
+ return coastlineLoreForWorld(entries,focusEntryId).slice(0,25);
+}
+const MAX_SILHOUETTE_CONTINENTS = 24;
+export function suggestedContinentCount(mainland: number) {
+  return Math.min(MAX_SILHOUETTE_CONTINENTS, mainland || 3);
 }
 const explicitPole=z.enum(["land","ice","ocean"]);
 export const silhouetteSettingsSchema=z.object({
- count:z.number().int().min(1).max(24),balance:z.enum(["mostly ocean with islands","balanced","mostly land with inland seas"]),
+ count:z.number().int().min(1).max(MAX_SILHOUETTE_CONTINENTS),balance:z.enum(["mostly ocean with islands","balanced","mostly land with inland seas"]),
  poles:z.object({north:explicitPole,south:explicitPole}),composition:z.enum(["organic","central","asymmetric","hemispheres"]),islands:z.enum(["lore","sparse","archipelago"]),
 });
 export const silhouetteSuggestionSchema=silhouetteSettingsSchema.extend({reason:z.string().max(400)});
@@ -31,6 +39,8 @@ export function landmassRole(entry:CoastlineLoreEntry):LandmassRole{
  if(/^(north pole|north polar land)$/.test(explicit))return "northPole";
  if(/^(south pole|south polar land)$/.test(explicit))return "southPole";
  if(/^(island|islands|island chain|island arc|archipelago)$/.test(explicit))return "islands";
+ if(/^(the )?north pole$/i.test((entry.name??"").trim()))return "northPole";
+ if(/^(the )?south pole$/i.test((entry.name??"").trim()))return "southPole";
  const summary=(entry.summary??"").trim().toLowerCase();
  if(/^(the )?north pole(?:\s|$)/.test(summary))return "northPole";
  if(/^(the )?south pole(?:\s|$)/.test(summary))return "southPole";

@@ -12,6 +12,9 @@ import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
 import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema,atlasQueueMetadataFits} from "../atlas-map-queue";
 import {z} from "zod";
+import {ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE} from "../atlas-final-artwork";
+import {prepareDrawLand, drawLandResponse} from "./atlas-draw-request.server";
+import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
 const MAX_IMAGE = 12 * 1024 * 1024;
@@ -46,9 +49,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   // Old clients must not pay for the retired, unconstrained silhouette mode.
   if(kind==="coastline-study")return new Response("AI silhouette generation has been retired because it could reproduce Earth. Refresh Atlas and choose the free original coastline generator.",{status:410});
   const refresh=kind==="refresh";
+  const drawing=kind==="draw-land";
   const worldMap = kind === "world" || kind === "sketch" || refresh;
   const globeMap = worldMap && isGlobeMapSize(size);
-  if (!["world", "sketch", "region", "settlement","refresh"].includes(kind) || (!globeMap && !SIZES.has(size))) {
+  if (drawing ? (size !== ATLAS_FINAL_GPT_SIZE || benchmarkModel || artworkModel || backgroundJob)
+      : (!["world", "sketch", "region", "settlement","refresh","lore-commit"].includes(kind) || (!globeMap && !SIZES.has(size)))) {
     return new Response("Invalid request.", { status: 400 });
   }
 
@@ -103,8 +108,17 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
   if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
-  let image: Blob | null = null;
-  if (kind === "world") {
+  let image: Blob | null = null, stencil: Blob | null = null;
+  if (drawing) {
+    image = await mapReference(form.get("image"));
+    if (!image) return new Response("Attach a valid drawing reference.", { status: 400 });
+    const ref = imageSize(new Uint8Array(await image.arrayBuffer()));
+    if (ref.width !== 2048 || ref.height !== 1024) return new Response("Invalid terrain guide proportions.", { status: 400 });
+    const prepared = await prepareDrawLand(supabase, projectId, str);
+    if (prepared instanceof Response) return prepared;
+    stencil = prepared.mask;
+    parts.splice(0, parts.length, prepared.prompt, rulesToPrompt(rules).slice(0, 1400));
+  } else if (kind === "world") {
     if (geographyReferenceRequired) {
       // Rebuild from the current plan. Never trust a browser-supplied geography image
       // that may belong to a different generation or project.
@@ -114,6 +128,27 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     parts.push(`Create a top-level world map. ${brief}`, context && `Known world lore: ${context}`,
       "Fill the whole canvas edge to edge with geography, not a decorative frame. Do not shrink continents into equal framed slots. On a whole-world map, retain both polar regions at the top and bottom; polar coastlines and ice may meet the frame naturally. Ocean gaps must be uneven, not identical gutters.");
+  } else if (kind === "lore-commit") {
+    const mapId = str("map_id"), raw = form.get("lore_patch");
+    if (!z.string().uuid().safeParse(mapId).success || typeof raw !== "string" || raw.length > 50_000 ||
+        isHdSize(size) || benchmarkModel || artworkModel || backgroundJob)
+      return new Response("Invalid map update.", { status: 400 });
+    let patch: z.infer<typeof commitPatchSchema>;
+    try { patch = commitPatchSchema.parse(JSON.parse(raw)); }
+    catch { return new Response("Invalid site coordinates or change list.", { status: 400 }); }
+    image = await mapReference(form.get("image"));
+    if (!image) return new Response("A valid crop of the current artwork is required.", { status: 400 });
+    const { data: map, error } = await supabase.from("maps").select("project_id,realm_id,scale,updated_at,image_path")
+      .eq("project_id", projectId).eq("id", mapId).maybeSingle();
+    if (error || !map || !map.image_path || map.image_path !== str("basis_image_path") || map.updated_at !== str("basis_updated_at"))
+      return new Response("Map changed. Review the current artwork again.", { status: 409 });
+    const ids = [...new Set([...patch.draw, ...patch.keep, ...patch.erase].flatMap(m => m.subject ? [m.subject.entryId] : []))];
+    const records = ids.length ? await supabase.from("lore_entries")
+      .select("id,name,type,summary,properties,is_secret,project_id,realm_id,updated_at")
+      .eq("project_id", projectId).eq("is_secret", false).in("id", ids) : { data: [], error: null };
+    if (records.error) return new Response("Cannot verify placement lore.", { status: 409 });
+    try { parts.push(commitPatchPrompt(map, patch, records.data ?? [])); }
+    catch { return new Response("Lore changed. Review the selected placements again.", { status: 409 }); }
   } else if(refresh){
     image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
     parts.push("Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary, settlement and route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Reduce fine child details to the parent scale; avoid painting individual buildings on world maps. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
@@ -154,7 +189,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);
-  if (kind !== "world" && kind !== "sketch" && tier < 2) return new Response("Detailed child maps are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });
+  if (!drawing && kind !== "world" && kind !== "sketch" && tier < 2) return new Response("Detailed child maps are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });
   if (isHdSize(size) && tier < 1) return new Response("High-res maps are part of the Smith plan. Upgrade on the Coins page.", { status: 403 });
   if(backgroundJob){
     if(kind!=="world"||benchmarkModel||!worldPlan||!geographyReferenceRequired||!image||!z.string().uuid().safeParse(backgroundJob).success)return new Response("Background artwork requires a new planned world and geography guide.",{status:400});
@@ -178,6 +213,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const [width, height] = size.split("x").map(Number);
     const aspectRatio: TencentAspectRatio = globeMap ? "2:1" : width > height ? "3:2" : width < height ? "2:3" : "1:1";
     const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : refresh?"Registered parent artwork":"Parent map crop", image }] : [];
+    if (drawing && stencil) {
+      references.push({path: "drawing-stencil", label: "Registered land mask", image: stencil});
+      const art = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, undefined,
+        {map:true, binary:true, legacyModel:ATLAS_FINAL_GPT, nativeAtlasFinal:true});
+      return await drawLandResponse(art, stream);
+    }
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL, (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});

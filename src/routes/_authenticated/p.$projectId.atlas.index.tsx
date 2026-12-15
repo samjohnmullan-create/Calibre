@@ -1,3 +1,4 @@
+import {isBlankWorld} from "@/lib/ek/atlas-blank";
 import {displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {CrossMapJourneys} from "@/components/ek/atlas/CrossMapJourneys";
 import {mapIntegrity} from "@/lib/ek/atlas-integrity";
@@ -7,7 +8,7 @@ import { mapsQuery, realmsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
+import { PencilLine, Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { qk, useMaps, useMyRole, useRealms, useSignedUrl, type MapRow } from "@/lib/ek/api";
 import { usePrefs } from "@/lib/ek/prefs";
@@ -58,15 +59,17 @@ function AtlasIndex() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Your maps</h1><p className="text-sm text-muted-foreground mt-1">Build a map, continue a saved draft or explore the worlds you have created.</p></div>
         {canEdit&&maps.length>0&&<div className="flex flex-wrap gap-2">
+          <DrawWorld projectId={projectId}/>
           {sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Open map builder</Link></Button>}
           <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload className="mr-1.5 h-4 w-4" />Import a map</Link></Button>
         </div>}
       </div>
       {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
         <EmptyPrimer icon={MapIcon} chapter="atlas" title="Chart your first map"
-          intro="Start with your world lore or an image you already have. The map builder also keeps your unfinished draft ready to continue."
-          points={["Choose your world and approve its coastlines, regions and terrain.", "Create the artwork, review the map and save it to your Atlas.", "Explore the globe, add places and routes, or make detailed maps inside it."]}>
+          intro="Draw a world on blank parchment, generate one with Spark or import your own map."
+          points={["Choose a world and shape its coastlines.", "Add countries and states, then place lore from your library.", "Zoom in to draw a closer view of a town or landmark."]}>
           {canEdit && <>
+            <DrawWorld projectId={projectId}/>
             {sparkOn && <Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame />Open map builder</Link></Button>}
             <Button variant="outline" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }}><Upload />Import an existing map</Link></Button>
           </>}
@@ -104,14 +107,14 @@ function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: Ma
   const calibration = m.calibration_status === "calibrated" ? "Calibrated" : m.calibration_status === "approximate" ? "Approximate position" : "Not calibrated";
   return (
     <div className={depth > 0 ? "ml-2 md:ml-4" : ""}>
-      <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
+      <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} search={isBlankWorld(m)?{flat:true}:undefined} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
         <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
           {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <MapIcon className="h-6 w-6 text-muted-foreground" />}
         </div>
         <div className="min-w-0 flex-1">
           <div className="break-words font-display text-xl group-hover:text-primary">{m.name}</div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {m.scale === "world" ? "Open globe" : MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
+            {isBlankWorld(m)?"Open drawing":m.scale === "world" ? "Open globe" : MAP_SCALES.find((s) => s.key === m.scale)?.label}{realmName && ` · ${realmName}`}
             {m.parent_map_id && <Badge variant="outline">{calibration}</Badge>}
           </div>
         </div>
@@ -127,7 +130,11 @@ function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: Ma
 
 function CatalogCard({projectId,row}:{projectId:string;row:{map:MapRow;items:MapRow[];cycle:boolean}}){
  const m=row.map,{data:url}=useSignedUrl(displayArtworkPath(m));
- return <Link to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} className="group min-w-0 overflow-hidden rounded-xl border bg-card hover:border-primary">
- <div className="relative aspect-[2/1] bg-muted overflow-hidden">{url?<img src={url} loading="lazy" alt="" className="h-full w-full object-cover"/>:<div className="grid h-full place-items-center"><MapIcon className="size-8 text-muted-foreground"/></div>}<span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
+ return <Link to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} search={isBlankWorld(m)?{flat:true}:undefined} className="group min-w-0 overflow-hidden rounded-xl border bg-card hover:border-primary">
+ <div className="relative aspect-[2/1] bg-muted overflow-hidden">{url?<img src={url} loading="lazy" alt="" className="h-full w-full object-cover"/>:<div className="grid h-full place-items-center"><MapIcon className="size-8 text-muted-foreground"/></div>}<span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{isBlankWorld(m)?"Open drawing":m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
  <div className="p-3 space-y-1"><p className="text-xs text-muted-foreground break-words">{row.items.slice(0,-1).map(x=>x.name).join(" / ")||"Root map"}</p><h3 className="font-display text-xl break-words group-hover:text-primary">{m.name}</h3><p className="text-xs text-muted-foreground">{MAP_SCALES.find(s=>s.key===m.scale)?.label??m.scale}{m.parent_map_id?" · "+(m.calibration_status==="calibrated"?"Calibrated":m.calibration_status==="approximate"?"Approximate position":"Not calibrated"):""}</p>{row.cycle&&<p className="text-xs text-destructive">Circular hierarchy · review parent links</p>}</div></Link>;
+}
+
+function DrawWorld({projectId}:{projectId:string}){
+  return <Button asChild className="min-h-11"><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{blank:true}}><PencilLine className="size-4"/>Draw a world</Link></Button>;
 }

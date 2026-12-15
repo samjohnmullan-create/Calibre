@@ -1,0 +1,983 @@
+import {
+  useCallback,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointer,
+} from "react";
+import {
+  Brush as BrushIcon,
+  Check,
+  Eraser,
+  Grid2X2,
+  Hand,
+  Lock,
+  Maximize,
+  Minus,
+  Pencil,
+  Pentagon,
+  Plus,
+  Redo2,
+  Trash2,
+  Undo2,
+  VectorSquare,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { pointInPolygon, type Pt } from "@/lib/ek/geometry";
+import {
+  cleanRing,
+  landDigest,
+  naturalise,
+  validateLand,
+  type Brush,
+  type DrawLand,
+  type Stroke,
+} from "@/lib/ek/atlas-drawing";
+import { DRAW_BRUSH_COLOURS, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+
+type Props = {
+  lands: DrawLand[];
+  onChange: (lands: DrawLand[]) => void;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  imageUrl: string | null;
+  rendered: Record<string, string>;
+  lockedIds: ReadonlySet<string>;
+  disabled: boolean;
+  onDraft?: (active: boolean) => void;
+};
+const tools = [
+  ["free", "Freehand", Pencil],
+  ["points", "Points", Pentagon],
+  ["edit", "Edit", VectorSquare],
+  ["paint", "Terrain", BrushIcon],
+  ["pan", "Pan", Hand],
+] as const;
+type Tool = (typeof tools)[number][0];
+const labels: Record<Brush, string> = {
+  mountain: "Mountains",
+  forest: "Forest",
+  cliff: "Cliffs",
+  beach: "Beach",
+  river: "River",
+  lake: "Lake",
+  desert: "Desert",
+  snow: "Snow",
+  volcano: "Volcano",
+  marsh: "Marsh",
+  erase: "Eraser",
+};
+const brushKeys = Object.keys(labels) as Brush[];
+const centered = { x: 0.5, y: 0.5, k: 1 };
+type View = typeof centered;
+type Gesture =
+  | { kind: "pan"; at: Pt; view: View }
+  | { kind: "pinch"; anchor: Pt; span: number; view: View }
+  | { kind: "free"; points: Pt[] }
+  | { kind: "points"; from: Pt }
+  | { kind: "vertex"; land: DrawLand; index: number; ring: Pt[] }
+  | { kind: "paint"; land: DrawLand; stroke: Stroke };
+type Change = { before: DrawLand | null; after: DrawLand | null; index: number };
+
+const clamp = (x: number, low = 0, high = 1) => Math.max(low, Math.min(high, x));
+const dist = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+const mid = (p: Pt, q: Pt): Pt => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+const limit = (p: Pt): Pt => [clamp(p[0]), clamp(p[1])];
+const onMap = (p: Pt) => p.every((n) => n >= 0 && n <= 1);
+const path = (pts: Pt[]) => pts.map((p) => p[0] * 2000 + "," + p[1] * 1000).join(" ");
+
+// Handles are picked by screen distance. Use the closest point on the section
+// between two handles when inserting a new one, including the closing edge.
+function nearest(ring: Pt[], p: Pt, height: number) {
+  let vertex = -1,
+    edge = -1,
+    bestV = 14,
+    bestE = 10;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i],
+      b = ring[(i + 1) % ring.length];
+    const x = (p[0] - a[0]) * 2,
+      y = p[1] - a[1],
+      dx = (b[0] - a[0]) * 2,
+      dy = b[1] - a[1];
+    const d = Math.hypot(x, y) * height;
+    if (d < bestV) {
+      bestV = d;
+      vertex = i;
+    }
+    const t = clamp((x * dx + y * dy) / (dx * dx + dy * dy || 1));
+    const e = Math.hypot(x - t * dx, y - t * dy) * height;
+    if (e < bestE) {
+      bestE = e;
+      edge = i;
+    }
+  }
+  return { vertex, edge };
+}
+
+export function DrawCanvas({
+  lands,
+  onChange,
+  selected,
+  onSelect,
+  imageUrl,
+  rendered,
+  lockedIds,
+  disabled,
+  onDraft,
+}: Props) {
+  const stage = useRef<HTMLDivElement>(null),
+    canvas = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 1, h: 1 }),
+    [view, setView] = useState<View>(centered);
+  const [tool, setTool] = useState<Tool>(lands.length ? "edit" : "free");
+  const [brush, setBrush] = useState<Brush>("mountain"),
+    [width, setWidth] = useState(4);
+  const [grid, setGrid] = useState(false),
+    [message, setMessage] = useState("");
+  const [polygon, setPolygon] = useState<Pt[]>([]),
+    [undone, setUndone] = useState<Pt[]>([]);
+  const [vertex, setVertex] = useState<number | null>(null),
+    [amount, setAmount] = useState(0);
+  const [past, setPast] = useState<Change[]>([]),
+    [future, setFuture] = useState<Change[]>([]);
+  const [gesture, setGesture] = useState<Gesture | null>(null),
+    active = useRef<Gesture | null>(null);
+  const pointers = useRef(new Map<number, Pt>());
+  const [hover, setHover] = useState<Pt | null>(null);
+  const land = lands.find((l) => l.id === selected);
+  const isLocked = (id: string) => lockedIds.has(id) || !!rendered[id];
+  const protectedCoast = !!land && isLocked(land.id);
+  const shaping =
+    gesture?.kind === "vertex" || gesture?.kind === "paint" || gesture?.kind === "free";
+  const pending = !!polygon.length || !!amount || shaping;
+  const fitted = Math.max(1, Math.min((size.w - 12) / 2, size.h - 12));
+  const h = fitted * view.k,
+    w = 2 * h,
+    left = size.w / 2 - view.x * w,
+    top = size.h / 2 - view.y * h;
+  const normal = (p: Pt): Pt => [(p[0] - left) / w, (p[1] - top) / h];
+  const pixels = (a: Pt, b: Pt) => Math.hypot((a[0] - b[0]) * w, (a[1] - b[1]) * h);
+  const draftRing = useMemo(
+    () => (land && !protectedCoast && amount ? naturalise(land.ring, amount / 100) : null),
+    [land, protectedCoast, amount],
+  );
+  const status =
+    tool === "points"
+      ? polygon.length
+        ? "Tap the first dot or finish the outline."
+        : "Tap around the coast to add points."
+      : tool === "free"
+        ? "Draw a coastline in one stroke. Lift to close it."
+        : tool === "paint"
+          ? brush === "erase"
+            ? "Erase painted terrain. The coast stays fixed."
+            : "Paint on land. Change the brush width below."
+          : tool === "pan"
+            ? "Drag to pan. Pinch or scroll to zoom."
+            : protectedCoast
+              ? "Coast protected. You can still paint terrain."
+              : "Select land, then drag a dot or tap an edge to add one.";
+
+  function track(next: Gesture | null) {
+    active.current = next;
+    setGesture(next);
+  }
+  const cancelGesture = useCallback(() => {
+    pointers.current.clear();
+    active.current = null;
+    setGesture(null);
+    setHover(null);
+  }, []);
+  function resetPending() {
+    cancelGesture();
+    setPolygon([]);
+    setUndone([]);
+    setAmount(0);
+    setMessage("");
+  }
+  useEffect(() => {
+    onDraft?.(pending);
+  }, [pending, onDraft]);
+  useEffect(() => {
+    setVertex(null);
+    setAmount(0);
+  }, [selected]);
+  useEffect(() => {
+    if (disabled) cancelGesture();
+  }, [disabled, cancelGesture]);
+  useEffect(() => {
+    window.addEventListener("blur", cancelGesture);
+    return () => window.removeEventListener("blur", cancelGesture);
+  }, [cancelGesture]);
+  useLayoutEffect(() => {
+    const el = stage.current!;
+    const resize = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Repaint only after persisted changes. A light SVG overlay follows the pointer.
+  useLayoutEffect(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 2000, 1000);
+    for (const item of lands) {
+      if (imageUrl && rendered[item.id] === landDigest(item)) continue;
+      paintLandGuide(ctx, item);
+    }
+  }, [lands, imageUrl, rendered]);
+  function zoom(anchor: Pt, at: Pt, value: number) {
+    const k = clamp(value, 1, 16);
+    setView(
+      k === 1
+        ? centered
+        : {
+            x: clamp(anchor[0] - (at[0] - size.w / 2) / (fitted * 2 * k)),
+            y: clamp(anchor[1] - (at[1] - size.h / 2) / (fitted * k)),
+            k,
+          },
+    );
+  }
+  function local(e: { clientX: number; clientY: number }): Pt {
+    const rect = stage.current!.getBoundingClientRect();
+    return [e.clientX - rect.left, e.clientY - rect.top];
+  }
+  useEffect(() => {
+    const el = stage.current!;
+    function wheel(e: WheelEvent) {
+      e.preventDefault();
+      if (disabled || active.current) return;
+      const at = local(e);
+      zoom(normal(at), at, view.k * Math.exp(-clamp(e.deltaY, -200, 200) * 0.003));
+    }
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+
+  // History stores one edited land per gesture. Undoing paint never rolls back
+  // a rename or lore link made by the surrounding workspace.
+  function canApply(change: Change) {
+    const old = change.before,
+      next = change.after;
+    return !(old && isLocked(old.id) && (!next || old.ring !== next.ring));
+  }
+  function apply(change: Change) {
+    if (disabled || !canApply(change)) return false;
+    const { before, after, index } = change;
+    const current = lands.find((l) => l.id === before?.id);
+    if (before && !current) return false;
+    const replacement =
+      after && current ? { ...current, ring: after.ring, strokes: after.strokes } : after;
+    if (replacement) {
+      const issue = validateLand(replacement, lands);
+      if (issue) {
+        setMessage(issue);
+        return false;
+      }
+    }
+    const next = lands.slice();
+    next.splice(
+      current ? lands.indexOf(current) : index,
+      current ? 1 : 0,
+      ...(replacement ? [replacement] : []),
+    );
+    onChange(next);
+    onSelect(replacement?.id ?? null);
+    setVertex(null);
+    setMessage("");
+    setAmount(0);
+    return true;
+  }
+  function commit(before: DrawLand | null, after: DrawLand | null) {
+    const change = { before, after, index: before ? lands.indexOf(before) : lands.length };
+    if (!apply(change)) return false;
+    setPast((list) => [...list.slice(-49), change]);
+    setFuture([]);
+    return true;
+  }
+  function reverse(c: Change): Change {
+    return { before: c.after, after: c.before, index: c.index };
+  }
+  const previous = past.at(-1),
+    next = future.at(-1);
+  function history(redo: boolean) {
+    if (disabled || shaping) return;
+    if (amount) {
+      setAmount(0);
+      return;
+    }
+    if (tool === "points" && (polygon.length || undone.length)) {
+      if (redo && undone.length) {
+        setPolygon([...polygon, undone[undone.length - 1]]);
+        setUndone(undone.slice(0, -1));
+      }
+      if (!redo && polygon.length) {
+        setUndone([...undone, polygon[polygon.length - 1]]);
+        setPolygon(polygon.slice(0, -1));
+      }
+      return;
+    }
+    if (redo && next && apply(next)) {
+      setPast([...past, next]);
+      setFuture(future.slice(0, -1));
+    }
+    if (!redo && previous && apply(reverse(previous))) {
+      setPast(past.slice(0, -1));
+      setFuture([...future, previous]);
+    }
+  }
+  function finishLand(points: Pt[]) {
+    // Snap the tail of a pen loop to its start to avoid a tiny crossing at closure.
+    if (tool === "free" && points.length > 3 && pixels(points[0], points[points.length - 1]) < 8) {
+      while (points.length > 3 && pixels(points[0], points[points.length - 1]) < 8) points.pop();
+    }
+    const ring = cleanRing(points);
+    if (ring.length < 3) {
+      setMessage("Draw a wider shape with at least three corners.");
+      return;
+    }
+    let n = lands.length + 1;
+    while (lands.some((l) => l.name === "Continent " + n)) n++;
+    const newLand = { id: crypto.randomUUID(), name: "Continent " + n, ring, strokes: [] };
+    if (commit(null, newLand)) {
+      setPolygon([]);
+      setUndone([]);
+    }
+  }
+
+  function down(e: ReactPointer<HTMLDivElement>) {
+    if (disabled || e.button !== 0 || pointers.current.size >= 2) return;
+    const at = local(e),
+      point = normal(at);
+    e.currentTarget.focus({ preventScroll: true });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, at);
+    setMessage("");
+    setHover(null);
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      track({ kind: "pinch", anchor: normal(mid(a, b)), span: Math.max(1, dist(a, b)), view });
+      return;
+    }
+    if (tool === "pan" || !onMap(point) || e.shiftKey) {
+      track({ kind: "pan", at, view });
+      return;
+    }
+    if (tool === "points") {
+      track({ kind: "points", from: at });
+      return;
+    }
+    if (tool === "free") {
+      track({ kind: "free", points: [point] });
+      return;
+    }
+    const hit = lands.find((item) => pointInPolygon(point, item.ring));
+    if (tool === "paint") {
+      if (!hit) {
+        setMessage("Start the brush inside a continent.");
+        return;
+      }
+      onSelect(hit.id);
+      track({ kind: "paint", land: hit, stroke: { brush, width: width / 100, points: [point] } });
+      return;
+    }
+    if (draftRing) return;
+    setVertex(null);
+    if (land && !protectedCoast) {
+      const match = nearest(land.ring, point, h);
+      if (match.vertex !== -1) {
+        setVertex(match.vertex);
+        track({ kind: "vertex", land, index: match.vertex, ring: land.ring });
+        return;
+      }
+      if (match.edge !== -1) {
+        const ring = [...land.ring],
+          index = match.edge + 1;
+        ring.splice(index, 0, point);
+        setVertex(index);
+        track({ kind: "vertex", land, index, ring });
+        return;
+      }
+    }
+    onSelect(hit?.id ?? null);
+    if (!hit) track({ kind: "pan", at, view });
+  }
+  function move(e: ReactPointer<HTMLDivElement>) {
+    if (disabled) return;
+    const at = local(e),
+      point = normal(at);
+    if (e.pointerType === "mouse" && tool === "paint") setHover(onMap(point) ? point : null);
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, at);
+    const g = active.current;
+    if (!g) return;
+    const p = limit(point);
+    if (g.kind === "pinch") {
+      const [a, b] = [...pointers.current.values()];
+      if (a && b) zoom(g.anchor, mid(a, b), (g.view.k * dist(a, b)) / g.span);
+    } else if (g.kind === "pan") {
+      if (view.k > 1)
+        setView({
+          ...g.view,
+          x: clamp(g.view.x + (g.at[0] - at[0]) / w),
+          y: clamp(g.view.y + (g.at[1] - at[1]) / h),
+        });
+    } else if (g.kind === "vertex") {
+      const ring = [...g.ring];
+      ring[g.index] = p;
+      track({ ...g, ring });
+    } else if (g.kind === "free" || g.kind === "paint") {
+      const points = g.kind === "free" ? g.points : g.stroke.points;
+      if (pixels(p, points[points.length - 1]) < 2) return;
+      const next = [...points, p];
+      if (g.kind === "free") track({ ...g, points: next });
+      else track({ ...g, stroke: { ...g.stroke, points: next } });
+    }
+  }
+  function up(e: ReactPointer<HTMLDivElement>) {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const g = active.current;
+    track(null);
+    if (!g || disabled) return;
+    if (g.kind === "pinch") {
+      const [at] = [...pointers.current.values()];
+      if (at) track({ kind: "pan", at, view });
+      return;
+    }
+    const at = local(e),
+      p = limit(normal(at));
+    if (g.kind === "points" && dist(at, g.from) < 10) {
+      if (polygon.length >= 3 && pixels(p, polygon[0]) <= 14) finishLand(polygon);
+      else {
+        setPolygon([...polygon, p]);
+        setUndone([]);
+      }
+    }
+    if (g.kind === "free") finishLand([...g.points, p]);
+    if (g.kind === "vertex" && g.ring !== g.land.ring) {
+      const ring = g.ring.slice();
+      ring[g.index] = p;
+      if (commit(g.land, { ...g.land, ring })) setVertex(g.index);
+    }
+    if (g.kind === "paint") {
+      const points = g.stroke.points.slice();
+      if (pixels(p, points[points.length - 1]) > 1) points.push(p);
+      const samples =
+        points.length > 1024
+          ? Array.from(
+              { length: 1024 },
+              (_, i) => points[Math.round((i * (points.length - 1)) / 1023)],
+            )
+          : points;
+      commit(g.land, { ...g.land, strokes: [...g.land.strokes, { ...g.stroke, points: samples }] });
+    }
+  }
+
+  function changeTool(choice: Tool) {
+    if (pending || disabled) return;
+    resetPending();
+    setVertex(null);
+    setTool(choice);
+  }
+  const editing = tool === "edit" && land;
+  const sketch = gesture?.kind === "free" ? gesture.points : polygon;
+  const painting = gesture?.kind === "paint" ? gesture : null;
+  const pointHistory = tool === "points" && !!(polygon.length || undone.length);
+  const canUndo =
+    amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(reverse(previous)));
+  const canRedo = !amount && (pointHistory ? !!undone.length : next && canApply(next));
+  const zoomBy = (factor: number) =>
+    zoom([view.x, view.y], [size.w / 2, size.h / 2], view.k * factor);
+
+  return (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto"
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (e.key === "Escape" && (pending || active.current)) {
+          e.preventDefault();
+          e.stopPropagation();
+          resetPending();
+        }
+        if (e.key === "Enter" && e.target === stage.current && polygon.length >= 3)
+          finishLand(polygon);
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+          e.preventDefault();
+          history(e.shiftKey);
+        }
+      }}
+    >
+      <div
+        role="group"
+        aria-label="Drawing tools"
+        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b bg-background px-1 py-1"
+      >
+        {tools.map(([id, name, Icon]) => (
+          <Button
+            key={id}
+            type="button"
+            title={name}
+            aria-label={name}
+            aria-pressed={tool === id}
+            disabled={disabled || pending || (!lands.length && (id === "paint" || id === "edit"))}
+            variant={tool === id ? "secondary" : "ghost"}
+            className={cn(
+              "h-11 min-w-11 shrink-0 flex-col gap-1 px-1 text-[10px] sm:flex-row sm:px-3 sm:text-xs",
+              tool === id && "text-primary ring-1 ring-inset ring-primary/60",
+            )}
+            onClick={() => changeTool(id)}
+          >
+            <Icon />
+            {name}
+          </Button>
+        ))}
+        <div className="ml-auto flex shrink-0 border-l pl-1">
+          <Button
+            type="button"
+            title="Undo"
+            aria-label="Undo"
+            variant="ghost"
+            size="icon"
+            className="size-10"
+            disabled={disabled || shaping || !canUndo}
+            onClick={() => history(false)}
+          >
+            <Undo2 />
+          </Button>
+          <Button
+            type="button"
+            title="Redo"
+            aria-label="Redo"
+            variant="ghost"
+            size="icon"
+            className="size-10"
+            disabled={disabled || shaping || !canRedo}
+            onClick={() => history(true)}
+          >
+            <Redo2 />
+          </Button>
+        </div>
+      </div>
+      {tool === "paint" && (
+        <div
+          role="group"
+          aria-label="Terrain brushes"
+          className="flex shrink-0 gap-1 overflow-x-auto px-1 pb-1"
+        >
+          {brushKeys.map((b) => (
+            <Button
+              type="button"
+              key={b}
+              size="sm"
+              disabled={disabled || shaping}
+              variant={brush === b ? "secondary" : "ghost"}
+              aria-pressed={brush === b}
+              className={cn(
+                "h-10 shrink-0 gap-1 px-2 text-xs",
+                brush === b && "ring-1 ring-inset ring-primary",
+              )}
+              onClick={() => {
+                setBrush(b);
+                setMessage("");
+              }}
+            >
+              {b === "erase" ? (
+                <Eraser />
+              ) : (
+                <span
+                  aria-hidden
+                  className="size-3.5 rounded-full border border-black/25"
+                  style={{ backgroundColor: DRAW_BRUSH_COLOURS[b] }}
+                />
+              )}
+              {labels[b]}
+            </Button>
+          ))}
+        </div>
+      )}
+      <div
+        ref={stage}
+        role="application"
+        aria-label="World drawing canvas"
+        tabIndex={0}
+        className={cn(
+          "relative min-h-24 flex-1 touch-none select-none overflow-hidden bg-canvas focus-visible:ring-1 focus-visible:ring-primary",
+          tool === "pan" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair",
+        )}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerLeave={() => setHover(null)}
+        onPointerCancel={cancelGesture}
+        onLostPointerCapture={(e) => {
+          if (pointers.current.has(e.pointerId)) cancelGesture();
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div
+          className="pointer-events-none absolute overflow-hidden shadow-md"
+          style={{
+            width: w,
+            height: h,
+            left,
+            top,
+            background: "radial-gradient(ellipse at 40% 35%,#9fc9cc,#699da9 65%,#46798a)",
+          }}
+        >
+          {imageUrl && (
+            <img src={imageUrl} alt="" draggable={false} className="absolute inset-0 size-full" />
+          )}
+          <canvas
+            ref={canvas}
+            width={2000}
+            height={1000}
+            className="absolute inset-0 size-full"
+            aria-hidden
+          />
+          <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
+            {grid && (
+              <g stroke="#fff" strokeOpacity=".36">
+                {Array.from({ length: 19 }, (_, i) => (
+                  <line
+                    key={i}
+                    x1={(i + 1) * 100}
+                    x2={(i + 1) * 100}
+                    y1={0}
+                    y2={1000}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {Array.from({ length: 9 }, (_, i) => (
+                  <line
+                    key={i}
+                    x1={0}
+                    x2={2000}
+                    y1={(i + 1) * 100}
+                    y2={(i + 1) * 100}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+              </g>
+            )}
+            {lands.map((item) => {
+              const focus = item.id === selected;
+              const ring = focus
+                ? gesture?.kind === "vertex"
+                  ? gesture.ring
+                  : (draftRing ?? item.ring)
+                : item.ring;
+              // Thin dense handles at overview zoom without simplifying the stored coast.
+              const handles = focus && tool === "edit" && !protectedCoast && !draftRing;
+              let last: Pt | undefined;
+              return (
+                <g key={item.id}>
+                  <polygon
+                    points={path(ring)}
+                    fill={focus && draftRing ? "#f5ce835c" : "none"}
+                    stroke={focus ? "#ffe595" : "#332d24"}
+                    strokeWidth={focus ? 2 : 1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {handles &&
+                    ring.map((p, i) => {
+                      if (i !== vertex && last && pixels(p, last) < 14) return null;
+                      last = p;
+                      return (
+                        <circle
+                          key={i}
+                          cx={p[0] * 2000}
+                          cy={p[1] * 1000}
+                          r={((i === vertex ? 6 : 3.5) * 1000) / h}
+                          fill={i === vertex ? "#ffaf44" : "white"}
+                          stroke="#4b3117"
+                          strokeWidth={1.3}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      );
+                    })}
+                </g>
+              );
+            })}
+            {!!sketch.length && (
+              <g>
+                <polygon
+                  points={path(sketch)}
+                  fill="#fed79c77"
+                  stroke="#ffeeae"
+                  strokeDasharray="5 4"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {tool === "points" &&
+                  sketch.map(([x, y], i) => (
+                    <circle
+                      key={i}
+                      cx={x * 2000}
+                      cy={y * 1000}
+                      r={((i ? 4 : 7) * 1000) / h}
+                      fill={i ? "white" : "#ffd386"}
+                      stroke="#3f3227"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+              </g>
+            )}
+            {painting && (
+              <g>
+                <clipPath id={"paint-" + painting.land.id}>
+                  <polygon points={path(painting.land.ring)} />
+                </clipPath>
+                <g clipPath={"url(#paint-" + painting.land.id + ")"}>
+                  <circle
+                    cx={painting.stroke.points[0][0] * 2000}
+                    cy={painting.stroke.points[0][1] * 1000}
+                    r={painting.stroke.width * 500}
+                    fill={DRAW_BRUSH_COLOURS[painting.stroke.brush]}
+                  />
+                  <polyline
+                    points={path(painting.stroke.points)}
+                    fill="none"
+                    stroke={DRAW_BRUSH_COLOURS[painting.stroke.brush]}
+                    strokeWidth={painting.stroke.width * 1000}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              </g>
+            )}
+            {hover && tool === "paint" && (
+              <circle
+                cx={hover[0] * 2000}
+                cy={hover[1] * 1000}
+                r={width * 5}
+                fill="none"
+                stroke="white"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-col gap-1 border-t px-2 py-1">
+        {(tool === "paint" || tool === "edit" || !!polygon.length) && (
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {tool === "paint" && (
+              <label className="flex min-h-10 w-full max-w-lg items-center gap-3 text-xs">
+                <span className="flex items-center gap-1">
+                  <span
+                    className="size-3 rounded-full border border-black/20"
+                    style={{ backgroundColor: DRAW_BRUSH_COLOURS[brush] }}
+                  />
+                  {labels[brush]}
+                </span>
+                <input
+                  type="range"
+                  className="h-10 min-w-16 flex-1 accent-primary"
+                  min={0.5}
+                  max={25}
+                  step={0.5}
+                  aria-label="Brush width"
+                  disabled={disabled || shaping}
+                  value={width}
+                  onChange={(e) => setWidth(+e.target.value)}
+                />
+                <span className="w-12 text-end tabular-nums">{width}%</span>
+              </label>
+            )}
+            {tool === "edit" && (
+              <>
+                <select
+                  aria-label="Selected continent"
+                  value={selected ?? ""}
+                  disabled={disabled || pending}
+                  onChange={(e) => {
+                    onSelect(e.target.value || null);
+                    setMessage("");
+                  }}
+                  className="h-10 min-w-24 max-w-40 shrink-0 rounded-md border bg-background px-1 text-xs"
+                >
+                  <option value="">Select land</option>
+                  {lands.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                {editing && protectedCoast && (
+                  <Lock aria-label="Coast locked" className="mx-2 size-4 text-muted-foreground" />
+                )}
+                {editing && !protectedCoast && (
+                  <>
+                    {vertex !== null ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled || shaping || land.ring.length <= 3}
+                        onClick={() =>
+                          commit(land, { ...land, ring: land.ring.filter((_, i) => i !== vertex) })
+                        }
+                        className="h-10 text-xs"
+                      >
+                        Remove point
+                      </Button>
+                    ) : (
+                      <label className="mx-1 flex min-w-32 max-w-md flex-1 items-center gap-2 text-xs">
+                        <span>Roughness</span>
+                        <input
+                          type="range"
+                          className="h-10 min-w-14 flex-1 accent-primary"
+                          min={0}
+                          max={100}
+                          disabled={disabled || shaping}
+                          aria-label="Coast roughness"
+                          value={amount}
+                          onChange={(e) => setAmount(+e.target.value)}
+                        />
+                      </label>
+                    )}
+                    {draftRing ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="icon"
+                          aria-label="Apply roughness"
+                          className="size-10 shrink-0"
+                          disabled={disabled}
+                          onClick={() => commit(land, { ...land, ring: draftRing })}
+                        >
+                          <Check />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          aria-label="Cancel roughness"
+                          className="size-10 shrink-0"
+                          variant="ghost"
+                          disabled={disabled}
+                          onClick={resetPending}
+                        >
+                          <X />
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="icon"
+                        aria-label="Delete continent"
+                        title="Delete continent"
+                        className="size-10 shrink-0 text-destructive"
+                        variant="ghost"
+                        disabled={disabled || shaping}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Remove " + land.name + " and its terrain from the drawing?",
+                            )
+                          )
+                            commit(land, null);
+                        }}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            {!!polygon.length && (
+              <>
+                <span className="mr-auto text-xs">{polygon.length} points</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-10"
+                  disabled={disabled || polygon.length < 3}
+                  onClick={() => finishLand(polygon)}
+                >
+                  Finish outline
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-10"
+                  disabled={disabled}
+                  onClick={resetPending}
+                >
+                  Cancel
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-1">
+          <p
+            className={cn(
+              "min-w-0 text-xs",
+              message ? "text-destructive" : "text-muted-foreground",
+            )}
+            role={message ? "alert" : "status"}
+          >
+            {message || status}
+          </p>
+          <div className="flex shrink-0">
+            <Button
+              variant="ghost"
+              type="button"
+              size="icon"
+              aria-label="Grid"
+              aria-pressed={grid}
+              title="Grid"
+              className={cn("size-10", grid && "bg-secondary text-primary")}
+              onClick={() => setGrid(!grid)}
+            >
+              <Grid2X2 />
+            </Button>
+            <Button
+              variant="ghost"
+              type="button"
+              size="icon"
+              aria-label="Zoom out"
+              className="size-10"
+              disabled={view.k <= 1 || shaping}
+              onClick={() => zoomBy(0.75)}
+            >
+              <Minus />
+            </Button>
+            <Button
+              variant="ghost"
+              type="button"
+              size="sm"
+              title="Fit world"
+              aria-label="Fit world"
+              className="h-10 min-w-12 px-1 text-xs tabular-nums"
+              disabled={shaping}
+              onClick={() => setView(centered)}
+            >
+              {view.k === 1 ? <Maximize /> : Math.round(view.k * 100) + "%"}
+            </Button>
+            <Button
+              variant="ghost"
+              type="button"
+              size="icon"
+              aria-label="Zoom in"
+              className="size-10"
+              disabled={view.k >= 16 || shaping}
+              onClick={() => zoomBy(4 / 3)}
+            >
+              <Plus />
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

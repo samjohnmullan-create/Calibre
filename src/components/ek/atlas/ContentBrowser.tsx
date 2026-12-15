@@ -1,3 +1,4 @@
+import { LibraryPlaceButton, type LibraryDropProps } from "./LibraryPlaceButton";
 import {TokenCircle} from "@/components/ek/TokenCircle";
 import { useMemo,useState, type Dispatch, type SetStateAction } from "react";
 import { Link } from "@tanstack/react-router";
@@ -11,7 +12,7 @@ import { useSignedUrl } from "@/lib/ek/api";
 const ICONS = { places: Building2, nature: Leaf, realms: Crown, routes: Route, history: History, lore: BookOpen };
 
 /** Read-only discovery. Editing actions are supplied by the existing route, never by this browser. */
-export function ContentBrowser({ projectId, entries, features, canReadSecrets, state, setState, loading, error, onPlace, onCreateToken }: {
+export function ContentBrowser({ projectId, entries, features, canReadSecrets, state, setState, loading, error, onPlace, onCreateToken, ...drop }: LibraryDropProps & {
   projectId: string; entries: NavigationEntry[]; features: NavigationFeature[]; canReadSecrets: boolean;
   state: ContentNavigation; setState: Dispatch<SetStateAction<ContentNavigation>>; loading?: boolean; error?: boolean;
   onPlace?: (entry: NavigationEntry) => void; onCreateToken?: (entry: NavigationEntry) => void;
@@ -51,9 +52,10 @@ export function ContentBrowser({ projectId, entries, features, canReadSecrets, s
       {!section?.annotations && filters.length > 0 && <div className="grid grid-cols-2 gap-2">{filters.map((filter) => <Select key={filter.key} value={state.filters[filter.key] ?? "all"} onValueChange={(v) => setState((s) => ({ ...s, filters: { ...s.filters, [filter.key]: v === "all" ? "" : v } }))}><SelectTrigger aria-label={`Filter ${filter.key}`} className="h-11 min-w-0 text-xs"><SelectValue placeholder={filter.key} /></SelectTrigger><SelectContent><SelectItem value="all">All {filter.key.toLowerCase()}</SelectItem>{filter.values.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select>)}
         {Object.values(state.filters).some(Boolean) && <Button variant="ghost" size="sm" className="h-11 text-xs" onClick={() => setState((s) => ({ ...s, filters: {} }))}><X className="h-3 w-3" />Clear filters</Button>}
       </div>}
+      {drop.onDropEntry && !section?.annotations && <p className="text-xs text-muted-foreground">Drag an icon onto the map, or tap an entry and choose a spot.</p>}
       <div aria-live="polite" className="text-xs text-muted-foreground">{loading ? "Loading lore…" : error ? "Lore could not be loaded." : `${section?.annotations ? annotations.length : results.length} ${section?.annotations ? "annotations" : "entries"}`}</div>
       {!loading && !error && <div className="space-y-1">
-        {section?.annotations ? annotations.map((f) => <div key={f.id} className="border-b py-2 text-sm">{f.label}</div>) : <div className="space-y-1">{results.slice(0, 50).map((entry) => <LibraryItem key={entry.id} projectId={projectId} entry={entry} linked={safeFeatures.some((f) => f.lore_entry_id === entry.id)} onPlace={onPlace} onCreateToken={onCreateToken} />)}</div>}
+        {section?.annotations ? annotations.map((f) => <div key={f.id} className="border-b py-2 text-sm">{f.label}</div>) : <div className="space-y-1">{results.slice(0, 50).map((entry) => <LibraryItem {...drop} key={entry.id} projectId={projectId} entry={entry} linked={safeFeatures.some((f) => f.lore_entry_id === entry.id)} onPlace={onPlace} onCreateToken={onCreateToken} />)}</div>}
         {(section?.annotations ? annotations.length === 0 : results.length === 0) && <p className="py-3 text-sm text-muted-foreground">{state.query || Object.values(state.filters).some(Boolean) ? "No matching entries." : section?.annotations ? "No annotations on this map." : section?.classification ? "No entries classified here yet." : "No existing entries in this category."}</p>}
         {!section?.annotations && results.length > 50 && <p className="text-xs text-muted-foreground">Showing 50 of {results.length}. Narrow your search.</p>}
       </div>}
@@ -61,14 +63,14 @@ export function ContentBrowser({ projectId, entries, features, canReadSecrets, s
   </section>;
 }
 
-function LibraryItem({ projectId, entry, linked, onPlace, onCreateToken }: { projectId: string; entry: NavigationEntry; linked: boolean; onPlace?: (entry: NavigationEntry) => void; onCreateToken?: (entry: NavigationEntry) => void }) {
+function LibraryItem({ projectId, entry, linked, onPlace, onCreateToken, ...drop }: LibraryDropProps & { projectId: string; entry: NavigationEntry; linked: boolean; onPlace?: (entry: NavigationEntry) => void; onCreateToken?: (entry: NavigationEntry) => void }) {
   const art = contentArtwork(entry);
   const { data: url, isError } = useSignedUrl(art.token ?? art.banner ?? art.cover);
   return <article className="min-w-0 rounded-md border p-1.5">
-    <Button variant="ghost" aria-label={`Place ${entry.name}`} disabled={!onPlace} onClick={() => onPlace?.(entry)} className="h-auto min-h-11 w-full justify-start gap-2 whitespace-normal px-1 py-1">
-      <span className="grid size-12 shrink-0 place-items-center overflow-hidden">{art.token?<TokenCircle diameter="preview">{url&&!isError?<img src={url} alt={`${entry.name} token`} loading="lazy" className="h-full w-full object-contain"/>:<MapPin className="size-7 text-muted-foreground"/>}</TokenCircle>:url && !isError ? <img src={url} alt={`${entry.name} artwork`} loading="lazy" className="size-12 object-contain" /> : <TokenCircle diameter="preview"><MapPin className="size-7 text-muted-foreground"/></TokenCircle>}</span>
-      <span className="min-w-0 flex-1 break-words text-left text-xs font-medium">{entry.name}<span className="block font-normal text-muted-foreground">{entry.type}{linked?" · On map":""}</span></span><span className="shrink-0 text-xs text-primary">Place</span>
-    </Button>
+    <LibraryPlaceButton {...drop} entry={entry} onPlace={onPlace}>
+      <span data-drag-icon className="grid size-12 shrink-0 touch-none place-items-center overflow-hidden">{art.token?<TokenCircle diameter="preview">{url&&!isError?<img draggable={false} src={url} alt={`${entry.name} token`} loading="lazy" className="h-full w-full object-contain"/>:<MapPin className="size-7 text-muted-foreground"/>}</TokenCircle>:url && !isError ? <img draggable={false} src={url} alt={`${entry.name} artwork`} loading="lazy" className="size-12 object-contain" /> : <TokenCircle diameter="preview"><MapPin className="size-7 text-muted-foreground"/></TokenCircle>}</span>
+      <span className="min-w-0 flex-1 break-words text-left text-xs font-medium">{entry.name}<span className="block font-normal text-muted-foreground">{entry.type}{linked?" · On map":""}</span></span>
+    </LibraryPlaceButton>
 
     <p className="px-1 text-[10px] text-muted-foreground">{art.token ? (isError ? "Token unavailable · fallback" : "Lore token") : art.banner ? "Banner · no token" : "No token · fallback symbol"}</p>
     <div className="mt-1 flex flex-wrap justify-center gap-1">

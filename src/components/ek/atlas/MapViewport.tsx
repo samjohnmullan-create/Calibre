@@ -8,6 +8,7 @@ export interface ViewportApi {
   fit: () => void; getView: () => View; setView: (v: View) => void;
   focus: (p: Pt, zoomFactor?: number) => void; zoomBy: (f: number) => void; fitK: () => number;
   size: () => { w: number; h: number };
+  pointAt: (clientX: number, clientY: number) => Pt | null;
 }
 interface Ctx { k: number; W: number; H: number; toNorm: (cx: number, cy: number) => Pt }
 const VpCtx = createContext<Ctx>({ k: 1, W: 1, H: 1, toNorm: () => [0, 0] });
@@ -81,20 +82,27 @@ export const MapViewport = forwardRef<ViewportApi, {
     setView({ k, x: px - (px - v.x) * f, y: py - (py - v.y) * f });
   }, [setView]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const toNorm = useCallback((cx: number, cy: number): Pt => {
+    const r = el.current!.getBoundingClientRect(); const v = viewRef.current;
+    return [(cx - r.left - v.x) / v.k / W, (cy - r.top - v.y) / v.k / H];
+  }, [W, H]);
+
   useImperativeHandle(ref, () => ({
     fit, getView: () => viewRef.current, setView, fitK,
+    pointAt: (x, y) => {
+      const stage = el.current;
+      // Reject covered controls, the letterbox and in-flight zoom transitions.
+      if (!stage || animating || !stage.contains(document.elementFromPoint(x, y))) return null;
+      const point = toNorm(x, y);
+      return point.every(n => n >= 0 && n <= 1) ? point : null;
+    },
     size: () => ({ w: el.current!.clientWidth, h: el.current!.clientHeight }),
     zoomBy: (f) => { const n = el.current!; zoomAt(n.clientWidth / 2, n.clientHeight / 2, viewRef.current.k * f); },
     focus: (p, zf = 3) => {
       const r = { width: el.current!.clientWidth, height: el.current!.clientHeight }; const k = clampK(fitK() * zf);
       setView({ k, x: r.width / 2 - p[0] * W * k, y: r.height / 2 - p[1] * H * k });
     },
-  }), [fit, setView, fitK, zoomAt, W, H]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toNorm = useCallback((cx: number, cy: number): Pt => {
-    const r = el.current!.getBoundingClientRect(); const v = viewRef.current;
-    return [(cx - r.left - v.x) / v.k / W, (cy - r.top - v.y) / v.k / H];
-  }, [W, H]);
+  }), [fit, setView, fitK, zoomAt, W, H, animating, toNorm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // wheel: native non-passive listener
   useEffect(() => {

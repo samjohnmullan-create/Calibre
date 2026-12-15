@@ -1,0 +1,194 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { encode } from "jpeg-js";
+import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { blankAssetPath } from "@/lib/ek/atlas-blank";
+import { drawFrame, paintLandGuide, DRAW_BRUSH_COLOURS } from "@/lib/ek/ai/atlas-draw-palette";
+import { landStrip } from "@/lib/ek/ai/atlas-draw-render";
+import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
+import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
+
+const { reserve, refund, provider, read, tier } = vi.hoisted(() => ({
+  reserve: vi.fn(),
+  refund: vi.fn(),
+  provider: vi.fn(),
+  read: vi.fn(),
+  tier: vi.fn(),
+}));
+vi.mock("@/lib/ek/ai/map-gen-client", () => ({ generateMap: vi.fn(), loadImage: vi.fn() }));
+vi.mock("@/lib/ek/ai/user-client.server", () => ({
+  clientFromRequest: async () => ({
+    userId: "author",
+    supabase: {
+      rpc: async () => ({ data: true }),
+      from: (table: string) => {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({ data: read(table) }),
+        };
+        return q;
+      },
+    },
+  }),
+}));
+vi.mock("@/lib/ek/ai/coins.server", () => ({
+  reserveCoins: reserve,
+  refundCoins: refund,
+  userTier: tier,
+  sparkModeOf: async () => "lite",
+}));
+const projectId = "00000000-0000-4000-8000-000000000001";
+const mapId = "00000000-0000-4000-8000-000000000002";
+const land: DrawLand = {
+  id: "00000000-0000-4000-8000-000000000003",
+  name: "Northwest",
+  ring: [
+    [0.1, 0.25],
+    [0.4, 0.25],
+    [0.4, 0.75],
+    [0.1, 0.75],
+  ],
+  strokes: [
+    {
+      brush: "mountain",
+      width: 0.05,
+      points: [
+        [0.2, 0.3],
+        [0.2, 0.6],
+      ],
+    },
+    { brush: "erase", width: 0.02, points: [[0.2, 0.4]] },
+  ],
+};
+const map = {
+  project_id: projectId,
+  id: mapId,
+  updated_at: "v1",
+  parent_map_id: null,
+  scale: "world",
+  width: 3840,
+  height: 1920,
+  image_path: blankAssetPath(projectId, mapId, "image/png"),
+};
+const record = {
+  id: land.id,
+  label: land.name,
+  kind: "area",
+  is_secret: false,
+  geometry: land.ring,
+  layer_id: "layer",
+  style: { atlas_draw: { version: 1, strokes: land.strokes } },
+};
+const jpg = (width: number, height: number) =>
+  encode({ width, height, data: new Uint8Array(width * height * 4) }, 70).data;
+const guide = jpg(2048, 1024);
+function request(digest = landDigest(land)) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    kind: "draw-land",
+    style_ref: "builtin:parchment",
+    size: ATLAS_FINAL_GPT_SIZE,
+    project_id: projectId,
+    map_id: mapId,
+    basis_image_path: map.image_path,
+    basis_updated_at: "v1",
+    land_id: land.id,
+    land_digest: digest,
+  }))
+    form.set(key, value);
+  form.set("image", new Blob([new Uint8Array(guide)], { type: "image/jpeg" }), "guide.jpg");
+  return new Request("https://example.org/api/generate-map", { method: "POST", body: form });
+}
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubEnv("OPENROUTER_API_KEY", "test");
+  vi.stubGlobal("fetch", provider);
+  tier.mockResolvedValue(1);
+  reserve.mockResolvedValue("ledger");
+  read.mockImplementation((table: string) =>
+    table === "maps"
+      ? map
+      : table === "map_features"
+        ? record
+        : table === "overlay_layers"
+          ? { category: "landmass", visible: true, locked: false }
+          : { name: "World" },
+  );
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+it("renders only pixel centres inside the selected land, protecting paper and neighbouring terrain", () => {
+  const other = {
+    ...land,
+    id: "neighbor",
+    ring: land.ring.map(([x, y]): [number, number] => [x + 0.5, y]),
+  };
+  const mask = landStrip(land, [other], 100, 50, 0, 50);
+  expect(mask[25 * 100 + 20]).toBe(1);
+  expect(mask[25 * 100 + 45]).toBe(0);
+  expect(mask[25 * 100 + 72]).toBe(0);
+  expect(mask[1]).toBe(0);
+  expect(mask).toEqual(
+    Uint8Array.from([
+      ...landStrip(land, [other], 100, 50, 0, 25),
+      ...landStrip(land, [other], 100, 50, 25, 25),
+    ]),
+  );
+  const { x, y, span } = drawFrame(land);
+  expect(span).toBeLessThan(1);
+  expect(land.ring.every(([u, v]) => u >= x && v >= y && u <= x + span && v <= y + span)).toBe(
+    true,
+  );
+});
+it("uses the same clipped brush and eraser order as the editor", () => {
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    fill: vi.fn(),
+    closePath: vi.fn(),
+    clip: vi.fn(),
+    fillRect: vi.fn(),
+    beginPath: vi.fn(),
+    lineTo: vi.fn(),
+    moveTo: vi.fn(),
+    stroke: vi.fn(),
+    arc: vi.fn(),
+    fillStyle: "",
+    strokeStyle: "",
+  };
+  paintLandGuide(ctx as unknown as CanvasRenderingContext2D, land, 200, 100);
+  expect(ctx.clip).toHaveBeenCalledOnce();
+  expect(ctx.strokeStyle).toBe(DRAW_BRUSH_COLOURS.mountain);
+  expect(ctx.arc).toHaveBeenCalledWith(40, 40, 1, 0, Math.PI * 2);
+  expect(ctx.fillStyle).toBe(DRAW_BRUSH_COLOURS.erase);
+});
+it("routes to native GPT at maximum quality with a saved stencil and bills one HD map", async () => {
+  provider.mockResolvedValue(
+    Response.json({ data: [{ b64_json: Buffer.from(jpg(3840, 1920)).toString("base64") }] }),
+  );
+  const response = await handleMapArtworkRequest(request());
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain("image_generation.completed");
+  expect(provider).toHaveBeenCalledOnce();
+  const sent = JSON.parse(provider.mock.calls[0][1].body);
+  expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
+  expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
+  expect(sent.input_references).toHaveLength(2);
+  expect(sent.input_references[1].image_url.url).toMatch(/^data:image\/png/);
+  expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");
+  expect(refund).not.toHaveBeenCalled();
+});
+it("rejects obsolete drawings or missing HD access before charging, refunds a wrongly sized result", async () => {
+  expect((await handleMapArtworkRequest(request("stale"))).status).toBe(409);
+  tier.mockResolvedValueOnce(0);
+  expect((await handleMapArtworkRequest(request())).status).toBe(403);
+  expect(reserve).not.toHaveBeenCalled();
+  provider.mockResolvedValue(
+    Response.json({ data: [{ b64_json: Buffer.from(guide).toString("base64") }] }),
+  );
+  expect((await handleMapArtworkRequest(request())).status).toBe(502);
+  expect(refund).toHaveBeenCalledExactlyOnceWith("ledger");
+});

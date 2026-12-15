@@ -10,9 +10,11 @@ import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useL
 import { markerLink } from "@/lib/ek/marker-library";
 import { coverageFromAffine, rectToAffine, type Rect } from "@/lib/ek/geometry";
 import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
-import {parsePopulation,planDetailedSettlement,ECONOMIES,WATER_SETTINGS,settlementLoreDefaults,type SettlementPlanningInput} from "@/lib/ek/settlement";
+import {planDetailedSettlement,ECONOMIES,WATER_SETTINGS,settlementLoreDefaults,type SettlementPlanningInput} from "@/lib/ek/settlement";
 import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
 import {cropDetailPhysical,localGeography,detailContext,clippedDetailFeatures,type LocalGeography} from "@/lib/ek/atlas-detail-context";
+import {nextScale} from "@/lib/ek/atlas-zoom";
+import {displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {spanOf} from "@/lib/ek/distance";
 import {worldPlanPath} from "@/lib/ek/world-plan";
 import {hydrologyPath} from "@/lib/ek/hydrology";
@@ -32,11 +34,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-const NEXT_SCALE: Record<string, string> = { world: "continent", continent: "kingdom", kingdom: "region", region: "province", province: "settlement", settlement: "district", district: "building" };
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, onClose }: {
-  projectId: string; parent: MapRow; parentUrl: string; rect: Rect; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose }: {
+  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -48,9 +49,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const physical=useQuery({queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm],queryFn:()=>loadDetailPhysical(parent,spanKm),staleTime:0,retry:1});
   const [entryId, setEntryId] = useState<string | null>(presetEntryId ?? null);
   const entry = lore.find((e) => e.id === entryId);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(quick?.name ?? "");
   const [picking, setPicking] = useState(false);
-  const [scale, setScale] = useState(NEXT_SCALE[parent.scale] ?? "region");
+  const [scale, setScale] = useState(quick?.scale ?? nextScale[parent.scale] ?? "region");
   const [styleRef, setStyleRef] = useState(parent.style_ref ?? DEFAULT_STYLE_REF);
   const [brief, setBrief] = useState("");
   const isTown = entry?.type === "settlement" || scale === "settlement";
@@ -79,14 +80,24 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const geography=physical.data?localGeography(subjectPoint,physical.data):emptyGeo;
   const plan=isTown&&Number.isInteger(pop)&&pop>0&&pop<=100000000?planDetailedSettlement({population:pop,peoplePerHousehold:household,householdsPerBuilding,economy,water:waterSetting==="auto"?geography.setting:waterSetting,defences}):null;
   const context=detailContext(inside,lore,entry,geography,!!registered.plan,scale);
-  const currentBasis=JSON.stringify({name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),physical:registered.plan});
-  const readyToGenerate=!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),physical:registered.plan});
+  const readyToGenerate=!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
+  async function verifyParentArtwork() {
+    const latest = await supabase.from("maps").select("id,project_id,image_path,width,height,visual_artwork")
+      .eq("project_id",projectId).eq("id",parent.id).single();
+    if (latest.error || !latest.data || latest.data.image_path!==parent.image_path ||
+      displayArtworkPath(latest.data)!==displayArtworkPath(parent)) {
+      throw Error("The parent artwork changed or could not be checked. Reopen the area to continue.");
+    }
+  }
+
   async function generate() {
-    if(!readyToGenerate)return;
+    if(!readyToGenerate||!parentUrl)return;
     setBusy(true); setErr(null); setImg(null); setFinal(false);setReviewed(false);setArtReview(null);setBasis(currentBasis);
     try {
+      await verifyParentArtwork();
       const {file,preview,guidePreview}=await cropRegion(parentUrl,rect,outW,outH,[],{plan:registered.plan,anchors:context.guides});
       setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
@@ -106,13 +117,13 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     setBusy(true);
     try {
       // Validate all carried markers before saving the new map or any related lore.
-      const latest=await supabase.from("maps").select("image_path").eq("project_id",projectId).eq("id",parent.id).single();if(latest.error||latest.data?.image_path!==parent.image_path)throw Error("Parent artwork changed. Reopen this crop before accepting.");
-      const carriedPreview = carryOver(safeFeatures.filter((f) => f.lore_entry_id !== entryId), m, "preview", null).map((f) => {
+      await verifyParentArtwork();
+      const carriedPreview = carryOver(safeFeatures.filter((f) => !entryId || f.lore_entry_id !== entryId).map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
         const linked = lore.find((e) => e.id === f.lore_entry_id);
         return f.kind === "marker" && linked ? { ...f, ...markerLink(f, linked, layers) } : f;
       });
       let eid = entryId;
-      if (!eid) {
+      if (!eid && !quick) {
         const typ = scale === "settlement" ? "settlement" : scale === "kingdom" ? "kingdom" : scale === "continent" ? "continent" : "region";
         const e = await createEntry({ project_id: projectId, name: name.trim(), type: typ, realm_id: parent.realm_id });
         eid = e.id;
@@ -135,8 +146,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       }else await carryElevation(row.id, childPath);
       const style = styles.find((s) => s.ref === styleRef);
       await supabase.from("map_generations").insert({ project_id: projectId, map_id: row.id, kind: plan ? "settlement" : "region", style_ref: styleRef, style_version: style?.version ?? 1, brief: brief || null, settlement_plan: (plan as never) ?? null });
-      const carried = carriedPreview.filter((f) => f.lore_entry_id !== eid).map((f) => ({ ...f, map_id: row.id, geometry: f.geometry as never, style: f.style as never }));
+      const carried = carriedPreview.filter((f) => !eid || f.lore_entry_id !== eid).map((f) => ({ ...f, map_id: row.id, geometry: f.geometry as never, style: f.style as never }));
       if (carried.length) { const { error: ce } = await supabase.from("map_features").insert(carried as never); if (ce) toast.error(`Map saved, but existing places couldn't be copied: ${ce.message}`); }
+      if (onCreated) {
+        try {
+          const child = await supabase.from("maps").select("*").eq("id",row.id).eq("project_id",projectId).single();
+          if (child.error || !child.data) throw Error("Map unavailable.");
+          await onCreated(child.data,context.context.anchors.filter(a=>a.artwork&&a.kind==="marker").map(a=>a.point));
+        } catch { toast.warning("Map saved. Check the new map’s lore changes before the next artwork update."); }
+      }
       qc.invalidateQueries({ queryKey: qk.maps(projectId) }); qc.invalidateQueries({ queryKey: qk.lore(projectId) });
       toast.success(`${name} map created${carried.length ? ` with ${carried.length} existing place${carried.length > 1 ? "s" : ""}` : ""}`);
       navigate({ to: "/p/$projectId/atlas/$mapId", params: { projectId, mapId: row.id }, search: { focus: undefined } });
@@ -160,33 +178,53 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-2xl border bg-popover shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
       <div className="flex items-center gap-2 border-b px-4 py-3">
-        <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Detail this region with Spark</span>
+        <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Generate this area</span>
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        {parentUrl&&!img&&!busy&&<figure className="flex items-center gap-3">
+          <div className="relative h-24 shrink-0 overflow-hidden rounded-md border bg-canvas" style={{aspectRatio:sz.aspect}}>
+            <img src={parentUrl} alt="Chosen area of the current artwork" className="absolute max-w-none" draggable={false}
+              style={{width:100/(rect.x1-rect.x0)+"%",height:100/(rect.y1-rect.y0)+"%",
+                left:-100*rect.x0/(rect.x1-rect.x0)+"%",top:-100*rect.y0/(rect.y1-rect.y0)+"%"}}/>
+          </div>
+          <figcaption className="min-w-0 break-words text-xs text-muted-foreground">Close-up of {parent.name}
+            <span className="mt-1 block">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
+          </figcaption>
+        </figure>}
         <div className="space-y-1.5"><Label>Name</Label>
           {entry ? <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><span>{entry.name} <span className="text-muted-foreground">· linked lore</span></span><button onClick={() => setEntryId(null)} className="text-xs text-muted-foreground hover:text-foreground">Unlink</button></div>
             : <><Input placeholder="e.g. Graymarch" value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
               <button type="button" onClick={() => setPicking(!picking)} className="text-xs text-muted-foreground underline">{picking ? "Cancel" : "Or link existing lore"}</button>
               {picking && <EntryPicker entries={lore} onPick={(e) => { setEntryId(e.id); setPicking(false); }} />}</>}
         </div>
+        {!parentUrl && <p role="status" className="text-sm">Waiting for the current artwork…</p>}
+        {quick && !entry && <p className="text-xs text-muted-foreground">This close-up stays linked to its parent map without adding a new lore entry.</p>}
+        <details className="space-y-3 rounded-lg border p-3">
+          <summary className="cursor-pointer text-sm font-medium">Advanced settings
+          </summary>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5"><Label>Scale</Label><Select value={scale} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
           <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={highRes} disabled={busy} onChange={e=>setHighRes(e.target.checked)}/>High resolution</label></div>
         </div>
         <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} parent={parent} parentUrl={parentUrl} /></div>
-        <section className="space-y-1 rounded border p-3 text-xs"><p className="font-medium">Registered geography &amp; locations</p>{physical.isPending?<p>Reading parent physical layers…</p>:physical.isError?<p role="alert">Parent data could not be read. <button className="underline" onClick={()=>void physical.refetch()}>Retry</button></p>:<><p>{registered.warning}</p><p>Setting: {geography.setting} · {geography.elevationM===null?"Elevation unknown":geography.elevationM+" m"}{geography.coastKm!==null?" · coast ~"+geography.coastKm+" km":""}{geography.riverKm!==null?" · river ~"+geography.riverKm+" km":""}</p><p>{context.context.anchors.length} registered artwork/context anchors{context.context.omitted?" · "+context.context.omitted+" omitted from bounded prompt":""}. Private or draft lore is not sent automatically.</p>{context.context.anchors.some(a=>a.artwork)&&<p className="font-medium">Draw into the map · {context.context.anchors.filter(a=>a.artwork).map(a=>a.name).join(", ")}</p>}{context.context.anchors.length>0&&<details><summary>Review placed lore</summary>{context.context.anchors.map(a=><p key={a.code}>{a.code} · {a.name} · {a.artwork?"Render once":"Context / overlay"}</p>)}</details>}</>}{clipped.error&&<p role="alert" className="text-destructive">{clipped.error}</p>}</section>
+        </details>
+        <section className="space-y-1 rounded border p-3 text-xs"><p className="font-medium">Geography &amp; locations</p>{physical.isPending?<p>Reading parent physical layers…</p>:physical.isError?<p role="alert">Parent data could not be read. <button className="underline" onClick={()=>void physical.refetch()}>Retry</button></p>:<>{context.context.anchors.some(a=>a.artwork)&&<p className="line-clamp-3">Draw into the map · {context.context.anchors.filter(a=>a.artwork).map(a=>a.name).join(", ")}</p>}
+          <details><summary className="cursor-pointer py-2">Review {context.context.anchors.length} placements and terrain</summary><p>{registered.warning}</p><p>Setting: {geography.setting} · {geography.elevationM===null?"Elevation unknown":geography.elevationM+" m"}{geography.coastKm!==null?" · coast ~"+geography.coastKm+" km":""}{geography.riverKm!==null?" · river ~"+geography.riverKm+" km":""}</p><p>{context.context.anchors.length} registered artwork/context anchors{context.context.omitted?" · "+context.context.omitted+" omitted from bounded prompt":""}. Private or draft lore is not sent automatically.</p>{context.context.anchors.map(a=><p key={a.code}>{a.code} · {a.name} · {a.artwork?"Render once":"Context / overlay"}</p>)}</details></>}{clipped.error&&<p role="alert" className="text-destructive">{clipped.error}</p>}</section>
         {isTown && (
           <div className="space-y-2 rounded-lg border p-3">
             <p className="flex items-center gap-1.5 text-sm font-medium"><Castle className="h-4 w-4" />Settlement layout</p>
-            <div className="flex items-center gap-2"><Label className="shrink-0 text-xs">Population</Label><Input inputMode="numeric" value={population} onChange={(e) => setPopulation(e.target.value.replace(/[^\d]/g, ""))} className="h-9" placeholder="e.g. 8400" /></div>
+            <div className="flex items-center gap-2"><Label className="shrink-0 text-xs">Population{entry?.type==="settlement"?" (optional)":""}</Label><Input inputMode="numeric" value={population} onChange={(e) => setPopulation(e.target.value.replace(/[^\d]/g, ""))} className="h-9" placeholder="e.g. 8400" /></div>
+            {(!plan&&geography.setting==="offshore"||plan?.assumptions.water==="offshore")&&<p className="text-xs text-destructive">The pin appears offshore. Move it or check the water setting and population below.</p>}
+            <details className="space-y-2"><summary className="cursor-pointer py-2 text-xs">Settlement planning</summary>
             <p className="text-xs text-muted-foreground">Population, explicit economy and density facts are prefilled from the linked lore. Water access comes from Atlas; unknown defences remain unspecified. Review these editable assumptions before drawing.</p><div className="grid grid-cols-2 gap-2 text-xs"><label>People per household<Input type="number" min={1} max={30} value={household} onChange={e=>setHousehold(Math.max(1,Math.min(30,Number(e.target.value)||1)))}/></label><label>Households per building<Input type="number" min={1} max={100} value={householdsPerBuilding} onChange={e=>setHouseholdsPerBuilding(Math.max(1,Math.min(100,Number(e.target.value)||1)))}/></label><label>Economy<select className="block min-h-10 w-full rounded border bg-background" value={economy} onChange={e=>setEconomy(e.target.value as SettlementPlanningInput["economy"])}>{ECONOMIES.map(x=><option key={x}>{x}</option>)}</select></label><label>Water access<select className="block min-h-10 w-full rounded border bg-background" value={waterSetting} onChange={e=>setWaterSetting(e.target.value as typeof waterSetting)}><option value="auto">Atlas · {geography.setting}</option>{WATER_SETTINGS.map(x=><option key={x}>{x}</option>)}</select></label><label>Defences<select className="block min-h-10 w-full rounded border bg-background" value={defences} onChange={e=>setDefences(e.target.value as SettlementPlanningInput["defences"])}><option value="unknown">Not specified</option><option value="none">Unwalled</option><option value="fortified">Fortified</option></select></label></div>
             {plan ? <div className="text-xs text-muted-foreground"><p><span className="capitalize">{plan.tier}</span> · {plan.households.toLocaleString()} households · {plan.summary}</p><p>{plan.features.join("; ")}</p><p className="mt-1">Editable planning estimates, not exact AI building counts. {plan.assumptions.water==="offshore"?"The pin is offshore. Confirm a suitable setting or move it before generating.":""}</p></div>
-              : <p className="text-xs text-muted-foreground">Add a population so the town is drawn at a believable size.</p>}
+              : <p className="text-xs text-muted-foreground">{entry?.type==="settlement"?"Leave population blank to draw from the existing lore alone.":"Add the town’s population to plan its layout."}</p>}
+            </details>
           </div>
         )}
         <div className="space-y-1.5"><Label>Brief <span className="text-muted-foreground">(optional)</span></Label><Textarea rows={2} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
-        {inside.some((f) => f.lore_entry_id !== entryId) && <p className="text-xs text-muted-foreground">Kept in place and carried onto the new map: {inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</p>}
+        {inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {(img || busy) && (
           <div className="space-y-2">
@@ -198,7 +236,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setFade(showGuide?1:0);}}>{showGuide?"Show generated image":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>New</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}</p>}{basis!==currentBasis&&<p className="text-xs text-destructive">Inputs changed since generation. Generate again before saving.</p>}<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the crop, anchor placement and geographic alignment.</label></>}
           </div>
         )}
-        <div className="flex gap-2">
+        <div className="sticky bottom-0 z-10 flex gap-2 bg-popover py-2">
           {img && final ? <>
             <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
             <Button className="h-11 flex-1" disabled={busy||!reviewed||basis!==currentBasis||!artReview?.aspectMatches} onClick={accept}><Check className="mr-1.5 h-4 w-4" />Use this map</Button>

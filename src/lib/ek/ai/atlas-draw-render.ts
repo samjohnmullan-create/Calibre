@@ -1,0 +1,134 @@
+import type { MapRow } from "../api";
+import { blankDimensions, isBlankWorld } from "../atlas-blank";
+import { landDigest, validateLand, type DrawLand } from "../atlas-drawing";
+import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
+import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
+import type { Pt } from "../geometry";
+import { DEFAULT_STYLE_REF } from "../map-styles";
+import { plannedLandMask } from "../world-geography";
+import { drawFrame, paintLandGuide } from "./atlas-draw-palette";
+import { generateMap, loadImage } from "./map-gen-client";
+
+function context(width: number, height: number, read = false) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: read });
+  if (!ctx) throw Error("This device could not prepare the terrain image.");
+  return ctx;
+}
+
+/** Each strip uses Atlas's standard pixel-centre coastline test. In particular,
+ * a neighbouring coast cannot be tinted by the browser's antialiased clip edge. */
+export function landStrip(
+  land: DrawLand,
+  others: DrawLand[],
+  width: number,
+  height: number,
+  top: number,
+  rows: number,
+) {
+  const local = (ring: Pt[]) => ring.map(([x, y]): Pt => [x, (y * height - top) / rows]);
+  return plannedLandMask(
+    {
+      landmasses: [local(land.ring)],
+      lakes: others
+        .filter((other) => other.id !== land.id)
+        .map((other) => ({ name: "", pts: local(other.ring) })),
+    },
+    width,
+    rows,
+  );
+}
+
+function compose(
+  base: CanvasRenderingContext2D,
+  candidate: HTMLImageElement,
+  land: DrawLand,
+  others: DrawLand[],
+) {
+  const { width, height } = blankDimensions;
+  const { x, y, span } = drawFrame(land);
+  // Work in strips instead of allocating a second full-size pixel buffer on mobile.
+  const strip = context(width, 192, true);
+  try {
+    for (let top = 0; top < height; top += 192) {
+      const mask = landStrip(land, others, width, height, top, 192);
+      if (!mask.includes(1)) continue;
+      strip.clearRect(0, 0, width, 192);
+      strip.drawImage(candidate, x * width, y * height - top, span * width, span * height);
+      const pixels = strip.getImageData(0, 0, width, 192);
+      for (let i = 0; i < mask.length; i++) if (!mask[i]) pixels.data[i * 4 + 3] = 0;
+      strip.putImageData(pixels, 0, 0);
+      base.drawImage(strip.canvas, 0, top);
+    }
+  } finally {
+    strip.canvas.width = 1;
+  }
+}
+
+export async function renderDrawLand(
+  map: MapRow,
+  land: DrawLand,
+  baseUrl: string,
+  others: DrawLand[],
+): Promise<string> {
+  const { width, height } = blankDimensions;
+  const issue = validateLand(land, others);
+  if (issue) throw Error(issue);
+  if (!isBlankWorld(map) || !map.image_path || map.width !== width || map.height !== height)
+    throw Error("Open a blank Atlas world to render this drawing.");
+  const history = visualHistory(map);
+  if (map.visual_artwork != null && !history)
+    throw Error("The artwork history needs review before rendering.");
+  if ((history?.revisions.length ?? 0) >= MAX_VISUAL_REVISIONS)
+    throw Error("The artwork history is full.");
+  // Read once, before generation. Signed URLs may expire while Spark is working.
+  const active = await loadImage(baseUrl);
+  if (active.naturalWidth !== width || active.naturalHeight !== height)
+    throw Error("The active artwork no longer fits this world.");
+  const { x, y, span } = drawFrame(land);
+  const guide = context(2048, 1024);
+  const form = new FormData();
+  try {
+    guide.drawImage(active, x * width, y * height, span * width, span * height, 0, 0, 2048, 1024);
+    guide.translate((-x * 2048) / span, (-y * 1024) / span);
+    paintLandGuide(guide, land, 2048 / span, 1024 / span);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      guide.canvas.toBlob(resolve, "image/jpeg", 0.96),
+    );
+    if (!blob || blob.size > 4 * 1024 * 1024)
+      throw Error("The terrain reference could not be prepared for upload.");
+    form.set("image", blob, "drawing.jpg");
+  } finally {
+    guide.canvas.width = 1;
+  }
+  form.set("kind", "draw-land");
+  form.set("size", ATLAS_FINAL_GPT_SIZE);
+  form.set("project_id", map.project_id);
+  form.set("map_id", map.id);
+  form.set("basis_image_path", map.image_path);
+  form.set("basis_updated_at", map.updated_at);
+  form.set("land_id", land.id);
+  form.set("land_digest", landDigest(land));
+  form.set("style_ref", map.style_ref || DEFAULT_STYLE_REF);
+  const base = context(width, height);
+  try {
+    base.drawImage(active, 0, 0);
+    let src: string | undefined;
+    await generateMap(form, (frame, final) => {
+      if (final) src = frame;
+    });
+    if (!src) throw Error("Spark did not return finished terrain.");
+    const candidate = await loadImage(src);
+    if (candidate.naturalWidth !== width || candidate.naturalHeight !== height)
+      throw Error("Unexpected terrain image size. The original map is unchanged.");
+    compose(base, candidate, land, others);
+    const url = base.canvas.toDataURL("image/png");
+    if (!url.startsWith("data:image/png;base64,"))
+      throw Error("This device could not export the edited map.");
+    return url;
+  } finally {
+    base.canvas.width = 1;
+  }
+}

@@ -2,8 +2,15 @@ import {z} from "zod";
 import type {MapRow} from "./api";
 export const MAX_VISUAL_REVISIONS=20;
 const uuid=z.string().uuid();
-const revisionSchema=z.object({id:uuid,path:z.string().max(500),createdAt:z.string().datetime(),kind:z.enum(["blend","regenerated"]),width:z.number().int().positive().max(8192),height:z.number().int().positive().max(8192),children:z.array(uuid).max(80)}).strict();
-export const visualHistorySchema=z.object({version:z.literal(1),basis:z.string().min(1).max(500),active:uuid.nullable(),revisions:z.array(revisionSchema).max(MAX_VISUAL_REVISIONS)}).strict().superRefine((v,c)=>{
+// Record only the identity, location and visual fingerprint of each approved
+// public placement. No lore text or image links go into map history.
+const coordinate=z.number().min(0).max(1);
+export const artworkSitesSchema=z.array(z.object({
+  key:uuid,entryId:uuid,point:z.tuple([coordinate,coordinate]),digest:z.string().max(64)
+}).strict()).max(5000);
+export type ArtworkSites=z.infer<typeof artworkSitesSchema>;
+const revisionSchema=z.object({id:uuid,path:z.string().max(500),createdAt:z.string().datetime(),kind:z.enum(["blend","regenerated","lore","terrain"]),terrain:z.record(uuid,z.string().max(128)).optional(),sites:artworkSitesSchema.optional(),width:z.number().int().positive().max(8192),height:z.number().int().positive().max(8192),children:z.array(uuid).max(80)}).strict();
+export const visualHistorySchema=z.object({version:z.literal(1),basis:z.string().min(1).max(500),active:uuid.nullable(),originalSites:artworkSitesSchema.optional(),revisions:z.array(revisionSchema).max(MAX_VISUAL_REVISIONS)}).strict().superRefine((v,c)=>{
  if(new Set(v.revisions.map(r=>r.id)).size!==v.revisions.length||v.active&&!v.revisions.some(r=>r.id===v.active))c.addIssue({code:z.ZodIssueCode.custom,message:"Invalid revision history"});
 });
 export type VisualRevision=z.infer<typeof revisionSchema>;
@@ -23,11 +30,25 @@ export function appendVisual(m:VisualMap,revision:VisualRevision):VisualHistory{
  const prior=visualHistory(m);
  if(m.visual_artwork!=null&&!prior)throw Error("The artwork history belongs to an older base map or is invalid. Keep it for review; replace the base only through map import.");
  if((prior?.revisions.length??0)>=MAX_VISUAL_REVISIONS)throw Error("The visual revision history is full; retain the existing revisions.");
- const next=visualHistorySchema.parse({version:1,basis:m.image_path,active:revision.id,revisions:[...(prior?.revisions??[]),revision]});
+ const terrain=prior?.revisions.find(r=>r.id===prior.active)?.terrain;
+ if(!revision.terrain&&terrain)revision={...revision,terrain};
+ const sites=prior?.active?prior.revisions.find(r=>r.id===prior.active)?.sites:prior?.originalSites;
+ if(revision.sites===undefined&&sites)revision={...revision,sites};
+ const next=visualHistorySchema.parse({...prior,version:1,basis:m.image_path,active:revision.id,revisions:[...(prior?.revisions??[]),revision]});
  if(!visualHistory({...m,visual_artwork:next}))throw Error("The new image has an invalid map path or proportions.");
  return next;
 }
 export function selectVisual(m:VisualMap,id:string|null):VisualHistory{
  const h=visualHistory(m);if(!h||id!==null&&!h.revisions.some(r=>r.id===id))throw Error("That visual revision is no longer available.");
  return {...h,active:id};
+}
+
+/** Remember the reviewed markers already pictured in an imported image or a newly generated crop. */
+export function recordArtworkSites(m:VisualMap,sites:ArtworkSites):VisualHistory {
+  const prior=visualHistory(m);
+  if (!m.image_path || (m.visual_artwork!=null && !prior)) throw Error("The artwork history needs review.");
+  const h:VisualHistory=prior??{version:1,basis:m.image_path,active:null,revisions:[]};
+  return visualHistorySchema.parse(h.active
+    ? {...h,revisions:h.revisions.map(r=>r.id===h.active?{...r,sites}:r)}
+    : {...h,originalSites:sites});
 }
