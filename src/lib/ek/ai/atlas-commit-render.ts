@@ -135,7 +135,7 @@ export async function renderLoreCommit(
     if (final) result = src;
   });
   if (!result) throw Error("No completed artwork was returned.");
-  // Blank maps retain the uncharted parchment outside the rendered land.
+  // Blank maps retain the original background outside the rendered land.
   // Their land polygons are disjoint by construction.
   if (landMask) {
     base.beginPath();

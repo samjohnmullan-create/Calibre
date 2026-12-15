@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SparkButton } from "../SparkButton";
@@ -55,6 +56,8 @@ export function DrawWorld({
   const [saved, setSaved] = useState(() => layerRevision(lands));
   const [basis, setBasis] = useState(() => drawingBasis(features));
   const [draft, setDraft] = useState(false);
+  const [options, setOptions] = useState(false);
+  useEffect(() => setOptions(false), [selected]);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState("");
   const [preview, setPreview] = useState<string | null>(null),
@@ -98,6 +101,7 @@ export function DrawWorld({
   }
   async function run(task: "save" | "borders" | "render" | "apply") {
     if (running.current || disabled || invalid) return;
+    setOptions(false);
     running.current = true;
     setError("");
     setBusy("Checking drawing…");
@@ -180,7 +184,7 @@ export function DrawWorld({
             {preview ? "Review terrain" : map.name}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Outline continents, paint terrain and review each landmass before applying it.
+            Paint continents, add terrain and review each landmass before applying it.
           </DialogDescription>
           {!preview && (
             <Button
@@ -236,7 +240,7 @@ export function DrawWorld({
             onDraft={setDraft}
           />
         )}
-        <footer className="flex flex-wrap items-center gap-2 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs">
+        <footer className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-1.5 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs">
           {preview ? (
             <>
               <span className="mr-auto">
@@ -266,58 +270,81 @@ export function DrawWorld({
                 disabled={disabled}
                 onChange={(e) => edit({ name: e.target.value })}
               />
-              <select
-                aria-label="Link continent lore"
-                className="h-10 w-32 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
-                value={active.loreId ?? ""}
-                disabled={disabled}
-                onChange={(e) =>
-                  edit({
-                    loreId: e.target.value || null,
-                    ...(e.target.value
-                      ? {
-                          name: continents.find((c) => c.id === e.target.value)!.name.slice(0, 120),
-                        }
-                      : {}),
-                  })
-                }
-              >
-                <option value="">Link lore…</option>
-                {continents.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <span className="text-muted-foreground">
-                {ready ? "Rendered" : dirty ? "Unsaved" : "Charted"}
-                {locked.has(active.id) ? " · Coast locked" : ""}
-              </span>
               <Button
                 size="sm"
-                className="min-h-10"
+                className="min-h-10 px-2"
                 variant="outline"
                 disabled={disabled || invalid}
                 onClick={() => void run("borders")}
               >
                 Divide land
               </Button>
-              <SparkButton
+              <Button
                 size="sm"
-                actions={["map_hd"]}
-                disabled={disabled || invalid || !imageUrl || full}
-                onClick={() => void run("render")}
+                variant="secondary"
+                className="min-h-10 gap-1 px-2 lg:hidden"
+                aria-expanded={options}
+                aria-controls="land-options"
+                disabled={disabled}
+                onClick={() => setOptions(!options)}
               >
-                {ready ? "Redraw terrain" : "Render terrain"}
-              </SparkButton>
-              {rendered[active.id] && (
+                Lore &amp; render <ChevronUp className={options ? "rotate-180" : ""} />
+              </Button>
+              <div
+                id="land-options"
+                className={
+                  (options ? "flex" : "hidden") +
+                  " absolute bottom-full inset-x-0 z-10 max-h-[60dvh] flex-wrap items-center gap-2 overflow-y-auto border-t bg-background p-3 shadow-lg lg:static lg:flex lg:flex-1 lg:basis-auto lg:border-0 lg:p-0 lg:shadow-none"
+                }
+              >
+                <select
+                  aria-label="Link continent lore"
+                  className="h-10 w-32 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
+                  value={active.loreId ?? ""}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    edit({
+                      loreId: e.target.value || null,
+                      ...(e.target.value
+                        ? {
+                            name: continents
+                              .find((c) => c.id === e.target.value)!
+                              .name.slice(0, 120),
+                          }
+                        : {}),
+                    })
+                  }
+                >
+                  <option value="">Link lore…</option>
+                  {continents.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
                 <span className="text-muted-foreground">
-                  Redrawing replaces this continent’s painted details. Its pins stay saved.
+                  {ready ? "Rendered" : dirty ? "Unsaved" : "Charted"}
+                  {locked.has(active.id) ? " · Coast locked" : ""}
                 </span>
-              )}
+                <SparkButton
+                  size="sm"
+                  actions={["map_hd"]}
+                  disabled={disabled || invalid || !imageUrl || full}
+                  onClick={() => void run("render")}
+                >
+                  {ready ? "Redraw terrain" : "Render terrain"}
+                </SparkButton>
+                {rendered[active.id] && (
+                  <span className="text-muted-foreground">
+                    Redrawing replaces this continent’s painted details. Its pins stay saved.
+                  </span>
+                )}
+              </div>
             </>
           ) : (
-            <span>Draw land to begin. Everything outside your coastline stays uncharted.</span>
+            <span className="text-muted-foreground">
+              Paint one landmass at a time. Pinch to zoom in for detail.
+            </span>
           )}
         </footer>
       </DialogContent>
@@ -338,9 +365,8 @@ export function ChartedLand({
     if (!ctx) return;
     ctx.clearRect(0, 0, 1920, 960);
     for (const f of features) {
-      if (rendered?.[f.id]) continue;
       const land = readDrawing(f);
-      if (land) paintLandGuide(ctx, land);
+      if (land && rendered?.[f.id] !== landDigest(land)) paintLandGuide(ctx, land);
     }
   }, [features, rendered]);
   return (

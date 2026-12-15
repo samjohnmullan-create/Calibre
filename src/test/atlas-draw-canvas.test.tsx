@@ -2,7 +2,9 @@ import { useState } from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DrawCanvas } from "@/components/ek/atlas/DrawCanvas";
-import type { DrawLand } from "@/lib/ek/atlas-drawing";
+import { drawLandSchema, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { pointInPolygon } from "@/lib/ek/geometry";
+import { polygonArea } from "@/lib/ek/landmass";
 
 const continent: DrawLand = {
   id: "dc2516d4-7a72-4312-baec-8cbd2563c542",
@@ -14,6 +16,21 @@ const continent: DrawLand = {
     [0.1, 0.8],
   ],
   strokes: [],
+};
+
+const painted: DrawLand = {
+  ...continent,
+  loreId: "bf05f2f0-ef87-453e-aef2-4e0b43ba29fa",
+  strokes: [
+    {
+      brush: "forest",
+      width: 0.07,
+      points: [
+        [0.2, 0.4],
+        [0.44, 0.4],
+      ],
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -78,19 +95,134 @@ function setup(seed: DrawLand[] = [], lock = false, disabled = false) {
   return { ...ui, update, draft, send, tap, click, latest };
 }
 
-it("creates a single closed freehand land, then undoes and restores it", () => {
-  const { send, update, latest, click } = setup();
+it("starts with Coast and stamps an island on a single touch, with redo preserving identity", () => {
+  const { tap, update, latest, click, getByRole } = setup();
+  expect(getByRole("button", { name: "Land" })).toHaveAttribute("aria-pressed", "true");
+  expect(getByRole("button", { name: "Coast" })).toHaveAttribute("aria-pressed", "true");
+  const size = getByRole("slider", { name: "Land brush size" });
+  expect(size).toHaveValue("14");
+  expect(size).toHaveAttribute("min", "1");
+  expect(size).toHaveAttribute("max", "36");
+  tap(300, 250);
+  expect(update).toHaveBeenCalledOnce();
+  const first = latest();
+  expect(first).toHaveLength(1);
+  expect(drawLandSchema.safeParse(first[0]).success).toBe(true);
+  expect(pointInPolygon([0.3, 0.5], first[0].ring)).toBe(true);
+  click("Undo");
+  expect(latest()).toEqual([]);
+  click("Redo");
+  expect(latest()).toEqual(first);
+});
+
+it("joins a new stroke to the existing coast, leaving a distant island separate", () => {
+  const { send, tap, latest, update, draft, click } = setup();
+  send("down", 100, 250);
+  send("move", 250, 250);
+  expect(update).not.toHaveBeenCalled();
+  expect(draft).toHaveBeenLastCalledWith(true);
+  send("up", 400, 250);
+  expect(draft).toHaveBeenLastCalledWith(false);
+  expect(update).toHaveBeenCalledOnce();
+  const start = latest()[0];
+  expect(pointInPolygon([0.2, 0.5], start.ring)).toBe(true);
+  expect(pointInPolygon([0.55, 0.5], start.ring)).toBe(false);
+  send("down", 350, 250);
+  send("move", 500, 250);
+  send("up", 600, 250);
+  const joined = latest();
+  expect(joined).toHaveLength(1);
+  expect(joined[0].id).toBe(start.id);
+  expect(pointInPolygon([0.2, 0.5], joined[0].ring)).toBe(true);
+  expect(pointInPolygon([0.55, 0.5], joined[0].ring)).toBe(true);
+  tap(850, 150);
+  expect(latest()).toHaveLength(2);
+  expect(new Set(latest().map((l) => l.id)).size).toBe(2);
+  expect(latest().some((l) => pointInPolygon([0.85, 0.3], l.ring))).toBe(true);
+  click("Undo");
+  expect(latest()).toEqual(joined);
+});
+
+it("allows deliberate brush size and shape changes", () => {
+  const { click, tap, getByRole, latest } = setup();
+  const size = getByRole("slider", { name: "Land brush size" });
+  click("Round");
+  fireEvent.change(size, { target: { value: "6" } });
+  tap(200, 250);
+  const small = latest()[0];
+  click("Rugged");
+  expect(getByRole("button", { name: "Rugged" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(size, { target: { value: "24" } });
+  tap(700, 250);
+  const large = latest().find((l) => l.id !== small.id)!;
+  expect(drawLandSchema.safeParse(large).success).toBe(true);
+  expect(polygonArea(large.ring)).toBeGreaterThan(polygonArea(small.ring) * 4);
+});
+
+it("fills the interior of a closed brush loop in one action", () => {
+  const { send, update, latest } = setup();
   send("down", 100, 100);
   send("move", 500, 100);
   send("move", 500, 400);
   send("move", 100, 400);
-  expect(update).not.toHaveBeenCalled();
   send("up", 100, 100);
-  expect(latest()[0].ring).toHaveLength(4);
+  expect(update).toHaveBeenCalledOnce();
+  expect(latest()).toHaveLength(1);
+  expect(pointInPolygon([0.3, 0.5], latest()[0].ring)).toBe(true);
+});
+
+it("reopens in Land and keeps terrain and linked lore when extending the shore", () => {
+  const { send, getByRole, latest } = setup([painted]);
+  expect(getByRole("button", { name: "Land" })).toHaveAttribute("aria-pressed", "true");
+  send("down", 490, 250);
+  send("move", 550, 250);
+  send("up", 600, 250);
+  expect(latest()).toHaveLength(1);
+  expect(latest()[0]).toMatchObject({
+    id: painted.id,
+    name: painted.name,
+    loreId: painted.loreId,
+    strokes: painted.strokes,
+  });
+  expect(pointInPolygon([0.55, 0.5], latest()[0].ring)).toBe(true);
+});
+
+it("cuts a bay from the coast and reverts the change on undo", () => {
+  const { send, click, latest } = setup([continent]);
+  click("Water");
+  send("down", 300, 60);
+  send("move", 300, 140);
+  send("up", 300, 200);
+  expect(latest()).toHaveLength(1);
+  expect(pointInPolygon([0.3, 0.3], latest()[0].ring)).toBe(false);
+  expect(pointInPolygon([0.3, 0.7], latest()[0].ring)).toBe(true);
   click("Undo");
-  expect(latest()).toEqual([]);
+  expect(latest()).toEqual([continent]);
+});
+
+it("splits one continent with a water stroke, then undoes and redoes the whole split", () => {
+  const { send, click, latest, update } = setup([painted]);
+  click("Water");
+  send("down", 350, 50);
+  send("move", 350, 250);
+  send("up", 350, 450);
+  expect(update).toHaveBeenCalledOnce();
+  const split = latest();
+  expect(split).toHaveLength(2);
+  expect(new Set(split.map((l) => l.id)).size).toBe(2);
+  const linked = split.filter((l) => l.loreId === painted.loreId);
+  expect(linked).toHaveLength(1);
+  expect(linked[0]).toMatchObject({ id: painted.id, name: painted.name });
+  expect(pointInPolygon([0.2, 0.5], linked[0].ring)).toBe(true);
+  for (const piece of split) expect(piece.strokes).toEqual(painted.strokes);
+  expect(split.every((l) => drawLandSchema.safeParse(l).success)).toBe(true);
+  expect(split.some((l) => pointInPolygon([0.2, 0.5], l.ring))).toBe(true);
+  expect(split.some((l) => pointInPolygon([0.4, 0.5], l.ring))).toBe(true);
+  expect(split.some((l) => pointInPolygon([0.35, 0.5], l.ring))).toBe(false);
+  click("Undo");
+  expect(latest()).toEqual([painted]);
   click("Redo");
-  expect(latest()[0].ring).toHaveLength(4);
+  expect(latest()).toEqual(split);
 });
 it("keeps an unfinished point outline out of saved land until closed", () => {
   const { tap, click, draft, latest, update } = setup();
@@ -108,6 +240,7 @@ it("keeps an unfinished point outline out of saved land until closed", () => {
 });
 it("supports adding, dragging, and removing coastline handles", () => {
   const { send, tap, latest, click } = setup([continent]);
+  click("Edit");
   tap(300, 100);
   expect(latest()[0].ring).toHaveLength(5);
   send("down", 300, 100);
@@ -118,7 +251,15 @@ it("supports adding, dragging, and removing coastline handles", () => {
   expect(latest()[0].ring).toEqual(continent.ring);
 });
 it("protects locked coasts while allowing brushes and the eraser", () => {
-  const { queryByLabelText, tap, send, click, latest, getByLabelText } = setup([continent], true);
+  const { queryByLabelText, tap, send, click, latest, getByLabelText, update } = setup(
+    [continent],
+    true,
+  );
+  tap(500, 250);
+  click("Water");
+  tap(500, 250);
+  expect(update).not.toHaveBeenCalled();
+  click("Edit");
   expect(queryByLabelText("Delete continent")).toBeNull();
   expect(queryByLabelText("Coast roughness")).toBeNull();
   click("Terrain");
@@ -166,12 +307,13 @@ it("does not draw with a second finger, on cancellation, or when editing is disa
   expect(frozen.update).not.toHaveBeenCalled();
 });
 it("prevents saving overlapping land", () => {
-  const { send, click, update, getByRole } = setup([continent]);
-  click("Freehand");
-  send("down", 300, 300);
-  send("move", 700, 300);
-  send("move", 700, 450);
-  send("up", 300, 450);
+  const { tap, click, update, getByRole } = setup([continent]);
+  click("Points");
+  tap(300, 300);
+  tap(700, 300);
+  tap(700, 450);
+  tap(300, 450);
+  click("Finish outline");
   expect(update).not.toHaveBeenCalled();
   expect(getByRole("alert").textContent).toContain("First");
 });

@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { landMask } from "@/lib/ek/landmass";
 import {
   blankAssetPath,
   blankDimensions,
   drawingWorlds,
   isBlankWorld,
   missingDrawingLayers,
-  paintDrawingPaper,
+  fillOceanDepth,
+  paintDrawingOcean,
 } from "@/lib/ek/atlas-blank";
 
 describe("blank world drawing", () => {
@@ -61,30 +63,53 @@ describe("blank world drawing", () => {
     ]);
     expect(drawingWorlds("p", [], [])).toEqual([]);
   });
-  it("draws a globe-ready base without labels or automatic landmasses", () => {
-    const gradient = { addColorStop: vi.fn() };
+  it("wraps the ocean continuously and converges at both poles without false land", () => {
+    const width = 192,
+      height = 96;
+    const data = new Uint8ClampedArray(width * height * 4);
+    fillOceanDepth({ width, height, data } as ImageData);
+    const rgb = (x: number, y: number) => data.slice((y * width + x) * 4, (y * width + x) * 4 + 3);
+    for (let y = 0; y < height; y++) expect(rgb(0, y)).toEqual(rgb(width - 1, y));
+    for (let x = 0; x < width; x++) {
+      expect(rgb(x, 0)).toEqual(rgb(0, 0));
+      expect(rgb(x, height - 1)).toEqual(rgb(0, height - 1));
+    }
+    expect(landMask(data, width, height).some(Boolean)).toBe(false);
+    const blues = data.filter((_, i) => i % 4 === 2);
+    expect(Math.max(...blues) - Math.min(...blues)).toBeGreaterThan(25);
+  });
+
+  it("draws the full-size map with a small depth field and native-resolution ripples", () => {
     const ctx = {
-      fillRect: vi.fn(),
-      createRadialGradient: () => gradient,
-      createLinearGradient: () => gradient,
-      createImageData: () => ({ data: new Uint8ClampedArray(384 * 384 * 4) }),
+      createImageData: vi.fn((width: number, height: number) => ({
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      })),
       putImageData: vi.fn(),
-      createPattern: vi.fn(),
+      drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      stroke: vi.fn(),
     };
     const mock = vi
       .spyOn(HTMLCanvasElement.prototype, "getContext")
       .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
     try {
-      const paper = paintDrawingPaper(document.createElement("canvas"));
-      expect(paper.width).toEqual(3840);
-      expect(paper.height).toEqual(1920);
-      expect(ctx.fillRect).toHaveBeenCalledWith(
+      const map = paintDrawingOcean(document.createElement("canvas"));
+      expect(map.width).toEqual(3840);
+      expect(map.height).toEqual(1920);
+      expect(ctx.createImageData).toHaveBeenCalledWith(960, 480);
+      expect(ctx.drawImage).toHaveBeenCalledWith(
+        expect.any(HTMLCanvasElement),
         0,
         0,
         blankDimensions.width,
         blankDimensions.height,
       );
-      expect(ctx.createPattern).toHaveBeenCalledOnce();
+      expect(ctx.quadraticCurveTo).toHaveBeenCalled();
+      expect(ctx.stroke).toHaveBeenCalledOnce();
     } finally {
       mock.mockRestore();
     }

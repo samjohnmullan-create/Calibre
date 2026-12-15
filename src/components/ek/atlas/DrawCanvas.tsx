@@ -16,7 +16,8 @@ import {
   Lock,
   Maximize,
   Minus,
-  Pencil,
+  MountainSnow,
+  Waves,
   Pentagon,
   Plus,
   Redo2,
@@ -37,7 +38,14 @@ import {
   type DrawLand,
   type Stroke,
 } from "@/lib/ek/atlas-drawing";
-import { DRAW_BRUSH_COLOURS, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
+import {
+  brushCenters,
+  brushStamp,
+  paintLand,
+  type LandBrush,
+  type LandStroke,
+} from "@/lib/ek/atlas-land-brush";
+import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
 
 type Props = {
   lands: DrawLand[];
@@ -51,7 +59,7 @@ type Props = {
   onDraft?: (active: boolean) => void;
 };
 const tools = [
-  ["free", "Freehand", Pencil],
+  ["land", "Land", MountainSnow],
   ["points", "Points", Pentagon],
   ["edit", "Edit", VectorSquare],
   ["paint", "Terrain", BrushIcon],
@@ -77,11 +85,22 @@ type View = typeof centered;
 type Gesture =
   | { kind: "pan"; at: Pt; view: View }
   | { kind: "pinch"; anchor: Pt; span: number; view: View }
-  | { kind: "free"; points: Pt[] }
+  | { kind: "land"; stroke: LandStroke }
   | { kind: "points"; from: Pt }
   | { kind: "vertex"; land: DrawLand; index: number; ring: Pt[] }
   | { kind: "paint"; land: DrawLand; stroke: Stroke };
-type Change = { before: DrawLand | null; after: DrawLand | null; index: number };
+type Snapshot = { lands: DrawLand[]; selected: string | null };
+type Change = { before: Snapshot; after: Snapshot };
+const presets: { id: LandBrush; name: string; description: string }[] = [
+  { id: "round", name: "Round", description: "Paint smooth land. Overlap strokes to join them." },
+  { id: "coast", name: "Coast", description: "Tap for an island. Drag to grow a coastline." },
+  { id: "rugged", name: "Rugged", description: "Paint craggy shores with sharp headlands." },
+  {
+    id: "water",
+    name: "Water",
+    description: "Carve bays from the shore or cut a channel through land.",
+  },
+];
 
 const clamp = (x: number, low = 0, high = 1) => Math.max(low, Math.min(high, x));
 const dist = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -134,7 +153,9 @@ export function DrawCanvas({
     canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 1, h: 1 }),
     [view, setView] = useState<View>(centered);
-  const [tool, setTool] = useState<Tool>(lands.length ? "edit" : "free");
+  const [tool, setTool] = useState<Tool>("land");
+  const [landBrush, setLandBrush] = useState<LandBrush>("coast");
+  const [landSize, setLandSize] = useState(14);
   const [brush, setBrush] = useState<Brush>("mountain"),
     [width, setWidth] = useState(4);
   const [grid, setGrid] = useState(false),
@@ -153,7 +174,7 @@ export function DrawCanvas({
   const isLocked = (id: string) => lockedIds.has(id) || !!rendered[id];
   const protectedCoast = !!land && isLocked(land.id);
   const shaping =
-    gesture?.kind === "vertex" || gesture?.kind === "paint" || gesture?.kind === "free";
+    gesture?.kind === "vertex" || gesture?.kind === "paint" || gesture?.kind === "land";
   const pending = !!polygon.length || !!amount || shaping;
   const fitted = Math.max(1, Math.min((size.w - 12) / 2, size.h - 12));
   const h = fitted * view.k,
@@ -171,8 +192,8 @@ export function DrawCanvas({
       ? polygon.length
         ? "Tap the first dot or finish the outline."
         : "Tap around the coast to add points."
-      : tool === "free"
-        ? "Draw a coastline in one stroke. Lift to close it."
+      : tool === "land"
+        ? presets.find((p) => p.id === landBrush)!.description
         : tool === "paint"
           ? brush === "erase"
             ? "Erase painted terrain. The coast stays fixed."
@@ -261,22 +282,42 @@ export function DrawCanvas({
     return () => el.removeEventListener("wheel", wheel);
   });
 
-  // History stores one edited land per gesture. Undoing paint never rolls back
-  // a rename or lore link made by the surrounding workspace.
-  function canApply(change: Change) {
-    const old = change.before,
-      next = change.after;
-    return !(old && isLocked(old.id) && (!next || old.ring !== next.ring));
+  // One stroke can join islands or cut a continent in two. Keep the whole
+  // change together, sharing untouched objects across the undo stack.
+  function canApply(snapshot: Snapshot) {
+    return lands.every(
+      (l) =>
+        !isLocked(l.id) ||
+        snapshot.lands.some((other) => other.id === l.id && other.ring === l.ring),
+    );
   }
-  function apply(change: Change) {
-    if (disabled || !canApply(change)) return false;
-    const { before, after, index } = change;
-    const current = lands.find((l) => l.id === before?.id);
-    if (before && !current) return false;
-    const replacement =
-      after && current ? { ...current, ring: after.ring, strokes: after.strokes } : after;
-    if (replacement) {
-      const issue = validateLand(replacement, lands);
+  function apply(snapshot: Snapshot, message = "") {
+    if (disabled || !canApply(snapshot)) return false;
+    // Preserve changes to names and links made outside the canvas.
+    const next = snapshot.lands.map((l) => {
+      const current = lands.find((item) => item.id === l.id);
+      return current && current !== l ? { ...l, name: current.name, loreId: current.loreId } : l;
+    });
+    onChange(next);
+    onSelect(snapshot.selected);
+    setVertex(null);
+    setMessage(message);
+    setAmount(0);
+    return true;
+  }
+  function record(after: Snapshot, message = "") {
+    if (after.lands === lands) {
+      if (after.selected !== selected) onSelect(after.selected);
+      return false;
+    }
+    if (!apply(after, message)) return false;
+    setPast((list) => [...list.slice(-49), { before: { lands, selected }, after }]);
+    setFuture([]);
+    return true;
+  }
+  function commit(before: DrawLand | null, after: DrawLand | null) {
+    if (after) {
+      const issue = validateLand(after, lands);
       if (issue) {
         setMessage(issue);
         return false;
@@ -284,26 +325,11 @@ export function DrawCanvas({
     }
     const next = lands.slice();
     next.splice(
-      current ? lands.indexOf(current) : index,
-      current ? 1 : 0,
-      ...(replacement ? [replacement] : []),
+      before ? lands.indexOf(before) : lands.length,
+      before ? 1 : 0,
+      ...(after ? [after] : []),
     );
-    onChange(next);
-    onSelect(replacement?.id ?? null);
-    setVertex(null);
-    setMessage("");
-    setAmount(0);
-    return true;
-  }
-  function commit(before: DrawLand | null, after: DrawLand | null) {
-    const change = { before, after, index: before ? lands.indexOf(before) : lands.length };
-    if (!apply(change)) return false;
-    setPast((list) => [...list.slice(-49), change]);
-    setFuture([]);
-    return true;
-  }
-  function reverse(c: Change): Change {
-    return { before: c.after, after: c.before, index: c.index };
+    return record({ lands: next, selected: after?.id ?? null });
   }
   const previous = past.at(-1),
     next = future.at(-1);
@@ -324,20 +350,16 @@ export function DrawCanvas({
       }
       return;
     }
-    if (redo && next && apply(next)) {
-      setPast([...past, next]);
+    if (redo && next && apply(next.after)) {
+      setPast([...past, { ...next, before: { lands, selected } }]);
       setFuture(future.slice(0, -1));
     }
-    if (!redo && previous && apply(reverse(previous))) {
+    if (!redo && previous && apply(previous.before)) {
       setPast(past.slice(0, -1));
-      setFuture([...future, previous]);
+      setFuture([...future, { ...previous, after: { lands, selected } }]);
     }
   }
   function finishLand(points: Pt[]) {
-    // Snap the tail of a pen loop to its start to avoid a tiny crossing at closure.
-    if (tool === "free" && points.length > 3 && pixels(points[0], points[points.length - 1]) < 8) {
-      while (points.length > 3 && pixels(points[0], points[points.length - 1]) < 8) points.pop();
-    }
     const ring = cleanRing(points);
     if (ring.length < 3) {
       setMessage("Draw a wider shape with at least three corners.");
@@ -374,8 +396,8 @@ export function DrawCanvas({
       track({ kind: "points", from: at });
       return;
     }
-    if (tool === "free") {
-      track({ kind: "free", points: [point] });
+    if (tool === "land") {
+      track({ kind: "land", stroke: { brush: landBrush, width: landSize / 100, points: [point] } });
       return;
     }
     const hit = lands.find((item) => pointInPolygon(point, item.ring));
@@ -413,7 +435,8 @@ export function DrawCanvas({
     if (disabled) return;
     const at = local(e),
       point = normal(at);
-    if (e.pointerType === "mouse" && tool === "paint") setHover(onMap(point) ? point : null);
+    if (e.pointerType !== "touch" && (tool === "land" || tool === "paint"))
+      setHover(onMap(point) ? point : null);
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, at);
     const g = active.current;
@@ -433,11 +456,11 @@ export function DrawCanvas({
       const ring = [...g.ring];
       ring[g.index] = p;
       track({ ...g, ring });
-    } else if (g.kind === "free" || g.kind === "paint") {
-      const points = g.kind === "free" ? g.points : g.stroke.points;
+    } else if (g.kind === "land" || g.kind === "paint") {
+      const points = g.stroke.points;
       if (pixels(p, points[points.length - 1]) < 2) return;
       const next = [...points, p];
-      if (g.kind === "free") track({ ...g, points: next });
+      if (g.kind === "land") track({ ...g, stroke: { ...g.stroke, points: next } });
       else track({ ...g, stroke: { ...g.stroke, points: next } });
     }
   }
@@ -460,7 +483,19 @@ export function DrawCanvas({
         setUndone([]);
       }
     }
-    if (g.kind === "free") finishLand([...g.points, p]);
+    if (g.kind === "land") {
+      try {
+        const stroke = { ...g.stroke, points: [...g.stroke.points, p] };
+        const edit = paintLand(lands, selected, stroke, isLocked);
+        record(edit, edit.message);
+      } catch (error) {
+        setMessage(
+          error instanceof Error && !/segment|ring|queue|sweep/i.test(error.message)
+            ? error.message
+            : "That stroke was too intricate. Try a shorter one.",
+        );
+      }
+    }
     if (g.kind === "vertex" && g.ring !== g.land.ring) {
       const ring = g.ring.slice();
       ring[g.index] = p;
@@ -487,12 +522,16 @@ export function DrawCanvas({
     setTool(choice);
   }
   const editing = tool === "edit" && land;
-  const sketch = gesture?.kind === "free" ? gesture.points : polygon;
+  const sketch = polygon;
+  const paintingLand = gesture?.kind === "land" ? gesture.stroke : null;
+  const tip = paintingLand ? paintingLand.points.at(-1) : hover;
+  const brushCursor = tool === "land" && tip ? brushStamp(landBrush, tip, landSize / 100) : null;
+  const water = landBrush === "water";
   const painting = gesture?.kind === "paint" ? gesture : null;
   const pointHistory = tool === "points" && !!(polygon.length || undone.length);
   const canUndo =
-    amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(reverse(previous)));
-  const canRedo = !amount && (pointHistory ? !!undone.length : next && canApply(next));
+    amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(previous.before));
+  const canRedo = !amount && (pointHistory ? !!undone.length : next && canApply(next.after));
   const zoomBy = (factor: number) =>
     zoom([view.x, view.y], [size.w / 2, size.h / 2], view.k * factor);
 
@@ -565,6 +604,50 @@ export function DrawCanvas({
           </Button>
         </div>
       </div>
+      {tool === "land" && (
+        <div
+          role="group"
+          aria-label="Land brushes"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto px-1 pb-1 sm:px-2"
+        >
+          {presets.map(({ id, name, description }) => (
+            <Button
+              key={id}
+              type="button"
+              size="sm"
+              aria-pressed={landBrush === id}
+              title={description}
+              disabled={disabled || shaping}
+              variant={landBrush === id ? "secondary" : "ghost"}
+              className={cn(
+                "h-10 min-w-0 flex-1 gap-1 px-1 text-xs sm:flex-none sm:px-3",
+                landBrush === id && "ring-1 ring-inset ring-primary",
+              )}
+              onClick={() => {
+                setLandBrush(id);
+                setMessage("");
+                setHover(null);
+              }}
+            >
+              {id === "water" ? (
+                <Waves className="text-sky-500" />
+              ) : (
+                <svg aria-hidden="true" viewBox="0 0 100 100" className="!size-5">
+                  <polygon
+                    points={brushStamp(id, [0.5, 0.5], 0.89)
+                      .map(([x, y]) => [(x - 0.5) * 200 + 50, y * 100].join(","))
+                      .join(" ")}
+                    fill={DRAW_LAND_FILL}
+                    stroke="#927343"
+                    strokeWidth={4}
+                  />
+                </svg>
+              )}
+              {name}
+            </Button>
+          ))}
+        </div>
+      )}
       {tool === "paint" && (
         <div
           role="group"
@@ -628,7 +711,7 @@ export function DrawCanvas({
             height: h,
             left,
             top,
-            background: "radial-gradient(ellipse at 40% 35%,#9fc9cc,#699da9 65%,#46798a)",
+            background: "linear-gradient(#255675,#32849d,#255675)",
           }}
         >
           {imageUrl && (
@@ -641,6 +724,7 @@ export function DrawCanvas({
             className="absolute inset-0 size-full"
             aria-hidden
           />
+          {paintingLand && <LandPreview stroke={paintingLand} />}
           <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
             {grid && (
               <g stroke="#fff" strokeOpacity=".36">
@@ -705,6 +789,16 @@ export function DrawCanvas({
                 </g>
               );
             })}
+
+            {brushCursor && (
+              <polygon
+                points={path(brushCursor)}
+                fill={water ? "#2b86a757" : "#ffeba34a"}
+                stroke="white"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             {!!sketch.length && (
               <g>
                 <polygon
@@ -765,7 +859,29 @@ export function DrawCanvas({
           </svg>
         </div>
       </div>
-      <div className="flex shrink-0 flex-col gap-1 border-t px-2 py-1">
+      <div
+        className={cn(
+          "flex shrink-0 flex-col gap-1 border-t px-2 py-1",
+          tool === "land" && "sm:flex-row sm:items-center sm:justify-between sm:gap-4",
+        )}
+      >
+        {tool === "land" && (
+          <label className="flex min-h-10 w-full max-w-lg items-center gap-3 text-xs sm:w-2/5">
+            <span className="shrink-0 font-medium">Brush size</span>
+            <input
+              type="range"
+              className="h-10 min-w-16 flex-1 accent-primary"
+              min={1}
+              max={36}
+              step={1}
+              aria-label="Land brush size"
+              disabled={disabled || shaping}
+              value={landSize}
+              onChange={(e) => setLandSize(+e.target.value)}
+            />
+            <span className="w-10 text-end tabular-nums">{landSize}%</span>
+          </label>
+        )}
         {(tool === "paint" || tool === "edit" || !!polygon.length) && (
           <div className="flex items-center gap-1 overflow-x-auto">
             {tool === "paint" && (
@@ -979,5 +1095,35 @@ export function DrawCanvas({
         </div>
       </div>
     </div>
+  );
+}
+
+// Stamp only new samples into a temporary overlay. Cancelling or pinching
+// discards it without changing saved land. Geometry is merged on release.
+function LandPreview({ stroke }: { stroke: LandStroke }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const painted = useRef(0);
+  useLayoutEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    const centers = brushCenters(stroke, false);
+    ctx.fillStyle = stroke.brush === "water" ? "#3688a5" : DRAW_LAND_FILL;
+    for (let i = painted.current; i < centers.length; i++) {
+      const ring = brushStamp(stroke.brush, centers[i], stroke.width);
+      ctx.beginPath();
+      for (const [x, y] of ring) ctx.lineTo(x * 2000, y * 1000);
+      ctx.closePath();
+      ctx.fill();
+    }
+    painted.current = centers.length;
+  }, [stroke]);
+  return (
+    <canvas
+      ref={ref}
+      width={2000}
+      height={1000}
+      aria-hidden
+      className="absolute inset-0 size-full"
+    />
   );
 }

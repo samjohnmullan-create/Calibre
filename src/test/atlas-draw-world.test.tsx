@@ -6,6 +6,7 @@ import { DrawWorld } from "@/components/ek/atlas/DrawWorld";
 import type { Feature, MapRow, Layer } from "@/lib/ek/api";
 import { readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { landDigest } from "@/lib/ek/atlas-drawing";
+import { pointInPolygon } from "@/lib/ek/geometry";
 
 const db = vi.hoisted(() => ({
   features: [] as Feature[],
@@ -90,7 +91,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup() {
+function setup(draw = true) {
   const close = vi.fn(),
     borders = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -99,7 +100,7 @@ function setup() {
       <DrawWorld
         map={db.map}
         layers={db.layers}
-        features={[]}
+        features={db.features}
         lore={[]}
         selectedId={null}
         imageUrl="paper"
@@ -118,26 +119,60 @@ function setup() {
         { pointerId: 1, pointerType: "touch" },
       ),
     );
-  send("down", 100, 100);
-  send("move", 500, 100);
-  send("move", 500, 400);
-  send("move", 100, 400);
-  send("up", 100, 100);
-  fireEvent.change(ui.getByLabelText("Continent name"), { target: { value: "Aster" } });
+  if (draw) {
+    send("down", 100, 100);
+    send("move", 500, 100);
+    send("move", 500, 400);
+    send("move", 100, 400);
+    send("up", 100, 100);
+    fireEvent.change(ui.getByLabelText("Continent name"), { target: { value: "Aster" } });
+  }
   const click = (name: string) => fireEvent.click(ui.getByRole("button", { name }));
-  return { ...ui, click, close, borders };
+  return { ...ui, click, close, borders, send };
 }
+it("saves a stamped island and extended land in one batch, then reopens with Land active", async () => {
+  const ui = setup(false);
+  const save = ui.getByRole("button", { name: "Save & close" });
+  ui.send("down", 200, 250);
+  expect(save).toBeDisabled();
+  ui.send("up", 200, 250);
+  expect(save).toBeEnabled();
+  fireEvent.change(ui.getByLabelText("Continent name"), { target: { value: "Aster" } });
+  ui.send("down", 200, 250);
+  ui.send("move", 350, 250);
+  ui.send("up", 500, 250);
+  ui.send("down", 800, 150);
+  ui.send("up", 800, 150);
+  expect(db.insert).not.toHaveBeenCalled();
+  fireEvent.click(save);
+  await waitFor(() => expect(ui.close).toHaveBeenCalledOnce());
+  expect(db.insert).toHaveBeenCalledOnce();
+  expect(db.features).toHaveLength(2);
+  const lands = db.features.map((f) => readDrawing(f)!);
+  const mainland = lands.find((l) => l.name === "Aster")!;
+  expect(pointInPolygon([0.2, 0.5], mainland.ring)).toBe(true);
+  expect(pointInPolygon([0.45, 0.5], mainland.ring)).toBe(true);
+  expect(lands.some((l) => pointInPolygon([0.8, 0.3], l.ring))).toBe(true);
+  ui.unmount();
+  const reopened = setup(false);
+  expect(reopened.getByRole("button", { name: "Land" })).toHaveAttribute("aria-pressed", "true");
+  reopened.click("Save & close");
+  await waitFor(() => expect(reopened.close).toHaveBeenCalledOnce());
+  expect(db.insert).toHaveBeenCalledOnce();
+  expect(db.render).not.toHaveBeenCalled();
+  expect(db.apply).not.toHaveBeenCalled();
+});
 it("persists the canvas ID and hands the same outline to Borders", async () => {
   const ui = setup();
   ui.click("Divide land");
   await waitFor(() => expect(ui.borders).toHaveBeenCalled());
   const land = readDrawing(db.features[0])!;
   expect(land.name).toBe("Aster");
-  expect(land.ring).toHaveLength(4);
+  expect(pointInPolygon([0.3, 0.5], land.ring)).toBe(true);
   expect(ui.borders).toHaveBeenCalledWith(land.id);
   expect(db.render).not.toHaveBeenCalled();
 });
-it("saves freehand land once and waits for approval before applying a terrain revision", async () => {
+it("saves a land brush loop once and waits for approval before applying a terrain revision", async () => {
   const ui = setup();
   ui.click("Render terrain");
   await ui.findByAltText("Proposed terrain for Aster");
@@ -181,4 +216,17 @@ it("rejects changed outlines at approval and keeps the preview open", async () =
   expect(ui.close).not.toHaveBeenCalled();
   ui.click("Discard preview");
   expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
+});
+
+it("opens and closes the compact lore and rendering panel without losing the drawing", () => {
+  const ui = setup();
+  const toggle = ui.getByRole("button", { name: "Lore & render" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(ui.getByLabelText("Link continent lore")).toBeEnabled();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
+  expect(db.render).not.toHaveBeenCalled();
 });

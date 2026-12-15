@@ -66,7 +66,7 @@ function AtlasIndex() {
       </div>
       {isLoading ? <div className="mt-8"><div aria-busy="true" aria-label="Loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0,1,2,3,4,5].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted/40" />)}</div></div> : roots.length === 0 ? (
         <EmptyPrimer icon={MapIcon} chapter="atlas" title="Chart your first map"
-          intro="Draw a world on blank parchment, generate one with Spark or import your own map."
+          intro="Paint land on an open ocean, generate a world with Spark or import your own map."
           points={["Choose a world and shape its coastlines.", "Add countries and states, then place lore from your library.", "Zoom in to draw a closer view of a town or landmark."]}>
           {canEdit && <>
             <DrawWorld projectId={projectId}/>

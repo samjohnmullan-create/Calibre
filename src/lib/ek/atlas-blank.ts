@@ -61,60 +61,103 @@ export function drawingWorlds(
   ];
 }
 
-// Keep the left and right edges visually continuous on the globe. Broad washes
-// and paper grain are cosmetic only. No shapes get baked into the drawing.
-export function paintDrawingPaper(canvas: HTMLCanvasElement) {
+function oceanRandom() {
+  let seed = 241;
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+}
+
+// Smooth the colour field across the meridian. Fade all longitude variation at
+// both poles so the equirectangular image closes cleanly on the globe.
+export function fillOceanDepth({ data, width, height }: ImageData) {
+  const field = Float32Array.from({ length: 256 * 256 }, oceanRandom());
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  function noise(x: number, y: number, period: number) {
+    const ix = Math.floor(x),
+      iy = Math.floor(y);
+    const u = smooth(x - ix),
+      v = smooth(y - iy);
+    const a = ((ix % period) + period) % period,
+      b = (a + 1) % period;
+    const row = (iy & 255) * 256,
+      next = ((iy + 1) & 255) * 256;
+    return (
+      (1 - v) * ((1 - u) * field[row + a] + u * field[row + b]) +
+      v * ((1 - u) * field[next + a] + u * field[next + b]) -
+      0.5
+    );
+  }
+  for (let y = 0; y < height; y++) {
+    const t = y / (height - 1),
+      latitude = Math.sin(Math.PI * t);
+    for (let x = 0; x < width; x++) {
+      const s = x / (width - 1);
+      const u = s + 0.056 * noise(s * 9, t * 5 + 17, 9);
+      const v = t + 0.082 * noise(s * 8, t * 4 + 42, 8);
+      const swells =
+        0.62 * noise(u * 6, v * 4 + 5, 6) +
+        0.35 * noise(u * 13, v * 9 + 56, 13) +
+        0.18 * noise(u * 38, v * 29, 38) +
+        0.09 * noise(u * 107, v * 83, 107);
+      const light = Math.min(1, Math.max(0, 0.32 + latitude * (0.22 + swells)));
+      const i = (y * width + x) * 4;
+      // Deep blue to clear blue-green. Both ends remain water for Atlas tracing.
+      data[i] = 18 + 59 * light;
+      data[i + 1] = 52 + 106 * light;
+      data[i + 2] = 90 + 85 * light;
+      data[i + 3] = 255;
+    }
+  }
+}
+
+export function paintDrawingOcean(canvas: HTMLCanvasElement) {
   const { width, height } = blankDimensions;
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw Error("This device could not open the drawing surface.");
-  const paper = ctx.createLinearGradient(0, 0, 0, height);
-  paper.addColorStop(0, "#d8bf8f");
-  paper.addColorStop(0.12, "#e6d2a8");
-  paper.addColorStop(0.5, "#eddfbf");
-  paper.addColorStop(0.88, "#e7d6ad");
-  paper.addColorStop(1, "#d9c08f");
-  ctx.fillStyle = paper;
-  ctx.fillRect(0, 0, width, height);
-  let seed = 241;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  for (let i = 0; i < 155; i++) {
+  // Generate the soft washes at quarter resolution. Only the final canvas
+  // needs the full 3840 × 1920 surface, even on a phone.
+  const base = document.createElement("canvas");
+  base.width = width / 4;
+  base.height = height / 4;
+  const water = base.getContext("2d", { alpha: false });
+  if (!water) throw Error("This device could not prepare the ocean.");
+  const pixels = water.createImageData(base.width, base.height);
+  fillOceanDepth(pixels);
+  water.putImageData(pixels, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(base, 0, 0, width, height);
+  base.width = base.height = 1;
+
+  // Small, soft pairs of ripples at native resolution. Keep them clear of the
+  // polar caps and wrap any mark that crosses the map edge.
+  const random = oceanRandom();
+  ctx.lineCap = "round";
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = "rgba(185,235,242,.16)";
+  ctx.beginPath();
+  for (let i = 0; i < 2150; i++) {
     const x = random() * width,
-      y = random() * height,
-      r = 60 + random() * 540;
-    for (const cx of [x - width, x, x + width]) {
-      if (cx + r < 0 || cx - r > width) continue;
-      const wash = ctx.createRadialGradient(cx, y, 0, cx, y, r);
-      wash.addColorStop(0, i % 2 ? "rgba(102,62,22,.035)" : "rgba(255,252,225,.14)");
-      wash.addColorStop(1, "rgba(195,165,112,0)");
-      ctx.fillStyle = wash;
-      ctx.fillRect(cx - r, y - r, 2 * r, 2 * r);
-    }
+      y = (0.06 + random() * 0.88) * height;
+    const span = (7 + random() * 23) * Math.sin((Math.PI * y) / height);
+    const rise = 0.65 + random() * 2;
+    const draw = (left: number) => {
+      ctx.moveTo(left, y);
+      ctx.quadraticCurveTo(left + span * 0.48, y - rise, left + span, y);
+      ctx.moveTo(left + span * 0.31, y + 3.6);
+      ctx.quadraticCurveTo(left + span * 0.61, y + 3.6 - rise * 0.6, left + span * 0.86, y + 3.6);
+    };
+    draw(x);
+    if (x + span + 1 > width) draw(x - width);
+    if (x < 1) draw(x + width);
   }
-  // A small tile keeps peak memory low on phones.
-  const tile = document.createElement("canvas");
-  tile.width = tile.height = 384;
-  const grain = tile.getContext("2d");
-  if (grain) {
-    const pixels = grain.createImageData(384, 384);
-    for (let i = 0; i < pixels.data.length; i += 4) {
-      const value = random() < 0.5 ? 255 : 0;
-      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value;
-      pixels.data[i + 3] = random() * 13;
-    }
-    grain.putImageData(pixels, 0, 0);
-    const pattern = ctx.createPattern(tile, "repeat");
-    if (pattern) {
-      ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, width, height);
-    }
-  }
+  ctx.stroke();
   return canvas;
 }
 
 export async function blankDrawingFile() {
-  const canvas = paintDrawingPaper(document.createElement("canvas"));
+  const canvas = paintDrawingOcean(document.createElement("canvas"));
   try {
     const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(

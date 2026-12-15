@@ -124,7 +124,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   const legend = brushes.map((b) => DRAW_BRUSH_COLOURS[b] + " = " + b).join(", ");
   const prompt = [
     "Render the exact selected continent as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the painted plan and existing map context. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
-    "Turn the entire white footprint into natural continuous terrain right up to its edge. Match the adjoining map style. Keep neighbouring islands and parchment untouched. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
+    "Turn the entire white footprint into natural continuous terrain right up to its edge. Match the adjoining map style. Keep neighbouring islands and the existing ocean or paper background untouched. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
     "Base land " +
       DRAW_LAND_FILL +
       " denotes unpainted land. Fill with subtle connected terrain. " +

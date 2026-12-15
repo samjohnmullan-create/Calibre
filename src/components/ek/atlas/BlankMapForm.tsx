@@ -88,8 +88,8 @@ export function BlankMapForm({ projectId }: { projectId: string }) {
       </Link>
       <h1 className="font-display text-3xl">Draw a world</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Start on blank parchment. Draw your coastlines, then add borders and places. Creating the
-        canvas uses no Spark credits.
+        Start with open ocean. Paint the land, then add borders and places. Creating the map uses no
+        Spark credits.
       </p>
       {loading ? (
         <p role="status" className="py-6">
@@ -188,7 +188,7 @@ export function BlankMapForm({ projectId }: { projectId: string }) {
           )}
           <Button type="submit" disabled={!canSubmit} className="min-h-11 w-full">
             <PencilLine className="size-4" />
-            {busy ? "Preparing parchment…" : "Start drawing"}
+            {busy ? "Preparing the ocean…" : "Start drawing"}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
             3,840 × 1,920 px · Globe compatible
