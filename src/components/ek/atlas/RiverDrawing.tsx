@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { DEFAULT_RIVER_WIDTH, RiverSize } from "./RiverSize";
 import { Button } from "@/components/ui/button";
 import type { Pt } from "@/lib/ek/geometry";
 import type { Hydrology } from "@/lib/ek/hydrology";
@@ -9,10 +10,11 @@ import { appendRiverStroke } from "@/lib/ek/sculpt-water-path";
 type Draft = {
   ready: Hydrology["rivers"];
   points: Pt[];
+  width: number;
   name: string;
   message: string;
 };
-const empty: Draft = { ready: [], points: [], name: "", message: "" };
+const empty: Draft = { ready: [], points: [], width: DEFAULT_RIVER_WIDTH, name: "", message: "" };
 const outletText = {
   water: "The river reached water.",
   confluence: "The river joins another river.",
@@ -20,6 +22,21 @@ const outletText = {
   sink: "The river ends in a basin. Draw to extend it if needed.",
   limit: "This reach ends at a bend. Draw to extend it.",
 };
+
+// Taps always extend the current course. Dragging away from its mouth paints
+// a separate river. Use the same decision for the preview and the saved path.
+export function startsNewRiver(
+  points: Pt[],
+  segment: Pt[],
+  diameter: number,
+  width: number,
+  height: number,
+) {
+  if (points.length < 2 || segment.length < 2) return false;
+  const [x, y] = points.at(-1)!;
+  const distance = Math.hypot((x - segment[0][0]) * width, (y - segment[0][1]) * height);
+  return distance > Math.max(1, height * Math.max(0.018, diameter));
+}
 
 export function useRiverDrawing(
   field: Float32Array,
@@ -36,7 +53,7 @@ export function useRiverDrawing(
   const [future, ahead] = useState<Draft[]>([]);
   const { ready, name, points, message } = draft;
   const base = [...rivers, ...ready];
-  const course = points.length > 1 ? { name: name.trim(), pts: points } : null;
+  const course = points.length > 1 ? { name: name.trim(), pts: points, width: draft.width } : null;
   const added = course ? [...ready, course] : ready;
   const full = base.length >= 80;
   function commit(next: Draft) {
@@ -72,9 +89,14 @@ export function useRiverDrawing(
         });
         commit({ ...draft, points: route.points, message: outletText[route.outlet] });
       } else {
+        const separate = startsNewRiver(points, segment, draft.width, width, height);
+        if (separate && base.length >= 79) {
+          setError("This map has reached 80 rivers. Continue at the mouth or clear a river.");
+          return;
+        }
         commit({
-          ...draft,
-          points: appendRiverStroke(points, segment, land, width, height),
+          ...(separate ? { ...empty, ready: added, width: draft.width } : draft),
+          points: appendRiverStroke(separate ? [] : points, segment, land, width, height),
           message: "",
         });
       }
@@ -83,7 +105,7 @@ export function useRiverDrawing(
     }
   }
   const controls = (
-    <div className="space-y-2">
+    <div className="space-y-1">
       <div role="group" aria-label="River tools" className="grid grid-cols-2 gap-1.5">
         <Button
           type="button"
@@ -111,7 +133,16 @@ export function useRiverDrawing(
           Follow downhill
         </Button>
       </div>
-      <p role="status" className="text-sm leading-5">
+      <RiverSize
+        width={draft.width}
+        disabled={full}
+        onChange={(next, merge) => {
+          const resized = { ...draft, width: next };
+          if (course && !merge) commit(resized);
+          else set(resized);
+        }}
+      />
+      <p role="status" className="text-xs leading-4">
         {full
           ? "This map has reached 80 rivers."
           : mode === "draw"
@@ -119,7 +150,7 @@ export function useRiverDrawing(
               ? "Drag across land or tap from the source to the mouth."
               : points.length === 1
                 ? "Tap the mouth or add bends along the way."
-                : "Tap to extend the river, or save it now."
+                : "Tap to extend. Drag elsewhere to paint another river."
             : course
               ? message + " Tap a new source to reroute."
               : "Tap a source on land. Atlas will use your current slopes."}
@@ -141,26 +172,28 @@ export function useRiverDrawing(
           className="size-11"
           disabled={!points.length}
           aria-label="Clear current river"
-          onClick={() => commit({ ...empty, ready })}
+          onClick={() => commit({ ...empty, ready, width: draft.width })}
         >
           <Trash2 />
         </Button>
+        {course && base.length < 79 && (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 px-2"
+            aria-label="Another river"
+            onClick={() => commit({ ...empty, ready: added, width: draft.width })}
+          >
+            <Plus />
+            Another
+          </Button>
+        )}
       </div>
-      {course && base.length < 79 && (
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 w-full"
-          onClick={() => commit({ ...empty, ready: added })}
-        >
-          <Plus />
-          Another river
-        </Button>
-      )}
     </div>
   );
   return {
     mode,
+    width: draft.width,
     points,
     base,
     added,

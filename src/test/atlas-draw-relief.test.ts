@@ -84,12 +84,16 @@ it("registers sculpted heights to an off-centre crop and preserves the underlyin
 
 it("clips the physical texture to the land and restores it on erase without recolouring explicit strokes", () => {
   const pattern = { setTransform: vi.fn() };
+  const widths: number[] = [];
   const base = {
     fillRect: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
-    stroke: vi.fn(),
+    stroke(this: { lineWidth: number }) {
+      widths.push(this.lineWidth);
+    },
+    lineWidth: 0,
     canvas: { width: 1024 },
   };
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => base }) });
@@ -123,9 +127,17 @@ it("clips the physical texture to the land and restores it on erase without reco
         rivers: [
           {
             name: "River",
+            width: 0.012,
             pts: [
               [0.25, 0.75],
               [0.31, 0.78],
+            ],
+          },
+          {
+            name: "Older course",
+            pts: [
+              [0.23, 0.74],
+              [0.25, 0.75],
             ],
           },
         ],
@@ -134,6 +146,7 @@ it("clips the physical texture to the land and restores it on erase without reco
     null,
   );
   const { x, y, span } = drawFrame(land);
+  expect(widths).toEqual([(0.012 * 512) / span, 2]);
   const [u, v] = base.moveTo.mock.calls[0];
   expect(u).toBeCloseTo(512);
   expect(v).toBeCloseTo(256);

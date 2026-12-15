@@ -8,7 +8,7 @@ import type { Pt } from "@/lib/ek/geometry";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
-// Ten screen pixels per cell, with an offset to exercise pointer positioning in a dialog.
+// Ten screen pixels per cell, with an offset to exercise pointer positioning on the map.
 const width = 80,
   height = 40,
   bounds = { left: 12, top: 24, width: width * 10, height: height * 10 } as DOMRect;
@@ -211,7 +211,7 @@ it("lifts a painted mountain and carves its existing river as two reversible cha
   click("Lift painted terrain");
   expect(elevation).toHaveTextContent((2500).toLocaleString() + " m");
   expect(button("Lift painted terrain")).toBeDisabled();
-  click("Rivers");
+  click("Review rivers");
   // Reviewing a course should never apply the previously selected brush.
   tap(25);
   fireEvent.keyDown(canvas, { key: " " });
@@ -270,20 +270,53 @@ it("adds several named rivers with freehand and tap input, undo, and a single sa
   click("Undo river change");
   expect(button("Save rivers")).toBeDisabled();
   click("Redo river change");
-  click("Brushes");
+  click("Sculpt");
   click("Save rivers");
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(onSave.mock.calls[0][2]).toEqual([
-    { name: "Afon", pts: [point(10), point(21, 10), point(40)] },
-    { name: "", pts: [point(30), point(70)] },
+    { name: "Afon", pts: [point(10), point(21, 10), point(40)], width: 0.008 },
+    { name: "", pts: [point(30), point(70)], width: 0.008 },
   ]);
   expect(onSave.mock.calls[0][3]).toBe(false);
 });
+
+it("sizes each painted river, extends with taps, and undoes a slider drag in one step", async () => {
+  const { pointer, tap, onSave } = setup();
+  click("River");
+  const size = screen.getByRole("slider", { name: "River size" });
+  fireEvent.change(size, { target: { value: "1.2" } });
+  pointer("down", 10);
+  pointer("up", 22);
+  pointer("down", 22);
+  pointer("up", 30);
+  tap(50);
+  fireEvent.change(screen.getByRole("textbox", { name: "River name" }), {
+    target: { value: "North Fork" },
+  });
+  pointer("down", 15, 30);
+  pointer("up", 75, 30);
+  expect(button("Save rivers")).toBeEnabled();
+  fireEvent.pointerDown(size);
+  fireEvent.change(size, { target: { value: "2" } });
+  fireEvent.change(size, { target: { value: "3.5" } });
+  fireEvent.pointerUp(size);
+  click("Undo river change");
+  expect(size).toHaveAttribute("aria-valuetext", "1.2% of map height");
+  click("Redo river change");
+  expect(size).toHaveAttribute("aria-valuetext", "3.5% of map height");
+  click("Save rivers");
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][2]).toEqual([
+    { name: "North Fork", pts: [point(10), point(22), point(30), point(50)], width: 0.012 },
+    { name: "", pts: [point(15, 30), point(75, 30)], width: 0.035 },
+  ]);
+});
+
 it("routes a single tapped source to water and can undo without altering the ground", () => {
   const land = new Uint8Array(width * height).fill(1);
   for (let y = 0; y < height; y++) land[y * width + 79] = 0;
   const { tap } = setup({ land });
-  click("Rivers");
+  click("River");
   tap(60);
   expect(button("Save river")).toBeDisabled();
   click("Follow downhill");
@@ -292,6 +325,6 @@ it("routes a single tapped source to water and can undo without altering the gro
   click("Undo river change");
   expect(button("Save river")).toBeDisabled();
   click("Clear current river");
-  click("Brushes");
+  click("Sculpt");
   expect(button(save)).toBeDisabled();
 });

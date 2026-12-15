@@ -126,6 +126,27 @@ it("keeps manual rivers available while waiting for elevation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "+ River" }));
   expect(screen.getByText(/Tap from the river/)).toBeInTheDocument();
 });
+it("keeps a chosen river width proportional to the map through reversal and saving", async () => {
+  const qc = await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Follow downhill" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose slope" }));
+  const svg = screen.getByLabelText("Atlas rivers and lakes");
+  expect(svg).toHaveAttribute("viewBox", "0 0 2000 1000");
+  const channel = () => svg.querySelector("polyline:last-of-type");
+  expect(channel()).toHaveAttribute("vector-effect", "non-scaling-stroke");
+  fireEvent.change(screen.getByRole("slider", { name: "River size" }), {
+    target: { value: "2.3" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reverse flow" }));
+  expect(channel()).toHaveAttribute("stroke-width", "23");
+  expect(channel()).not.toHaveAttribute("vector-effect");
+  fireEvent.click(screen.getByRole("button", { name: "Reverse flow" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save water data" }));
+  await waitFor(() => expect(db.upload).toHaveBeenCalledOnce());
+  expect(qc.getQueryData(["hydrology", hydrologyPath("p", "map")])).toMatchObject({
+    rivers: [{ width: 0.023 }],
+  });
+});
 it("shows no spurious waterfall hints at continental scale and supports discard", async () => {
   await mount({ spanKm: 5000 });
   fireEvent.click(screen.getByRole("button", { name: "Follow downhill" }));

@@ -6,10 +6,12 @@ import type { WorldPlan } from "./world-plan";
 
 const point=z.tuple([z.number().min(0).max(1),z.number().min(0).max(1)]);
 const waterShape=z.object({name:z.string().max(60),pts:z.array(point).min(2).max(40)});
+// River width is relative to the full map height. Older courses have no authored width.
+const riverWidth=z.number().finite().min(.0001).max(.25);
 export const hydrologySchema=z.object({
  version:z.literal(1),sourceImagePath:z.string().min(1),
- rivers:z.array(waterShape).max(80),
- lakes:z.array(waterShape.extend({pts:z.array(point).min(3).max(40)})).max(60),
+ rivers:z.array(waterShape.extend({width:riverWidth.optional()})).max(80),
+ lakes:z.array(waterShape.extend({pts:z.array(point).min(3).max(40),painted:z.literal(true).optional()})).max(60),
 });
 export type Hydrology=z.infer<typeof hydrologySchema>;
 export type WaterKind="river"|"lake";
@@ -36,11 +38,12 @@ export function addWaterFeature(model:Hydrology,kind:WaterKind,pts:Pt[]){
  const next={...model,[key]:[...model[key],{name:"",pts:pts.map(p=>[...p] as Pt)}]};
  return {model:next,selection};
 }
-export function updateWaterFeature(model:Hydrology,s:WaterSelection,patch:{name?:string;pts?:Pt[]}):Hydrology{
+export function updateWaterFeature(model:Hydrology,s:WaterSelection,patch:{name?:string;pts?:Pt[];width?:number}):Hydrology{
  const f=waterFeature(model,s);if(!f)throw new Error("Select an existing water feature.");
  const pts=patch.pts??f.pts;checkPoints(s.kind,pts);
  const key=s.kind==="river"?"rivers":"lakes";
- return {...model,[key]:model[key].map((v,i)=>i===s.index?{name:patch.name===undefined?v.name:patch.name.trim().slice(0,60),pts}:v)};
+ const size=s.kind==="river"&&patch.width!==undefined?{width:riverWidth.parse(patch.width)}:{};
+ return {...model,[key]:model[key].map((v,i)=>i===s.index?{...v,...size,name:patch.name===undefined?v.name:patch.name.trim().slice(0,60),pts}:v)};
 }
 export function removeWaterFeature(model:Hydrology,s:WaterSelection):Hydrology{
  const key=s.kind==="river"?"rivers":"lakes";

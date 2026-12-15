@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import type { ButtonHTMLAttributes } from "react";
+import { useState, type ButtonHTMLAttributes } from "react";
 import { useElevation } from "@/components/ek/atlas/Elevation";
 import type { Feature, MapRow } from "@/lib/ek/api";
 import { drawnSurface, type DrawnSurface } from "@/lib/ek/atlas-drawn-surface";
@@ -192,19 +192,25 @@ it("only estimates current, visible, same-map land and never sends a fogged or e
 });
 
 function Physical({ drawing }: { drawing?: DrawnSurface | "pending" }) {
+  const [main, setMain] = useState(false);
   const state = useElevation({
     map: rendered,
     drawing,
     drawnAreas: [feature],
     url: image,
-    active: true,
+    active: !main,
+    onEnterSculpt: () => setMain(true),
+    placementWater: main,
     spanKm: 40000,
     canEdit: true,
   });
   return (
     <>
       {state.panel}
+      {main && <button onClick={() => setMain(false)}>Physical view</button>}
+      {state.placementWaterUnder}
       {state.sculptor}
+      <button onClick={() => state.openSculpt("lake")}>Water shortcut</button>
       <button onClick={() => state.openSculpt("river")}>River shortcut</button>
       <button onClick={() => state.editTap([0.2, 0.2])}>Tap land</button>
       <output>
@@ -341,6 +347,8 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
   // A second draft compares its cache against a fresh parse of the uploaded bytes.
   const { client, files, bucket } = await openPhysicalEditor();
   async function raiseAndSave() {
+    const physical = screen.queryByRole("button", { name: "Physical view" });
+    if (physical) fireEvent.click(physical);
     const open = screen.getByRole("button", { name: /Sculpt terrain/ });
     await waitFor(() => expect(open).toBeEnabled());
     fireEvent.click(open);
@@ -353,7 +361,9 @@ it("reopens and saves two sculpt sessions on the drawn land and refuses a later 
   let previous = 0;
   for (const count of [1, 2]) {
     await raiseAndSave();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("application", { name: "Terrain sculpting canvas" })).toBeNull(),
+    );
     expect(bucket.upload).toHaveBeenCalledTimes(count);
     const model: ElevationModel = JSON.parse(files.get(file)!);
     expect(model.sourceImagePath).toBe(image);
@@ -425,7 +435,9 @@ it("draws a tributary directly from the map without creating elevation or replac
   const { files, bucket, client } = await openPhysicalEditor(existingWater);
   await drawTributary();
   press("Save river");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("application", { name: "Terrain sculpting canvas" })).toBeNull(),
+  );
   const water: Hydrology = JSON.parse(files.get(waterFile)!);
   expect(water.sourceImagePath).toBe(image);
   expect(water.lakes).toEqual(existingWater.lakes);
@@ -438,6 +450,61 @@ it("draws a tributary directly from the map without creating elevation or replac
   expect(reads.estimate).not.toHaveBeenCalled();
 });
 
+it("paints one sized pond in place, preserves surveyed water and saves without creating elevation", async () => {
+  const { files, bucket } = await openPhysicalEditor(existingWater);
+  press("Water shortcut");
+  expect(screen.queryByRole("button", { name: /Sculpt terrain/ })).toBeNull();
+  const canvas = await screen.findByRole("application", { name: "Terrain sculpting canvas" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const size = screen.getByRole("slider", { name: "Water size" });
+  fireEvent.change(size, { target: { value: "12" } });
+  fireEvent.keyDown(canvas, { key: " " });
+  press("Undo water change");
+  expect(screen.getByRole("button", { name: "Save water" })).toBeDisabled();
+  press("Redo water change");
+  press("Sculpt");
+  press("Water");
+  expect(screen.getByRole("slider", { name: "Water size" })).toHaveValue("12");
+  expect(screen.getByRole("application", { name: "Terrain sculpting canvas" })).toBe(canvas);
+  press("Save water");
+  const painted = await screen.findByLabelText("Painted water");
+  expect(painted.querySelectorAll("g polygon")).toHaveLength(1);
+  expect(painted.querySelector("clipPath polygon")).not.toBeNull();
+  expect(painted.querySelector("polyline")).toBeNull();
+  const water: Hydrology = JSON.parse(files.get(waterFile)!);
+  expect(water.lakes[0]).toEqual(existingWater.lakes[0]);
+  expect(water.lakes[1].painted).toBe(true);
+  const ys = water.lakes[1].pts.map((pt) => pt[1]);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(0.12, 1);
+  expect(water.rivers).toEqual(existingWater.rivers);
+  expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([waterFile]);
+  expect(files.has(file)).toBe(false);
+});
+
+it("keeps the sculpt, river width and lake across tool switches and saves all three together", async () => {
+  const { files, bucket } = await openPhysicalEditor();
+  await drawTributary(true);
+  fireEvent.change(screen.getByRole("slider", { name: "River size" }), {
+    target: { value: "2.4" },
+  });
+  press("Water");
+  const canvas = screen.getByRole("application", { name: "Terrain sculpting canvas" });
+  for (let i = 0; i < 9; i++) fireEvent.keyDown(canvas, { key: "ArrowUp", shiftKey: true });
+  fireEvent.keyDown(canvas, { key: " " });
+  press("River");
+  expect(screen.getByRole("slider", { name: "River size" })).toHaveValue("2.4");
+  press("Save both");
+  const painted = await screen.findByLabelText("Painted water");
+  expect(Number(painted.querySelector("polyline")?.getAttribute("stroke-width"))).toBeCloseTo(
+    0.024 * 1920,
+  );
+  const water: Hydrology = JSON.parse(files.get(waterFile)!);
+  expect(water.rivers[0].width).toBe(0.024);
+  expect(water.lakes[0].painted).toBe(true);
+  expect(heightAt(JSON.parse(files.get(file)!), 0.5, 0.5)).toBeGreaterThan(400);
+  expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([file, waterFile]);
+});
+
 it("routes a first river from an unsaved peak to the coast and saves both layers in one action", async () => {
   const { files, bucket } = await openPhysicalEditor();
   const canvas = await startRiver(true);
@@ -445,7 +512,9 @@ it("routes a first river from an unsaved peak to the coast and saves both layers
   fireEvent.keyDown(canvas, { key: " " });
   expect(bucket.upload).not.toHaveBeenCalled();
   press("Save both");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("application", { name: "Terrain sculpting canvas" })).toBeNull(),
+  );
   const terrain: ElevationModel = JSON.parse(files.get(file)!);
   const water: Hydrology = JSON.parse(files.get(waterFile)!);
   expect(water.rivers).toHaveLength(1);
@@ -478,7 +547,9 @@ it("keeps an unsaved river available for retry after elevation was already writt
   expect(heightAt(JSON.parse(savedHeight), 0.5, 0.5)).toBeGreaterThan(400);
   expect(JSON.parse(files.get(waterFile)!)).toEqual(existingWater);
   press("Save river");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("application", { name: "Terrain sculpting canvas" })).toBeNull(),
+  );
   expect(files.get(file)).toEqual(savedHeight);
   expect(JSON.parse(files.get(waterFile)!).rivers).toHaveLength(2);
   expect(bucket.upload.mock.calls.map(([key]) => key)).toEqual([file, waterFile, waterFile]);

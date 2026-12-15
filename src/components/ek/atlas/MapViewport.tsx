@@ -25,10 +25,10 @@ export const MapViewport = forwardRef<ViewportApi, {
   overlay?: ReactNode; className?: string; cursor?: string; under?: ReactNode;
   /** Rendered beneath the map image in the same pixel space (e.g. dimmed parent map for edge context). */
   behind?: ReactNode; animating?: boolean;
-  placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
+  brushMode?: boolean; placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
   onObjectStart?: (point: Pt, held: boolean) => boolean; onObjectMove?: (point: Pt) => void;
   onObjectEnd?: (point: Pt) => void; onObjectCancel?: () => void;
-}>(function MapViewport({ imageUrl, W, H, initialView, initialCamera, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
+}>(function MapViewport({ imageUrl, W, H, initialView, initialCamera, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, brushMode, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ x: 0, y: 0, k: 0.1 });
   const viewRef = useRef(view); viewRef.current = view;
@@ -53,8 +53,11 @@ export const MapViewport = forwardRef<ViewportApi, {
   }, [W, H, fitK, setView]);
 
   const inited = useRef(false);
+  const brushes = useRef(!!brushMode);
+  brushes.current = !!brushMode;
   useLayoutEffect(() => {
     const node = el.current; if (!node) return;
+    let wasBrushing = brushes.current;
     let previousSize = { w: node.clientWidth, h: node.clientHeight };
     const init = () => {
       const next = { w: node.clientWidth, h: node.clientHeight };
@@ -62,7 +65,9 @@ export const MapViewport = forwardRef<ViewportApi, {
       if (inited.current) {
         if (next.w !== previousSize.w || next.h !== previousSize.h) {
           const v = viewRef.current;
-          const factor = Math.min(next.w / W, next.h / H) / Math.min(previousSize.w / W, previousSize.h / H);
+          // Opening the brush controls should leave the same point and zoom at centre.
+          const factor = wasBrushing !== brushes.current ? 1 : Math.min(next.w / W, next.h / H) / Math.min(previousSize.w / W, previousSize.h / H);
+          wasBrushing = brushes.current;
           const k = v.k * factor;
           setView({ k, x: next.w / 2 - (previousSize.w / 2 - v.x) * factor, y: next.h / 2 - (previousSize.h / 2 - v.y) * factor });
           previousSize = next;

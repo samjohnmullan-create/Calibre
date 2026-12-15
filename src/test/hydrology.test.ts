@@ -30,6 +30,19 @@ describe("Atlas hydrology",()=>{
   expect(()=>addWaterFeature(empty(),"lake",[[.2,.3],[.3,.3],[.4,.3]])).toThrow();
   expect(()=>addWaterFeature(empty(),"river",[[.2,.3],[1.2,.3]])).toThrow();
  });
+ it("validates map-relative widths and retains painted lake metadata through edits",()=>{
+  const river=addWaterFeature(empty(),"river",[[.2,.3],[.4,.5]]);
+  const lake=addWaterFeature(river.model,"lake",[[.4,.5],[.6,.5],[.5,.7]]);
+  const shape=lake.model.rivers[0];
+  for(const width of [0,-.01,.251,NaN,Infinity]){
+   expect(hydrologySchema.safeParse({...lake.model,rivers:[{...shape,width}]}).success).toBe(false);
+  }
+  const water=hydrologySchema.parse({...lake.model,rivers:[{...shape,width:.008}],lakes:[{...lake.model.lakes[0],painted:true}]});
+  const named=updateWaterFeature(water,lake.selection,{name:"Mere"});
+  const moved=updateWaterFeature(named,river.selection,{pts:[[.21,.3],[.4,.5]]});
+  expect(moved.lakes[0]).toMatchObject({name:"Mere",painted:true});
+  expect(moved.rivers[0].width).toBe(.008);
+ });
  it("detects rises along the full course, not only its endpoints",()=>{
   const {model}=addWaterFeature(empty(),"river",[[.1,.5],[.91,.5]]);
   const result=assessRivers(model,elevation,raster,2)[0];

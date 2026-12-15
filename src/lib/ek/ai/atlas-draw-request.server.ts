@@ -160,7 +160,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
         DRAW_BRUSH_COLOURS.river +
         " and lakes " +
         DRAW_BRUSH_COLOURS.lake +
-        ". Preserve their courses and footprints. Line thickness is a location guide only.",
+        ". Preserve their courses and footprints. Respect relative painted widths at the current map scale.",
     relief &&
       (water || brushes.includes("river")) &&
       (widthKm && widthKm <= 50

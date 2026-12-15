@@ -1,15 +1,27 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
 import { Box, Hand, Maximize, Minus, Plus, Scan } from "lucide-react";
 import type { Pt } from "@/lib/ek/geometry";
+import { placementShade } from "@/lib/ek/placement-relief";
 import { sculptStroke, type SculptBrush } from "@/lib/ek/sculpt-brush";
 import { sculptRelief } from "@/lib/ek/sculpt-relief";
 import { Button } from "@/components/ui/button";
+import { MAX_PIXEL_ZOOM, type View, type ViewportApi } from "./MapViewport";
+import { startsNewRiver } from "./RiverDrawing";
+
+export type SculptSurface = {
+  api: RefObject<ViewportApi | null>;
+  view: View | null;
+  W: number;
+  H: number;
+};
 
 type Camera = { scale: number; cx: number; cy: number };
 const reset: Camera = { scale: 1, cx: 0.5, cy: 0.5 };
@@ -21,11 +33,18 @@ type BrushGesture = {
   brush: SculptBrush;
   pointer: number;
 };
-type RiverInput = { mode: "draw" | "downhill"; points: Pt[]; onStroke: (points: Pt[]) => void };
+type RiverInput = {
+  mode: "draw" | "downhill" | "lake";
+  points: Pt[];
+  /** Brush diameter in fractions of the map height. */
+  diameter?: number;
+  onStroke: (points: Pt[]) => void;
+};
 type RiverGesture = { mode: RiverInput["mode"]; stroke: Pt[]; start: Pt; pointer: number };
 type Gesture = BrushGesture | RiverGesture;
 const tapSlop = 5;
 type Props = {
+  surface?: SculptSurface;
   land: Uint8Array;
   field: Float32Array;
   width: number;
@@ -36,7 +55,8 @@ type Props = {
   riverInput?: RiverInput;
   onCommit: (next: Float32Array) => void;
   onDrawing: (active: boolean) => void;
-  rivers: { pts: Pt[] }[];
+  rivers: { pts: Pt[]; width?: number }[];
+  lakes?: { pts: Pt[] }[];
   selected: number;
   falls: Pt[];
   tilt: boolean;
@@ -47,7 +67,21 @@ function mid(a: Pt, b: Pt): Pt {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
+// Keep the same map point under the pointer or the midpoint of a pinch.
+function navigateMap(api: ViewportApi | null, ratio: number, from: Pt, to: Pt = from) {
+  if (!api) return;
+  const v = api.getView();
+  const fit = api.fitK();
+  const k = ratio === 1 ? v.k : clamp(v.k * ratio, 0.35 * fit, Math.max(fit, MAX_PIXEL_ZOOM));
+  api.setView({
+    x: to[0] - (from[0] - v.x) * (k / v.k),
+    y: to[1] - (from[1] - v.y) * (k / v.k),
+    k,
+  });
+}
+
 export function SculptCanvas({
+  surface,
   land,
   field,
   width,
@@ -59,6 +93,7 @@ export function SculptCanvas({
   onCommit,
   onDrawing,
   rivers,
+  lakes = [],
   selected,
   falls,
   tilt,
@@ -80,10 +115,17 @@ export function SculptCanvas({
   const pointers = useRef(new Map<number, Pt>()),
     gesture = useRef<Gesture | null>(null),
     raf = useRef<number | null>(null);
+  // The read-only 3D projection has its own camera. Switching back to editing
+  // leaves the main map at exactly the same location and magnification.
+  const map = tilt ? undefined : surface;
+  const mapApi = map?.api;
   const current = preview ?? field;
   const relief = useMemo(
-    () => sculptRelief(current, land, width, height, tilt),
-    [current, land, width, height, tilt],
+    () =>
+      mapApi
+        ? { width, height, pixels: placementShade(current, land, width, height) }
+        : sculptRelief(current, land, width, height, tilt),
+    [current, land, width, height, tilt, mapApi],
   );
   const [error, setError] = useState("");
   useEffect(() => {
@@ -100,7 +142,7 @@ export function SculptCanvas({
       if (raf.current !== null) cancelAnimationFrame(raf.current);
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const c = canvas.current!.getContext("2d");
     if (!c) {
       setError("This device could not open the elevation preview.");
@@ -110,12 +152,35 @@ export function SculptCanvas({
     bitmap.data.set(relief.pixels);
     c.putImageData(bitmap, 0, 0);
   }, [relief]);
+  useEffect(() => {
+    const node = stage.current;
+    if (!mapApi || !node) return;
+    function wheel(e: WheelEvent) {
+      e.preventDefault();
+      if (disabled || gesture.current || !node || !mapApi) return;
+      setCursor(null);
+      const r = node.getBoundingClientRect();
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
+      if (e.ctrlKey || !e.deltaX || Math.abs(dy) > Math.abs(e.deltaX)) {
+        navigateMap(mapApi.current, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), [
+          e.clientX - r.left,
+          e.clientY - r.top,
+        ]);
+      } else {
+        navigateMap(mapApi.current, 1, [e.deltaX, dy], [0, 0]);
+      }
+    }
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, [disabled, mapApi]);
   const fit = Math.min(frame.w / relief.width, frame.h / relief.height);
-  const w = relief.width * fit * camera.scale,
-    h = relief.height * fit * camera.scale;
-  const left = frame.w / 2 - camera.cx * w,
-    top = frame.h / 2 - camera.cy * h;
+  const w = map?.view ? map.W * map.view.k : relief.width * fit * camera.scale,
+    h = map?.view ? map.H * map.view.k : relief.height * fit * camera.scale;
+  const left = map?.view?.x ?? frame.w / 2 - camera.cx * w,
+    top = map?.view?.y ?? frame.h / 2 - camera.cy * h;
+  const ready = !map || !!map.view;
   function nav(ratio: number, from: Pt = [frame.w / 2, frame.h / 2], to: Pt = from) {
+    if (mapApi) return navigateMap(mapApi.current, ratio, from, to);
     setCamera((last) => {
       const scale = clamp(last.scale * ratio, 1, 16);
       function axis(size: number, base: number, p: number, q: number, centre: number) {
@@ -132,6 +197,10 @@ export function SculptCanvas({
         cy: axis(frame.h, relief.height * fit, from[1], to[1], last.cy),
       };
     });
+  }
+  function zoom(factor: number) {
+    if (mapApi) mapApi.current?.zoomBy(factor);
+    else nav(factor);
   }
   function local(e: ReactPointerEvent): Pt {
     const b = stage.current!.getBoundingClientRect();
@@ -190,7 +259,7 @@ export function SculptCanvas({
     if (!final) queue(g);
   }
   function down(e: ReactPointerEvent<HTMLDivElement>) {
-    if (disabled || error || e.button !== 0) return;
+    if (!ready || disabled || error || e.button !== 0) return;
     const pos = local(e),
       p = image(pos);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -251,7 +320,7 @@ export function SculptCanvas({
       }
       return;
     }
-    if (g.mode === "draw") {
+    if (g.mode === "draw" || g.mode === "lake") {
       extend(g, p);
       return;
     }
@@ -276,7 +345,7 @@ export function SculptCanvas({
         finish(save && inside(p) && distance(pos, g.start) < tapSlop);
         return;
       }
-      if (save && g.mode === "draw") extend(g, p, true);
+      if (save && (g.mode === "draw" || g.mode === "lake")) extend(g, p, true);
       else if (save && inside(p)) {
         g.stroke.push(p);
         setCursor(p);
@@ -299,37 +368,66 @@ export function SculptCanvas({
       title={label}
       aria-pressed={pressed}
       disabled={disabled || !!gesture.current || off}
-      className="size-10 shrink-0"
+      className={surface ? "size-9 shrink-0" : "size-10 shrink-0"}
       onClick={fn}
     >
       {icon}
     </Button>
   );
   const k = cursor && inside(cursor) ? index(cursor) : -1;
-  // A new source replaces a downhill preview. Manual strokes extend it.
-  const course =
-    riverInput?.mode === "draw"
-      ? [...riverInput.points, ...line]
-      : line.length
-        ? line
-        : (riverInput?.points ?? []);
+  // Render in map pixels, even if rounding the terrain grid changed its aspect ratio.
+  const W = map?.W ?? width;
+  const H = map?.H ?? height;
+  const pixel = H / h;
+  function coords(points: Pt[]) {
+    return points.map(([x, y]) => x * W + "," + y * H).join(" ");
+  }
+  const diameter = riverInput?.diameter ? riverInput.diameter * H : null;
+  const lake = riverInput?.mode === "lake";
+  const draft = lake ? [] : (riverInput?.points ?? []);
+  const separate =
+    riverInput?.mode === "draw" &&
+    startsNewRiver(draft, line, riverInput.diameter ?? 0, width, height);
+  // Wait until a drag starts before extending a complete course. A distant
+  // new stroke should never flash a line back to the previous river.
+  let course = draft;
+  if (line.length) {
+    if (riverInput?.mode === "downhill" || separate) course = line;
+    else if (line.length > 1 || draft.length < 2) course = [...draft, ...line];
+  }
   const source = course[0],
     mouth = course.length > 1 ? course.at(-1) : null;
+  const visibleRivers = separate
+    ? [...rivers, { pts: draft, width: riverInput?.diameter }]
+    : rivers;
+  const waterRadius = diameter ? diameter / 2 : 8 * pixel;
   function reading() {
     if (tilt) return "3D preview";
     if (pan) return "Drag to pan";
     if (k === -1) {
-      if (!riverInput) return "Tap or drag over land";
-      return riverInput.mode === "draw" ? "Tap or drag" : "Tap a source";
+      if (!riverInput) return "Tap or drag";
+      return riverInput.mode === "downhill" ? "Tap a source" : "Tap or drag";
     }
-    if (!land[k]) return riverInput ? "Water" : "Water · protected";
+    if (!land[k]) return riverInput || surface ? "Water" : "Water · protected";
     return Math.round(current[k]).toLocaleString() + " m";
   }
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/30">
-      <div className="flex flex-wrap items-center justify-between border-b bg-background px-1">
+    <div
+      className={
+        surface
+          ? "pointer-events-auto absolute inset-0 z-[15]"
+          : "flex min-h-0 min-w-0 flex-1 flex-col bg-muted/30"
+      }
+    >
+      <div
+        className={
+          surface
+            ? "absolute left-2 top-2 z-10 flex max-w-[calc(100%-1rem)] items-center rounded-lg border bg-background/95 p-0.5 shadow"
+            : "flex flex-wrap items-center justify-between border-b bg-background px-1"
+        }
+      >
         <output
-          className="min-w-0 pl-2 text-xs font-medium tabular-nums"
+          className="w-28 min-w-0 truncate px-2 text-xs font-medium tabular-nums"
           aria-label="Elevation at brush"
         >
           {reading()}
@@ -345,15 +443,15 @@ export function SculptCanvas({
             pan,
             tilt || (review && !riverInput),
           )}
-          {tool("Zoom out", <Minus />, () => nav(1 / 1.6), undefined, camera.scale <= 1)}
-          {tool("Fit map", <Maximize />, () => setCamera(reset))}
-          {tool("Zoom in", <Plus />, () => nav(1.6), undefined, camera.scale >= 16)}
+          {tool("Zoom out", <Minus />, () => zoom(1 / 1.6), undefined, !map && camera.scale <= 1)}
+          {tool("Fit map", <Maximize />, () => (mapApi ? mapApi.current?.fit() : setCamera(reset)))}
+          {tool("Zoom in", <Plus />, () => zoom(1.6), undefined, !map && camera.scale >= 16)}
           <Button
             type="button"
             variant={tilt ? "secondary" : "ghost"}
             size="sm"
             aria-pressed={tilt}
-            className="h-10 gap-1 px-2"
+            className={surface ? "h-9 gap-1 px-2" : "h-10 gap-1 px-2"}
             disabled={disabled || !!gesture.current}
             onClick={() => {
               setCursor(null);
@@ -382,12 +480,16 @@ export function SculptCanvas({
         aria-label="Terrain sculpting canvas"
         tabIndex={0}
         aria-description={
-          riverInput
-            ? "Pinch to zoom. Arrow keys move the cursor. Press Enter or Space to place a river point."
-            : "Drag across land to sculpt. Pinch to zoom. Arrow keys move the brush and Space applies it."
+          lake
+            ? "Tap or drag to paint water. Pinch to zoom. Arrow keys move the brush and Space applies it."
+            : riverInput
+              ? "Pinch to zoom. Arrow keys move the cursor. Press Enter or Space to place a river point."
+              : "Drag across land to sculpt. Pinch to zoom. Arrow keys move the brush and Space applies it."
         }
         className={
-          "relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-[#101d28] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary " +
+          (surface ? "absolute inset-0 " : "relative min-h-0 flex-1 ") +
+          (map ? "" : "bg-[#101d28] ") +
+          "touch-none select-none overflow-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary " +
           (pan || tilt ? "cursor-grab" : "cursor-crosshair")
         }
         onPointerDown={down}
@@ -399,8 +501,18 @@ export function SculptCanvas({
           if (!gesture.current) setCursor(null);
         }}
         onKeyDown={(e) => {
-          if (disabled || error || tilt || pan || gesture.current || pointers.current.size) return;
-          const point: Pt = cursor ?? [0.5, 0.5];
+          if (
+            !ready ||
+            disabled ||
+            error ||
+            tilt ||
+            pan ||
+            gesture.current ||
+            pointers.current.size
+          )
+            return;
+          const point: Pt = cursor ?? image([frame.w / 2, frame.h / 2]);
+          if (!inside(point)) return;
           const step = e.shiftKey ? 5 : 1;
           if (e.key === " " || e.key === "Enter") {
             e.preventDefault();
@@ -424,7 +536,11 @@ export function SculptCanvas({
           }
         }}
       >
-        <div className="pointer-events-none absolute" style={{ width: w, height: h, left, top }}>
+        <div
+          hidden={!ready}
+          className="pointer-events-none absolute"
+          style={{ width: w, height: h, left, top }}
+        >
           <canvas
             ref={canvas}
             width={relief.width}
@@ -433,20 +549,23 @@ export function SculptCanvas({
           />
           {!tilt && (
             <svg
-              className="absolute inset-0 size-full overflow-visible"
-              viewBox={`0 0 ${width} ${height}`}
+              className="absolute inset-0 size-full overflow-hidden"
+              viewBox={`0 0 ${W} ${H}`}
               preserveAspectRatio="none"
               aria-hidden
             >
-              {rivers.map((r, i) => (
+              {lakes.map((body, i) => (
+                <polygon key={i} points={coords(body.pts)} fill="#2e92cf" opacity={0.8} />
+              ))}
+              {visibleRivers.map((r, i) => (
                 <polyline
                   key={i}
-                  points={r.pts.map(([x, y]) => [x * width, y * height].join(",")).join(" ")}
+                  points={coords(r.pts)}
                   fill="none"
                   stroke={selected === i ? "#9ef5ff" : "#339ce5"}
                   opacity={selected === i ? 1 : 0.8}
-                  strokeWidth={selected === i ? 3 : 1.6}
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={r.width ? r.width * H : selected === i ? 3 : 1.6}
+                  vectorEffect={r.width ? undefined : "non-scaling-stroke"}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -454,32 +573,48 @@ export function SculptCanvas({
               {falls.map(([x, y], i) => (
                 <circle
                   key={i}
-                  cx={x * width}
-                  cy={y * height}
-                  r={(4 * width) / w}
+                  cx={x * W}
+                  cy={y * H}
+                  r={4 * pixel}
                   fill="#ffe496"
                   stroke="#352916"
                   strokeWidth={1.5}
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
-              {riverInput && source && (
+              {lake && source && (
+                <g data-lake-draft="" opacity={0.85}>
+                  {mouth ? (
+                    <polyline
+                      points={coords(course)}
+                      fill="none"
+                      stroke="#2e92cf"
+                      strokeWidth={waterRadius * 2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <circle cx={source[0] * W} cy={source[1] * H} r={waterRadius} fill="#2e92cf" />
+                  )}
+                </g>
+              )}
+              {riverInput && !lake && source && (
                 <g data-river-draft="">
                   {mouth && (
                     <polyline
-                      points={course.map(([x, y]) => [x * width, y * height].join(",")).join(" ")}
+                      points={coords(course)}
                       fill="none"
                       stroke="#75edff"
-                      strokeWidth={3.5}
+                      strokeWidth={diameter ?? 3.5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
+                      vectorEffect={diameter ? undefined : "non-scaling-stroke"}
                     />
                   )}
                   <circle
-                    cx={source[0] * width}
-                    cy={source[1] * height}
-                    r={(5 * width) / w}
+                    cx={source[0] * W}
+                    cy={source[1] * H}
+                    r={5 * pixel}
                     fill="white"
                     stroke="#113953"
                     strokeWidth={1.75}
@@ -487,9 +622,9 @@ export function SculptCanvas({
                   />
                   {mouth && (
                     <circle
-                      cx={mouth[0] * width}
-                      cy={mouth[1] * height}
-                      r={(5 * width) / w}
+                      cx={mouth[0] * W}
+                      cy={mouth[1] * H}
+                      r={5 * pixel}
                       fill="#75edff"
                       stroke="#113953"
                       strokeWidth={1.75}
@@ -500,9 +635,10 @@ export function SculptCanvas({
               )}
               {cursor && !pan && riverInput && (
                 <circle
-                  cx={cursor[0] * width}
-                  cy={cursor[1] * height}
-                  r={(8 * width) / w}
+                  data-water-cursor=""
+                  cx={cursor[0] * W}
+                  cy={cursor[1] * H}
+                  r={waterRadius}
                   fill="none"
                   stroke="white"
                   strokeWidth={1.5}
@@ -510,23 +646,25 @@ export function SculptCanvas({
                 />
               )}
               {cursor && !pan && !riverInput && (
-                <g transform={`translate(${cursor[0] * width} ${cursor[1] * height})`}>
-                  <circle
-                    r={brush.radius}
+                <g transform={`translate(${cursor[0] * W} ${cursor[1] * H})`}>
+                  <ellipse
+                    rx={(brush.radius * W) / width}
+                    ry={(brush.radius * H) / height}
                     fill="white"
                     fillOpacity={0.09}
                     stroke="#12212d"
                     strokeWidth="3"
                     vectorEffect="non-scaling-stroke"
                   />
-                  <circle
-                    r={brush.radius}
+                  <ellipse
+                    rx={(brush.radius * W) / width}
+                    ry={(brush.radius * H) / height}
                     fill="none"
                     stroke="white"
                     strokeWidth="1.5"
                     vectorEffect="non-scaling-stroke"
                   />
-                  <circle r={(1.5 * width) / w} fill="white" />
+                  <circle r={1.5 * pixel} fill="white" />
                 </g>
               )}
             </svg>

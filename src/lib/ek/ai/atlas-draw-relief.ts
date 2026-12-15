@@ -136,10 +136,10 @@ export function paintPhysicalGuide(
         ctx.closePath();
         ctx.fill();
       }
-      ctx.lineWidth = 2;
       ctx.lineCap = ctx.lineJoin = "round";
       ctx.strokeStyle = DRAW_BRUSH_COLOURS.river;
       for (const river of water.rivers) {
+        ctx.lineWidth = river.width === undefined ? 2 : (river.width * 512) / span;
         path(river.pts);
         ctx.stroke();
       }

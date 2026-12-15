@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SculptCanvas } from "@/components/ek/atlas/SculptCanvas";
+import { SculptCanvas, type SculptSurface } from "@/components/ek/atlas/SculptCanvas";
 import type { Pt } from "@/lib/ek/geometry";
 
 // The map sits inside a taller phone viewport, with 100 px of space above and below.
@@ -25,8 +25,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type Mode = "draw" | "downhill" | "brush";
-function setup(initial: Mode = "draw") {
+function mapSurface() {
+  // Different map and grid aspect ratios catch using grid cells for map coordinates.
+  const view = { x: -40, y: 60, k: 0.5 };
+  const current = {
+    getView: () => view,
+    setView: vi.fn(),
+    zoomBy: vi.fn(),
+    fitK: () => 0.4,
+    fit: vi.fn(),
+    focus: vi.fn(),
+    size: () => ({ w: bounds.width, h: bounds.height }),
+    pointAt: vi.fn(),
+  };
+  return { api: { current }, view, W: 960, H: 640 };
+}
+
+type Mode = "draw" | "downhill" | "lake" | "brush";
+function setup(initial: Mode = "draw", surface?: SculptSurface) {
   const width = 80,
     height = 40;
   const land = new Uint8Array(width * height).fill(1);
@@ -35,19 +51,45 @@ function setup(initial: Mode = "draw") {
   const onStroke = vi.fn(),
     onDrawing = vi.fn(),
     onCommit = vi.fn();
-  function view(mode: Mode, points: Pt[] = [], tilt = false, disabled = false) {
+  function view(mode: Mode, points: Pt[] = [], tilt = false, disabled = false, diameter?: number) {
     return (
       <SculptCanvas
+        surface={surface}
         land={land}
         field={field}
         width={width}
         height={height}
-        riverInput={mode === "brush" ? undefined : { mode, points, onStroke }}
+        riverInput={mode === "brush" ? undefined : { mode, points, onStroke, diameter }}
         review={mode !== "brush"}
         onCommit={onCommit}
         onDrawing={onDrawing}
         brush={{ tool: "raise", radius: 10, strength: 0.5, target: 0 }}
-        rivers={[]}
+        rivers={
+          surface
+            ? [
+                {
+                  pts: [
+                    [0.5, 0.5],
+                    [0.5, 1],
+                  ],
+                  width: 0.025,
+                },
+              ]
+            : []
+        }
+        lakes={
+          surface
+            ? [
+                {
+                  pts: [
+                    [0, 0],
+                    [0.25, 0.25],
+                    [0, 0.5],
+                  ],
+                },
+              ]
+            : []
+        }
         selected={-1}
         falls={[]}
         tilt={tilt}
@@ -185,4 +227,112 @@ it("resets hand pan on entering draw mode and keeps keyboard river placement sep
   fireEvent.keyDown(stage, { key: " " });
   expect(onStroke).toHaveBeenCalledTimes(2);
   expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("paints independent water dabs and drags with the selected diameter over a zoomed main map", async () => {
+  const surface = mapSurface();
+  const { stage, pointer, refresh, onStroke, onCommit } = setup("lake", surface);
+  refresh("lake", [], false, false, 0.05);
+  const canvas = stage.querySelector("canvas")!;
+  expect(stage).toHaveClass("absolute", "inset-0");
+  expect(canvas.parentElement).toHaveStyle({
+    left: "-40px",
+    top: "60px",
+    width: "480px",
+    height: "320px",
+  });
+  expect(stage.querySelector("polygon")).toHaveAttribute("points", "0,0 240,160 0,320");
+  expect(stage.querySelector("polyline")).toHaveAttribute("stroke-width", "16");
+  expect(stage.querySelector("polyline")).not.toHaveAttribute("vector-effect");
+  pointer("down", 80, 40);
+  expect(stage.querySelector("[data-lake-draft] circle")).toHaveAttribute("r", "16");
+  expect(stage.querySelector("[data-water-cursor]")).toHaveAttribute("r", "16");
+  pointer("up", 80, 40);
+  expect(onStroke).toHaveBeenCalledExactlyOnceWith([[0.25, 0.25]]);
+  expect(stage.querySelector("[data-lake-draft]")).toBeNull();
+
+  surface.view = { x: -100, y: 20, k: 0.75 };
+  refresh("lake", [], false, false, 0.1);
+  expect(canvas.parentElement).toHaveStyle({ width: "720px", height: "480px" });
+  expect(stage.querySelector("[data-water-cursor]")).toHaveAttribute("r", "32");
+  pointer("down", 260, 160);
+  pointer("move", 80, 160);
+  const line = () => stage.querySelector("[data-lake-draft] polyline");
+  await waitFor(() => expect(line()).toHaveAttribute("points", "480,320 240,320"));
+  expect(line()).toHaveAttribute("stroke-width", "64");
+  pointer("up", 80, 160);
+  expect(onStroke).toHaveBeenLastCalledWith([
+    [0.5, 0.5],
+    [0.25, 0.5],
+  ]);
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("keeps separate drag previews disconnected from the previous river", async () => {
+  const { stage, pointer, refresh } = setup("draw", mapSurface());
+  refresh(
+    "draw",
+    [
+      [0, 0.25],
+      [0.25, 0.25],
+    ],
+    false,
+    false,
+    0.025,
+  );
+  const line = () => stage.querySelector("[data-river-draft] polyline");
+  pointer("down", 200, 120);
+  expect(line()).toHaveAttribute("points", "0,160 240,160");
+  pointer("move", 320, 120);
+  await waitFor(() => expect(line()).toHaveAttribute("points", "480,320 720,320"));
+  expect(line()).toHaveAttribute("stroke-width", "16");
+  expect(stage.querySelector('[points="0,160 240,160"]')).not.toBeNull();
+  pointer("up", 320, 120);
+});
+
+it("routes pinch, pan, wheel and camera controls to the main map without leaving paint behind", () => {
+  const surface = mapSurface();
+  const { stage, pointer, onStroke, onCommit } = setup("lake", surface);
+  const { setView, zoomBy, fit } = surface.api.current;
+  pointer("down", 80, 40);
+  pointer("down", 200, 40, 2);
+  pointer("move", 320, 40, 2);
+  expect(setView).toHaveBeenLastCalledWith({ x: -160, y: -20, k: 1 });
+  pointer("up", 320, 40, 2);
+  pointer("up", 80, 40);
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  press("Pan map");
+  pointer("down", 80, 40);
+  pointer("move", 160, 80);
+  pointer("up", 160, 80);
+  expect(setView).toHaveBeenLastCalledWith({ x: 40, y: 100, k: 0.5 });
+  fireEvent.wheel(stage, { clientX: 90, clientY: 162, deltaY: -100 });
+  const wheel = setView.mock.lastCall![0];
+  expect(wheel.k).toBeGreaterThan(surface.view.k);
+  expect(wheel.x + wheel.k * 240).toBeCloseTo(80);
+  expect(wheel.y + wheel.k * 160).toBeCloseTo(140);
+  press("Zoom in");
+  press("Zoom out");
+  press("Fit map");
+  expect(zoomBy.mock.calls).toEqual([[1.6], [1 / 1.6]]);
+  expect(fit).toHaveBeenCalledOnce();
+  expect(onStroke).not.toHaveBeenCalled();
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("shows transparent live relief in map coordinates and restores it after 3D preview", async () => {
+  const { stage, pointer, refresh, onCommit } = setup("brush", mapSurface());
+  const ctx = stage.querySelector("canvas")!.getContext("2d")!;
+  const pixels = () => vi.mocked(ctx.putImageData).mock.lastCall![0].data;
+  expect(pixels().some(Boolean)).toBe(false);
+  pointer("down", 80, 40);
+  await waitFor(() => expect(pixels().some(Boolean)).toBe(true));
+  pointer("up", 80, 40);
+  const heights = onCommit.mock.lastCall![0];
+  expect(heights[10 * 80 + 20]).toBeGreaterThan(350);
+  expect(heights[20 * 80 + 40]).toBe(350);
+  refresh("brush", [], true);
+  expect(pixels().some(Boolean)).toBe(true);
+  refresh("brush");
+  expect(pixels().some(Boolean)).toBe(false);
 });
