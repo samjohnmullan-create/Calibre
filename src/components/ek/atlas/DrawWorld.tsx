@@ -34,6 +34,7 @@ type DrawProps = {
   selectedId: string | null;
   onClose: () => void;
   onBorders: (id: string) => void;
+  onSculpt?: () => void;
 };
 export function DrawWorld({
   map,
@@ -44,6 +45,7 @@ export function DrawWorld({
   selectedId,
   onClose,
   onBorders,
+  onSculpt,
 }: DrawProps) {
   const qc = useQueryClient();
   const [start] = useState(map);
@@ -99,7 +101,7 @@ export function DrawWorld({
   function edit(data: Partial<DrawLand>) {
     setLands((old) => old.map((l) => (l.id === selected ? { ...l, ...data } : l)));
   }
-  async function run(task: "save" | "borders" | "render" | "apply") {
+  async function run(task: "save" | "borders" | "render" | "apply" | "sculpt") {
     if (running.current || disabled || invalid) return;
     setOptions(false);
     running.current = true;
@@ -129,6 +131,10 @@ export function DrawWorld({
         return;
       }
       if (!active) return;
+      if (task === "sculpt") {
+        onSculpt?.();
+        return;
+      }
       if (task === "borders") {
         onBorders(active.id);
         return;
@@ -180,12 +186,23 @@ export function DrawWorld({
         style={{ maxWidth: "100vw", width: "100vw", maxHeight: "100dvh", padding: 0 }}
       >
         <header className="flex min-h-14 flex-wrap items-center gap-1 border-b py-1 pl-3 pr-12">
-          <DialogTitle className="mr-auto max-w-[42vw] truncate text-base">
+          <DialogTitle className="mr-auto min-w-0 flex-1 truncate text-base">
             {preview ? "Review terrain" : map.name}
           </DialogTitle>
           <DialogDescription className="sr-only">
             Paint continents, add terrain and review each landmass before applying it.
           </DialogDescription>
+          {!preview && active && onSculpt && (
+            <Button
+              size="sm"
+              className="min-h-10 px-2"
+              variant="secondary"
+              disabled={disabled || invalid}
+              onClick={() => void run("sculpt")}
+            >
+              {dirty ? "Save & sculpt" : "Sculpt"}
+            </Button>
+          )}
           {!preview && (
             <Button
               size="sm"
@@ -334,11 +351,11 @@ export function DrawWorld({
                 >
                   {ready ? "Redraw terrain" : "Render terrain"}
                 </SparkButton>
-                {rendered[active.id] && (
-                  <span className="text-muted-foreground">
-                    Redrawing replaces this continent’s painted details. Its pins stay saved.
-                  </span>
-                )}
+                <span className="text-muted-foreground">
+                  Rendering uses saved elevation and water.
+                  {rendered[active.id] &&
+                    " Redrawing replaces this continent’s painted details. Its pins stay saved."}
+                </span>
               </div>
             </>
           ) : (

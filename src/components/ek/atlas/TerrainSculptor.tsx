@@ -1,0 +1,476 @@
+import { useState, useMemo, useRef, useReducer, useEffect } from "react";
+import { ArrowDown, ArrowUp, Mountain, Undo2, Redo2, Equal, Waves } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import type { Feature } from "@/lib/ek/api";
+import { fmtDist } from "@/lib/ek/distance";
+import type { ElevationModel } from "@/lib/ek/elevation";
+import type { Hydrology } from "@/lib/ek/hydrology";
+import { paintedRelief } from "@/lib/ek/sculpt-painted";
+import type { SculptTool, SculptBrush } from "@/lib/ek/sculpt-brush";
+import { carveGorge, profileRiver } from "@/lib/ek/sculpt-river";
+import { startSculpt, finishSculpt, sculptHistory } from "@/lib/ek/sculpt-session";
+import { SculptCanvas } from "./SculptCanvas";
+
+export type SculptSource = {
+  model: ElevationModel;
+  basis: string;
+  land: Uint8Array;
+  width: number;
+  height: number;
+  spanKm: number | null;
+  features: readonly Feature[];
+  rivers: Hydrology["rivers"];
+  waterBasis: string;
+};
+type Props = {
+  name: string;
+  source: SculptSource | null;
+  problem: string;
+  onClose: () => void;
+  onSave: (next: ElevationModel, source: SculptSource) => Promise<void>;
+};
+const tools = [
+  ["raise", "Raise", ArrowUp],
+  ["lower", "Lower", ArrowDown],
+  ["flatten", "Flatten", Equal],
+  ["smooth", "Smooth", Waves],
+  ["ridge", "Ridge", Mountain],
+] as const;
+const stepLabel = (b: SculptBrush) => {
+  if (b.tool === "raise" || b.tool === "lower")
+    return (b.tool === "lower" ? "−" : "+") + Math.round(b.strength * 1000) + " m";
+  if (b.tool === "ridge") return "+" + Math.round(b.strength * 3000) + " m";
+  return Math.round(b.strength * 100) + "%";
+};
+function Range({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  display,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  min: number;
+  max: number;
+  display: string;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col text-xs">
+      <span className="flex flex-wrap items-center justify-between gap-x-1">
+        {label}
+        <b className="tabular-nums">{display}</b>
+      </span>
+      <input
+        aria-label={label}
+        className="h-9 w-full min-w-0 cursor-pointer accent-primary"
+        type="range"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </label>
+  );
+}
+function sameSource(a: SculptSource, b: SculptSource) {
+  return (
+    a.basis === b.basis &&
+    a.waterBasis === b.waterBasis &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.model.sourceImagePath === b.model.sourceImagePath &&
+    (a.land === b.land || a.land.every((n, i) => n === b.land[i]))
+  );
+}
+export function TerrainSculptor(props: Props) {
+  const [source, setSource] = useState(props.source);
+  // A cache refresh while painting must not rebase the draft or throw it away.
+  useEffect(() => {
+    if (!source && props.source) setSource(props.source);
+  }, [source, props.source]);
+  if (!source)
+    return (
+      <Dialog
+        open
+        onOpenChange={(v) => {
+          if (!v) props.onClose();
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>Sculpt terrain</DialogTitle>
+          <DialogDescription>
+            {props.problem || "Preparing the land and elevation grid…"}
+          </DialogDescription>
+          {props.problem && <Button onClick={props.onClose}>Back to map</Button>}
+        </DialogContent>
+      </Dialog>
+    );
+  return (
+    <Studio {...props} source={source} stale={!props.source || !sameSource(source, props.source)} />
+  );
+}
+
+function Studio({
+  source,
+  name,
+  stale,
+  onClose,
+  onSave,
+}: Props & { source: SculptSource; stale: boolean }) {
+  const { model, land, width, height, rivers, features, spanKm } = source;
+  const [session] = useState(() => startSculpt(model, land, width, height));
+  const [{ past, field, future }, commit] = useReducer(sculptHistory, {
+    past: [],
+    field: session.original,
+    future: [],
+  });
+  const [brush, setBrush] = useState<SculptBrush>({
+    tool: "raise",
+    radius: 10,
+    strength: 0.5,
+    target: 200,
+  });
+  const [tilt, setTilt] = useState(false),
+    [drawing, setDrawing] = useState(false),
+    [saving, setSaving] = useState(false);
+  const [river, setRiver] = useState(-1),
+    [err, setErr] = useState("");
+  const [panel, setPanel] = useState<"brush" | "water">("brush");
+  const lock = useRef(false);
+  const [suggested] = useState(() =>
+    features.length ? paintedRelief(features, land, width, height) : null,
+  );
+  const changed =
+    field !== session.original &&
+    field.some(
+      (n, i) =>
+        Math.round(n - session.anchors[i]) !== Math.round(session.original[i] - session.anchors[i]),
+    );
+  const blocked = stale || saving || drawing;
+  const high = useMemo(() => Math.round(field.reduce((a, b) => Math.max(a, b), 0)), [field]);
+  const channel = rivers[river];
+  const analysis = useMemo(
+    () => (channel ? profileRiver(field, land, width, height, channel.pts, spanKm) : null),
+    [field, land, width, height, channel, spanKm],
+  );
+  const radius = spanKm ? (spanKm * brush.radius) / width : null;
+  const radiusText = radius
+    ? radius >= 1
+      ? fmtDist(radius)
+      : Math.round(radius * 1000) + " m"
+    : brush.radius + " cells";
+  const lift = !!suggested && suggested.some((n, i) => n > field[i]);
+  function close() {
+    if (lock.current || drawing) return;
+    if (!changed || window.confirm("Discard unsaved elevation changes?")) onClose();
+  }
+  useEffect(() => {
+    if (!changed) return;
+    function warn(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed]);
+  function choose(tool: SculptTool) {
+    setTilt(false);
+    setPanel("brush");
+    setRiver(-1);
+    setErr("");
+    setBrush((v) => ({
+      ...v,
+      tool,
+      strength: tool === "flatten" ? 1 : v.tool === "flatten" ? 0.5 : v.strength,
+    }));
+  }
+  async function save() {
+    if (lock.current || blocked || !changed) return;
+    lock.current = true;
+    setSaving(true);
+    setErr("");
+    try {
+      await onSave(finishSculpt(session, field), source);
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save terrain.");
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  }
+  function carve() {
+    if (!channel || blocked) return;
+    try {
+      setErr("");
+      commit(carveGorge(field, land, width, height, channel.pts, brush.radius));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Check the river direction.");
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v) close();
+      }}
+    >
+      <DialogContent
+        className="flex h-[99dvh] min-h-0 w-screen max-w-none flex-col gap-0 overflow-hidden p-0"
+        style={{ width: "100vw", maxWidth: "100vw", maxHeight: "100dvh", padding: 0 }}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-1 pl-3 pr-12">
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="truncate text-sm sm:text-base">Sculpt terrain</DialogTitle>
+            <DialogDescription className="truncate text-xs">
+              {name} · {high.toLocaleString()} m high
+            </DialogDescription>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="h-10"
+            disabled={blocked || !changed}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save elevation"}
+          </Button>
+        </header>
+        {(err || stale) && (
+          <p
+            role="alert"
+            className="max-h-24 shrink-0 overflow-y-auto bg-destructive/10 p-2 text-xs text-destructive"
+          >
+            {stale
+              ? "The saved terrain, water or visible coastline has changed. Reopen the sculptor before saving."
+              : err}
+          </p>
+        )}
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <SculptCanvas
+            land={land}
+            field={field}
+            width={width}
+            height={height}
+            brush={brush}
+            onDrawing={setDrawing}
+            onCommit={(v) => {
+              setErr("");
+              commit(v);
+            }}
+            disabled={saving || stale}
+            review={panel === "water"}
+            tilt={tilt}
+            onTilt={setTilt}
+            rivers={rivers}
+            selected={river}
+            falls={analysis?.falls.map((f) => f.point) ?? []}
+          />
+          <div className="max-h-[44dvh] shrink-0 space-y-2 overflow-y-auto overscroll-contain border-t bg-background px-2 pt-2 pb-[max(.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l md:px-3 md:pt-4">
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant={panel === "brush" ? "secondary" : "ghost"}
+                className="h-10 flex-1"
+                disabled={blocked}
+                onClick={() => {
+                  setPanel("brush");
+                  setRiver(-1);
+                  setTilt(false);
+                }}
+              >
+                Brushes
+              </Button>
+              <Button
+                size="sm"
+                variant={panel === "water" ? "secondary" : "ghost"}
+                className="h-10 flex-1"
+                disabled={blocked}
+                onClick={() => {
+                  setPanel("water");
+                  setRiver(rivers.length ? 0 : -1);
+                  setTilt(false);
+                }}
+              >
+                Rivers
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-10"
+                aria-label="Undo terrain change"
+                disabled={!past.length || blocked}
+                onClick={() => {
+                  commit("undo");
+                  setErr("");
+                }}
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-10"
+                aria-label="Redo terrain change"
+                disabled={!future.length || blocked}
+                onClick={() => {
+                  commit("redo");
+                  setErr("");
+                }}
+              >
+                <Redo2 />
+              </Button>
+            </div>
+            {tilt ? (
+              <div className="space-y-2 text-xs">
+                <p>3D relief exaggerates height for visibility. Saved metres stay unchanged.</p>
+                <Button variant="outline" className="w-full" onClick={() => setTilt(false)}>
+                  Return to editing
+                </Button>
+              </div>
+            ) : (
+              <fieldset className="min-w-0 space-y-2 disabled:opacity-70" disabled={blocked}>
+                {panel === "brush" ? (
+                  <>
+                    <div
+                      className="grid grid-cols-5 gap-1"
+                      role="group"
+                      aria-label="Elevation brushes"
+                    >
+                      {tools.map(([id, label, Icon]) => (
+                        <Button
+                          type="button"
+                          key={id}
+                          aria-pressed={brush.tool === id}
+                          variant={brush.tool === id ? "default" : "outline"}
+                          className="h-14 min-w-0 flex-col gap-1 px-0 text-[11px]"
+                          onClick={() => choose(id)}
+                        >
+                          <Icon className="size-4" />
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 md:grid-cols-1">
+                      <Range
+                        label="Radius"
+                        min={1}
+                        max={64}
+                        value={brush.radius}
+                        onChange={(radius) => setBrush({ ...brush, radius })}
+                        display={radiusText}
+                      />
+                      <Range
+                        label="Strength"
+                        min={1}
+                        max={100}
+                        value={Math.round(brush.strength * 100)}
+                        onChange={(n) => setBrush({ ...brush, strength: n / 100 })}
+                        display={stepLabel(brush)}
+                      />
+                    </div>
+                    {brush.tool === "flatten" && (
+                      <label className="flex items-center gap-2 text-xs">
+                        Target elevation (m)
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          className="ml-auto h-10 w-24 rounded border bg-background px-2"
+                          min={0}
+                          max={9000}
+                          value={brush.target}
+                          onChange={(e) =>
+                            setBrush({
+                              ...brush,
+                              target: Math.min(
+                                9000,
+                                Math.max(0, Math.round(Number(e.target.value) || 0)),
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    {suggested && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-10 w-full"
+                        disabled={!lift}
+                        onClick={() => commit(field.map((n, i) => Math.max(n, suggested[i])))}
+                      >
+                        Lift painted terrain
+                      </Button>
+                    )}
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {brush.tool === "flatten"
+                        ? "Full strength levels the centre to your target."
+                        : "Drag to sculpt. Pinch to zoom. Repeat a stroke to build up the effect."}{" "}
+                      Water stays fixed.
+                      {suggested ? " Lift uses your painted mountains, cliffs and volcanoes." : ""}
+                    </p>
+                  </>
+                ) : rivers.length ? (
+                  <>
+                    <select
+                      className="h-11 w-full rounded border bg-background p-1 text-sm"
+                      aria-label="River to review"
+                      value={river}
+                      onChange={(e) => {
+                        setRiver(Number(e.target.value));
+                        setErr("");
+                      }}
+                    >
+                      {rivers.map((r, i) => (
+                        <option key={i} value={i}>
+                          {r.name || "River " + (i + 1)}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs">
+                      {analysis?.ascentM
+                        ? analysis.ascentM.toLocaleString() + " m uphill along this river."
+                        : "No uphill stretches detected."}{" "}
+                      {analysis?.falls.length
+                        ? analysis.falls.length + " possible waterfall sites in gold."
+                        : "Waterfalls need a steep local drop on a detailed map."}
+                    </p>
+                    <Range
+                      label="Gorge radius"
+                      min={1}
+                      max={64}
+                      value={brush.radius}
+                      onChange={(radius) => setBrush({ ...brush, radius })}
+                      display={radiusText}
+                    />
+                    <Button className="h-11 w-full" variant="outline" onClick={carve}>
+                      Carve gorge
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Cuts downhill along the saved route from its first point. Undo to compare
+                      before saving. River positions stay fixed.
+                    </p>
+                  </>
+                ) : (
+                  <p className="p-2 text-xs leading-relaxed">
+                    Save a river in Rivers &amp; lakes first. Use Follow downhill there to find a
+                    course from its source.
+                  </p>
+                )}
+              </fieldset>
+            )}
+            <p className="border-t pt-2 text-[11px] text-muted-foreground">
+              {changed ? "Unsaved changes · " : ""}Saving updates physical terrain. Redraw artwork
+              separately.
+            </p>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

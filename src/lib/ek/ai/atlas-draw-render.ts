@@ -6,7 +6,8 @@ import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt } from "../geometry";
 import { DEFAULT_STYLE_REF } from "../map-styles";
 import { plannedLandMask } from "../world-geography";
-import { drawFrame, paintLandGuide } from "./atlas-draw-palette";
+import { drawFrame } from "./atlas-draw-palette";
+import { loadDrawGeography, paintPhysicalGuide } from "./atlas-draw-relief";
 import { generateMap, loadImage } from "./map-gen-client";
 
 function context(width: number, height: number, read = false) {
@@ -84,7 +85,7 @@ export async function renderDrawLand(
   if ((history?.revisions.length ?? 0) >= MAX_VISUAL_REVISIONS)
     throw Error("The artwork history is full.");
   // Read once, before generation. Signed URLs may expire while Spark is working.
-  const active = await loadImage(baseUrl);
+  const [active, physical] = await Promise.all([loadImage(baseUrl), loadDrawGeography(map)]);
   if (active.naturalWidth !== width || active.naturalHeight !== height)
     throw Error("The active artwork no longer fits this world.");
   const { x, y, span } = drawFrame(land);
@@ -92,8 +93,9 @@ export async function renderDrawLand(
   const form = new FormData();
   try {
     guide.drawImage(active, x * width, y * height, span * width, span * height, 0, 0, 2048, 1024);
-    guide.translate((-x * 2048) / span, (-y * 1024) / span);
-    paintLandGuide(guide, land, 2048 / span, 1024 / span);
+    paintPhysicalGuide(guide, land, physical, map.span_km);
+    if (physical.elevation) form.set("relief_guide", "1");
+    if (physical.water) form.set("water_guide", "1");
     const blob = await new Promise<Blob | null>((resolve) =>
       guide.canvas.toBlob(resolve, "image/jpeg", 0.96),
     );

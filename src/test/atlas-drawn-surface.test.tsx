@@ -8,7 +8,13 @@ import { drawnSurface, type DrawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { landDigest } from "@/lib/ek/atlas-drawing";
 import { readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { currentPhysicalGeography, geographyLandMask } from "@/lib/ek/world-geography";
-import { heightfield, cleanModel } from "@/lib/ek/elevation";
+import {
+  heightAt,
+  heightfield,
+  cleanModel,
+  elevationPath,
+  type ElevationModel,
+} from "@/lib/ek/elevation";
 import type { Pt } from "@/lib/ek/geometry";
 import { makeWorldPlan } from "@/lib/ek/world-plan";
 
@@ -16,11 +22,33 @@ const reads = vi.hoisted(() => ({
   signedUrl: vi.fn(async (path: string) => "signed/" + path),
   estimate: vi.fn(async () => ({ ok: false, error: "test" })),
   loadWater: vi.fn(),
+  features: vi.fn(),
+  layers: vi.fn(),
+  single: vi.fn(),
+  bucket: vi.fn((_name: string) => ({ list: async () => ({ data: [] as { name: string }[] }) })),
 }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/ek/api", () => ({ signedUrl: reads.signedUrl, qk: {} }));
-vi.mock("@/lib/ek/map-files", () => ({
-  loadElevation: async () => null,
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: () => ({
+      select() {
+        return this;
+      },
+      eq() {
+        return this;
+      },
+      single: reads.single,
+    }),
+    storage: { from: reads.bucket },
+  },
+}));
+vi.mock("@/lib/ek/api", () => ({
+  signedUrl: reads.signedUrl,
+  qk: {},
+  featuresQuery: (id: string) => ({ queryKey: ["features", id], queryFn: reads.features }),
+  layersQuery: (id: string) => ({ queryKey: ["layers", id], queryFn: reads.layers }),
+}));
+vi.mock("@/lib/ek/map-files", async (importOriginal) => ({
+  loadElevation: (await importOriginal<typeof import("@/lib/ek/map-files")>()).loadElevation,
   loadLatitudes: async () => null,
   loadWorldPlan: async () => null,
   inheritedLatitudeKey: () => ["parent"],
@@ -103,7 +131,9 @@ const rendered = {
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("uses drawn geometry before rendering, preserves lakes and gives priority to accepted geography", () => {
@@ -163,6 +193,7 @@ function Physical({ drawing }: { drawing?: DrawnSurface | "pending" }) {
   const state = useElevation({
     map: rendered,
     drawing,
+    drawnAreas: [feature],
     url: image,
     active: true,
     spanKm: 40000,
@@ -171,6 +202,7 @@ function Physical({ drawing }: { drawing?: DrawnSurface | "pending" }) {
   return (
     <>
       {state.panel}
+      {state.sculptor}
       <button onClick={() => state.editTap([0.2, 0.2])}>Tap land</button>
       <output>
         {state.geography?.landmasses?.length ?? 0} land · {state.geography?.lakes.length ?? 0} lakes
@@ -228,4 +260,95 @@ it("surveys the rendered pixels while keeping the original map registration", as
     }),
   );
   expect(reads.signedUrl).toHaveBeenCalledExactlyOnceWith(path);
+});
+
+it("reopens and saves two sculpt sessions on the drawn land and refuses a later stale save", async () => {
+  // Keep the real storage read and cleanModel path. The second draft must compare
+  // the cached model with a fresh parse of the bytes uploaded by the first one.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    if (this.width === 1) return null; // Skip the optional CSS colour swatch.
+    return {
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+  });
+  const client = new QueryClient();
+  const file = elevationPath(map.project_id, map.id);
+  const files = new Map<string, string>();
+  const bucket = {
+    list: async () => ({
+      data: [...files.keys()].map((key) => ({ name: key.split("/").at(-1)! })),
+    }),
+    download: async (key: string) => ({ data: { text: async () => files.get(key) } }),
+    upload: vi.fn(async (key: string, blob: Blob) => {
+      // jsdom implements FileReader, but lacks Blob.text().
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(blob);
+      });
+      files.set(key, text);
+      return { error: null };
+    }),
+  };
+  reads.bucket.mockReturnValue(bucket);
+  reads.single.mockResolvedValue({ data: rendered, error: null });
+  reads.loadWater.mockResolvedValue(null);
+  reads.features.mockResolvedValue([feature]);
+  reads.layers.mockResolvedValue([
+    { id: feature.layer_id, project_id: map.project_id, category: "landmass", visible: true },
+  ]);
+  render(
+    <QueryClientProvider client={client}>
+      <Physical drawing={drawnSurface(rendered, [feature], false)} />
+    </QueryClientProvider>,
+  );
+
+  async function raiseAndSave() {
+    const open = screen.getByRole("button", { name: /Sculpt terrain/ });
+    await waitFor(() => expect(open).toBeEnabled());
+    fireEvent.click(open);
+    const canvas = await screen.findByRole("application", { name: "Terrain sculpting canvas" });
+    fireEvent.keyDown(canvas, { key: " " });
+    const save = screen.getByRole("button", { name: "Save elevation" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+  }
+  let previous = 0;
+  for (const count of [1, 2]) {
+    await raiseAndSave();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(bucket.upload).toHaveBeenCalledTimes(count);
+    const model: ElevationModel = JSON.parse(files.get(file)!);
+    expect(model.sourceImagePath).toBe(image);
+    expect(model.sculpt).toBeDefined();
+    expect(client.getQueryData(["elevation", file])).toEqual(model);
+    const summit = heightAt(model, 0.5, 0.5);
+    expect(summit).toBeGreaterThan(previous + 400);
+    previous = summit;
+  }
+  reads.features.mockResolvedValue([]);
+  await raiseAndSave();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/drawn land changed/i);
+  reads.features.mockResolvedValue([feature]);
+  const external = JSON.stringify(cleanModel({ sourceImagePath: image, lowlandM: 250 }));
+  files.set(file, external);
+  fireEvent.click(screen.getByRole("button", { name: "Save elevation" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/saved elevation changed/i);
+  expect(files.get(file)).toBe(external);
+  expect(bucket.upload).toHaveBeenCalledTimes(2);
+  expect([...files.keys()]).toEqual([file]);
+  expect(reads.bucket.mock.calls.every(([bucket]) => bucket === "project-files")).toBe(true);
+  expect(reads.estimate).not.toHaveBeenCalled();
 });

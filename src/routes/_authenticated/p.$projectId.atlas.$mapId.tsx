@@ -376,7 +376,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     );
     return drawnSurface(map, visibleLand, fogOn);
   }, [blank, featsError, layersError, loreError, featsLoading, layersLoading, loreLoading, charted, layerById, year, chronologyReady, historicalLore, map, fogOn]);
-  const elev = useElevation({ map,maps, url, drawing, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
     geography: elev.geography,
@@ -1127,6 +1127,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const drawImage=visual?visualUrl??null:url??null;
   const canDesign=canReadSecrets&&mode==="edit"&&year===null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
+  function openTerrainSculpt(){
+    if(drawOpen)closeDrawing();
+    switchAtlasView("elevation");
+    elev.openSculpt();
+  }
   function openBorders(id:string|null){
     if(drawOpen)closeDrawing();
     switchAtlasView("all");setSelected(id);setInspectorCollapsed(true);setBorderOpen(true);
@@ -1180,13 +1185,15 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        {canDesign&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
+        {canDesign&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[400px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
+          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={openTerrainSculpt}>Sculpt</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>openBorders(selected)}>Borders</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
         </div>}
-        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders}/>}
+        {elev.sculptor}
+        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
           rivers={blank?charted.flatMap(f=>{

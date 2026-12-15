@@ -1,12 +1,13 @@
 // Elevation model: Spark reads the map art into a few editable anchors (peaks, ridges, plateaus);
 // the browser interpolates them into a smooth heightfield. Pure functions; coords are normalised 0..1.
 import { applyAffine, invertAffine, pointInPolygon, type Affine, type Pt } from "@/lib/ek/geometry";
+import { encodeSculpt, sculptGridSchema, sculptOffset, sculptSamples, type SculptGrid } from "./sculpt-grid";
 import {detailedElevation,terrainDetailSchema,type TerrainDetail} from "./terrain-detail";
 
 export type Peak = { x: number; y: number; m: number; r: number; name: string };
 export type Ridge = { pts: Pt[]; m: number; w: number };
 export type Plateau = { pts: Pt[]; m: number };
-export type ElevationModel = { version: 1; lowlandM: number; peaks: Peak[]; ridges: Ridge[]; plateaus: Plateau[]; notes: string; sourceImagePath?: string; detail?: TerrainDetail };
+export type ElevationModel = { version: 1; lowlandM: number; peaks: Peak[]; ridges: Ridge[]; plateaus: Plateau[]; notes: string; sourceImagePath?: string; detail?: TerrainDetail; sculpt?: SculptGrid };
 
 /** Legacy data belongs to the first artwork only; replacements need an explicit source. */
 export function matchesMapArtwork(data: { sourceImagePath?: string } | null | undefined, imagePath: string | null | undefined) {
@@ -37,6 +38,7 @@ export function cleanModel(raw: Partial<ElevationModel> | null | undefined): Ele
     version: 1,
     ...(typeof r.sourceImagePath === "string" ? { sourceImagePath: r.sourceImagePath } : {}),
     ...(r.detail!==undefined?{detail:terrainDetailSchema.parse(r.detail)}:{}),
+    ...(r.sculpt!==undefined?{sculpt:sculptGridSchema.parse(r.sculpt)}:{}),
     lowlandM: clamp(r.lowlandM ?? 80, 0, 2000),
     peaks: (r.peaks ?? []).slice(0, 80).map((p) => ({ x: clamp(p.x, 0, 1), y: clamp(p.y, 0, 1), m: clamp(p.m, 0, 9000), r: clamp(p.r, 0.005, 0.5), name: String(p.name ?? "").slice(0, 60) })),
     ridges: (r.ridges ?? []).slice(0, 40).filter((g) => g.pts?.length >= 2).map((g) => ({ pts: g.pts.slice(0, 40).map(cp), m: clamp(g.m, 0, 9000), w: clamp(g.w, 0.005, 0.3) })),
@@ -69,7 +71,22 @@ export function heightAt(m: ElevationModel, x: number, y: number, aspect = 1): n
     const t = d / g.w; if (t < 3) h = Math.max(h, m.lowlandM + (g.m - m.lowlandM) * Math.exp(-t * t));
     if(m.detail)weight=Math.min(weight,t/.35);
   }
-  return m.detail?detailedElevation(h,m.lowlandM,x,y,weight,m.detail):h;
+  const terrain = m.detail ? detailedElevation(h, m.lowlandM, x, y, weight, m.detail) : h;
+  // Sculpting is the last operation. Lower and flatten must be able to cut
+  // through a previously saved summit, ridge or procedurally detailed slope.
+  return m.sculpt ? clamp(terrain + sculptOffset(m.sculpt, x, y), 0, 9000) : terrain;
+}
+
+/** Image and text providers receive measured samples, never the encoded grid. */
+export function elevationForPrompt(model: ElevationModel) {
+  if (!model.sculpt) return model;
+  const { sculpt, sourceImagePath: _source, ...anchors } = model;
+  const sculptedHeights = sculptSamples(sculpt).map(({ x, y }) => ({
+    x: Number(x.toFixed(4)),
+    y: Number(y.toFixed(4)),
+    metres: Math.round(heightAt(model, x, y, sculpt.width / sculpt.height)),
+  }));
+  return { ...anchors, sculptedHeights };
 }
 
 /** Reject draft terrain that falls outside the land visible in this artwork. */
@@ -228,5 +245,30 @@ export function resampleElevation(parent: ElevationModel, m: Affine, sourceImage
   const peaks = parent.peaks.map((p) => { const [x, y] = T([p.x, p.y]); return { ...p, x, y, r: p.r * sx }; }).filter((p) => near([p.x, p.y], p.r * 3));
   const ridges = parent.ridges.map((g) => ({ ...g, pts: g.pts.map(T), w: g.w * sx })).filter((g) => g.pts.some((p) => near(p, g.w * 3)));
   const plateaus = parent.plateaus.map((g) => ({ ...g, pts: g.pts.map(T) })).filter((g) => g.pts.some((p) => near(p, 0.2)) || pointInPolygon([0.5, 0.5], g.pts));
-  return cleanModel({ lowlandM: parent.lowlandM, peaks, ridges, plateaus, notes: "Carried from the wider map's terrain.", sourceImagePath });
+  const child = cleanModel({ lowlandM: parent.lowlandM, peaks, ridges, plateaus, notes: "Carried from the wider map's terrain.", sourceImagePath });
+  const grid = parent.sculpt;
+  if (!grid) return child;
+  if (m[0] === 1 && m[4] === 1 && !m[1] && !m[2] && !m[3] && !m[5]) {
+    return cleanModel({ ...child, sculpt: grid, ...(parent.detail ? { detail: parent.detail } : {}) });
+  }
+
+  // A cropped, editable anchor can move to the edge, or be capped in size.
+  // Preserve the actual parent surface there, including flattened summits.
+  // The common case of a flat base only needs the signed edit itself.
+  const { gw, gh } = terrainGridSize(
+    Math.hypot(m[0] * grid.width, m[3] * grid.height),
+    Math.hypot(m[1] * grid.width, m[4] * grid.height),
+  );
+  const delta = new Float32Array(gw * gh);
+  const shaped = parent.detail || parent.peaks.length || parent.ridges.length || parent.plateaus.length;
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const u = (i + 0.5) / gw, v = (j + 0.5) / gh;
+    const [x, y] = applyAffine(m, [u, v]);
+    if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+    delta[j * gw + i] = shaped
+      ? heightAt(parent, x, y, grid.width / grid.height) - heightAt(child, u, v, gw / gh)
+      : sculptOffset(grid, x, y);
+  }
+  const sculpt = encodeSculpt(delta, gw, gh);
+  return sculpt ? cleanModel({ ...child, sculpt }) : child;
 }

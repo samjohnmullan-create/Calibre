@@ -9,6 +9,7 @@ import { pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
 import {clipBiomeProposalToDryLand,MAX_BIOME_ZONE_VERTICES,MAX_BIOME_ZONE_TOTAL} from "./map-biome-clipping";
 import {polarSettingsSchema,type PolarSettings} from "./polar-settings";
+import { sculptGridSchema } from "./sculpt-grid";
 import {terrainDetailSchema} from "./terrain-detail";
 import {MAX_APPROVED_COASTLINE_RINGS,MAX_APPROVED_COASTLINE_VERTICES,MAX_APPROVED_COASTLINE_TOTAL,PROCEDURAL_COASTLINE_VERTICES} from "./approved-coastlines";
 
@@ -147,7 +148,7 @@ export const worldPlanInputSchema = z.object({
   layoutAdjustment:worldLayoutAdjustmentSchema.optional(),
   coastlineSource:z.enum(["image-silhouette","procedural"]).optional(),coastlineSeed:z.number().int().min(0).max(4294967295).optional(),polarSettings:polarSettingsSchema.optional(),
   version: z.literal(1), latitudes: z.object({ version: z.literal(1), north: z.number().min(-90).max(90), south: z.number().min(-90).max(90), wind:z.enum(["auto","west","east"]).optional() }), spanKm: z.number().positive().nullable(),
-  elevation: z.object({ detail:terrainDetailSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
+  elevation: z.object({ detail:terrainDetailSchema.optional(), sculpt:sculptGridSchema.optional(), sourceImagePath: z.string().optional(), version: z.literal(1), lowlandM: z.number(), peaks: z.array(z.object({ x: z.number(), y: z.number(), m: z.number(), r: z.number(), name: z.string() })).max(80), ridges: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number(), w: z.number() })).max(40), plateaus: z.array(z.object({ pts: z.array(tuplePoint).max(40), m: z.number() })).max(30), notes: z.string().max(500) }),
   rivers: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(2).max(40) })).max(40),
   lakes: z.array(z.object({ name: z.string().max(60), pts: z.array(tuplePoint).min(3).max(40) })).max(30),
   biomes: z.array(z.object({ kind: z.string(), fantasy: z.boolean(), pts: z.array(tuplePoint).min(3).max(MAX_BIOME_ZONE_VERTICES), reason: z.string().max(300) })).max(40).refine(zones=>zones.reduce((n,z)=>n+z.pts.length,0)<=MAX_BIOME_ZONE_TOTAL,"Biome boundary budget exceeded."),

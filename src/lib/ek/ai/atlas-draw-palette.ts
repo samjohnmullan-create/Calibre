@@ -36,11 +36,12 @@ export function paintLandGuide(
   land: DrawLand,
   width = ctx.canvas.width,
   height = ctx.canvas.height,
+  ground: string | CanvasPattern = DRAW_LAND_FILL,
 ) {
   ctx.save();
   landPath(ctx, land, width, height);
   ctx.clip();
-  ctx.fillStyle = DRAW_LAND_FILL;
+  ctx.fillStyle = ground;
   ctx.fillRect(0, 0, width, height);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -48,7 +49,7 @@ export function paintLandGuide(
     if (!stroke.points.length) continue;
     const diameter = stroke.width * height;
     const [x, y] = stroke.points[0];
-    const colour = DRAW_BRUSH_COLOURS[stroke.brush];
+    const colour = stroke.brush === "erase" ? ground : DRAW_BRUSH_COLOURS[stroke.brush];
     ctx.beginPath();
     if (stroke.points.length === 1) {
       ctx.arc(x * width, y * height, diameter / 2, 0, Math.PI * 2);

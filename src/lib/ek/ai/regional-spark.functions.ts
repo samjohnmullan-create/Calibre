@@ -36,12 +36,12 @@ async function readRegion(db:Client,s:Scope){
  const stamp:RegionStamp={featureStamp:feature.updated_at,imagePath:map.image_path,linkedId:feature.lore_entry_id};
  return {map,feature,geometry,linked:linked?.data??null,stamp};
 }
-async function storedJson(db:Client,path:string){
- try{const r=await db.storage.from("project-files").download(path);if(r.error||!r.data||r.data.size>300000)return null;return JSON.parse(await r.data.text()) as unknown;}catch{return null;}
+async function storedJson(db:Client,path:string,maxBytes=300000){
+ try{const r=await db.storage.from("project-files").download(path);if(r.error||!r.data||r.data.size>maxBytes)return null;return JSON.parse(await r.data.text()) as unknown;}catch{return null;}
 }
 async function readPhysicalPlan(db:Client,region:Awaited<ReturnType<typeof readRegion>>):Promise<{plan:WorldPlan|null;aspect:number;world:boolean;note:string}>{
  const {map}=region;
- const [raw,e,w,lat]=await Promise.all([storedJson(db,worldPlanPath(map.project_id,map.id)),storedJson(db,elevationPath(map.project_id,map.id)),storedJson(db,hydrologyPath(map.project_id,map.id)),storedJson(db,climatePath(map.project_id,map.id))]);
+ const [raw,e,w,lat]=await Promise.all([storedJson(db,worldPlanPath(map.project_id,map.id),2_000_000),storedJson(db,elevationPath(map.project_id,map.id),512_000),storedJson(db,hydrologyPath(map.project_id,map.id)),storedJson(db,climatePath(map.project_id,map.id))]);
  const parsed=worldPlanInputSchema.safeParse(raw);
  if(!parsed.success||!map.image_path||parsed.data.sourceImagePath!==map.image_path)return {plan:null,aspect:1,world:false,note:"No matching saved physical world plan. Do not invent measured geographical facts."};
  let plan=parsed.data;

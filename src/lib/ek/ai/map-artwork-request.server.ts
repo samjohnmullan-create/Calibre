@@ -2,6 +2,7 @@ import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
 import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
 import { isGlobeMapSize } from "@/lib/ek/globe-map-format";
+import { elevationForPrompt } from "../elevation";
 import { SKETCH_LEGEND } from "@/lib/ek/sketch-legend";
 import {detailContextSchema,detailContextPrompt} from "@/lib/ek/atlas-detail-context";
 import { settlementPlanningInputSchema,planDetailedSettlement,detailedSettlementPrompt } from "@/lib/ek/settlement";
@@ -113,7 +114,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       parts.push(biomeRequestPrompt(plan.requestedBiomes ?? []));
       if(plan.geology?.oceanDepthModel)parts.push("The physical guide includes an approximate shallow continental shelf and deeper offshore ocean colors. Preserve coastline and inland lake positions; do not depict the depth colors as new islands or political borders.");
       if (kind === "world" && plan.geographyVariation) parts.push(geographyVariationPrompt(plan.geographyVariation));
-      parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify(plan));
+      parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify({...plan,elevation:elevationForPrompt(plan.elevation)}));
     } catch { return new Response("Invalid world plan.", { status: 400 }); }
   }
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
