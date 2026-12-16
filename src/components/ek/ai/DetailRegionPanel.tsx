@@ -6,7 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
 import { X, RefreshCw, Check, Castle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useLayers, type Feature, type MapRow, type Property, useMaps } from "@/lib/ek/api";
+import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useLayers, useFeatures, signedUrl, type Feature, type MapRow, type Property, useMaps } from "@/lib/ek/api";
 import { markerLink } from "@/lib/ek/marker-library";
 import { coverageFromAffine, rectToAffine, type Rect } from "@/lib/ek/geometry";
 import { DEFAULT_STYLE_REF } from "@/lib/ek/map-styles";
@@ -19,9 +19,9 @@ import {isBlankWorld} from "@/lib/ek/atlas-blank";
 import {readDrawing} from "@/lib/ek/atlas-drawing-store";
 import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
-import {isWorldMaskFeature} from "@/lib/ek/atlas-world-masks";
+import {isWorldMaskFeature,worldMasks,worldMaskCoast} from "@/lib/ek/atlas-world-masks";
 import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
-import {detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean} from "@/lib/ek/atlas-detail-ocean";
+import {detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean,worldOceanReference,projectRegisteredCoast} from "@/lib/ek/atlas-detail-ocean";
 import {fmtDist,spanOf} from "@/lib/ek/distance";
 import {worldPlanPath} from "@/lib/ek/world-plan";
 import {hydrologyPath} from "@/lib/ek/hydrology";
@@ -50,7 +50,10 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: lore = [] } = useLoreIndex(projectId);
-  const { data: layers = [] } = useLayers(projectId);
+  const layerQuery=useLayers(projectId),{data:layers=[]}=layerQuery;
+  const authoritativeFeatures=useFeatures(parent.id);
+  const isWorld=parent.scale==="world",coastPending=isWorld&&(authoritativeFeatures.isPending||layerQuery.isPending),coastReadError=isWorld&&(authoritativeFeatures.isError||layerQuery.isError);
+  const allWorldFeatures=authoritativeFeatures.data??[];
   const { data: styles = [] } = useStyles(projectId);
   const {data:maps=[]}=useMaps(projectId);
   const spanKm=spanOf(parent.id,maps);
@@ -95,12 +98,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     if(!physical.data)return {source:null,coast:null,guide:null,error:null};
     try{
       const data=physical.data;
-      const source=detailCoast(parent,features,data.plan,undefined,data.water);
+      if(isWorld&&coastPending)return {source:null,coast:null,guide:null,error:null};
+      if(coastReadError)throw Error("Could not read the registered world coastline. Reopen this area.");
+      const source=isWorld?worldMaskCoast(parent,allWorldFeatures,layers,data.plan,data.water):detailCoast(parent,features,data.plan,undefined,data.water);
+      if(isWorld&&!source?.landmasses?.length)throw Error("Register the world coastline before generating detail.");
       const tf=rectToAffine(rect);
-      const coast=detailCoast(parent,features,data.plan,tf,data.water);
+      const coast=isWorld&&source?projectRegisteredCoast(source,tf):detailCoast(parent,features,data.plan,tf,data.water);
       return {source,coast,guide:detailGeometryGuide(coast,data.water??data.plan,tf),error:null};
     }catch(e){return {source:null,coast:null,guide:null,error:e instanceof Error?e.message:"Could not register coastline."};}
-  },[physical.data,parent,features,rect]);
+  },[physical.data,parent,features,rect,isWorld,coastPending,coastReadError,allWorldFeatures,layers]);
   const landPercent=useMemo(()=>detailLandPercent(registeredCoast.coast),[registeredCoast.coast]);
   const mostlyWater=landPercent!==null?landPercent<15:sourcePreview.data?.artworkLand!=null&&sourcePreview.data.artworkLand<8;
   const waterConfirmed=!mostlyWater||confirmedWater===areaKey;
@@ -122,8 +128,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       : "Place this town on the map inside the selected area before generating."
     : scale==="settlement"&&entry?.type!=="settlement"?"Choose a town already placed in this area or select a different map scale.":"";
   const placed= new Set(inside.filter(f=>f.kind==="marker").map(f=>f.lore_entry_id));
-  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:features.filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
-  const readyToGenerate=!townProblem&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&!registeredCoast.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
+  const readyToGenerate=!townProblem&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -141,7 +147,16 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     try {
       await verifyParentArtwork();
       const coast=registeredCoast.coast;
-      const {file,preview,guidePreview}=await cropRegion(sourceUrl,rect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
+      // A previous AI world revision may already contain phantom land.
+      // Rebuild its water from the immutable original before taking the
+      // crop, and use the same clean reference to constrain the result.
+      let cleanSource=sourceUrl;
+      if(isWorld&&registeredCoast.source&&parent.image_path){
+        const masks=worldMasks(allWorldFeatures,layers,parent.width??1,parent.height??1).filter(mask=>!mask.loreId||lore.some(e=>e.id===mask.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||parent.realm_id===e.realm_id)));
+        const water=await worldOceanReference(await signedUrl(parent.image_path),registeredCoast.source,masks);
+        cleanSource=await preserveDetailOcean(sourceUrl,water,registeredCoast.source);
+      }
+      const {file,preview,guidePreview}=await cropRegion(cleanSource,rect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
       setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", plan ? "settlement" : "region"); form.set("style_ref", styleRef); form.set("size", sz.size);
