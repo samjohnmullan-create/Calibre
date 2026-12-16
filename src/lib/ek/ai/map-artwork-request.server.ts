@@ -78,7 +78,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const span=await artworkSpan(supabase,projectId,parent);
       const towns=await refreshTowns(supabase,parent,span,w);
       terrainSource = { mapId: parent.id };
-      refreshScale=[mapScalePrompt(parent.scale,span,w),towns.length?
+      refreshScale=[mapScalePrompt(parent.scale,span,w),parent.scale==="world"?"GEOGRAPHY LOCK: The registered coastline defines the only land. Treat existing open ocean, including shelves and reef areas, as water, not a new surface to populate. Never add an enclosing continent, coastal land halo, new islands, detached terrain or background copies. Use creative natural terrain interpretation inside the established land footprints. The editor separately composites registered marine tones; do not trade the land-water boundary for visual flair.":"",towns.length?
         "Only retain settlements at these registered normalized centres, with these diameters. Remove all other settlements. "+JSON.stringify(towns):
         "No eligible towns. Replace any urban textures, buildings and roads to invented settlements with matching natural terrain."].join(" ");
     }catch{return new Response("Could not verify the map scale or placed settlements. Review the current map first.",{status:409});}
