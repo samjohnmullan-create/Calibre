@@ -60,6 +60,7 @@ import { isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
+import { AtlasBuildToolbar } from "@/components/ek/atlas/AtlasBuildToolbar";
 import { DrawWorld, ChartedLand } from "@/components/ek/atlas/DrawWorld";
 import { CommitLore, rememberGeneratedSites } from "@/components/ek/atlas/CommitLore";
 import { AtlasZoomActions } from "@/components/ek/atlas/AtlasZoomActions";
@@ -1148,6 +1149,19 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
   const visibleParents = showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : [];
   const visibleChildren = showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : [];
+  const renderBlocked=designBlocked||fogOn||!drawImage||(blank&&!charted.length);
+  function openRender(){
+    if(!canDesign||renderBlocked)return;
+    setCommandsOpen(false);
+    if(blank){
+      const landId=charted.find(f=>f.id===selected)?.id??null;
+      switchAtlasView("all");
+      setSelected(landId);
+      setDrawOpen("paint");
+    }else{
+      setArtworkReviewOpen(true);
+    }
+  }
   function openStamps(){
     if(!canDesign||designBlocked||fogOn||!drawImage)return;
     switchAtlasView("all");
@@ -1225,7 +1239,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        {canDesign&&!sculpting&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[680px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
+        {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={openRender} disabled={renderBlocked} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
           {blank&&charted.length>0&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setDrawOpen("paint");}}>Textures</Button>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt()}>Sculpt</Button>
@@ -1235,7 +1249,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>openBorders(selected)}>Borders</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
-        </div>}
+        </AtlasBuildToolbar>}
         {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
           placementHeight={elev.placementHeight} initialCamera={stampSession.camera}
           linked={fogOn?undefined:{parents:visibleParents.filter(f=>!f.is_secret),children:visibleChildren.filter(f=>!f.is_secret),layers:layerById}}
@@ -1351,6 +1365,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               {group==="terrain"&&<div className="w-full space-y-3">{globeOpen?<><p className="text-xs text-muted-foreground">Inspect the planet or open an editable physical layer.</p><div className="grid grid-cols-2 gap-1.5"><Button variant="outline" className="min-h-11" onClick={showSurfaceSettings}>Surface &amp; sky</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("circulation")}>Circulation</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("seasonalWater")}>Water &amp; ice</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"setup"})}>World settings</Button></div></>:<Button className="min-h-11 w-full" variant="outline" disabled={workspaceBlocked} onClick={()=>openAtlasTask({kind:"setup"})}>Map setup &amp; dependencies</Button>}<div className="grid grid-cols-2 gap-1.5">{([["elevation","Elevation"],["temperature","Climate"],["biomes","Biomes"],["water","Rivers & lakes"],["planning","Geography planning"]] as const).filter(([v])=>!localInterior||v==="elevation").map(([v,label])=><Button key={v} type="button" variant={!globeOpen&&currentAtlasView===v?"secondary":"outline"} className="min-h-11 whitespace-normal" disabled={workspaceBlocked&&currentAtlasView!==v||v==="planning"&&!canReadSecrets} onClick={()=>switchAtlasView(v)}>{label}{v==="elevation"&&elev.drafts.elevation||v==="water"&&elev.drafts.water?" · draft":""}</Button>)}</div>{!globeOpen&&elev.panel}</div>}
               {!globeOpen&&group === "spark" && <>
                 <div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Zoom in on the flat map and choose Generate this area. To draw the crop yourself, use the tools below.</p><div className="grid grid-cols-2 gap-1.5"><SubTool on={tool==="ai"} onClick={()=>setTool("ai")}>Develop new area</SubTool><SubTool on={tool==="detail"} onClick={()=>setTool("detail")}>Generate custom crop</SubTool></div>
+                {canDesign&&<Button variant="default" className="w-full min-h-11" disabled={renderBlocked} onClick={openRender}>{blank?"Render terrain":"Render map artwork"}</Button>}
                 <Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setArtworkReviewOpen(true);}}>Map artwork &amp; consistency</Button>{parent&&<Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setParentReviewOpen(true);}}>Reconcile with parent</Button>}
                 <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer py-1 text-sm font-medium">Map-wide &amp; import tools</summary><p className="text-xs text-muted-foreground">Use these for whole-map suggestions or imported geography. Accepted terrain and existing lore are retained.</p><SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={()=>{setCommandsOpen(false);sugg.run();}} className="min-h-11">Suggest new places</SparkButton>
                 {isWorldMap&&<><SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext());}} className="min-h-11">Review unassigned continents</SparkButton>{linkedContinents>0&&<SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext(),true);}} className="min-h-11">Review continent links</SparkButton>}</>}
