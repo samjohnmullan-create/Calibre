@@ -55,9 +55,20 @@ export function legacyWorldMask(f:WorldMaskRow,w:number,h:number):WorldMask|null
  const width=Math.max(.002,Math.min(.25,stampSize(w,h,Math.max(.5,Math.min(4,f.style.marker_scale??1)))/Math.min(w,h)));
  return {id:f.id,geometry:maskEllipse(f.geometry[0],width,w,h),meta:{version:1,type,mode:"area",width,strength:80,feather:40},name:stamp!.name,loreId:f.lore_entry_id,legacy:true,sort:f.sort??0,layerId:f.layer_id};
 }
+export function orderWorldMasks(masks:readonly WorldMask[]):WorldMask[]{
+ return [...masks].sort((a,b)=>Number(!!b.legacy)-Number(!!a.legacy)||a.sort-b.sort||a.id.localeCompare(b.id));
+}
+/** Each category remains independent; the selected category is drawn last. */
+export function worldMaskDisplayGroups(masks:readonly WorldMask[],active?:WorldMaskGroup,all=true){
+ const ordered=orderWorldMasks(masks);
+ const groups=WORLD_MASK_GROUPS.map(g=>g.id).filter(g=>all||!active||g===active);
+ if(active){const i=groups.indexOf(active);if(i>=0)groups.push(...groups.splice(i,1));}
+ return groups.map(group=>({group,masks:ordered.filter(m=>worldMaskType(m.meta.type)?.[1]===group)})).filter(g=>g.masks.length);
+}
+export const MAX_WORLD_MASK_BATCH=160;
 export function worldMasks(features:WorldMaskRow[],layers:Pick<Layer,"id"|"visible"|"category">[],w:number,h:number){
  const allowed=new Set(layers.filter(l=>l.visible&&l.category!=="fog").map(l=>l.id));
- return features.filter(f=>!f.layer_id||allowed.has(f.layer_id)).flatMap(f=>readWorldMask(f)??legacyWorldMask(f,w,h)??[]).sort((a,b)=>Number(!!b.legacy)-Number(!!a.legacy)||a.sort-b.sort||a.id.localeCompare(b.id));
+ return orderWorldMasks(features.filter(f=>!f.layer_id||allowed.has(f.layer_id)).flatMap(f=>readWorldMask(f)??legacyWorldMask(f,w,h)??[]));
 }
 export function maskOverlaps(m:WorldMask,crop:Rect,w:number,h:number){
  const b=bbox(m.geometry),r=m.meta.mode==="brush"?m.meta.width*Math.min(w,h)/2:0;
