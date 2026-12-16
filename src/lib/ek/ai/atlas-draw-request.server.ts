@@ -8,7 +8,7 @@ import { imageSize } from "image-size";
 import type { clientFromRequest } from "./user-client.server";
 import { drawLandSchema, landDigest, type DrawLand } from "../atlas-drawing";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
-import { mapDetailLevel, orbitalTerrainPrompt } from "../atlas-map-scale";
+import { cropSpanKm, scaleWidthKm, mapDetailLevel, orbitalTerrainPrompt } from "../atlas-map-scale";
 import { ATLAS_FINAL_MAX_BYTES } from "../atlas-final-artwork";
 import { authoredContextFacts } from "../world-context";
 import { isCanonical } from "../canon-status";
@@ -165,7 +165,8 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     });
   }
   const frame = drawFrame(land);
-  const widthKm = map.span_km ? map.span_km * frame.span : null;
+  const widthKm = cropSpanKm(map.span_km,frame.span);
+  const insetWidth=widthKm??scaleWidthKm("world")!*frame.span;
   const satellite = get("style_ref") === "builtin:satellite";
   const interpretation = terrainInterpretation(get("interpretation"));
   const natural = interpretation === "natural";
@@ -180,7 +181,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     water = get("water_guide") === "1";
   let stampGuide = "", maskGuide:Blob|null=null;
   try {
-    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span}):null;
+    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring):null;
     if(guide?.world){stampGuide=guide.prompt;maskGuide=guide.image;}
     else stampGuide = await terrainStampPrompt(
       db,
@@ -200,8 +201,8 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     });
   }
   const prompt = [
-    "Render the exact selected land as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the painted plan and existing map context. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
-    orbitalTerrainPrompt("world", map.span_km, map.width ?? blankDimensions.width, {inset:true}),
+    "Render the exact selected land as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the clipped terrain plan. Surrounding blue is padding. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
+    orbitalTerrainPrompt("world", insetWidth, blankDimensions.width, {inset:true,approximate:!widthKm,compact:!!maskGuide}),
     satellite &&
       widthKm &&
       `This ${level} satellite crop spans ${Number(widthKm.toPrecision(4))} km. Resolve only detail visible at this ground scale.`,
@@ -213,7 +214,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
       : "PRECISE PAINTING: follow the painted material footprints closely while transforming the swatches into natural terrain.",
     natural && satellite &&
       "Make the result visually striking, like a crisp, exceptionally detailed true-colour satellite image: distinct lush greens, nuanced ochre and red soils, rocky exposed summits, natural ridge lighting, branching valleys and irregular patchy vegetation. Prefer realistic microvariation, rich natural colour and clear relief over a washed-out green blanket, uniform textures, dark brush bands or chalky white blobs. No perspective, exaggerated relief, artificial contrast, or out-of-scale details.",
-    "Turn the entire white footprint into natural continuous terrain right up to its edge. Match the adjoining map style. Keep neighbouring islands and the existing ocean or paper background untouched. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
+    "Turn the entire white footprint into natural continuous terrain right up to its edge. Keep the surrounding padding uniform. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
     relief
       ? "The continuous shaded surface records the author’s saved elevation. Green is low, ochre is upland, brown slopes rise to rocky grey and pale summits. Follow the exact ridges, flattened plateaus, depressions and incised valleys. Translate height into natural terrain without copying guide colours."
       : "Base land " +

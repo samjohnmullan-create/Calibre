@@ -12,12 +12,28 @@ const nominalWidths: Record<string, number> = {
   building: 0.1,
 };
 
+function positive(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 export function scaleWidthKm(scale: string, widthKm?: number | null) {
-  return widthKm && Number.isFinite(widthKm) && widthKm > 0
+  return positive(widthKm)
     ? widthKm
     : Object.hasOwn(nominalWidths, scale)
       ? nominalWidths[scale]
       : null;
+}
+
+/** Keep physical extents unrounded until formatting a scale bar or prompt. */
+export function cropSpanKm(spanKm: number | null | undefined, widthFraction: number) {
+  if (!positive(spanKm) || !positive(widthFraction) || widthFraction > 1) return null;
+  return spanKm * widthFraction;
+}
+
+/** Pass the displayed width for the scale bar, or the output raster width for artwork. */
+export function kmPerPixel(widthKm: number | null | undefined, pixels: number | null | undefined) {
+  if (!positive(widthKm) || !positive(pixels)) return null;
+  return widthKm / pixels;
 }
 
 export function mapDetailLevel(scale: string, widthKm?: number | null) {
@@ -36,11 +52,11 @@ export function orbitalTerrainPrompt(
   scale: string,
   widthKm?: number | null,
   pixels?: number,
-  options: { inset?: boolean; compact?: boolean } = {},
+  options: { inset?: boolean; compact?: boolean; approximate?: boolean } = {},
 ) {
   const width = scaleWidthKm(scale, widthKm);
-  const sample = width && pixels && Number.isFinite(pixels) && pixels > 0 ? width / pixels : null;
-  const known = typeof widthKm === "number" && Number.isFinite(widthKm) && widthKm > 0;
+  const sample = kmPerPixel(width, pixels);
+  const known = !options.approximate && positive(widthKm);
   return [
     "ORBITAL SCALE — " + (options.inset
       ? "this crop is an inset for the distant whole-world view, not a close-up landscape."
@@ -58,8 +74,9 @@ export function orbitalTerrainPrompt(
   ].filter(Boolean).join(" ");
 }
 
-export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: number) {
+export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: number, inset = false) {
   const width = scaleWidthKm(scale, widthKm);
+  const sample = kmPerPixel(width, pixels);
   const level = mapDetailLevel(scale, widthKm);
   return [
     "Map scale " + scale + ".",
@@ -68,10 +85,10 @@ export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: 
         (widthKm ? "" : "approximately ") +
         rounded(width) +
         " km" +
-        (pixels ? " at " + rounded(width / pixels) + " km per pixel." : "."),
+        (sample ? " at " + rounded(sample) + " km per pixel." : "."),
     "Only explicitly placed settlement records may appear. Never invent settlements from names, scenery, other lore or reference textures. Never enlarge a footprint for visibility. Omit anything smaller than one pixel.",
     level === "wide"
-      ? orbitalTerrainPrompt(scale, widthKm, pixels) + " Even a major placed city is at most a faint tonal patch within its recorded footprint. No individual buildings, city blocks, streets, roofs or town icons."
+      ? orbitalTerrainPrompt(scale, widthKm, pixels, {inset}) + " Even a major placed city is at most a faint tonal patch within its recorded footprint. No individual buildings, city blocks, streets, roofs or town icons."
       : level === "regional"
         ? "Regional view. Show eligible settlements as subtle compact patches at their recorded diameters. No individual buildings, roofs or street grids."
         : "Local view. Only resolve features large enough to be visible at this ground resolution. Clip at the frame instead of shrinking a larger site to fit.",

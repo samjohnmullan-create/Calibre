@@ -1,3 +1,4 @@
+import { kmPerPixel } from "@/lib/ek/atlas-map-scale";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ruler } from "lucide-react";
@@ -10,7 +11,8 @@ import { cn } from "@/lib/utils";
 
 /** Cartographic scale bar: picks a round distance that fits ~140px at the current zoom. */
 export function ScaleBar({ spanKm, W, k,equatorial=false }: { spanKm: number; W: number; k: number;equatorial?:boolean }) {
-  const kmPerPx = spanKm / (W * k);
+  const kmPerPx = kmPerPixel(spanKm, W * k);
+  if (!kmPerPx) return null;
   const len = niceLength(kmPerPx * 140);
   if (!len) return null;
   const px = len / kmPerPx;

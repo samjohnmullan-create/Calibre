@@ -73,6 +73,8 @@ type Props = {
   imageUrl: string | null;
   rendered: Record<string, string>;
   lockedIds: ReadonlySet<string>;
+  retainedIds?: ReadonlySet<string>;
+  restoredWater?: ReactNode;
   disabled: boolean;
   relief?: ReactNode;
   onDraft?: (active: boolean) => void;
@@ -190,6 +192,8 @@ export function DrawCanvas({
   imageUrl,
   rendered,
   lockedIds,
+  retainedIds,
+  restoredWater,
   disabled,
   relief,
   onDraft,
@@ -263,7 +267,8 @@ export function DrawCanvas({
   const pointers = useRef(new Map<number, Pt>());
   const [hover, setHover] = useState<Pt | null>(null);
   const land = lands.find((l) => l.id === selected);
-  const isLocked = (id: string) => lockedIds.has(id) || !!rendered[id];
+  const isLocked = (id: string) => lockedIds.has(id);
+  const retained = (id: string) => !!rendered[id] || !!retainedIds?.has(id);
   const protectedCoast = !!land && isLocked(land.id);
   const shaping =
     gesture?.kind === "vertex" || gesture?.kind === "paint" || gesture?.kind === "land";
@@ -404,12 +409,16 @@ export function DrawCanvas({
   function canApply(snapshot: Snapshot) {
     return lands.every(
       (l) =>
-        !isLocked(l.id) ||
-        snapshot.lands.some((other) => other.id === l.id && other.ring === l.ring),
+        (!isLocked(l.id) && !retained(l.id)) ||
+        snapshot.lands.some((other) => other.id === l.id && (!isLocked(l.id) || other.ring === l.ring)),
     );
   }
   function apply(snapshot: Snapshot, message = "") {
-    if (disabled || !canApply(snapshot)) return false;
+    if (disabled) return false;
+    if (!canApply(snapshot)) {
+      setMessage("Keep a part of each rendered continent. You can change its shape or carve bays.");
+      return false;
+    }
     // Preserve changes to names and links made outside the canvas.
     const next = snapshot.lands.map((l) => {
       const current = lands.find((item) => item.id === l.id);
@@ -940,6 +949,7 @@ export function DrawCanvas({
           {imageUrl && (
             <img src={imageUrl} alt="" draggable={false} className="absolute inset-0 size-full" />
           )}
+          {restoredWater}
           <canvas
             ref={canvas}
             hidden={eraseOverArt}
@@ -1243,10 +1253,10 @@ export function DrawCanvas({
                         type="button"
                         size="icon"
                         aria-label="Delete continent"
-                        title="Delete continent"
+                        title={retained(land.id) ? "Rendered continents can be reshaped" : "Delete continent"}
                         className="size-10 shrink-0 text-destructive"
                         variant="ghost"
-                        disabled={disabled || shaping}
+                        disabled={disabled || shaping || retained(land.id)}
                         onClick={() => {
                           if (
                             window.confirm(

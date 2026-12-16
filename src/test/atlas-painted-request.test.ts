@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { imageSize } from "image-size";
+import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
+import { encodeAtlasPng } from "@/lib/ek/ai/atlas-geography-png.server";
+
+const { generate } = vi.hoisted(() => ({ generate: vi.fn() }));
+vi.mock("@/lib/ek/ai/openrouter-artwork.server", () => ({
+  generateOpenRouterArtwork: generate,
+  ArtworkProviderError: class extends Error {},
+}));
+vi.mock("@/lib/ek/ai/coins.server", () => ({
+  reserveCoins: async () => "ledger", refundCoins: vi.fn(),
+  sparkModeOf: async () => "lite", userTier: async () => 3,
+}));
+vi.mock("@/lib/ek/ai/atlas-physical-context.server", () => ({
+  loadAtlasPhysical: async () => ({
+    plan: { landmasses: [[[0, 0], [1, 0], [1, 1], [0, 1]]], lakes: [], rivers: [] },
+  }),
+}));
+vi.mock("@/lib/ek/ai/user-client.server", () => ({
+  clientFromRequest: async () => ({ userId: "owner", supabase: { from, rpc: async () => ({ data: true }) } }),
+}));
+
+const project = { id: "00000000-0000-4000-8000-000000000001", name: "ExcludedProject", description: "ExcludedLore" };
+const parent = {
+  id: "00000000-0000-4000-8000-000000000002", project_id: project.id, name: "ExcludedParent",
+  scale: "world", span_km: 32768, width: 2048, height: 1024, image_path: "world.png",
+  realm_id: null, visual_artwork: null, parent_map_id: null,
+};
+const crop = { x0: 0.25, y0: 0.25, x1: 0.5, y1: 0.75 };
+
+function paint(type: string, x: number) {
+  return {
+    id: type, kind: "line", geometry: [[x, 0.4], [x, 0.6]], label: type,
+    style: { atlas_world_mask: { version: 1, type, mode: "brush", width: 0.08, strength: 100, feather: 40 } },
+    layer_id: null, lore_entry_id: null, is_secret: false, valid_from: null, valid_to: null, sort: 0,
+  };
+}
+
+let strokes: ReturnType<typeof paint>[];
+function from(table: string) {
+  const rows: Record<string, unknown[]> = {
+    projects: [project], maps: [parent], overlay_layers: [],
+    map_features: strokes,
+  };
+  const data = rows[table];
+  if (!data) throw Error("Unexpected table: " + table);
+  const query = {
+    data, select: () => query, eq: () => query, is: () => query, order: () => query,
+    range: (start: number, end: number) => ({ data: data.slice(start, end + 1) }),
+    maybeSingle: async () => ({ data: data[0] }),
+  };
+  return query;
+}
+
+beforeEach(() => {
+  vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  strokes = [paint("forest", 0.375), paint("crystals", 0.85)];
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+async function render(kind: "region" | "refresh") {
+  generate.mockReset().mockResolvedValue(new Response("mock artwork"));
+  const region = kind === "region";
+  const body = new FormData();
+  body.set("kind", kind);
+  body.set("project_id", project.id);
+  body.set("map_id", parent.id);
+  body.set("world_masks", "1");
+  body.set("style_ref", "builtin:satellite");
+  body.set("size", region ? "1024x1024" : "2048x1024");
+  if (region) {
+    body.set("crop", JSON.stringify(crop));
+    body.set("context", parent.name);
+    body.set("place_name", "ExcludedPlace");
+    body.set("place_summary", "ExcludedSummary");
+    body.set("detail_context", JSON.stringify({
+      version: 1, scale: "continent", widthKm: 123, subject: [], anchors: [], omitted: 0,
+      registeredPhysical: true,
+      geography: { setting: "unknown", elevationM: null, latitude: null, meanTemperatureC: null,
+        coastKm: null, riverKm: null, lakeKm: null },
+    }));
+  } else {
+    body.set("basis_image_path", parent.image_path);
+  }
+  const width = region ? 8 : 16;
+  const source = encodeAtlasPng(width, 8, new Uint8ClampedArray(width * 8 * 4).fill(255));
+  body.set("image", new Blob([new Uint8Array(source)], { type: "image/png" }), "reference.png");
+  const result = await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map", {
+    method: "POST", body,
+  }));
+  expect(result.status, await result.text()).toBe(200);
+  expect(generate).toHaveBeenCalledTimes(1);
+  const [, prompt, , , refs] = generate.mock.calls[0];
+  expect(refs[0].path).toBe("world-paint");
+  expect(refs[1].path).toBe("map-reference");
+  const guideBytes = new Uint8Array(await refs[0].image.arrayBuffer());
+  const guide = imageSize(guideBytes);
+  expect(guide.type).toBe("png");
+  expect(guide.width! / guide.height!).toBe(region ? 1 : 2);
+  expect(Buffer.from(await refs[1].image.arrayBuffer())).toEqual(source);
+  expect(prompt).toMatch(/forest/i);
+  return { prompt: prompt as string, guideBytes };
+}
+
+it("sends registered paint ahead of old artwork on a whole-world refresh", async () => {
+  const { prompt } = await render("refresh");
+  expect(prompt).toMatch(/crystal/i);
+  expect(prompt).toContain("16 km per pixel");
+});
+
+it("uses the saved crop scale without towns and excludes outside masks and ambient lore", async () => {
+  const { prompt, guideBytes } = await render("region");
+  expect(prompt).toContain("8192 km");
+  expect(prompt).toContain("8 km per pixel");
+  expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal|123 km/i);
+  // Removing out-of-frame paint must leave both provider inputs identical.
+  strokes = [paint("forest", 0.375)];
+  expect(await render("region")).toEqual({ prompt, guideBytes });
+});

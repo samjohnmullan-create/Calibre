@@ -1,7 +1,14 @@
 import { describe, it, expect } from "vitest";
 import type { Feature, LoreEntry } from "@/lib/ek/api";
 import { editedPinProperties, mapArtworkFacts } from "@/lib/ek/atlas-pin-fields";
-import { mapDetailLevel, mapScalePrompt, orbitalTerrainPrompt, settlementFootprint } from "@/lib/ek/atlas-map-scale";
+import {
+  cropSpanKm,
+  kmPerPixel,
+  mapDetailLevel,
+  mapScalePrompt,
+  orbitalTerrainPrompt,
+  settlementFootprint,
+} from "@/lib/ek/atlas-map-scale";
 import {
   clippedDetailFeatures,
   detailContext,
@@ -153,6 +160,34 @@ describe("Map scale from saved lore", () => {
 });
 
 describe("High-orbit world artwork scale",()=>{
+  it("preserves the scale bar's physical span across display zoom and output resolution", () => {
+    const span = 40030;
+    const selected = cropSpanKm(span, 0.2);
+    expect(selected).toBe(8006);
+    expect(kmPerPixel(span, 2000)! * 400).toBeCloseTo(selected!);
+    expect(kmPerPixel(span, 4000)! * 800).toBeCloseTo(selected!);
+    expect(kmPerPixel(selected, 1024)).toBe(8006 / 1024);
+    expect(orbitalTerrainPrompt("world", selected, 1024, { inset: true })).toContain(
+      "Registered map width 8006 km. At the requested raster width, 7.818 km per pixel",
+    );
+    expect(mapScalePrompt("continent", selected, 2048)).toContain("3.909 km per pixel");
+  });
+  it("never presents a nominal inset width as measured", () => {
+    const prompt = orbitalTerrainPrompt("world", cropSpanKm(40000, 0.25), 2000, {
+      inset: true,
+      approximate: true,
+    });
+    expect(prompt).toContain("Approximate map width 10000 km");
+    expect(prompt).toContain("5 km per pixel");
+    expect(prompt).not.toContain("Registered map width");
+    expect(cropSpanKm(null, 0.25)).toBeNull();
+    expect(cropSpanKm(40000, 1.1)).toBeNull();
+    for (const invalid of [0, -1, NaN, Infinity]) {
+      expect(cropSpanKm(40000, invalid)).toBeNull();
+      expect(kmPerPixel(40000, invalid)).toBeNull();
+      expect(kmPerPixel(invalid, 1024)).toBeNull();
+    }
+  });
  it("converts known world extent into ground sampling and keeps small features tiny",()=>{
   const prompt=mapScalePrompt("world",40000,4000);
   expect(prompt).toContain("whole planet at once");
@@ -168,7 +203,7 @@ describe("High-orbit world artwork scale",()=>{
   expect(double).toContain("Registered map width 40000 km");
   expect(double).toContain("5 km per pixel");
  });
- it("labels an uncalibrated world estimate and applies parent sampling to an inset",()=>{
+ it("labels an uncalibrated world estimate and uses the supplied sampling for an inset",()=>{
   expect(orbitalTerrainPrompt("world",null,2048)).toContain("Approximate map width 40000 km");
   expect(orbitalTerrainPrompt("world",40000,4000,{inset:true})).toContain("inset for the distant whole-world view");
   expect(orbitalTerrainPrompt("world",40000,4000,{inset:true})).toContain("10 km per pixel");

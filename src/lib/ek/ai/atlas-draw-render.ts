@@ -45,6 +45,41 @@ export function landStrip(
   );
 }
 
+/** Replace only old land no longer covered by any current outline. */
+export function retiredLandStrip(
+  previous: Pt[][], current: DrawLand[], width: number, height: number, top: number, rows: number,
+) {
+  const local = (ring: Pt[]) => ring.map(([x, y]): Pt => [x, (y * height - top) / rows]);
+  return plannedLandMask({
+    landmasses: previous.map(local),
+    lakes: current.map(land => ({name:"", pts:local(land.ring)})),
+  }, width, rows);
+}
+
+function restoreRetiredLand(
+  base: CanvasRenderingContext2D,
+  water: HTMLImageElement,
+  previous: Pt[][],
+  current: DrawLand[],
+) {
+  const {width,height} = blankDimensions;
+  const strip = context(width, 192, true);
+  try {
+    for (let top = 0; top < height; top += 192) {
+      const mask = retiredLandStrip(previous, current, width, height, top, 192);
+      if (!mask.includes(1)) continue;
+      strip.clearRect(0, 0, width, 192);
+      strip.drawImage(water, 0, -top, width, height);
+      const pixels = strip.getImageData(0, 0, width, 192);
+      for (let i = 0; i < mask.length; i++) if (!mask[i]) pixels.data[i * 4 + 3] = 0;
+      strip.putImageData(pixels, 0, 0);
+      base.drawImage(strip.canvas, 0, top);
+    }
+  } finally {
+    strip.canvas.width = 1;
+  }
+}
+
 function compose(
   base: CanvasRenderingContext2D,
   candidate: HTMLImageElement,
@@ -100,6 +135,7 @@ export async function renderDrawLand(
   baseUrl: string,
   others: DrawLand[],
   interpretation: TerrainInterpretation = "natural",
+  edit?: { previous: Pt[][]; originalUrl?: string | null },
 ): Promise<string> {
   const { width, height } = blankDimensions;
   const issue = validateLand(land, others);
@@ -112,7 +148,10 @@ export async function renderDrawLand(
   if ((history?.revisions.length ?? 0) >= MAX_VISUAL_REVISIONS)
     throw Error("The artwork history is full.");
   // Read once, before generation. Signed URLs may expire while Spark is working.
-  const [active, physical] = await Promise.all([loadImage(baseUrl), loadDrawGeography(map)]);
+  if (edit?.previous.length && !edit.originalUrl) throw Error("Wait for the original ocean to load before redrawing.");
+  const [active, physical, water] = await Promise.all([
+    loadImage(baseUrl), loadDrawGeography(map), edit?.originalUrl ? loadImage(edit.originalUrl) : null,
+  ]);
   if (active.naturalWidth !== width || active.naturalHeight !== height)
     throw Error("The active artwork no longer fits this world.");
   // Surveys describe water that was already present in the old illustration.
@@ -130,11 +169,13 @@ export async function renderDrawLand(
   if (authoredWater?.rivers.length) brushes.push("river");
   if (authoredWater?.lakes.length) brushes.push("lake");
   const textures = await loadTerrainTextures(brushes);
-  const { x, y, span } = drawFrame(land);
   const guide = context(2048, 1024);
   const form = new FormData();
   try {
-    guide.drawImage(active, x * width, y * height, span * width, span * height, 0, 0, 2048, 1024);
+    // paintPhysicalGuide clips the painted surface, relief and water to
+    // land.ring. Never provide surrounding islands as style or terrain cues.
+    guide.fillStyle = "#235e7c";
+    guide.fillRect(0, 0, 2048, 1024);
     paintPhysicalGuide(guide, land, physical, map.span_km);
     if (physical.elevation) form.set("relief_guide", "1");
     if (physical.water) form.set("water_guide", "1");
@@ -167,6 +208,7 @@ export async function renderDrawLand(
       paintAuthoredMaterials(material, land, textures, preserve);
     }
     base.drawImage(active, 0, 0);
+    if (edit && water) restoreRetiredLand(base, water, edit.previous, [land, ...others]);
     let src: string | undefined;
     await generateMap(form, (frame, final) => {
       if (final) src = frame;
