@@ -11,6 +11,7 @@ import {
   TERRAIN_LABELS,
 } from "@/lib/ek/ai/atlas-draw-palette";
 import { landStrip } from "@/lib/ek/ai/atlas-draw-render";
+import { paintAuthoredMaterials } from "@/lib/ek/atlas-textures";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 import { prepareDrawLand } from "@/lib/ek/ai/atlas-draw-request.server";
 import { clientFromRequest } from "@/lib/ek/ai/user-client.server";
@@ -243,6 +244,43 @@ it("uses the same clipped brush and eraser order as the editor", () => {
   );
   expect(ctx.stroke).not.toHaveBeenCalled();
 });
+it("registers a textured beach and eraser over the AI result without repainting untouched land", () => {
+  const fills: Array<[unknown, string]> = [];
+  const pattern = { setTransform: vi.fn() };
+  const ctx = {
+    canvas: { width: 2048, height: 1024 },
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    createPattern: vi.fn(() => pattern),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    clip: vi.fn(),
+    arc: vi.fn(),
+    fillRect: vi.fn(),
+    fillStyle: "",
+    globalCompositeOperation: "source-over",
+    fill() {
+      fills.push([this.fillStyle, this.globalCompositeOperation]);
+    },
+  };
+  const beach = { ...land, strokes: [
+    { brush: "beach" as const, width: 0.03, feather: 0, points: [[0.12, 0.5]] as [number, number][] },
+    { brush: "erase" as const, width: 0.01, feather: 0, points: [[0.13, 0.5]] as [number, number][] },
+  ] };
+  const tile = { width: 128 } as HTMLCanvasElement;
+  paintAuthoredMaterials(ctx as unknown as CanvasRenderingContext2D, beach, new Map([["beach", tile]]));
+  const { x, y, span } = drawFrame(beach);
+  expect(ctx.translate).toHaveBeenCalledWith(-x * (2048 / span), -y * (1024 / span));
+  expect(ctx.clip).toHaveBeenCalledOnce();
+  expect(ctx.fillRect).not.toHaveBeenCalled();
+  expect(ctx.createPattern).toHaveBeenCalledWith(tile, "repeat");
+  expect(fills).toEqual([[pattern, "source-over"], [DRAW_BRUSH_COLOURS.erase, "destination-out"]]);
+  expect(ctx.arc).toHaveBeenCalledWith(0.12 * (2048 / span), 0.5 * (1024 / span), (0.03 * (1024 / span)) / 2, 0, Math.PI * 2);
+});
+
 it("routes to native GPT at maximum quality with a saved stencil and bills one HD map", async () => {
   provider.mockResolvedValue(
     Response.json({ data: [{ b64_json: Buffer.from(jpg(3840, 1920)).toString("base64") }] }),

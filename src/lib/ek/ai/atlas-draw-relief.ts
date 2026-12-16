@@ -14,6 +14,7 @@ import {
   DRAW_BRUSH_COLOURS,
   DRAW_LAND_FILL,
   drawFrame,
+  landPath,
   paintLandGuide,
 } from "./atlas-draw-palette";
 
@@ -85,6 +86,44 @@ function surface(w: number, h: number) {
   return ctx;
 }
 
+/** Reuse the accepted courses and lake rings in both the guide and output.
+ * Widths are fractions of world height, not the current viewport. */
+export function paintRegisteredWater(
+  ctx: CanvasRenderingContext2D,
+  water: Hydrology,
+  width: number,
+  height: number,
+  riverInk: string | CanvasPattern,
+  lakeInk: string | CanvasPattern,
+  defaultWidth: number,
+  minimumWidth: number,
+) {
+  ctx.save();
+  function path(points: Pt[]) {
+    ctx.beginPath();
+    points.forEach(([u, v], i) => {
+      if (i) ctx.lineTo(u * width, v * height);
+      else ctx.moveTo(u * width, v * height);
+    });
+  }
+  ctx.fillStyle = lakeInk;
+  for (const lake of water.lakes) {
+    path(lake.pts);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.strokeStyle = riverInk;
+  for (const river of water.rivers) {
+    ctx.lineWidth = river.width === undefined
+      ? defaultWidth
+      : Math.max(minimumWidth, river.width * height);
+    path(river.pts);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function paintPhysicalGuide(
   guide: CanvasRenderingContext2D,
   land: DrawLand,
@@ -119,31 +158,6 @@ export function paintPhysicalGuide(
       base.fillStyle = DRAW_LAND_FILL;
       base.fillRect(0, 0, 1024, 512);
     }
-    if (water) {
-      const ctx = base;
-      function path(points: Pt[]) {
-        ctx.beginPath();
-        points.forEach(([u, v], i) => {
-          const px = ((u - x) * 1024) / span,
-            py = ((v - y) * 512) / span;
-          if (i) ctx.lineTo(px, py);
-          else ctx.moveTo(px, py);
-        });
-      }
-      ctx.fillStyle = DRAW_BRUSH_COLOURS.lake;
-      for (const lake of water.lakes) {
-        path(lake.pts);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.lineCap = ctx.lineJoin = "round";
-      ctx.strokeStyle = DRAW_BRUSH_COLOURS.river;
-      for (const river of water.rivers) {
-        ctx.lineWidth = river.width === undefined ? 2 : (river.width * 512) / span;
-        path(river.pts);
-        ctx.stroke();
-      }
-    }
     const texture = guide.createPattern(base.canvas, "no-repeat");
     if (!texture) throw Error("Could not register the saved terrain guide.");
     // The land painter uses world coordinates. Invert its crop translation
@@ -155,6 +169,19 @@ export function paintPhysicalGuide(
       f: y * height,
     });
     paintLandGuide(guide, land, width, height, texture);
+    // Hydrology is an independent authoritative layer, not an underpainting.
+    // A later land-cover brush (including erase) must not hide a saved river.
+    if (water) {
+      guide.save();
+      landPath(guide, land, width, height);
+      guide.clip();
+      paintRegisteredWater(
+        guide, water, width, height,
+        DRAW_BRUSH_COLOURS.river, DRAW_BRUSH_COLOURS.lake,
+        4, 2,
+      );
+      guide.restore();
+    }
   } finally {
     guide.restore();
     if (base) base.canvas.width = 1;

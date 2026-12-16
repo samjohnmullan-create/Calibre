@@ -41,6 +41,7 @@ const land: DrawLand = {
       ],
     },
     { brush: "erase", width: 0.01, points: [[0.22, 0.7]] },
+    { brush: "beach", width: 0.04, points: [[0.25, 0.75]] },
   ],
 };
 const river = {
@@ -82,7 +83,7 @@ it("registers sculpted heights to an off-centre crop and preserves the underlyin
   expect(model.peaks).toEqual([]);
 });
 
-it("clips the physical texture to the land and restores it on erase without recolouring explicit strokes", () => {
+it("clips the relief and draws saved water after overlapping paint and erasure", () => {
   const pattern = { setTransform: vi.fn() };
   const widths: number[] = [];
   const base = {
@@ -90,9 +91,7 @@ it("clips the physical texture to the land and restores it on erase without reco
     beginPath: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
-    stroke(this: { lineWidth: number }) {
-      widths.push(this.lineWidth);
-    },
+    stroke: vi.fn(),
     lineWidth: 0,
     canvas: { width: 1024 },
   };
@@ -109,7 +108,7 @@ it("clips the physical texture to the land and restores it on erase without reco
     fillRect: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
-    stroke: vi.fn(),
+    stroke: vi.fn(function(this: { lineWidth: number }) { widths.push(this.lineWidth); }),
     fill: vi.fn(),
     arc: vi.fn(),
     strokeStyle: "",
@@ -146,10 +145,13 @@ it("clips the physical texture to the land and restores it on erase without reco
     null,
   );
   const { x, y, span } = drawFrame(land);
-  expect(widths).toEqual([(0.012 * 512) / span, 2]);
-  const [u, v] = base.moveTo.mock.calls[0];
-  expect(u).toBeCloseTo(512);
-  expect(v).toBeCloseTo(256);
+  expect(widths.slice(-2)).toEqual([(0.012 * 1024) / span, 4]);
+  expect(base.stroke).not.toHaveBeenCalled();
+  expect(guide.moveTo).toHaveBeenCalledWith(0.25 * (2048 / span), 0.75 * (1024 / span));
+  expect(guide.fill.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    guide.stroke.mock.invocationCallOrder.at(-2)!,
+  );
+  expect(guide.clip).toHaveBeenCalledTimes(2);
   expect(pattern.setTransform).toHaveBeenCalledWith({
     a: 2,
     d: 2,
@@ -159,7 +161,7 @@ it("clips the physical texture to the land and restores it on erase without reco
   expect(guide.translate).toHaveBeenCalledWith(-x * (2048 / span), -y * (1024 / span));
   expect(guide.clip).toHaveBeenCalledBefore(guide.fillRect);
   expect(guide.strokeStyle).toBe(DRAW_BRUSH_COLOURS.river);
-  expect(guide.fillStyle).toBe(pattern);
+  expect(guide.fillStyle).toBe(DRAW_BRUSH_COLOURS.lake);
 });
 
 it.each([
@@ -209,6 +211,8 @@ it.each([
   if (result instanceof Response) throw Error(await result.text());
   expect(result.prompt).toContain("incised valleys");
   expect(result.prompt).toContain("Saved watercourses");
+  expect(result.prompt).toContain("pale sandy beach visibly distinct");
+  expect(result.prompt).toContain("Keep painted beaches visibly sandy");
   expect(result.prompt).toContain(warning);
   expect(result.prompt).toContain("Do not add towns");
   expect(result.mask.type).toBe("image/png");

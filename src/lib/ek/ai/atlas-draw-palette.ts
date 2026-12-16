@@ -43,7 +43,7 @@ export const DRAW_BRUSH_COLOURS: Record<Brush, string> = {
   mountain: "#7e4c32",
   forest: "#27643d",
   cliff: "#4b425b",
-  beach: "#f9e99b",
+  beach: "#ffed40",
   river: "#176ddd",
   lake: "#2766a4",
   desert: "#d48233",
