@@ -253,3 +253,43 @@ it("keeps grain repeatable without duplicating consecutive patches or exposing s
   expect(first.edge.some((v, i) => i % 4 === 3 && v < 100)).toBe(true);
   expect(first.edge.every((v, i) => i % 4 !== 3 || v > 0)).toBe(true);
 });
+
+it.each([0, 25, 75, 100])("matches live, saved and guide falloff for %i%% feather", (feather) => {
+  for (const stroke of [dot, swipe, { ...dot, tip: "scatter" as const }]) {
+    const sample = { ...stroke, feather };
+    const drawing = { ...land, strokes: [sample] };
+    const passes = (mode: "live" | "saved" | "guide") => {
+      const { ctx } = surface();
+      const marks: number[][] = [];
+      vi.mocked(ctx.arc).mockImplementation((x, y, r) => {
+        marks.push([x, y, r, ctx.globalAlpha]);
+      });
+      vi.mocked(ctx.stroke).mockImplementation(() => {
+        marks.push([ctx.lineWidth / 2, ctx.globalAlpha]);
+      });
+      if (mode === "live") paintTerrainStroke(ctx, drawing, sample, tiles);
+      if (mode === "saved") renderTerrain(ctx, drawing, tiles);
+      if (mode === "guide") paintLandGuide(ctx, drawing);
+      return marks;
+    };
+    const marks = passes("live");
+    expect(passes("saved")).toEqual(marks);
+    expect(passes("guide")).toEqual(marks);
+    const count = sample.tip === "scatter" ? scatterDabs(sample).length : 1;
+    const outer = marks[0].at(-2)!;
+    if (sample.tip !== "scatter") expect(outer).toBe(sample.width * 500);
+    let alpha = 0;
+    for (let i = 0; i < marks.length; i += count) {
+      const radius = marks[i].at(-2)!;
+      expect(radius).toBeGreaterThan(0);
+      expect(radius).toBeLessThanOrEqual(outer);
+      alpha += (1 - alpha) * marks[i].at(-1)!;
+    }
+    expect(alpha).toBeGreaterThan(0.97);
+    if (feather === 0) expect(marks).toHaveLength(count);
+    else {
+      expect(marks[0].at(-1)).toBeLessThan(0.05);
+      if (feather < 100) expect(marks.at(-count)!.at(-2)).toBeCloseTo(outer * (1 - feather / 100));
+    }
+  }
+});

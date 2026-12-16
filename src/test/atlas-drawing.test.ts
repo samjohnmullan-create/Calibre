@@ -156,6 +156,25 @@ describe("drawn Atlas geography", () => {
     });
     expect(new Set([digest, ...variants]).size).toBe(3);
   });
+
+  it("round-trips each feather percentage and distinguishes sharp edges from legacy defaults", () => {
+    const original = { ...dot, texture: true as const };
+    const strokes = [original, ...[0, 37, 100].map((feather) => ({ ...original, feather }))];
+    const saved = drawLandSchema.parse(JSON.parse(JSON.stringify({ ...land, strokes })));
+    expect(saved.strokes).toStrictEqual(strokes);
+    const digests = saved.strokes.map((stroke) => landDigest({ ...land, strokes: [stroke] }));
+    expect(digests[0]).toBe(layerRevision({ ring: land.ring, strokes: [original], loreId: null }));
+    expect(new Set(digests).size).toBe(strokes.length);
+  });
+
+  it("rejects feather values outside whole percentages", () => {
+    for (const feather of [-1, 101, 0.5, Number.NaN, Infinity, "75", null]) {
+      expect(drawLandSchema.safeParse({ ...land, strokes: [{ ...dot, feather }] }).success).toBe(
+        false,
+      );
+    }
+  });
+
   it("tracks geometry, ordered strokes, width and lore but ignores label-only changes", () => {
     const erase: Stroke = { ...dot, brush: "erase" };
     const rendered = { ...land, strokes: [dot, erase] };

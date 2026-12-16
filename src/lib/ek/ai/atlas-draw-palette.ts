@@ -1,5 +1,5 @@
 import type { Brush, DrawLand } from "../atlas-drawing";
-import { paintScatter } from "../atlas-scatter";
+import { paintBrush } from "../atlas-brush";
 
 export const TERRAIN_LABELS: Record<Exclude<Brush, "erase">, string> = {
   grassland: "Grassland",
@@ -103,31 +103,9 @@ export function paintLandGuide(
   ctx.clip();
   ctx.fillStyle = ground;
   ctx.fillRect(0, 0, width, height);
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
   for (const stroke of land.strokes) {
-    if (!stroke.points.length) continue;
-    const diameter = stroke.width * height;
-    const [x, y] = stroke.points[0];
     const colour = stroke.brush === "erase" ? ground : DRAW_BRUSH_COLOURS[stroke.brush];
-    if (stroke.tip === "scatter" && stroke.brush !== "erase") {
-      ctx.fillStyle = colour;
-      paintScatter(ctx, stroke, width, height);
-      continue;
-    }
-    ctx.beginPath();
-    if (stroke.points.length === 1) {
-      ctx.arc(x * width, y * height, diameter / 2, 0, Math.PI * 2);
-      ctx.fillStyle = colour;
-      ctx.fill();
-    } else {
-      ctx.lineWidth = diameter;
-      ctx.strokeStyle = colour;
-      ctx.moveTo(x * width, y * height);
-      for (let i = 1; i < stroke.points.length; i++)
-        ctx.lineTo(stroke.points[i][0] * width, stroke.points[i][1] * height);
-      ctx.stroke();
-    }
+    paintBrush(ctx, stroke, colour, width, height);
   }
   ctx.restore();
 }

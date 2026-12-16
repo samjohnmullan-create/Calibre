@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, landPath } from "./ai/atlas-draw-palette";
 import { GRAIN_SIZE, PATCHES, mixTerrainGrain, terrainTileSpan } from "./terrain-grain";
-import { paintScatter } from "./atlas-scatter";
+import { paintBrush } from "./atlas-brush";
 import { landDigest, type Brush, type DrawLand, type Stroke } from "./atlas-drawing";
 
 // Resolve old colour strokes by brush ID at display time. Leave their original
@@ -180,62 +180,10 @@ function paint(
   ink: string | CanvasPattern,
   overArt: boolean,
 ) {
-  if (!stroke.points.length) return;
-  const { width, height } = ctx.canvas;
-  const diameter = stroke.width * height;
-  const [x, y] = stroke.points[0];
-  ctx.save();
-  if (overArt && stroke.brush === "erase") ctx.globalCompositeOperation = "destination-out";
-  ctx.strokeStyle = ctx.fillStyle = ink;
-  ctx.lineCap = ctx.lineJoin = "round";
-  if (stroke.tip === "scatter" && stroke.brush !== "erase") {
-    paintScatter(ctx, stroke, width, height);
-    ctx.restore();
-    return;
-  }
-  const dot = stroke.points.length === 1;
-  if (!dot) {
-    ctx.beginPath();
-    ctx.moveTo(x * width, y * height);
-    for (let i = 1; i < stroke.points.length; i++) {
-      const p = stroke.points[i];
-      ctx.lineTo(p[0] * width, p[1] * height);
-    }
-  }
-  const pass = (fraction: number, opacity: number) => {
-    ctx.globalAlpha = opacity;
-    if (dot) {
-      ctx.beginPath();
-      ctx.arc(x * width, y * height, (diameter * fraction) / 2, 0, 2 * Math.PI);
-      ctx.fill();
-    } else {
-      ctx.lineWidth = diameter * fraction;
-      ctx.stroke();
-    }
-  };
-  if (
-    typeof ink !== "string" &&
-    diameter >= 8 &&
-    stroke.tip !== "crisp" &&
-    stroke.brush !== "erase"
-  ) {
-    // Feather inwards so the brush never escapes its footprint.
-    const fade = edgeInks.get(ink);
-    if (fade) {
-      ctx.strokeStyle = ctx.fillStyle = fade;
-      for (let i = 0; i < 9; i++) pass(1 - i * 0.06, 0.07 + 0.011 * i * i);
-      ctx.strokeStyle = ctx.fillStyle = ink;
-      pass(0.49, 0.48);
-      pass(0.43, 1);
-    } else {
-      pass(1, 0.13);
-      pass(0.95, 0.28);
-      pass(0.9, 0.5);
-      pass(0.85, 0.7);
-      pass(0.8, 1);
-    }
-  } else pass(1, 1);
-  ctx.restore();
+  paintBrush(ctx, stroke, ink, ctx.canvas.width, ctx.canvas.height, {
+    overArt,
+    edge: typeof ink === "string" ? undefined : edgeInks.get(ink),
+  });
 }
 
 export function paintTerrainStroke(
@@ -243,11 +191,12 @@ export function paintTerrainStroke(
   land: DrawLand,
   stroke: Stroke,
   textures: TerrainTextures,
+  overArt = false,
 ) {
   ctx.save();
   landPath(ctx, land);
   ctx.clip();
-  paint(ctx, stroke, terrainInk(ctx, stroke.brush, textures), false);
+  paint(ctx, stroke, terrainInk(ctx, stroke.brush, textures), overArt);
   ctx.restore();
 }
 

@@ -58,6 +58,7 @@ import {
   type TerrainTextures,
   paintTerrainStroke,
   renderTerrain,
+  renderedPrefix,
   textureUrl,
   useTerrainTextures,
 } from "@/lib/ek/atlas-textures";
@@ -201,10 +202,29 @@ export function DrawCanvas({
   const [landSize, setLandSize] = useState(14);
   const [material, setMaterial] = useState<Material>("mountain"),
     [brushTip, setBrushTip] = useState<BrushTip>("soft"),
+    [softFeather, setSoftFeather] = useState(50),
+    [scatterFeather, setScatterFeather] = useState(0),
+    [eraseFeather, setEraseFeather] = useState(0),
     [query, setQuery] = useState(""),
     [erasing, setErasing] = useState(false),
     [paletteOpen, setPaletteOpen] = useState(false),
     [width, setWidth] = useState(4);
+  const feather = erasing
+    ? eraseFeather
+    : brushTip === "scatter"
+      ? scatterFeather
+      : brushTip === "crisp"
+        ? 0
+        : softFeather;
+  function changeFeather(value: number) {
+    if (erasing) setEraseFeather(value);
+    else if (brushTip === "scatter") setScatterFeather(value);
+    else {
+      setBrushTip(value ? "soft" : "crisp");
+      if (value) setSoftFeather(value);
+    }
+    setMessage("");
+  }
   const brush: Brush = erasing ? "erase" : material;
   const activeTexture = tool === "paint" && !erasing ? material : null;
   const needle = query.trim().toLowerCase();
@@ -270,8 +290,8 @@ export function DrawCanvas({
             : brushTip === "scatter"
               ? "Tap or drag to scatter patches inside the brush."
               : brushTip === "crisp"
-                ? "Paint with a sharp edge. Change the width below."
-                : "Paint with a soft edge. Change the width below."
+                ? "Raise Feather to soften the edge."
+                : "Higher Feather blends a wider edge."
           : tool === "pan"
             ? "Drag to pan. Pinch or scroll to zoom."
             : protectedCoast
@@ -327,13 +347,28 @@ export function DrawCanvas({
       renderTerrain(ctx, item, textures, imageUrl ? rendered[item.id] : undefined);
   }, [lands, imageUrl, rendered, textures]);
   const painting = gesture?.kind === "paint" ? gesture : null;
+  // To preview an eraser above finished art, punch through a temporary copy
+  // of the paint overlay. Cancelling reveals the untouched saved canvas.
+  const eraseOverArt = useMemo(
+    () =>
+      !!(
+        painting?.stroke.brush === "erase" &&
+        imageUrl &&
+        rendered[painting.land.id] &&
+        renderedPrefix(painting.land, rendered[painting.land.id]) !== null
+      ),
+    [painting?.stroke.brush, painting?.land, imageUrl, rendered],
+  );
   useLayoutEffect(() => {
     if (!painting) return;
     const ctx = preview.current?.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, 2000, 1000);
-    paintTerrainStroke(ctx, painting.land, painting.stroke, textures);
-  }, [painting, textures]);
+    if (eraseOverArt && canvas.current) {
+      ctx.drawImage(canvas.current, 0, 0);
+      paintTerrainStroke(ctx, painting.land, painting.stroke, textures, true);
+    } else paintTerrainStroke(ctx, painting.land, painting.stroke, textures);
+  }, [painting, textures, eraseOverArt, lands]);
   function zoom(anchor: Pt, at: Pt, value: number) {
     const k = clamp(value, 1, 16);
     setView(
@@ -492,6 +527,7 @@ export function DrawCanvas({
         land: hit,
         stroke: {
           brush,
+          ...(feather ? { feather } : {}),
           width: width / 100,
           points: [point],
           ...(activeTexture
@@ -904,6 +940,7 @@ export function DrawCanvas({
           )}
           <canvas
             ref={canvas}
+            hidden={eraseOverArt}
             width={2000}
             height={1000}
             className="absolute inset-0 size-full"
@@ -1020,14 +1057,28 @@ export function DrawCanvas({
               </g>
             )}
             {hover && tool === "paint" && (
-              <circle
-                cx={hover[0] * 2000}
-                cy={hover[1] * 1000}
-                r={width * 5}
-                fill="none"
-                stroke="white"
-                vectorEffect="non-scaling-stroke"
-              />
+              <>
+                {feather > 0 && feather < 100 && (brushTip !== "scatter" || erasing) && (
+                  <circle
+                    cx={hover[0] * 2000}
+                    cy={hover[1] * 1000}
+                    r={width * 5 * (1 - feather / 100)}
+                    fill="none"
+                    stroke="white"
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.8}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <circle
+                  cx={hover[0] * 2000}
+                  cy={hover[1] * 1000}
+                  r={width * 5}
+                  fill="none"
+                  stroke="white"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </>
             )}
           </svg>
         </div>
@@ -1058,23 +1109,56 @@ export function DrawCanvas({
         {(tool === "paint" || tool === "edit" || !!polygon.length) && (
           <div className="flex items-center gap-1 overflow-x-auto">
             {tool === "paint" && (
-              <label className="flex min-h-10 w-full max-w-lg items-center gap-3 text-xs">
-                <span className="shrink-0 font-medium">
-                  {erasing ? "Eraser size" : "Brush width"}
-                </span>
-                <input
-                  type="range"
-                  className="h-10 min-w-16 flex-1 accent-primary"
-                  min={0.5}
-                  max={25}
-                  step={0.5}
-                  aria-label="Brush width"
-                  disabled={disabled || shaping}
-                  value={width}
-                  onChange={(e) => setWidth(+e.target.value)}
-                />
-                <span className="w-12 text-end tabular-nums">{width}%</span>
-              </label>
+              <div className="grid w-full max-w-4xl min-w-0 grid-cols-2 gap-4 text-xs sm:gap-6">
+                <label className="min-w-0">
+                  <span className="flex items-center justify-between font-medium">
+                    {erasing ? "Eraser size" : "Brush width"}
+                    <span className="tabular-nums text-muted-foreground">{width}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="block h-10 w-full min-w-0 accent-primary"
+                    min={0.5}
+                    max={25}
+                    step={0.5}
+                    aria-label="Brush width"
+                    aria-valuetext={width + "%"}
+                    disabled={disabled || shaping}
+                    value={width}
+                    onChange={(e) => setWidth(+e.target.value)}
+                  />
+                </label>
+                <label className="min-w-0">
+                  <span className="flex items-center justify-between font-medium">
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className="size-4 rounded-full ring-1 ring-foreground/20"
+                        style={{
+                          background:
+                            "radial-gradient(circle closest-side, currentColor " +
+                            (100 - feather) +
+                            "%, transparent 100%)",
+                        }}
+                      />
+                      Feather
+                    </span>
+                    <span className="tabular-nums text-muted-foreground">{feather}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="block h-10 w-full min-w-0 accent-primary"
+                    min={0}
+                    max={100}
+                    step={1}
+                    aria-label="Feather"
+                    aria-valuetext={feather + "%"}
+                    disabled={disabled || shaping}
+                    value={feather}
+                    onChange={(e) => changeFeather(+e.target.value)}
+                  />
+                </label>
+              </div>
             )}
             {tool === "edit" && (
               <>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DrawCanvas } from "@/components/ek/atlas/DrawCanvas";
-import { drawLandSchema, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { drawLandSchema, landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
 import * as terrain from "@/lib/ek/atlas-textures";
 import { pointInPolygon } from "@/lib/ek/geometry";
 import { polygonArea } from "@/lib/ek/landmass";
@@ -52,7 +52,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(seed: DrawLand[] = [], lock = false, disabled = false, startPainting = false) {
+function setup(
+  seed: DrawLand[] = [],
+  lock = false,
+  disabled = false,
+  startPainting = false,
+  finished = false,
+) {
   const update = vi.fn(),
     draft = vi.fn();
   function Harness() {
@@ -68,8 +74,8 @@ function setup(seed: DrawLand[] = [], lock = false, disabled = false, startPaint
         }}
         selected={id}
         onSelect={setId}
-        imageUrl={null}
-        rendered={{}}
+        imageUrl={finished ? "/finished.webp" : null}
+        rendered={finished ? { [seed[0].id]: landDigest(seed[0]) } : {}}
         lockedIds={new Set(lock ? [continent.id] : [])}
         disabled={disabled}
         onDraft={draft}
@@ -407,4 +413,80 @@ it("prevents saving overlapping land", () => {
   click("Finish outline");
   expect(update).not.toHaveBeenCalled();
   expect(getByRole("alert").textContent).toContain("First");
+});
+
+it("adjusts feather independently of width and keeps the settings on undo and redo", () => {
+  const { click, send, tap, latest, getByLabelText, queryByLabelText, update } = setup([continent]);
+  expect(queryByLabelText("Feather")).toBeNull();
+  click("Terrain");
+  const slider = getByLabelText("Feather");
+  const tip = getByLabelText("Brush tip");
+  const change = (value: number) => fireEvent.change(slider, { target: { value } });
+  expect(slider).toHaveValue("50");
+  expect(slider).toHaveAttribute("min", "0");
+  expect(slider).toHaveAttribute("max", "100");
+  change(0);
+  expect(tip).toHaveValue("crisp");
+  tap(200, 200);
+  change(72);
+  expect(tip).toHaveValue("soft");
+  send("down", 300, 200);
+  expect(slider).toBeDisabled();
+  send("up", 400, 200);
+  expect(slider).toBeEnabled();
+  fireEvent.change(tip, { target: { value: "scatter" } });
+  expect(slider).toHaveValue("0");
+  change(100);
+  tap(230, 200);
+  click("Eraser");
+  expect(slider).toHaveValue("0");
+  change(35);
+  tap(210, 210);
+  click("Eraser");
+  expect(slider).toHaveValue("100");
+  fireEvent.change(tip, { target: { value: "soft" } });
+  expect(slider).toHaveValue("72");
+  expect(update).toHaveBeenCalledTimes(4);
+  const saved = latest()[0];
+  expect(saved.strokes).toMatchObject([
+    { tip: "crisp", width: 0.04 },
+    { feather: 72, width: 0.04 },
+    { tip: "scatter", feather: 100, width: 0.04 },
+    { brush: "erase", feather: 35, width: 0.04 },
+  ]);
+  click("Undo");
+  expect(latest()[0].strokes).toEqual(saved.strokes.slice(0, 3));
+  click("Redo");
+  expect(latest()[0]).toEqual(drawLandSchema.parse(JSON.parse(JSON.stringify(saved))));
+});
+
+it("previews erasing over finished art on a copy and restores it on cancel", () => {
+  const { getByRole, click, send, update, getByLabelText } = setup(
+    [painted],
+    false,
+    false,
+    true,
+    true,
+  );
+  click("Eraser");
+  fireEvent.change(getByLabelText("Feather"), { target: { value: 85 } });
+  const preview = vi.spyOn(terrain, "paintTerrainStroke").mockImplementation(() => {});
+  const ctx = { clearRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx);
+  const [base, overlay] = getByRole("application").querySelectorAll("canvas");
+  send("down", 200, 220);
+  expect(preview).toHaveBeenLastCalledWith(
+    ctx,
+    painted,
+    expect.objectContaining({ brush: "erase", feather: 85 }),
+    expect.any(Map),
+    true,
+  );
+  expect(ctx.drawImage).toHaveBeenCalledWith(base, 0, 0);
+  expect(base).not.toBeVisible();
+  expect(overlay).toBeVisible();
+  send("cancel", 200, 220);
+  expect(base).toBeVisible();
+  expect(overlay).not.toBeVisible();
+  expect(update).not.toHaveBeenCalled();
 });

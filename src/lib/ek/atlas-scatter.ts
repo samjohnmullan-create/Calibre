@@ -46,16 +46,17 @@ export function scatterDabs({ points, width }: Stroke): Dab[] {
 
 export function paintScatter(
   ctx: CanvasRenderingContext2D,
-  stroke: Stroke,
+  dots: readonly Dab[],
   width: number,
   height: number,
+  fraction: number,
 ) {
   ctx.beginPath();
   for (const {
     point: [x, y],
     radius,
-  } of scatterDabs(stroke)) {
-    const r = radius * height;
+  } of dots) {
+    const r = radius * height * fraction;
     ctx.moveTo(x * width + r, y * height);
     ctx.arc(x * width, y * height, r, 0, 2 * Math.PI);
   }

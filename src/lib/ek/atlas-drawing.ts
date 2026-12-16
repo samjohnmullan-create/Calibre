@@ -52,6 +52,8 @@ const strokeSchema = z.object({
   // Only the brush ID chooses a bundled material. Never accept user-supplied URLs.
   texture: z.literal(true).optional(),
   tip: z.enum(["crisp", "scatter"]).optional(),
+  // Older strokes without a percentage retain their original brush falloff and artwork digest.
+  feather: z.number().int().min(0).max(100).optional(),
   points: z.array(point).min(1).max(1024, "Draw a shorter stroke."),
   width: z.number().finite().positive().max(0.5),
 });
@@ -142,12 +144,13 @@ export function naturalise(ring: Pt[], amount: number): Pt[] {
 export function landDigest(land: DrawLand): string {
   return layerRevision({
     ring: land.ring,
-    strokes: land.strokes.map(({ brush, points, width, texture, tip }) => ({
+    strokes: land.strokes.map(({ brush, points, width, texture, tip, feather }) => ({
       brush,
       points,
       width,
       texture,
       tip,
+      feather,
     })),
     loreId: land.loreId ?? null,
   });
