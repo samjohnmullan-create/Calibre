@@ -198,6 +198,7 @@ export function paintAuthoredMaterials(
   ctx: CanvasRenderingContext2D,
   land: DrawLand,
   textures: TerrainTextures,
+  preserve: (brush: Brush) => boolean = () => true,
 ) {
   const { x, y, span } = drawFrame(land);
   const width = ctx.canvas.width / span;
@@ -207,16 +208,28 @@ export function paintAuthoredMaterials(
   landPath(ctx, land, width, height);
   ctx.clip();
   const inks = new Map<Brush, string | CanvasPattern>();
+  let hasCorrection = false;
   for (const stroke of land.strokes) {
+    const keep = stroke.brush !== "erase" && preserve(stroke.brush);
+    // A later forest or other uncorrected brush still occludes earlier sand.
+    // Use the original stroke (including scatter/feather) as an erasing mask.
+    if (!keep && !hasCorrection) continue;
+    if (keep) hasCorrection = true;
     let ink = inks.get(stroke.brush);
     if (!ink) {
       ink = terrainInk(ctx, stroke.brush, textures, height);
       inks.set(stroke.brush, ink);
     }
+    const clearsCorrection = !keep && stroke.brush !== "erase";
+    if (clearsCorrection) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+    }
     paintBrush(ctx, stroke, ink, width, height, {
       overArt: true,
       edge: typeof ink === "string" ? undefined : edgeInks.get(ink),
     });
+    if (clearsCorrection) ctx.restore();
   }
   ctx.restore();
 }

@@ -6,6 +6,7 @@ import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt } from "../geometry";
 import { DEFAULT_STYLE_REF } from "../map-styles";
 import { plannedLandMask } from "../world-geography";
+import { preserveTerrainBrush, terrainCorrectionOpacity, type TerrainInterpretation } from "../atlas-render-style";
 import { drawFrame } from "./atlas-draw-palette";
 import { loadDrawGeography, paintPhysicalGuide, paintRegisteredWater } from "./atlas-draw-relief";
 import { loadTerrainTextures, paintAuthoredMaterials, terrainInk, type TerrainTextures } from "../atlas-textures";
@@ -52,6 +53,7 @@ function compose(
   material: CanvasRenderingContext2D | undefined,
   water: Hydrology | null,
   textures: TerrainTextures,
+  interpretation: TerrainInterpretation,
 ) {
   const { width, height } = blankDimensions;
   const { x, y, span } = drawFrame(land);
@@ -63,11 +65,11 @@ function compose(
       if (!mask.includes(1)) continue;
       strip.clearRect(0, 0, width, 192);
       strip.drawImage(candidate, x * width, y * height - top, span * width, span * height);
-      // The model may omit narrow beaches or relocate a river. Preserve user
-      // paint using the editor's actual material (not the flat guide swatch),
-      // with some underlying generated lighting/detail visible.
+      // Natural mode only corrects sand and legacy painted water. Let the
+      // image model supply all mountain, vegetation, ground and biome detail.
+      // Precise mode deliberately restores the stronger painted look.
       if (material) {
-        strip.globalAlpha = 0.72;
+        strip.globalAlpha = terrainCorrectionOpacity(interpretation);
         strip.drawImage(material.canvas, x * width, y * height - top, span * width, span * height);
         strip.globalAlpha = 1;
       }
@@ -97,6 +99,7 @@ export async function renderDrawLand(
   land: DrawLand,
   baseUrl: string,
   others: DrawLand[],
+  interpretation: TerrainInterpretation = "natural",
 ): Promise<string> {
   const { width, height } = blankDimensions;
   const issue = validateLand(land, others);
@@ -119,7 +122,11 @@ export async function renderDrawLand(
     rivers: physical.water.rivers.filter((river) => river.width !== undefined),
     lakes: physical.water.lakes.filter((lake) => lake.painted),
   };
-  const brushes: Brush[] = land.strokes.map((stroke) => stroke.brush);
+  const preserve = (brush: Brush) => preserveTerrainBrush(brush, interpretation);
+  const hasCorrection = land.strokes.some((stroke) => preserve(stroke.brush));
+  // Later brushes must still mask any earlier sand/water correction. If no
+  // material correction is needed, do not decode those textures at all.
+  const brushes: Brush[] = hasCorrection ? land.strokes.map((stroke) => stroke.brush) : [];
   if (authoredWater?.rivers.length) brushes.push("river");
   if (authoredWater?.lakes.length) brushes.push("lake");
   const textures = await loadTerrainTextures(brushes);
@@ -141,6 +148,7 @@ export async function renderDrawLand(
     guide.canvas.width = 1;
   }
   form.set("kind", "draw-land");
+  form.set("interpretation", interpretation);
   form.set("size", ATLAS_FINAL_GPT_SIZE);
   form.set("project_id", map.project_id);
   form.set("map_id", map.id);
@@ -153,9 +161,9 @@ export async function renderDrawLand(
   let material: CanvasRenderingContext2D | undefined;
   try {
     // Allocate and prepare corrections before the paid request.
-    if (land.strokes.length) {
+    if (hasCorrection) {
       material = context(2048, 1024);
-      paintAuthoredMaterials(material, land, textures);
+      paintAuthoredMaterials(material, land, textures, preserve);
     }
     base.drawImage(active, 0, 0);
     let src: string | undefined;
@@ -166,7 +174,7 @@ export async function renderDrawLand(
     const candidate = await loadImage(src);
     if (candidate.naturalWidth !== width || candidate.naturalHeight !== height)
       throw Error("Unexpected terrain image size. The original map is unchanged.");
-    compose(base, candidate, land, others, material, authoredWater, textures);
+    compose(base, candidate, land, others, material, authoredWater, textures, interpretation);
     const url = base.canvas.toDataURL("image/png");
     if (!url.startsWith("data:image/png;base64,"))
       throw Error("This device could not export the edited map.");

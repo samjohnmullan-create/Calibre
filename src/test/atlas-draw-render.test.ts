@@ -13,7 +13,9 @@ import {
 import { landStrip } from "@/lib/ek/ai/atlas-draw-render";
 import { paintAuthoredMaterials } from "@/lib/ek/atlas-textures";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
-import { prepareDrawLand } from "@/lib/ek/ai/atlas-draw-request.server";
+import { drawLandStylePrompt, prepareDrawLand } from "@/lib/ek/ai/atlas-draw-request.server";
+import { preserveTerrainBrush, terrainCorrectionOpacity, terrainInterpretation } from "@/lib/ek/atlas-render-style";
+import { builtinStyle } from "@/lib/ek/map-styles";
 import { clientFromRequest } from "@/lib/ek/ai/user-client.server";
 import { ATLAS_TERRAIN_ONLY } from "@/lib/ek/world-artwork-prompt";
 import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
@@ -291,6 +293,8 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   expect(provider).toHaveBeenCalledOnce();
   const sent = JSON.parse(provider.mock.calls[0][1].body);
   expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
+  expect(sent.prompt).toContain("NATURAL INTERPRETATION");
+  expect(sent.prompt).not.toContain("Keep each feature inside its exact brush footprint");
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.redsand + " = wind-rippled red sand");
   expect(sent.prompt).not.toContain("high orbit");
@@ -323,6 +327,10 @@ it.each([
     const prepared = await prepareDrawLand(db, projectId, (key) => String(form.get(key) ?? ""));
     if (prepared instanceof Response) throw Error(await prepared.text());
     expect(prepared.prompt).toContain(cue);
+    expect(prepared.interpretation).toBe("natural");
+    expect(prepared.prompt).toContain("visually striking");
+    expect(prepared.prompt).toContain("organic terrain boundaries");
+    expect(prepared.prompt).toContain("Keep registered rivers and lakes in place");
     expect(prepared.prompt.includes("high orbit")).toBe(wide);
     expect(prepared.prompt).toContain(
       DRAW_BRUSH_COLOURS.redsand + " = " + (wide ? "red sand plains" : "wind-rippled red sand"),
@@ -330,6 +338,61 @@ it.each([
     expect(prepared.prompt).toContain(ATLAS_TERRAIN_ONLY);
   },
 );
+it("keeps natural mountain and forest artwork intact while preserving beach and water corrections", () => {
+  expect(terrainInterpretation()).toBe("natural");
+  expect(terrainInterpretation("unrecognised")).toBe("natural");
+  expect(preserveTerrainBrush("mountain", "natural")).toBe(false);
+  expect(preserveTerrainBrush("forest", "natural")).toBe(false);
+  for (const brush of ["beach", "river", "lake"] as const)
+    expect(preserveTerrainBrush(brush, "natural")).toBe(true);
+  expect(preserveTerrainBrush("mountain", "precise")).toBe(true);
+  expect(preserveTerrainBrush("erase", "precise")).toBe(false);
+  expect(terrainCorrectionOpacity("natural")).toBeLessThan(terrainCorrectionOpacity("precise"));
+  const fills: string[] = [], saved: string[] = [];
+  const ctx = {
+    canvas: { width: 2048, height: 1024 },
+    globalCompositeOperation: "source-over",
+    save() { saved.push(this.globalCompositeOperation); },
+    restore() { this.globalCompositeOperation = saved.pop()!; },
+    translate: vi.fn(),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    clip: vi.fn(),
+    arc: vi.fn(),
+    fillStyle: "",
+    fill() { fills.push(this.fillStyle + ":" + this.globalCompositeOperation); },
+  };
+  const brushes = ["forest", "beach", "mountain", "lake", "erase"] as const;
+  const overlay = { ...land, strokes: brushes.map((brush) => ({ brush, width: 0.04, feather: 0, points: [[0.2, 0.5]] as [number, number][] })) };
+  paintAuthoredMaterials(ctx as unknown as CanvasRenderingContext2D, overlay, new Map(), (b) => preserveTerrainBrush(b, "natural"));
+  expect(fills).toEqual([
+    DRAW_BRUSH_COLOURS.beach + ":source-over",
+    DRAW_BRUSH_COLOURS.mountain + ":destination-out",
+    DRAW_BRUSH_COLOURS.lake + ":source-over",
+    DRAW_BRUSH_COLOURS.erase + ":destination-out",
+  ]);
+});
+
+it("offers precise footprint rendering but uses an expressive satellite palette by default", async () => {
+  const req = request();
+  const db = (await clientFromRequest(req))!.supabase;
+  const form = await req.formData();
+  form.set("style_ref", "builtin:satellite");
+  form.set("interpretation", "precise");
+  const prepared = await prepareDrawLand(db, projectId, (key) => String(form.get(key) ?? ""));
+  if (prepared instanceof Response) throw Error(await prepared.text());
+  expect(prepared.interpretation).toBe("precise");
+  expect(prepared.prompt).toContain("PRECISE PAINTING");
+  expect(prepared.prompt).toContain("Keep each feature inside its exact brush footprint");
+  expect(prepared.prompt).not.toContain("NATURAL INTERPRETATION");
+  const rules = builtinStyle("builtin:satellite")!.rules;
+  expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).toContain("not literal paint swatches");
+  expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).not.toContain("MUST use this palette");
+  expect(drawLandStylePrompt(rules, "builtin:satellite", "precise")).toContain("MUST use this palette");
+});
+
 it("rejects obsolete drawings or missing HD access before charging, refunds a wrongly sized result", async () => {
   expect((await handleMapArtworkRequest(request("stale"))).status).toBe(409);
   tier.mockResolvedValueOnce(0);

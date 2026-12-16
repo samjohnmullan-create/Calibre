@@ -14,7 +14,7 @@ import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark
 import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema,atlasQueueMetadataFits} from "../atlas-map-queue";
 import {z} from "zod";
 import {ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE} from "../atlas-final-artwork";
-import {prepareDrawLand, drawLandResponse} from "./atlas-draw-request.server";
+import {prepareDrawLand, drawLandResponse, drawLandStylePrompt} from "./atlas-draw-request.server";
 import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
@@ -132,7 +132,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const prepared = await prepareDrawLand(supabase, projectId, str);
     if (prepared instanceof Response) return prepared;
     stencil = prepared.mask;
-    parts.splice(0, parts.length, prepared.prompt, rulesToPrompt(rules).slice(0, 1400));
+    parts.splice(0, parts.length, prepared.prompt, drawLandStylePrompt(rules, styleRef, prepared.interpretation));
   } else if (kind === "world") {
     if (geographyReferenceRequired) {
       // Rebuild from the current plan. Never trust a browser-supplied geography image
