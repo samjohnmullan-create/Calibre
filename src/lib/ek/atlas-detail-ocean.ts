@@ -9,10 +9,18 @@ import { spanOf } from "./distance";
 import { applyAffine, coverageFromAffine, invertAffine, type Affine, type Pt } from "./geometry";
 import { plannedLandMask } from "./world-geography";
 import type { WorldPlan } from "./world-plan";
+import { orderWorldMasks, worldMaskSurface, worldMaskType, type WorldMask, type WorldMaskType } from "./atlas-world-masks";
 
 export type Coast = Pick<WorldPlan, "landmasses" | "lakes">;
 export type DetailGeometryGuide = Pick<WorldPlan, "landmasses" | "lakes" | "rivers">;
 const identity: Affine = [1, 0, 0, 0, 1, 0];
+
+export function projectRegisteredCoast(coast:Coast,transform:Affine=identity):Coast {
+  const inverse=invertAffine(transform);
+  if(!inverse)throw Error("Check the position of this map before restoring water.");
+  const project=(points:Pt[])=>points.map(p=>applyAffine(inverse,p));
+  return {landmasses:coast.landmasses?.map(project)??[],lakes:coast.lakes.map(l=>({...l,pts:project(l.pts)}))};
+}
 
 // Transform entire rings, including vertices outside this view. The scanline
 // rasterizer clips at pixel centres, even for concave coasts or a rotated crop.
@@ -183,6 +191,79 @@ export async function preserveDetailOcean(
   } finally {
     canvas.width = strip.width = 1;
   }
+}
+
+
+/** Ocean treatments are rendered from registered masks, never from the
+ * model's untrusted exterior. Keep the source water texture and shade it
+ * gently, so a reef/shelf or magical sea cannot become a second continent. */
+const OCEAN_TONES: Partial<Record<WorldMaskType,string>> = {
+  shelf:"#3e9ba8", "deep-ocean":"#183f72", shallows:"#53bec6",
+  reef:"#4fa8a0", "magical-sea":"#5269ad", "eternal-storm":"#435973",
+};
+export function worldOceanTreatments(masks:readonly WorldMask[]){
+  return orderWorldMasks(masks).flatMap(mask=>{
+    const tone=OCEAN_TONES[mask.meta.type];
+    return tone&&worldMaskSurface(mask.meta.type)!=="land"?[{mask,tone}]:[];
+  });
+}
+
+/** Create a trustworthy water reference from the immutable original, not
+ * from a previous AI revision or child blend that may already contain
+ * phantom land. Apply only bounded marine tones; inland lakes and all
+ * continents are excluded from the marine treatment. */
+export async function worldOceanReference(original:string,coast:Coast,masks:readonly WorldMask[]){
+  if(!coast.landmasses?.length)throw Error("Register the world coastline before rendering.");
+  const treatments=worldOceanTreatments(masks);
+  const image=await loadImage(original),iw=image.naturalWidth,ih=image.naturalHeight;
+  if(iw<2||ih<2||Math.max(iw,ih)>8192||iw*ih>16777216)throw Error("The world exceeds the ocean preview limit.");
+  // Ocean is a continuous texture; prepare at 2K to avoid allocating two
+  // 4K colour buffers on phones. The final coastline is rasterised separately
+  // at the native candidate size, so its geometry does not lose resolution.
+  const scale=Math.min(1,2048/Math.max(iw,ih)),w=Math.max(2,Math.round(iw*scale)),h=Math.max(2,Math.round(ih*scale));
+  const canvas=document.createElement("canvas"),paint=document.createElement("canvas");
+  canvas.width=w;canvas.height=h;paint.width=treatments.length?w:1;paint.height=treatments.length?h:1;
+  const output=canvas.getContext("2d"),g=paint.getContext("2d");
+  if(!output||!g)throw Error("Could not prepare the ocean layer.");
+  function path(points:Pt[],closed:boolean){
+    g!.beginPath();points.forEach(([x,y],i)=>i?g!.lineTo(x*w,y*h):g!.moveTo(x*w,y*h));
+    if(closed)g!.closePath();
+  }
+  try{
+    output.drawImage(image,0,0,w,h);
+    if(!treatments.length)return canvas.toDataURL("image/png");
+    // Last paint wins within each category; water depth, coastal and
+    // phenomena categories remain independent just as in the mask editor.
+    for(const category of ["land","water","phenomena"] as const){
+      g.clearRect(0,0,w,h);
+      for(const {mask,tone} of treatments){
+        const group=worldMaskType(mask.meta.type)?.[1];
+        if(group!==category)continue;
+        const area=mask.meta.mode==="area";
+        path(mask.geometry,area);
+        g.globalAlpha=1;
+        g.fillStyle=g.strokeStyle=tone;
+        if(!area){g.lineWidth=mask.meta.width*Math.min(w,h);g.lineCap="round";g.lineJoin="round";}
+        // Clear previous paint in this footprint first, then lay down the
+        // strength-adjusted water tint. No cumulative stroke opacity.
+        g.globalCompositeOperation="destination-out";
+        if(area)g.fill();else g.stroke();
+        g.globalCompositeOperation="source-over";
+        g.globalAlpha=mask.meta.strength/100;
+        if(area)g.fill();else g.stroke();
+        g.globalAlpha=1;
+      }
+      // Union of actual coastlines, not an even-odd polygon that can reopen
+      // overlapping land. Lake holes intentionally remain protected.
+      g.globalAlpha=1;g.globalCompositeOperation="destination-out";
+      for(const ring of coast.landmasses){path(ring,true);g.fill();}
+      g.globalCompositeOperation="source-over";
+      output.globalAlpha=.32;
+      output.drawImage(paint,0,0);
+      output.globalAlpha=1;
+    }
+    return canvas.toDataURL("image/png");
+  }finally{canvas.width=paint.width=1;}
 }
 
 // Shared by the manual repair and the refresh preview. Build this reference

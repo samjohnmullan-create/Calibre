@@ -3,7 +3,8 @@ import { expect, it, vi } from "vitest";
 import type { Feature, MapRow } from "@/lib/ek/api";
 import { blankAssetPath } from "@/lib/ek/atlas-blank";
 import { landDigest } from "@/lib/ek/atlas-drawing";
-import { detailCoast, detailGeometryGuide, coastStrip, restoreWaterPixels } from "@/lib/ek/atlas-detail-ocean";
+import { detailCoast, detailGeometryGuide, coastStrip, restoreWaterPixels, projectRegisteredCoast, worldOceanTreatments } from "@/lib/ek/atlas-detail-ocean";
+import type { WorldMask, WorldMaskType } from "@/lib/ek/atlas-world-masks";
 import { applyAffine, pointInPolygon, type Affine, type Pt } from "@/lib/ek/geometry";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
@@ -201,4 +202,28 @@ it("registers inland drawn crops and saved water without a full world plan", () 
   const mask = coastStrip(coast,10,10,0,10);
   expect(mask[0]).toBe(1);
   expect(mask[55]).toBe(0);
+});
+
+it("always clips a completely invented land halo to the registered continent and keeps its lake",()=>{
+  const coast={landmasses:[rect(.2,.2,.8,.8)],lakes:[{name:"Lake",pts:rect(.4,.4,.6,.6)}]};
+  const w=20,h=20,mask=coastStrip(coast,w,h,0,h);
+  const safeOcean=[46,124,151,255],candidate=raster(...Array(w*h).fill(land)),original=raster(...Array(w*h).fill(safeOcean));
+  expect(restoreWaterPixels(candidate,original,mask)).toBe(w*h-mask.reduce((a,b)=>a+b,0));
+  for(let i=0;i<mask.length;i++)expect(Array.from(candidate.subarray(i*4,i*4+4))).toEqual(mask[i]?land:safeOcean);
+  expect(mask[10*w+10]).toBe(0);
+});
+
+it("ocean mask treatments cannot use land materials and have stable latest-paint ordering",()=>{
+  const make=(id:string,type:WorldMaskType,sort:number):WorldMask=>({id,geometry:rect(.1,.1,.9,.9),meta:{version:1,type,mode:"area",width:.05,strength:100,feather:30},name:id,loreId:null,sort,layerId:null});
+  const types=worldOceanTreatments([make("latest","reef",4),make("mountains","mountains",5),make("older","shallows",1),make("storm","eternal-storm",2),make("sand","coastal-sand",6)]);
+  expect(types.map(x=>x.mask.id)).toEqual(["older","storm","latest"]);
+  expect(types.every(x=>/^#[0-9a-f]{6}$/i.test(x.tone))).toBe(true);
+});
+
+it("projects registered world coast into a child without relying on visual revision IDs",()=>{
+  const shape=rect(.2,.1,.8,.9),lake=rect(.4,.4,.5,.5);
+  const tf:Affine=[.5,0,.25,0,.5,.25];
+  const result=projectRegisteredCoast({landmasses:[shape],lakes:[{name:"Lake",pts:lake}]},tf);
+  expect(result.landmasses![0][0][0]).toBeCloseTo(-.1);
+  expect(result.lakes[0].pts[0][0]).toBeCloseTo(.3);
 });
