@@ -46,6 +46,7 @@ export function stampBounds(
 
 export const stampGroups = [
   { id: "terrain", name: "Terrain" },
+  { id: "satellite", name: "Satellite" },
   { id: "biomes", name: "Biomes" },
   { id: "fantasy", name: "Fantasy" },
   { id: "structures", name: "Structures" },
@@ -408,6 +409,30 @@ const families = [
     name: "Whirlpools",
     group: "water",
     overhead: ["Turquoise whirlpool", "Deep blue maelstrom", "Twin green eddies", "Rocky vortex"],
+  },
+  {
+    id: "riverdelta",
+    name: "River deltas",
+    group: "satellite",
+    overhead: ["Braided river delta", "Fan-shaped silt delta", "Mangrove estuary delta", "Glacial outwash delta"],
+  },
+  {
+    id: "saltbasin",
+    name: "Salt basins",
+    group: "satellite",
+    overhead: ["White salt pan", "Cracked alkaline basin", "Pink mineral lake", "Layered salt terraces"],
+  },
+  {
+    id: "karst",
+    name: "Karst formations",
+    group: "satellite",
+    overhead: ["Eroded limestone karst", "Circular sinkhole field", "Serpentine limestone ridges", "Limestone tor field"],
+  },
+  {
+    id: "lavafield",
+    name: "Volcanic fields",
+    group: "satellite",
+    overhead: ["Dark basalt lava flow", "Black volcanic caldera", "Volcanic ash field", "Ancient red-brown lava tongues"],
   },
 ] as const satisfies readonly StampFamily[];
 export type StampKind = (typeof families)[number]["id"];

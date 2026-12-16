@@ -1,12 +1,25 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { layersQuery, qk, type Feature, type Layer, type MapRow } from "./api";
-import { stampImage, type StampPlacement } from "./atlas-stamps";
+import { stampInfo, stampImage, type StampPlacement } from "./atlas-stamps";
 import { displayArtworkPath } from "./atlas-visual-revisions";
 import { lensOf } from "./lenses";
 import { markerLayers } from "./marker-library";
 
+const SATELLITE_LAYER_PREFIX = "Satellite · ";
+const isSatelliteLayer = (layer: Layer) => layer.name?.startsWith(SATELLITE_LAYER_PREFIX);
+
+// Deterministic project/family IDs stop concurrent tabs from creating duplicate layers.
+async function satelliteLayerId(projectId: string, name: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(projectId + ":" + name)));
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes.slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 function stampLayer(layers: Layer[]) {
+  layers = layers.filter((layer) => !isSatelliteLayer(layer));
   const allowed = markerLayers(layers, lensOf("all"));
   const natural = allowed.find((layer) => layer.category === "natural");
   if (natural) return natural.id;
@@ -82,10 +95,56 @@ export async function saveMapStamps(
   )
     throw Error("Map artwork changed or could not be verified. Reopen Stamps before saving.");
 
-  const layer_id = stampLayer(layers.filter((layer) => layer.project_id === map.project_id));
+  const projectLayers = layers.filter((layer) => layer.project_id === map.project_id);
+  // A satellite family is a separately togglable geographic overlay, not a
+  // new base image. Create the layer only on its first actual placement.
+  const names = new Map(
+    batch.map((row) => {
+      const entry = stampInfo(row.style.icon)!;
+      return [row.id, entry.group === "satellite" ? SATELLITE_LAYER_PREFIX + entry.name : null] as const;
+    }),
+  );
+  const requested = [...new Set([...names.values()].filter((name): name is string => name !== null))];
+  const layerIds = new Map<string, string>();
+  const available = markerLayers(projectLayers, lensOf("all"));
+  const existing = projectLayers.filter((layer) => layer.category === "natural");
+  const missing: string[] = [];
+  const fallback = [...names.values()].includes(null) ? stampLayer(projectLayers) : null;
+  for (const name of requested) {
+    const matching = existing.filter((layer) => layer.name === name);
+    if (!matching.length) {
+      missing.push(name);
+      continue;
+    }
+    const target = matching.find((layer) => available.some((allowed) => allowed.id === layer.id));
+    if (!target) throw Error("Show and unlock " + name + " before placing its stamps.");
+    layerIds.set(name, target.id);
+  }
+  if (missing.length) {
+    const start = projectLayers.reduce((max, layer) => Math.max(max, layer.sort + 1), 0);
+    // An empty overlay may remain if the later feature insert is denied; this
+    // is harmless and a retry will reuse it rather than replacing anything.
+    const created = await supabase
+      .from("overlay_layers")
+      .insert(await Promise.all(missing.map(async (name, i) => ({
+        id: await satelliteLayerId(map.project_id, name),
+        project_id: map.project_id, name, category: "natural", sort: start + i, color: "#748c75",
+      }))))
+      .select("*");
+    await qc.invalidateQueries({ queryKey: qk.layers(map.project_id) });
+    if (created.error || !created.data) throw Error(created.error?.message ?? "Could not create satellite layers.");
+    for (const layer of created.data) {
+      if (layer.project_id === map.project_id && layer.category === "natural" &&
+          missing.includes(layer.name) && layer.visible && !layer.locked) layerIds.set(layer.name, layer.id);
+    }
+    if (missing.some((name) => !layerIds.has(name))) throw Error("Could not confirm every satellite layer. Reopen Stamps.");
+  }
   const { data, error } = await supabase
     .from("map_features")
-    .insert(batch.map((row) => ({ ...row, layer_id })))
+    .insert(batch.map((row) => {
+      const name = names.get(row.id);
+      return { ...row, layer_id: name ? layerIds.get(name)! : fallback };
+    }))
     .select("*");
   if (error) throw Error(error.message);
   const returned = new Map((data ?? []).map((row) => [row.id, row as unknown as Feature]));

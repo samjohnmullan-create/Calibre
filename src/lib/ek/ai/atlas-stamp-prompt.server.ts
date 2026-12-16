@@ -10,6 +10,7 @@ type Placement = { geometry: unknown; style: unknown; layer_id: string | null };
 const whole = { x0: 0, y0: 0, x1: 1, y1: 1 };
 const prefixes: Record<StampGroup, string> = {
   terrain: "",
+  satellite: "Satellite landform / ",
   biomes: "Biome / ",
   fantasy: "Fantasy / ",
   structures: "Structure / ",
@@ -113,6 +114,8 @@ export async function terrainStampPrompt(
     "Registered terrain. Each group lists [x,y,relative prominence] in this image, normalized from top left. Match these positions and preserve coastlines, rivers and elevation.",
     rotated &&
       "An optional fourth value is clockwise rotation in degrees from the original overhead view. A bridge runs north to south at zero degrees.",
+    subjects.has("satellite") &&
+      "Blend satellite landforms into existing relief and soil, preserving the actual heightfield and coastline. Render deltas only along compatible river outlets; do not invent rivers, lakes, or new coastlines. Match natural texture grain and use gradual irregular transitions.",
     subjects.has("biomes") &&
       "Blend each biome into the local vegetation, soil and relief. Merge nearby matching patches with irregular, gradual transitions. Avoid hard borders or repeated tiles.",
     subjects.has("fantasy") &&
