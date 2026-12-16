@@ -207,7 +207,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
       `This ${level} satellite crop spans ${Number(widthKm.toPrecision(4))} km. Resolve only detail visible at this ground scale.`,
     satellite &&
       level === "wide" &&
-      "High-orbit terrain. Treat brush marks and biome stamps as land cover at their saved locations. Use fine irregular tonal shifts that follow the relief. Do not invent major geography.",
+      "Continental view from high orbit. Treat brush marks and biome stamps as land cover at their saved locations. Use fine irregular tonal shifts that follow the relief. Never magnify small details. Do not invent major geography.",
     natural
       ? "NATURAL INTERPRETATION: the coloured painting is a schematic design, not final artwork. Exact geography means the coastline, framing, accepted elevation and registered waterways/landmarks. Biome colours show intended land cover near their marked locations, not literal brush silhouettes. Use artistic judgement to make a convincing, richly varied landscape with organic terrain boundaries, natural relief and coherent lighting. Transform the marks into real geography; never merely texture or trace the strokes."
       : "PRECISE PAINTING: follow the painted material footprints closely while transforming the swatches into natural terrain.",
