@@ -116,7 +116,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
 
   async function generate() {
     if(!readyToGenerate||!parentUrl)return;
-    setBusy(true); setErr(null); setImg(null); setFinal(false);setReviewed(false);setArtReview(null);setBasis(currentBasis);
+    setBusy(true); setErr(null); setImg(null); setCrop(null);setGuidePreview(null);setShowGuide(false);setFinal(false);setReviewed(false);setArtReview(null);setBasis(currentBasis);
     try {
       await verifyParentArtwork();
       const coast=registeredCoast.coast;
@@ -130,7 +130,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
       let finalUrl:string|null=null;
-      await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src;else setImg(src); });
+      await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
       if(!finalUrl)throw Error("No finished map was returned.");
       const updated=await preserveDetailOcean(finalUrl,preview,coast);
       const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview);
@@ -261,13 +261,13 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         <div className="space-y-1.5"><Label>Brief <span className="text-muted-foreground">(optional)</span></Label><Textarea rows={2} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
         {inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
-        {(img || busy) && (
+        {(crop || img || busy) && (
           <div className="space-y-2">
             <div className="relative overflow-hidden rounded-lg border bg-canvas" style={{ aspectRatio: `${outW}/${outH}` }}>
               {crop ? <img src={showGuide&&guidePreview?guidePreview:crop} alt={showGuide?"Registered geography and anchors":"Original region"} className="absolute inset-0 h-full w-full object-cover" />
                 : parentUrl&&<img src={parentUrl} alt="Original region while preparing" className="absolute max-w-none" draggable={false} style={{width:100/(rect.x1-rect.x0)+"%",height:100/(rect.y1-rect.y0)+"%",left:-100*rect.x0/(rect.x1-rect.x0)+"%",top:-100*rect.y0/(rect.y1-rect.y0)+"%"}} />}
               {img && <img src={img} alt="Generated map" style={{ opacity: final ? fade : 1 }} className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", final ? "blur-0" : "blur-2xl")} />}
-              {!img && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
+              {busy && !final && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
             </div>
             {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setFade(showGuide?1:0);}}>{showGuide?"Show generated image":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>New</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<p className="text-xs text-destructive">Inputs changed since generation. Generate again before saving.</p>}<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the crop, anchor placement and geographic alignment.</label></>}
           </div>
