@@ -1,7 +1,7 @@
 import { ringsMeet } from "./world-geology";
 import type { Feature, LoreEntry, MapRow } from "./api";
 import { isCanonical } from "./canon-status";
-import { bbox, pointInPolygon, type Pt, type Rect } from "./geometry";
+import { bbox, pointInPolygon, rectToAspect, type Pt, type Rect } from "./geometry";
 
 export function zoomCrop(visible: Rect | null, zoom: number, w: number, h: number): Rect | null {
   if (!visible || !(zoom >= 1.8) || !(w > 0 && h > 0)) return null;
@@ -137,4 +137,54 @@ export function overlapsRenderedLand(
  * artwork review handles deliberate blending. Imported maps retain insets. */
 export function showChildArtworkOnParent(child: Pick<MapRow, "generated">) {
   return !child.generated;
+}
+
+/** Use the same current, calibrated camera for the outline and the actual crop. */
+export function viewportMapRect(view: {x:number;y:number;k:number} | null, size: {w:number;h:number} | null | undefined, w:number,h:number): Rect|null {
+  if (!view || !size || ![view.x,view.y,view.k,size.w,size.h,w,h].every(Number.isFinite) || Math.min(view.k,size.w,size.h,w,h)<=0) return null;
+  return {x0:-view.x/(view.k*w),y0:-view.y/(view.k*h),x1:(size.w-view.x)/(view.k*w),y1:(size.h-view.y)/(view.k*h)};
+}
+
+/** Reposition the existing crop without changing its dimensions or scale. */
+export function centreAreaFrame(rect:Rect, point:Pt):Rect {
+  const width=rect.x1-rect.x0,height=rect.y1-rect.y0;
+  const x0=Math.max(0,Math.min(1-width,point[0]-width/2));
+  const y0=Math.max(0,Math.min(1-height,point[1]-height/2));
+  return {x0,y0,x1:x0+width,y1:y0+height};
+}
+
+export function resizeAreaFrame(rect:Rect,factor:number,w:number,h:number):Rect {
+  const x=(rect.x0+rect.x1)/2,y=(rect.y0+rect.y1)/2;
+  const dx=rect.x1-rect.x0,dy=rect.y1-rect.y0;
+  const f=Math.min(1/dx,1/dy,Math.max(48/(dx*w),48/(dy*h),factor));
+  return centreAreaFrame({x0:0,y0:0,x1:dx*f,y1:dy*f},[x,y]);
+}
+
+/** Return a well-padded whole-landmass frame on an explicit user request,
+ * independent of the phone's aspect ratio. Prefer the ring at the centre,
+ * then the closest actual boundary, not an arbitrary country's bounding box. */
+export function fitNearbyLandmass(rect:Rect,rings:readonly Pt[][],w:number,h:number):Rect|null {
+  if (!(w>0&&h>0)) return null;
+  const cx=(rect.x0+rect.x1)/2,cy=(rect.y0+rect.y1)/2;
+  const distance=(ring:Pt[])=>{
+    if(pointInPolygon([cx,cy],ring)) return 0;
+    let best=Infinity;
+    for(let i=0;i<ring.length;i++){
+      const a=ring[i],b=ring[(i+1)%ring.length],dx=(b[0]-a[0])*w,dy=(b[1]-a[1])*h;
+      const px=(cx-a[0])*w,py=(cy-a[1])*h,t=Math.max(0,Math.min(1,(px*dx+py*dy)/(dx*dx+dy*dy||1)));
+      best=Math.min(best,Math.hypot(px-t*dx,py-t*dy));
+    }
+    return best;
+  };
+  const chosen=rings.filter(r=>r.length>=3).map(r=>({r,d:distance(r)})).sort((a,b)=>a.d-b.d)[0]?.r;
+  if(!chosen)return null;
+  const b=bbox(chosen),dx=(b.x1-b.x0)*.08,dy=(b.y1-b.y0)*.08;
+  const padded={x0:Math.max(0,b.x0-dx),y0:Math.max(0,b.y0-dy),x1:Math.min(1,b.x1+dx),y1:Math.min(1,b.y1+dy)};
+  const ratio=(padded.x1-padded.x0)*w/((padded.y1-padded.y0)*h);
+  const options=[1.5,1,2/3].sort((a,b)=>Math.abs(Math.log(a/ratio))-Math.abs(Math.log(b/ratio)));
+  for(const aspect of options){
+    const next=rectToAspect(padded,aspect,w,h);
+    if(next.x0<=b.x0+1e-8&&next.y0<=b.y0+1e-8&&next.x1>=b.x1-1e-8&&next.y1>=b.y1-1e-8)return next;
+  }
+  return null;
 }

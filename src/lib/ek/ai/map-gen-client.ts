@@ -104,14 +104,30 @@ export async function annotateMap(url: string, max: number, a: MapAnnotation): P
   return c.toDataURL("image/jpeg", 0.85);
 }
 
+/** The preflight and the AI request use the exact same normalised source crop. */
+function drawRegionCrop(img:HTMLImageElement,r:Rect,g:CanvasRenderingContext2D,outW:number,outH:number){
+  const W=img.naturalWidth,H=img.naturalHeight;
+  if(![r.x0,r.y0,r.x1,r.y1,W,H,outW,outH].every(Number.isFinite)||r.x0< -1e-8||r.y0< -1e-8||r.x1>1+1e-8||r.y1>1+1e-8||r.x1<=r.x0||r.y1<=r.y0||W<=0||H<=0)throw Error("The selected map area is invalid.");
+  g.imageSmoothingQuality="high";
+  g.drawImage(img,r.x0*W,r.y0*H,(r.x1-r.x0)*W,(r.y1-r.y0)*H,0,0,outW,outH);
+}
+export async function previewRegion(url:string,r:Rect,aspect:number) {
+  const img=await loadImage(url),w=Math.max(2,Math.round(480*Math.min(1,aspect))),h=Math.max(2,Math.round(480*Math.min(1,1/aspect)));
+  const c=document.createElement("canvas");c.width=w;c.height=h;
+  const g=c.getContext("2d",{willReadFrequently:true});if(!g)throw Error("Could not preview the selected area.");
+  try {
+    drawRegionCrop(img,r,g,w,h);
+    const mask=artworkLandMask(g.getImageData(0,0,w,h).data,w,h);
+    return {url:c.toDataURL("image/jpeg",.9),artworkLand:Math.round(mask.reduce((a,b)=>a+b,0)*100/mask.length)};
+  }finally{c.width=1;}
+}
+
 /** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
 export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:Pick<WorldPlan,"landmasses"|"lakes"|"rivers">|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
   const img = await loadImage(url);
-  const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement("canvas"); c.width = outW; c.height = outH;
   const g = c.getContext("2d")!;
-  g.imageSmoothingQuality = "high";
-  g.drawImage(img, r.x0 * W, r.y0 * H, (r.x1 - r.x0) * W, (r.y1 - r.y0) * H, 0, 0, outW, outH);
+  drawRegionCrop(img,r,g,outW,outH);
   const preview = c.toDataURL("image/jpeg", 0.9);
   for (const geom of guides) {
     g.strokeStyle = "rgba(220,40,40,.9)"; g.fillStyle = "rgba(220,40,40,.9)"; g.lineWidth = 3;

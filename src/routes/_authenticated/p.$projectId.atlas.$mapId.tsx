@@ -54,7 +54,7 @@ import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
 import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "@/lib/ek/atlas-placement-history";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
-import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent } from "@/lib/ek/atlas-zoom";
+import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
 import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
 import { isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
@@ -1064,11 +1064,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   // zoom-based invitations
   const fitK = api.current?.fitK() ?? 1;
   const sz = api.current?.size();
-  const visibleRect: Rect | null = view && sz ? { x0: -view.x / view.k / W, y0: -view.y / view.k / H, x1: (sz.w - view.x) / view.k / W, y1: (sz.h - view.y) / view.k / H } : null;
+  const visibleRect = viewportMapRect(view,sz,W,H);
   // The sky rests while drawing, measuring terrain or reviewing drafts, so it never hides what is being placed.
   const skyOn = skyWanted && !globeOpen && tool === "select" && draft.length === 0 && !editGeom && lensId !== "physical" && sugg.drafts.length === 0;
   const zoom = view && fitK > 0 ? view.k / fitK : 0;
-  const browsingZoom = !globeOpen && !animating && !fogOn && !workspaceBlocked && !selectedF && !picker &&
+  const browsingZoom = !detail && !globeOpen && !animating && !fogOn && !workspaceBlocked && !selectedF && !picker &&
     !commandsOpen && !displayOpen && !surveyOpen && !setupOpen && !habitatOpen && !elev.editActive &&
     !artworkReviewOpen && !parentReviewOpen && !inheritReviewOpen && !commitOpen && !borderOpen && !drawOpen && tool==="select";
   const matches = browsingZoom && visibleRect && showChildren
@@ -1081,11 +1081,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const zoomFrame = zoomCandidate && (!blank||overlapsRenderedLand(zoomCandidate,visible,visual?.terrain)) ? zoomCandidate : null;
   function detailViewport() {
     if (!zoomFrame) return;
-    const {x0,y0,x1,y1} = zoomFrame;
+    const live=api.current, camera=live?.getView();
+    const frame=camera&&live?zoomCrop(viewportMapRect(camera,live.size(),W,H),camera.k/live.fitK(),W,H):null;
+    if(!frame||blank&&!overlapsRenderedLand(frame,visible,visual?.terrain)){toast.info("Pan to rendered land and try again.");return;}
+    const {x0,y0,x1,y1} = frame;
     const existing = new Set([map.lore_entry_id,...kids.map(child=>child.lore_entry_id)].filter((id):id is string=>!!id));
-    const quick = zoomDefaults(map, zoomFrame, visible.filter(f=>featureAtDate(f,false)), lore,
+    const quick = zoomDefaults(map, frame, visible.filter(f=>featureAtDate(f,false)), lore,
       cellRef(grid,[(x0+x1)/2,(y0+y1)/2]),existing);
-    setDetail({rect:zoomFrame,entryId:quick.entryId,quick});
+    setDetail({rect:frame,entryId:quick.entryId,quick});
     setCommandsOpen(false);
   }
   const isWorldMap = map.scale === "world";
@@ -1286,7 +1289,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1390,7 +1393,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
         ))}
         {detail && url && (
-          <DetailRegionPanel projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
+          <DetailRegionPanel projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} onRectChange={rect=>setDetail(prev=>prev?{...prev,rect}:prev)} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
         )}
         {sugg.drafts.length > 0 && !detail && (
           <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />

@@ -69,6 +69,13 @@ export function detailGeometryGuide(
   };
 }
 
+/** Sample the registered physical crop, independent of the artwork's colour. */
+export function detailLandPercent(coast:Coast|null):number|null {
+  if(!coast?.landmasses?.length)return null;
+  const mask=plannedLandMask(coast,96,96);
+  return Math.round(100*mask.reduce((a,b)=>a+b,0)/mask.length);
+}
+
 export function coastStrip(coast: Coast, width: number, height: number, top: number, rows: number) {
   const local = (ring: Pt[]) => ring.map(([x, y]): Pt => [x, (y * height - top) / rows]);
   return plannedLandMask(

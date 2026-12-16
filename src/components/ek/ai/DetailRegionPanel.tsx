@@ -16,15 +16,16 @@ import {cropDetailPhysical,localGeography,detailContext,clippedDetailFeatures,de
 import {nextScale} from "@/lib/ek/atlas-zoom";
 import {displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
-import {detailCoast,detailGeometryGuide,preserveDetailOcean} from "@/lib/ek/atlas-detail-ocean";
+import {detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean} from "@/lib/ek/atlas-detail-ocean";
 import {fmtDist,spanOf} from "@/lib/ek/distance";
 import {worldPlanPath} from "@/lib/ek/world-plan";
 import {hydrologyPath} from "@/lib/ek/hydrology";
 import {climatePath} from "@/lib/ek/climate";
 import {isCanonical} from "@/lib/ek/canon-status";
 import { MAP_SCALES } from "@/lib/ek/lore-types";
-import { carryOver, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork } from "@/lib/ek/ai/map-gen-client";
+import { carryOver, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork,previewRegion } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
+import {AtlasAreaFrame} from "../atlas/AtlasAreaFrame";
 import { cleanModel, elevationPath, matchesMapArtwork, resampleElevation } from "@/lib/ek/elevation";
 import { EntryPicker } from "../EntryPicker";
 import { Button } from "@/components/ui/button";
@@ -38,8 +39,8 @@ import { cn } from "@/lib/utils";
 
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose }: {
-  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange }: {
+  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -67,12 +68,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [crop, setCrop] = useState<string | null>(null);
   const [fade, setFade] = useState(1);
+  const [confirmedWater,setConfirmedWater]=useState<string|null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { if (entry) { setName(entry.name); if(entry.type!=="settlement" && scale==="settlement")setScale("district"); if (entry.type === "settlement") {const defaults=settlementLoreDefaults(entry.properties);setScale("settlement");setHousehold(defaults.peoplePerHousehold);setHouseholdsPerBuilding(defaults.householdsPerBuilding);setEconomy(defaults.economy);setDefences(defaults.defences);setWaterSetting("auto");} } }, [entry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const standardSize = sizeForAspect(((rect.x1 - rect.x0) * (parent.width ?? 1)) / ((rect.y1 - rect.y0) * (parent.height ?? 1)));
   const sz=highRes?(SIZE_OPTIONS.find(s=>s.aspect===standardSize.aspect&&s.label.includes("High res"))??standardSize):standardSize;
   const [outW, outH] = sz.size.split("x").map(Number);
+  const areaKey=JSON.stringify([displayArtworkPath(parent),rect]);
+  const sourcePreview=useQuery({queryKey:["atlas-area-preview",parent.id,areaKey,sz.aspect],enabled:!!parentUrl,queryFn:()=>previewRegion(parentUrl!,rect,sz.aspect),staleTime:60_000,gcTime:60_000,retry:1});
   const pop = Number(population);
   const m = rectToAffine(rect);
   const safeFeatures=useMemo(()=>features.filter(f=>!f.is_secret&&(!f.lore_entry_id||lore.some(e=>e.id===f.lore_entry_id&&!e.is_secret&&isCanonical(e.properties)))),[features,lore]);
@@ -88,6 +92,14 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       return {source,coast,guide:detailGeometryGuide(coast,data.water??data.plan,tf),error:null};
     }catch(e){return {source:null,coast:null,guide:null,error:e instanceof Error?e.message:"Could not register coastline."};}
   },[physical.data,parent,features,rect]);
+  const landPercent=useMemo(()=>detailLandPercent(registeredCoast.coast),[registeredCoast.coast]);
+  const mostlyWater=(landPercent!==null&&landPercent<15)||(sourcePreview.data?.artworkLand!=null&&sourcePreview.data.artworkLand<8);
+  const waterConfirmed=!mostlyWater||confirmedWater===areaKey;
+  function changeFrame(next:Rect){
+    if(busy)return;
+    setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
+    onRectChange(next);
+  }
   const registered=useMemo(()=>{try{return physical.data?cropDetailPhysical(physical.data,rect,registeredCoast.source?.landmasses):{plan:null,warning:"Accepted physical data not available."};}catch(e){return {plan:null,warning:e instanceof Error?e.message:"Could not register physical data."};}},[physical.data,rect,registeredCoast.source]);
   const emptyGeo:LocalGeography={setting:"unknown",elevationM:null,latitude:null,meanTemperatureC:null,coastKm:null,riverKm:null,lakeKm:null};
   const subjectPoint=safeFeatures.find(f=>f.lore_entry_id===entryId&&f.kind==="marker"&&f.geometry[0]&&f.geometry[0][0]>=rect.x0&&f.geometry[0][0]<=rect.x1&&f.geometry[0][1]>=rect.y0&&f.geometry[0][1]<=rect.y1)?.geometry[0]??[(rect.x0+rect.x1)/2,(rect.y0+rect.y1)/2] as [number,number];
@@ -101,8 +113,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       : "Place this town on the map inside the selected area before generating."
     : scale==="settlement"&&entry?.type!=="settlement"?"Choose a town already placed in this area or select a different map scale.":"";
   const placed= new Set(inside.filter(f=>f.kind==="marker").map(f=>f.lore_entry_id));
-  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),physical:registered.plan,guide:registeredCoast.guide});
-  const readyToGenerate=!townProblem&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&!registeredCoast.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),physical:registered.plan,guide:registeredCoast.guide});
+  const readyToGenerate=!townProblem&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!clipped.error&&!registeredCoast.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -214,17 +226,22 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        {parentUrl&&!img&&!busy&&<figure className="flex items-center gap-3">
-          <div className="relative h-24 shrink-0 overflow-hidden rounded-md border bg-canvas" style={{aspectRatio:sz.aspect}}>
-            <img src={parentUrl} alt="Chosen area of the current artwork" className="absolute max-w-none" draggable={false}
-              style={{width:100/(rect.x1-rect.x0)+"%",height:100/(rect.y1-rect.y0)+"%",
-                left:-100*rect.x0/(rect.x1-rect.x0)+"%",top:-100*rect.y0/(rect.y1-rect.y0)+"%"}}/>
+        {parentUrl&&!img&&!busy&&<section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+            <span className="font-medium">Area to generate</span><span className="text-muted-foreground">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
           </div>
-          <figcaption className="min-w-0 break-words text-xs text-muted-foreground">Close-up of {parent.name}
-            <span className="mt-1 block">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
-            <span className="mt-1 block">{widthKm?fmtDist(widthKm)+" wide · ":""}{level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}</span>
-          </figcaption>
-        </figure>}
+          <div className="grid min-h-24 place-items-center overflow-hidden rounded-md border bg-canvas">
+            {sourcePreview.data?<img src={sourcePreview.data.url} alt="Exact source crop sent to Spark before geography guides" className="max-h-[28dvh] w-full object-contain" draggable={false}/>
+            :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
+          </div>
+          {sourcePreview.isError&&<Button type="button" variant="outline" size="sm" onClick={()=>void sourcePreview.refetch()}>Retry source preview</Button>}
+          <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
+          <AtlasAreaFrame url={parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame}/>
+          {mostlyWater&&<div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2">
+            <p>This crop is mostly water. If you intended to generate a continent, fit the nearby landmass or adjust the area first.</p>
+            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
+          </div>}
+        </section>}
         <div className="space-y-1.5"><Label>Name</Label>
           {entry ? <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><span>{entry.name} <span className="text-muted-foreground">· linked lore</span></span><button onClick={() => setEntryId(null)} className="text-xs text-muted-foreground hover:text-foreground">Unlink</button></div>
             : <><Input placeholder="e.g. Graymarch" value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
@@ -265,13 +282,14 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           <div className="space-y-2">
             <div className="relative overflow-hidden rounded-lg border bg-canvas" style={{ aspectRatio: `${outW}/${outH}` }}>
               {crop ? <img src={showGuide&&guidePreview?guidePreview:crop} alt={showGuide?"Registered geography and anchors":"Original region"} className="absolute inset-0 h-full w-full object-cover" />
-                : parentUrl&&<img src={parentUrl} alt="Original region while preparing" className="absolute max-w-none" draggable={false} style={{width:100/(rect.x1-rect.x0)+"%",height:100/(rect.y1-rect.y0)+"%",left:-100*rect.x0/(rect.x1-rect.x0)+"%",top:-100*rect.y0/(rect.y1-rect.y0)+"%"}} />}
+                : sourcePreview.data&&<img src={sourcePreview.data.url} alt="Original region while preparing" className="absolute inset-0 h-full w-full object-cover" draggable={false} />}
               {img && <img src={img} alt="Generated map" style={{ opacity: final ? fade : 1 }} className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", final ? "blur-0" : "blur-2xl")} />}
               {busy && !final && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
             </div>
             {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setFade(showGuide?1:0);}}>{showGuide?"Show generated image":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>New</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<p className="text-xs text-destructive">Inputs changed since generation. Generate again before saving.</p>}<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I reviewed the crop, anchor placement and geographic alignment.</label></>}
           </div>
         )}
+        {img&&final&&parentUrl&&!busy&&<AtlasAreaFrame url={parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame}/>}
         <div className="sticky bottom-0 z-10 flex gap-2 bg-popover py-2">
           {img && final ? <>
             <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>

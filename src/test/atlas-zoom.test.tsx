@@ -1,7 +1,8 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AtlasZoomActions } from "@/components/ek/atlas/AtlasZoomActions";
-import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent } from "@/lib/ek/atlas-zoom";
+import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect, centreAreaFrame, resizeAreaFrame, fitNearbyLandmass } from "@/lib/ek/atlas-zoom";
+import {AtlasAreaFrame} from "@/components/ek/atlas/AtlasAreaFrame";
 import type { MapRow } from "@/lib/ek/api";
 import type { Pt } from "@/lib/ek/geometry";
 
@@ -122,4 +123,34 @@ it("offers close-ups of rendered coastline, including narrow inlets, and skips u
 it("keeps generated close-up artwork separate from its parent until an explicit reconciliation",()=>{
  expect(showChildArtworkOnParent({generated:true})).toBe(false);
  expect(showChildArtworkOnParent({generated:false})).toBe(true);
+});
+
+it("captures the current mobile camera and fits the actual landmass rather than the edge sliver",()=>{
+ const camera=viewportMapRect({x:-100,y:-60,k:.5},{w:350,h:650},2000,1000)!;
+ expect(camera).toMatchObject({x0:.1,y0:.12,x1:.45,y1:1.42});
+ const crop=zoomCrop(camera,3,2000,1000)!;
+ const continent:Pt[]=[[.42,.30],[.76,.30],[.76,.69],[.42,.69]];
+ const other:Pt[]=[[.02,.02],[.04,.02],[.04,.04],[.02,.04]];
+ const fitted=fitNearbyLandmass(crop,[other,continent],2000,1000)!;
+ expect(fitted.x0).toBeLessThan(.42);expect(fitted.x1).toBeGreaterThan(.76);
+ expect(fitted.y0).toBeLessThan(.30);expect(fitted.y1).toBeGreaterThan(.69);
+ expect((fitted.x1-fitted.x0)*2/(fitted.y1-fitted.y0)).toBeCloseTo(1.5);
+ const moved=centreAreaFrame(fitted,[.99,.99]);
+ expect(moved.x1).toBeCloseTo(1);expect(moved.y1).toBeCloseTo(1);
+ const small=resizeAreaFrame(moved,.75,2000,1000);
+ expect((small.x1-small.x0)*2/(small.y1-small.y0)).toBeCloseTo(1.5);
+ expect(small.x1-small.x0).toBeLessThan(moved.x1-moved.x0);
+});
+
+it("lets the user explicitly fit or resize the source frame from the detail panel",()=>{
+ const change=vi.fn();
+ const ring:Pt[]=[[.42,.30],[.76,.30],[.76,.69],[.42,.69]];
+ const rect={x0:.1,y0:.1,x1:.43,y1:.9};
+ const ui=render(<AtlasAreaFrame url="test.webp" rect={rect} w={2000} h={1000} landmasses={[ring]} onChange={change}/>);
+ fireEvent.click(ui.getByRole("button",{name:"Fit nearby landmass"}));
+ expect(change).toHaveBeenCalledWith(fitNearbyLandmass(rect,[ring],2000,1000));
+ fireEvent.click(ui.getByRole("button",{name:"Smaller area"}));
+ expect(change).toHaveBeenCalledWith(resizeAreaFrame(rect,.75,2000,1000));
+ fireEvent.keyDown(ui.getByRole("button",{name:/Reposition selected area/}),{key:"ArrowRight"});
+ expect(change.mock.calls.at(-1)?.[0].x0).toBeGreaterThan(rect.x0);
 });
