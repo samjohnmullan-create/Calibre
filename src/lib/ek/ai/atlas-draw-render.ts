@@ -148,6 +148,7 @@ export async function renderDrawLand(
     guide.canvas.width = 1;
   }
   form.set("kind", "draw-land");
+  form.set("world_masks","1");
   form.set("interpretation", interpretation);
   form.set("size", ATLAS_FINAL_GPT_SIZE);
   form.set("project_id", map.project_id);

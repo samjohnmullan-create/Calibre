@@ -1,0 +1,88 @@
+import type {Feature,Layer,LoreEntry,MapRow} from "./api";
+import {isCanonical} from "./canon-status";
+import type {Pt,Rect} from "./geometry";
+import {bbox,pointInPolygon} from "./geometry";
+import {stampInfo,stampSize} from "./atlas-stamps";
+
+export const WORLD_MASK_GROUPS=[
+ {id:"land",label:"Land & Ocean",category:"natural"},
+ {id:"elevation",label:"Elevation",category:"natural"},
+ {id:"climate",label:"Climate",category:"climate"},
+ {id:"biomes",label:"Biomes",category:"biomes"},
+ {id:"water",label:"Water",category:"natural"},
+ {id:"phenomena",label:"World Phenomena",category:"magical"},
+] as const;
+export type WorldMaskGroup=typeof WORLD_MASK_GROUPS[number]["id"];
+export const WORLD_MASK_TYPES=[
+ ["shelf","land","Continental shelf","#62b3c5"],["deep-ocean","land","Deep ocean","#233c83"],
+ ["lowland","elevation","Lowlands","#a4ad69"],["highland","elevation","Highlands","#be9770"],["mountains","elevation","Mountain range","#7f7987"],["plateau","elevation","Plateau","#a4774b"],
+ ["tropical","climate","Tropical","#f6a44c"],["temperate","climate","Temperate","#85c578"],["arid","climate","Arid","#e3bd59"],["cold","climate","Cold","#8daee9"],["polar","climate","Polar","#d7e9f2"],
+ ["forest","biomes","Temperate forest","#356b48"],["rainforest","biomes","Rainforest","#15784b"],["grassland","biomes","Grassland","#8fa853"],["savanna","biomes","Savanna","#cca452"],["desert","biomes","Desert","#d58a46"],["red-desert","biomes","Red desert","#b64932"],["tundra","biomes","Tundra","#a0b5a6"],["ice","biomes","Ice & glaciers","#d4edf6"],["volcanic","biomes","Volcanic terrain","#49404a"],["wetland","biomes","Wetlands","#439887"],["custom-biome","biomes","Custom lore biome","#a46d59"],
+ ["shallows","water","Shallow seas","#41bfc8"],["reef","water","Reef systems","#3acfc2"],["coastal-sand","water","Sandy coastline","#ead498"],["delta","water","Major delta","#658fab"],
+ ["corruption","phenomena","Corrupted lands","#7b3d9c"],["enchanted","phenomena","Enchanted landscape","#db79b8"],["crystals","phenomena","Crystal territories","#41c5ec"],["rift","phenomena","World rift","#cf4f88"],["floating","phenomena","Floating realms","#b1a3ee"],["magical-sea","phenomena","Enchanted ocean","#486bb4"],["eternal-storm","phenomena","Perpetual storm","#798ca9"],["custom-phenomenon","phenomena","Custom lore phenomenon","#9b69c1"],
+] as const;
+export type WorldMaskType=typeof WORLD_MASK_TYPES[number][0];
+export const worldMaskType=(id:unknown)=>WORLD_MASK_TYPES.find(t=>t[0]===id);
+export type WorldMaskStyle={version:1;type:WorldMaskType;mode:"area"|"brush";width:number;strength:number;feather:number};
+export type WorldMask={id:string;geometry:Pt[];meta:WorldMaskStyle;name:string;loreId:string|null;legacy?:boolean;sort:number;layerId:string|null};
+export type WorldMaskRow=Pick<Feature,"id"|"kind"|"geometry"|"style"|"label"|"lore_entry_id"|"layer_id"|"sort"> & {is_secret?:boolean;valid_from?:number|null;valid_to?:number|null};
+export const isWorldMaskFeature=(f:Pick<Feature,"style">)=>!!(f.style as {atlas_world_mask?:unknown})?.atlas_world_mask;
+export function validWorldMaskStyle(value:unknown):WorldMaskStyle|null{
+ const m=value as Partial<WorldMaskStyle>|null;
+ if(!m||m.version!==1||!worldMaskType(m.type)||!(m.mode==="area"||m.mode==="brush")||typeof m.width!=="number"||!Number.isFinite(m.width)||m.width<.002||m.width>.25||typeof m.strength!=="number"||!Number.isInteger(m.strength)||m.strength<1||m.strength>100||typeof m.feather!=="number"||!Number.isInteger(m.feather)||m.feather<0||m.feather>100)return null;
+ return m as WorldMaskStyle;
+}
+const validPoint=(p:unknown):p is Pt=>Array.isArray(p)&&p.length===2&&p.every(n=>typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=1);
+export function readWorldMask(f:WorldMaskRow):WorldMask|null{
+ if(f.is_secret||f.valid_from!=null||f.valid_to!=null)return null;
+ const meta=validWorldMaskStyle((f.style as {atlas_world_mask?:unknown})?.atlas_world_mask);
+ if(!meta||f.kind!==(meta.mode==="area"?"area":"line")||!Array.isArray(f.geometry)||f.geometry.length<(meta.mode==="area"?3:2)||f.geometry.length>512||!f.geometry.every(validPoint))return null;
+ return {id:f.id,geometry:f.geometry,meta,name:f.label||worldMaskType(meta.type)![2],loreId:f.lore_entry_id,sort:f.sort??0,layerId:f.layer_id};
+}
+const LEGACY:Record<string,WorldMaskType>={forest:"forest",grove:"forest",rainforest:"rainforest",meadow:"grassland",savanna:"savanna",taiga:"forest",tundra:"tundra",dunes:"desert",badlands:"red-desert",saltbasin:"desert",glacier:"ice",moraine:"ice",volcano:"volcanic",lavafield:"volcanic",marsh:"wetland",mangrove:"wetland",reef:"reef",riverdelta:"delta",tidalflat:"shallows",blight:"corruption",crystals:"crystals",skyisle:"floating",rift:"rift",rocks:"mountains",karst:"highland",erosion:"highland"};
+export function maskEllipse(point:Pt,width:number,w:number,h:number):Pt[]{
+ const rx=width*Math.min(w,h)/w/2,ry=width*Math.min(w,h)/h/2;
+ const pts=Array.from({length:24},(_,i):Pt=>[Math.max(0,Math.min(1,point[0]+rx*Math.cos(i*Math.PI/12))),Math.max(0,Math.min(1,point[1]+ry*Math.sin(i*Math.PI/12)))]);return pts.filter((p,i)=>i===0||Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1])>1e-10).filter((p,i,a)=>i!==a.length-1||Math.hypot(p[0]-a[0][0],p[1]-a[0][1])>1e-10);
+}
+/** Broad existing stamps are interpreted as footprint masks without changing
+ * or deleting their original rows. Small landmarks stay in the deeper map. */
+export function legacyWorldMask(f:WorldMaskRow,w:number,h:number):WorldMask|null{
+ if(f.is_secret||f.valid_from!=null||f.valid_to!=null||f.kind!=="marker"||!validPoint(f.geometry?.[0]))return null;
+ const stamp=stampInfo(f.style?.icon),type=stamp&&LEGACY[stamp.kind];
+ if(!type)return null;
+ const width=Math.max(.002,Math.min(.25,stampSize(w,h,Math.max(.5,Math.min(4,f.style.marker_scale??1)))/Math.min(w,h)));
+ return {id:f.id,geometry:maskEllipse(f.geometry[0],width,w,h),meta:{version:1,type,mode:"area",width,strength:80,feather:40},name:stamp!.name,loreId:f.lore_entry_id,legacy:true,sort:f.sort??0,layerId:f.layer_id};
+}
+export function worldMasks(features:WorldMaskRow[],layers:Pick<Layer,"id"|"visible"|"category">[],w:number,h:number){
+ const allowed=new Set(layers.filter(l=>l.visible&&l.category!=="fog").map(l=>l.id));
+ return features.filter(f=>!f.layer_id||allowed.has(f.layer_id)).flatMap(f=>readWorldMask(f)??legacyWorldMask(f,w,h)??[]).sort((a,b)=>Number(!!b.legacy)-Number(!!a.legacy)||a.sort-b.sort||a.id.localeCompare(b.id));
+}
+export function maskOverlaps(m:WorldMask,crop:Rect,w:number,h:number){
+ const b=bbox(m.geometry),r=m.meta.mode==="brush"?m.meta.width*Math.min(w,h)/2:0;
+ return b.x1+r/w>=crop.x0&&b.x0-r/w<=crop.x1&&b.y1+r/h>=crop.y0&&b.y0-r/h<=crop.y1;
+}
+export function maskLoreGroup(e:Pick<LoreEntry,"type"|"name"|"summary">):WorldMaskGroup|null{
+ if(e.type==="biome")return "biomes";
+ if(e.type==="magic")return "phenomena";
+ const text=(e.name+" "+(e.summary??"")).toLowerCase();
+ if(!["landmark","region","continent","area","location"].includes(e.type))return null;
+ if(/\b(enchanted|cursed|corrupted|magical|rift|floating|crystal|supernatural)\b/.test(text))return "phenomena";
+ if(/\b(ocean|sea|reef|delta|lake|waterway)\b/.test(text))return "water";
+ if(/\b(mountain|plateau|highland|lowland)\b/.test(text))return "elevation";
+ if(/\b(forest|rainforest|desert|tundra|savanna|grassland|wetland|glacier)\b/.test(text))return "biomes";
+ if(/\b(climate|polar|tropical|temperate|arid)\b/.test(text))return "climate";
+ return null;
+}
+export function worldMaskLore(map:MapRow,lore:LoreEntry[],group:WorldMaskGroup){
+ return lore.filter(e=>e.project_id===map.project_id&&!e.is_secret&&(!e.realm_id||!map.realm_id||e.realm_id===map.realm_id)&&isCanonical(e.properties)&&maskLoreGroup(e)===group);
+}
+export function maskHit(m:WorldMask,p:Pt,w:number,h:number){
+ if(m.meta.mode==="area")return pointInPolygon(p,m.geometry);
+ const r=m.meta.width*Math.min(w,h)/2;
+ for(let i=1;i<m.geometry.length;i++){
+   const a=m.geometry[i-1],b=m.geometry[i],x=(p[0]-a[0])*w,y=(p[1]-a[1])*h,dx=(b[0]-a[0])*w,dy=(b[1]-a[1])*h,t=Math.max(0,Math.min(1,(x*dx+y*dy)/(dx*dx+dy*dy||1)));
+   if(Math.hypot(x-t*dx,y-t*dy)<=r)return true;
+ }
+ return false;
+}
+export function maskLayerName(group:WorldMaskGroup){return "World masks · "+WORLD_MASK_GROUPS.find(g=>g.id===group)!.label;}

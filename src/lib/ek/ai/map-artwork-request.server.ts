@@ -21,6 +21,7 @@ const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048
 const MAX_IMAGE = 12 * 1024 * 1024;
 
 import {activeVisual} from "../atlas-visual-revisions";
+import { worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel} from "../atlas-map-scale";
@@ -123,7 +124,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
   if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
-  let image: Blob | null = null, stencil: Blob | null = null;
+  let image: Blob | null = null, stencil: Blob | null = null, maskGuide:Blob|null=null;
   if (drawing) {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Attach a valid drawing reference.", { status: 400 });
@@ -132,6 +133,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const prepared = await prepareDrawLand(supabase, projectId, str);
     if (prepared instanceof Response) return prepared;
     stencil = prepared.mask;
+    maskGuide=prepared.maskGuide;
     parts.splice(0, parts.length, prepared.prompt, drawLandStylePrompt(rules, styleRef, prepared.interpretation));
   } else if (kind === "world") {
     if (geographyReferenceRequired) {
@@ -169,7 +171,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (patch.crop) terrainSource = { mapId: map.id, crop: patch.crop };
   } else if(refresh){
     image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
-    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range, forest boundary and registered route at its original coordinates and scale. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
+    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve every coastline, lake, river, mountain range and registered route at its original coordinates and scale. Where authoritative new terrain masks are present, reinterpret the prior vegetation and material boundaries. Do not rearrange continents, invent new geography, or recenter settlements. Resolve only visual seams and style differences. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
@@ -230,7 +232,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (terrainSource) {
     try {
       const { mapId, crop } = terrainSource;
-      const stamps = crop
+      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop):null;
+      if(guide?.world){maskGuide=guide.image;if(guide.prompt)parts.push(guide.prompt);}
+      const stamps = guide?.world?"":crop
         ? await terrainStampPrompt(supabase, projectId, mapId, crop)
         : await terrainStampPrompt(supabase, projectId, mapId);
       if (stamps)
@@ -241,7 +245,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
             : "Preserve registered terrain at map scale. The verified settlement list still applies. Terrain placements never add settlements, roads, buildings or printed labels.",
         );
     } catch {
-      return new Response("Could not verify saved terrain stamps. Reopen the map and try again.", { status: 409 });
+      return new Response("Could not verify saved terrain guides. Reopen the map and try again.", { status: 409 });
     }
   }
   if (globeMap) parts.push(
@@ -278,10 +282,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     const references = image ? [{ path: "map-reference", label: kind === "world" ? "Physical geography guide" : kind === "sketch" ? "Map sketch" : refresh?"Registered parent artwork":"Parent map crop", image }] : [];
     if (drawing && stencil) {
       references.push({path: "drawing-stencil", label: "Registered land mask", image: stencil});
+      if(maskGuide)references.push({path:"world-mask-sheet",label:"Registered semantic terrain masks",image:maskGuide});
       const art = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, undefined,
         {map:true, binary:true, legacyModel:ATLAS_FINAL_GPT, nativeAtlasFinal:true});
       return await drawLandResponse(art, stream);
     }
+    if(maskGuide)references.push({path:"world-mask-sheet",label:"Registered semantic terrain masks",image:maskGuide});
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL, (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});

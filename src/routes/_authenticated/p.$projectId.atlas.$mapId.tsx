@@ -60,6 +60,9 @@ import { isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
+import { WorldMaskStudio } from "@/components/ek/atlas/WorldMaskStudio";
+import { WorldMaskOverlay } from "@/components/ek/atlas/WorldMaskOverlay";
+import { WORLD_MASK_GROUPS, worldMasks, isWorldMaskFeature, type WorldMaskGroup } from "@/lib/ek/atlas-world-masks";
 import { AtlasBuildToolbar } from "@/components/ek/atlas/AtlasBuildToolbar";
 import { DrawWorld, ChartedLand } from "@/components/ek/atlas/DrawWorld";
 import { CommitLore, rememberGeneratedSites } from "@/components/ek/atlas/CommitLore";
@@ -189,6 +192,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { focus, seed, terrain,year:routeYear,placeLore,flat,draw } = Route.useSearch();
   const blank=isBlankWorld(map);
   const [stampSession,setStampSession]=useState<{original:MapRow;image:string;camera:CameraCentre|null}|null>(null);
+  const [worldMaskOpen,setWorldMaskOpen]=useState<{group:WorldMaskGroup;camera:CameraCentre|null}|null>(null);
+  const [showWorldMasks,setShowWorldMasks]=useState(false);
   const [drawOpen,setDrawOpen]=useState<boolean|"paint">(!!draw&&blank);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
@@ -479,7 +484,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return true;
   });
   const personallyVisible=(f:Feature)=>personalLayerVisible(f.layer_id?layerById.get(f.layer_id):undefined,hiddenLayers);
-  const visible=visibleBeforePersonal.filter(personallyVisible);
+  const visible=visibleBeforePersonal.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&(map.scale!=="world"||!stampInfo(f.style?.icon)));
   const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
   // Read accepted geography, never image colours or draft relief. A
   // small deterministic atmospheric model is shared with the globe.
@@ -1070,7 +1075,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const zoom = view && fitK > 0 ? view.k / fitK : 0;
   const browsingZoom = !detail && !globeOpen && !animating && !fogOn && !workspaceBlocked && !selectedF && !picker &&
     !commandsOpen && !displayOpen && !surveyOpen && !setupOpen && !habitatOpen && !elev.editActive &&
-    !artworkReviewOpen && !parentReviewOpen && !inheritReviewOpen && !commitOpen && !borderOpen && !drawOpen && tool==="select";
+    !worldMaskOpen && !artworkReviewOpen && !parentReviewOpen && !inheritReviewOpen && !commitOpen && !borderOpen && !drawOpen && tool==="select";
   const matches = browsingZoom && visibleRect && showChildren
     ? kids.filter(c=>c.image_path).map(child=>({child,score:childCoverage(visibleRect,coverageOf(child)!)}))
         .filter(item=>item.score>=.40).sort((a,b)=>b.score-a.score) : [];
@@ -1150,13 +1155,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const drawImage=visual?visualUrl??null:url??null;
   const canDesign=canReadSecrets&&mode==="edit"&&year===null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
-  const visibleParents = showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible) : [];
-  const visibleChildren = showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible) : [];
+  const visibleParents = showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&!stampInfo(f.style?.icon)) : [];
+  const visibleChildren = showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&(map.scale!=="world"||!stampInfo(f.style?.icon))) : [];
   const renderBlocked=designBlocked||fogOn||!drawImage||(blank&&!charted.length);
   function openRender(){
     if(!canDesign||renderBlocked)return;
     setCommandsOpen(false);
-    if(blank){
+    if(blank&&map.scale!=="world"){
       const landId=charted.find(f=>f.id===selected)?.id??null;
       switchAtlasView("all");
       setSelected(landId);
@@ -1165,7 +1170,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       setArtworkReviewOpen(true);
     }
   }
+  function openWorldMask(group:WorldMaskGroup){
+    if(!canDesign||designBlocked||fogOn||!drawImage||map.scale!=="world")return;
+    switchAtlasView("all");setCommandsOpen(false);setWorldMaskOpen({group,camera:globeOpen?null:captureCamera(api.current)});
+  }
   function openStamps(){
+    if(map.scale==="world"){openWorldMask("biomes");return;}
     if(!canDesign||designBlocked||fogOn||!drawImage)return;
     switchAtlasView("all");
     setStampSession({original:map,image:drawImage,camera:globeOpen?null:captureCamera(api.current)});
@@ -1243,23 +1253,25 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={openRender} disabled={renderBlocked} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
+          {isWorldMap?<>{WORLD_MASK_GROUPS.map(g=><Button key={g.id} size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>openWorldMask(g.id)}>{g.label}</Button>)}<Button size="sm" variant={showWorldMasks?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" aria-pressed={showWorldMasks} onClick={()=>setShowWorldMasks(v=>!v)}>{showWorldMasks?"Hide masks":"Show masks"}</Button></>:<>
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
           {blank&&charted.length>0&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setDrawOpen("paint");}}>Textures</Button>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt()}>Sculpt</Button>
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("river")}>River</Button>}
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("lake")}>Water</Button>}
-          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Stamps</Button>
+          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Stamps</Button></>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>openBorders(selected)}>Borders</Button>
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
         </AtlasBuildToolbar>}
+        {canDesign&&isWorldMap&&worldMaskOpen&&drawImage&&<WorldMaskStudio map={map} imageUrl={drawImage} features={savedFeatures} layers={layers} lore={eligibleDraftLore} initialGroup={worldMaskOpen.group} initialCamera={worldMaskOpen.camera} onClose={()=>setWorldMaskOpen(null)} onLand={()=>{setWorldMaskOpen(null);if(blank)setDrawOpen(true);else void outlineLand().then(()=>openBorders(selected)).catch(e=>toast.error((e as Error).message));}} onSculpt={()=>{setWorldMaskOpen(null);openTerrainSculpt();}} onRiver={()=>{setWorldMaskOpen(null);openTerrainSculpt("river");}} onLake={()=>{setWorldMaskOpen(null);openTerrainSculpt("lake");}} onRender={()=>{setWorldMaskOpen(null);openRender();}}/>}
         {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
           placementHeight={elev.placementHeight} initialCamera={stampSession.camera}
           linked={fogOn?undefined:{parents:visibleParents.filter(f=>!f.is_secret),children:visibleChildren.filter(f=>!f.is_secret),layers:layerById}}
           under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}{elev.placementWaterUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={closeStamps}/>}
-        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
+        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
           rivers={blank?charted.flatMap(f=>{
@@ -1287,9 +1299,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
-            overlay={<Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
+            overlay={<><Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay masks={worldMasks(savedFeatures.filter(f=>!f.is_secret&&personallyVisible(f)&&featureAtDate(f)),layers,W,H).filter(m=>!m.loreId||eligibleDraftIds.has(m.loreId)).map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1344,7 +1356,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             <div role="group" aria-label="Tools for this task" className="flex min-w-0 flex-wrap gap-2">
               {group==="select"&&<div className="w-full space-y-2"><p className="text-xs text-muted-foreground">Tap to select a place or boundary. Hold a pin, then drag to move it.</p><div className="grid grid-cols-2 gap-1.5">{globeOpen?<><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("places")}>Find places</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("regions")}>Boundaries</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("survey")}>Inspect surface</Button><Button variant="outline" className="min-h-11" onClick={()=>chooseGlobePanel("journey")}>Measure distance</Button></>:<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"places"})}>Find places</Button>}<Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"journey"})}>Plan journey</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"history"})}>History</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"trade"})}>Trade</Button><Button variant="outline" className="min-h-11" onClick={()=>openAtlasTask({kind:"survey",tab:"ecology"})}>Ecology</Button></div><details className="rounded border p-2"><summary className="cursor-pointer py-1 text-xs font-medium">Search all Atlas tools</summary><AtlasTaskMenu surface={globeOpen?"globe":"flat"} canEdit={canReadSecrets&&mode==="edit"} world={isWorldMap} onAction={openAtlasTask} disabled={workspaceBlocked}/></details></div>}
               {!globeOpen&&group === "place" && <>
-                {canDesign&&<Button variant="outline" className="h-11 w-full" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Terrain stamps</Button>}
+                {canDesign&&<Button variant="outline" className="h-11 w-full" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>{isWorldMap?"World terrain masks":"Terrain stamps"}</Button>}
                 <div className="w-full text-xs text-muted-foreground">{tool === "marker" ? `Place ${presetOf(presetId)?.label ?? "marker"}` : tool === "label" ? "Place label" : "Place · Browse content"}</div>
                 <details className="w-full rounded border p-2"><summary className="cursor-pointer min-h-9 flex items-center text-sm font-medium">Create new lore or annotation</summary><div className="flex flex-wrap gap-1">{PLACE_PRESETS.filter((p) => !contentSection || contentSection.presets?.includes(p.id)).map((p) => <SubTool key={p.id} on={tool === "marker" && presetId === p.id} onClick={() => choosePreset(p.id)}>{p.label}</SubTool>)}{(!contentSection || contentSection.annotations) && <SubTool on={tool === "label"} onClick={() => { setPresetId(null); setTool("label"); setLayerId(layerForTool(layers, "label", layerId, lens)); }}>Label</SubTool>}</div></details>
                 {livePlaces&&<details className="w-full rounded border p-2 text-xs"><summary className="cursor-pointer font-medium py-1">Live lore placement inbox · {livePlaces.newSites.length+livePlaces.newAreas.length} unmapped · {livePlaces.needsHome.length+livePlaces.review.length} need review</summary><p className="my-2 text-muted-foreground">This list follows current lore, including newly created entries and changed geographic parents. Saved markers never move automatically.</p>{([["Unmapped places",livePlaces.newSites],["Unmapped areas",livePlaces.newAreas],["Missing or conflicting geographic home",livePlaces.needsHome]] as const).filter(([,items])=>items.length).map(([label,items])=><details key={label} className="mb-1"><summary>{label} ({items.length})</summary><div className="max-h-32 overflow-auto">{items.map(e=><Link key={e.id} className="block py-1 underline" to="/p/$projectId/lore/$entryId" params={{projectId,entryId:e.id}}>{e.name}</Link>)}</div></details>)}{livePlaces.review.length>0&&<details><summary>Existing positions to review ({livePlaces.review.length})</summary><div className="max-h-36 overflow-auto">{livePlaces.review.map(({entry,reason})=><div key={entry.id} className="py-1"><Link className="underline font-medium" to="/p/$projectId/lore/$entryId" params={{projectId,entryId:entry.id}}>{entry.name}</Link><p className="text-muted-foreground">{reason}</p></div>)}</div></details>}</details>}

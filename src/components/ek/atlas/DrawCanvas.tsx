@@ -64,6 +64,7 @@ import {
 } from "@/lib/ek/atlas-textures";
 
 type Props = {
+  coastOnly?:boolean;
   startPainting?: boolean;
   lands: DrawLand[];
   onChange: (lands: DrawLand[]) => void;
@@ -180,6 +181,7 @@ function nearest(ring: Pt[], p: Pt, height: number) {
 }
 
 export function DrawCanvas({
+  coastOnly,
   startPainting,
   lands,
   onChange,
@@ -197,7 +199,7 @@ export function DrawCanvas({
     preview = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 1, h: 1 }),
     [view, setView] = useState<View>(centered);
-  const [tool, setTool] = useState<Tool>(startPainting && lands.length ? "paint" : "land");
+  const [tool, setTool] = useState<Tool>(!coastOnly && startPainting && lands.length ? "paint" : "land");
   const [landBrush, setLandBrush] = useState<LandBrush>("coast");
   const [landSize, setLandSize] = useState(14);
   const [material, setMaterial] = useState<Material>("mountain"),
@@ -685,7 +687,7 @@ export function DrawCanvas({
         aria-label="Drawing tools"
         className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b bg-background px-1 py-1"
       >
-        {tools.map(([id, name, Icon]) => (
+        {tools.filter(([id])=>!coastOnly||id!=="paint").map(([id, name, Icon]) => (
           <Button
             key={id}
             type="button"
