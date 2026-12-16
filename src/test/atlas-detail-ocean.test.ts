@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { Feature, MapRow } from "@/lib/ek/api";
 import { blankAssetPath } from "@/lib/ek/atlas-blank";
 import { landDigest } from "@/lib/ek/atlas-drawing";
-import { detailCoast, coastStrip, restoreWaterPixels } from "@/lib/ek/atlas-detail-ocean";
+import { detailCoast, detailGeometryGuide, coastStrip, restoreWaterPixels } from "@/lib/ek/atlas-detail-ocean";
 import { applyAffine, pointInPolygon, type Affine, type Pt } from "@/lib/ek/geometry";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
@@ -186,4 +186,19 @@ it("respects registered water colours outside the blue palette and ignores missi
   const base = raster(paper, paper, [0, 0, 0, 0]);
   expect(restoreWaterPixels(result, base, Uint8Array.of(0, 1, 0))).toBe(1);
   expect(result).toEqual(raster(paper, black, black));
+});
+
+
+it("registers inland drawn crops and saved water without a full world plan", () => {
+  const mainland = area(1, rect(.1,.1,.9,.9));
+  const tf: Affine = [.5,0,.25,0,.5,.25];
+  const water = { lakes: [{name:"Lake",pts:rect(.4,.4,.6,.6)}], rivers: [{name:"River",pts:[[.15,.35],[.85,.35]] as Pt[]}] };
+  const coast = detailCoast(drawn(mainland), [mainland], null, tf, water)!;
+  const guide = detailGeometryGuide(coast,water,tf)!;
+  expect(guide.landmasses![0][0][0]).toBeLessThan(0);
+  expect(guide.lakes).toHaveLength(1);
+  expect(guide.rivers[0].pts[0][0]).toBeLessThan(0);
+  const mask = coastStrip(coast,10,10,0,10);
+  expect(mask[0]).toBe(1);
+  expect(mask[55]).toBe(0);
 });

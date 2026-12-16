@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import type {Feature,LoreEntry} from "@/lib/ek/api";
-import {detailContext,detailContextPrompt,detailContextSchema,clipDetailGeometry,localGeography,detailCoastAgreement,cropDetailPhysical} from "@/lib/ek/atlas-detail-context";
+import {detailContext,detailContextPrompt,detailContextSchema,clipDetailGeometry,localGeography,detailCoastAgreement,detailLandRetention,detailLandSafe,cropDetailPhysical} from "@/lib/ek/atlas-detail-context";
 import {rectToAffine,type Pt} from "@/lib/ek/geometry";
 import {makeWorldPlan} from "@/lib/ek/world-plan";
 const rect={x0:.25,y0:.25,x1:.75,y1:.75},tf=rectToAffine(rect);
@@ -31,4 +31,14 @@ it("draws a placed artefact and excludes secret and draft subjects",()=>{
  const {context}=detailContext(entries.map(e=>pin(e.id)),entries,entries[1],land,false);
  expect(context.focus).toBeUndefined();
  expect(context.anchors.map(a=>[a.name,a.artwork])).toEqual([["Bell",true]]);
+});
+
+
+it("detects land disappearance even when the entire crop is inland",()=>{
+ const expected=new Uint8Array(100).fill(1);
+ const ocean=new Uint8Array(100);
+ expect(detailCoastAgreement(expected,ocean)).toBeNull();
+ expect(detailLandRetention(expected,ocean)).toBe(0);
+ expect(detailLandSafe(detailLandRetention(expected,ocean))).toBe(false);
+ expect(detailLandSafe(detailLandRetention(expected,expected))).toBe(true);
 });
