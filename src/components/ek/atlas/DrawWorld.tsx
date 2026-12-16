@@ -320,7 +320,7 @@ export function DrawWorld({
                 disabled={disabled}
                 onClick={() => setOptions(!options)}
               >
-                Lore &amp; render <ChevronUp className={options ? "rotate-180" : ""} />
+                Lore &amp; details <ChevronUp className={options ? "rotate-180" : ""} />
               </Button>
               <div
                 id="land-options"
@@ -358,19 +358,22 @@ export function DrawWorld({
                   {ready ? "Rendered" : dirty ? "Unsaved" : "Charted"}
                   {locked.has(active.id) ? " · Coast locked" : ""}
                 </span>
+                <span className="text-muted-foreground">
+                  {rendered[active.id] &&
+                    "Redrawing replaces this continent’s painted details. Its pins stay saved."}
+                </span>
+              </div>
+              <div className="flex w-full flex-wrap items-center gap-2 border-t pt-2 lg:w-auto lg:border-0 lg:pt-0">
                 <SparkButton
                   size="sm"
+                  className="min-h-10"
                   actions={["map_hd"]}
                   disabled={disabled || invalid || !imageUrl || full}
                   onClick={() => void run("render")}
                 >
                   {ready ? "Redraw terrain" : "Render terrain"}
                 </SparkButton>
-                <span className="text-muted-foreground">
-                  Rendering uses saved elevation and water.
-                  {rendered[active.id] &&
-                    " Redrawing replaces this continent’s painted details. Its pins stay saved."}
-                </span>
+                <span className="flex-1 text-muted-foreground">Uses saved elevation, water and painted terrain.</span>
               </div>
             </>
           ) : (

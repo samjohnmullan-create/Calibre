@@ -218,10 +218,13 @@ it("rejects changed outlines at approval and keeps the preview open", async () =
   expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
 });
 
-it("opens and closes the compact lore and rendering panel without losing the drawing", () => {
+it("keeps render visible outside the compact lore panel without losing the drawing", () => {
   const ui = setup();
-  const toggle = ui.getByRole("button", { name: "Lore & render" });
+  const toggle = ui.getByRole("button", { name: "Lore & details" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const renderButton = ui.getByRole("button", { name: "Render terrain" });
+  expect(renderButton.closest("#land-options")).toBeNull();
+  expect(renderButton).toBeEnabled();
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(ui.getByLabelText("Link continent lore")).toBeEnabled();
