@@ -2,6 +2,10 @@ import { useState, useMemo, useRef, useReducer, useEffect } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpToLine,
+  AudioWaveform,
+  ChevronsDown,
+  CircleDot,
   Mountain,
   Undo2,
   Redo2,
@@ -58,7 +62,23 @@ const tools = [
   ["flatten", "Flatten", Equal],
   ["smooth", "Smooth", Waves],
   ["ridge", "Ridge", Mountain],
+  ["plateau", "Plateau", ArrowUpToLine],
+  ["valley", "Valley", ChevronsDown],
+  ["crater", "Crater", CircleDot],
+  ["roughen", "Roughen", AudioWaveform],
 ] as const;
+const brushHints: Record<SculptTool, string> = {
+  raise: "Tap for a hill or drag to lift a slope.",
+  lower: "Tap for a basin or drag to lower a broad area.",
+  flatten: "Full strength levels the centre to your target.",
+  smooth: "Soften sharp slopes and blend neighbouring heights.",
+  ridge: "Tap for a peak or drag to build a mountain range.",
+  plateau:
+    "Full strength raises a level shelf 1,500 m above your starting point. Higher peaks stay intact.",
+  valley: "Drag to cut a V-shaped valley. Greater strength cuts deeper.",
+  crater: "Tap for a crater or drag to carve a trough with raised edges.",
+  roughen: "Paint uneven hills and dips. Repeat to make them more pronounced.",
+};
 const stepLabel = (b: SculptBrush) => {
   if (b.tool === "raise" || b.tool === "lower")
     return (b.tool === "lower" ? "−" : "+") + Math.round(b.strength * 1000) + " m";
@@ -299,7 +319,14 @@ function Studio({
     setBrush((v) => ({
       ...v,
       tool,
-      strength: tool === "flatten" ? 1 : v.tool === "flatten" ? 0.5 : v.strength,
+      // A crater needs room for both its depressed centre and raised rim.
+      radius: tool === "crater" ? Math.max(3, v.radius) : v.radius,
+      strength:
+        tool === "flatten" || tool === "plateau"
+          ? 1
+          : v.tool === "flatten" || v.tool === "plateau"
+            ? 0.5
+            : v.strength,
     }));
   }
   async function save() {
@@ -504,18 +531,15 @@ function Studio({
             <fieldset className="min-w-0 space-y-2 disabled:opacity-70" disabled={blocked}>
               {panel === "brush" ? (
                 <>
-                  <div
-                    className="grid grid-cols-5 gap-1 md:grid-cols-3"
-                    role="group"
-                    aria-label="Elevation brushes"
-                  >
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Elevation brushes">
                     {tools.map(([id, label, Icon]) => (
                       <Button
                         type="button"
                         key={id}
+                        title={brushHints[id]}
                         aria-pressed={brush.tool === id}
                         variant={brush.tool === id ? "default" : "outline"}
-                        className="h-14 min-w-0 flex-col gap-1 px-0 text-[11px]"
+                        className="h-11 min-w-0 grow basis-[18%] flex-col gap-0.5 p-0 text-[11px] md:h-14 md:basis-[30%]"
                         onClick={() => choose(id)}
                       >
                         <Icon className="size-4" />
@@ -526,7 +550,7 @@ function Studio({
                   <div className="grid grid-cols-2 gap-x-4 md:grid-cols-1">
                     <Range
                       label="Radius"
-                      min={1}
+                      min={brush.tool === "crater" ? 3 : 1}
                       max={64}
                       value={brush.radius}
                       onChange={(radius) => setBrush({ ...brush, radius })}
@@ -575,10 +599,7 @@ function Studio({
                     </Button>
                   )}
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    {brush.tool === "flatten"
-                      ? "Full strength levels the centre to your target."
-                      : "Drag to sculpt. Pinch to zoom. Repeat a stroke to build up the effect."}{" "}
-                    Water stays fixed.
+                    {brushHints[brush.tool]} Pinch to zoom. Water stays fixed.
                     {suggested ? " Lift uses your painted mountains, cliffs and volcanoes." : ""}
                   </p>
                 </>

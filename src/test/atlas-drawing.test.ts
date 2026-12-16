@@ -11,6 +11,7 @@ import {
 } from "@/lib/ek/atlas-drawing";
 import type { Pt } from "@/lib/ek/geometry";
 import { polygonArea } from "@/lib/ek/landmass";
+import { layerRevision } from "@/lib/ek/atlas-layer-model";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
@@ -115,6 +116,7 @@ describe("drawn Atlas geography", () => {
       { ...dot, width: 0.51 },
       { ...dot, points: [] },
       { ...dot, brush: "unknown" },
+      { ...dot, tip: "unknown" },
       { ...dot, points: [[0.1, 1.2]] },
       { ...dot, points: Array(1025).fill([0.1, 0.2]) },
     ])
@@ -142,6 +144,18 @@ describe("drawn Atlas geography", () => {
     expect(naturalise([], 1)).toEqual([]);
   });
 
+  it("preserves old terrain hashes and tracks crisp and scatter tips separately", () => {
+    const legacy = { ...land, strokes: [dot, { ...dot, texture: true as const }] };
+    const digest = layerRevision({ ring: land.ring, strokes: legacy.strokes, loreId: null });
+    expect(landDigest(drawLandSchema.parse(legacy))).toBe(digest);
+    const variants = (["crisp", "scatter"] as const).map((tip) => {
+      const strokes = [dot, { ...dot, texture: true, tip }];
+      const saved = drawLandSchema.parse({ ...land, strokes });
+      expect(saved.strokes).toEqual(strokes);
+      return landDigest(saved);
+    });
+    expect(new Set([digest, ...variants]).size).toBe(3);
+  });
   it("tracks geometry, ordered strokes, width and lore but ignores label-only changes", () => {
     const erase: Stroke = { ...dot, brush: "erase" };
     const rendered = { ...land, strokes: [dot, erase] };

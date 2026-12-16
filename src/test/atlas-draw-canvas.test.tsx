@@ -52,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(seed: DrawLand[] = [], lock = false, disabled = false) {
+function setup(seed: DrawLand[] = [], lock = false, disabled = false, startPainting = false) {
   const update = vi.fn(),
     draft = vi.fn();
   function Harness() {
@@ -60,6 +60,7 @@ function setup(seed: DrawLand[] = [], lock = false, disabled = false) {
       [id, setId] = useState<string | null>(seed[0]?.id ?? null);
     return (
       <DrawCanvas
+        startPainting={startPainting}
         lands={lands}
         onChange={(next) => {
           setLands(next);
@@ -288,43 +289,61 @@ it("protects locked coasts while allowing brushes and the eraser", () => {
   expect(latest()[0].strokes).toHaveLength(1);
   expect(latest()[0].ring).toEqual(continent.ring);
 });
-it("paints and restores mixed texture and colour strokes without changing older strokes", () => {
-  const { click, getByRole, queryByRole, latest, tap } = setup([painted]);
-  click("Terrain");
-  expect(getByRole("button", { name: "Texture" })).toHaveAttribute("aria-pressed", "true");
+it("opens Textures on drawn land, searches 32 materials and preserves older strokes", () => {
+  const { click, getByRole, queryByRole, latest, tap } = setup([painted], false, false, true);
+  expect(getByRole("button", { name: "Terrain" })).toHaveAttribute("aria-pressed", "true");
+  expect(queryByRole("button", { name: "Colour" })).toBeNull();
   click("Choose terrain");
-  const textures = within(getByRole("dialog", { name: "Terrain textures" })).getAllByRole("button");
-  expect(textures).toHaveLength(16);
-  for (const choice of textures) {
-    expect(choice.querySelector("span")?.style.backgroundImage).toContain("/atlas-textures/");
-  }
-  click("Glacier");
+  const palette = within(getByRole("dialog", { name: "Terrain textures" }));
+  const textures = palette.getAllByRole("button");
+  expect(textures).toHaveLength(32);
+  const samples = new Set(
+    textures.map((choice) => choice.querySelector("span")?.style.backgroundImage),
+  );
+  expect(samples.size).toBe(32);
+  for (const sample of samples) expect(sample).toContain("/atlas-textures/");
+  const search = palette.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "red sand" } });
+  expect(palette.getAllByRole("button")).toHaveLength(1);
+  click("Red sand");
   expect(queryByRole("dialog")).toBeNull();
   tap(200, 200);
   const textured = latest()[0];
   expect(textured.strokes[0]).toEqual(painted.strokes[0]);
-  expect(textured.strokes[1]).toMatchObject({ brush: "glacier", texture: true });
-  click("Colour");
+  expect(textured.strokes[1]).toMatchObject({ brush: "redsand", texture: true });
+  expect(textured.strokes[1]).not.toHaveProperty("tip");
+  const tip = getByRole("combobox", { name: "Brush tip" });
+  fireEvent.change(tip, { target: { value: "scatter" } });
   click("Choose terrain");
-  const colours = within(getByRole("dialog", { name: "Terrain colours" }));
-  expect(colours.getByRole("button", { name: "Glacier" })).toHaveAttribute("aria-pressed", "true");
-  expect(
-    colours.getByRole("button", { name: "Jungle" }).querySelector("span")?.style.backgroundImage,
-  ).toBe("");
-  click("Jungle");
+  click("Heather");
   tap(400, 250);
   const mixed = latest()[0];
-  expect(mixed.strokes[2]).toEqual({ brush: "jungle", points: [[0.4, 0.5]], width: 0.04 });
+  expect(mixed.strokes[2]).toEqual({
+    brush: "heather",
+    points: [[0.4, 0.5]],
+    width: 0.04,
+    texture: true,
+    tip: "scatter",
+  });
   expect(drawLandSchema.parse(mixed).strokes).toEqual(mixed.strokes);
   click("Undo");
   expect(latest()[0]).toEqual(textured);
   click("Redo");
   expect(latest()[0]).toEqual(mixed);
   click("Eraser");
-  click("Texture");
-  expect(getByRole("button", { name: "Eraser" })).toHaveAttribute("aria-pressed", "false");
+  expect(tip).toBeDisabled();
   tap(300, 300);
-  expect(latest()[0].strokes[3]).toMatchObject({ brush: "jungle", texture: true });
+  expect(latest()[0].strokes[3]).toEqual({ brush: "erase", width: 0.04, points: [[0.3, 0.6]] });
+  click("Choose terrain");
+  click("Cobblestone");
+  expect(tip).toBeEnabled();
+  fireEvent.change(tip, { target: { value: "crisp" } });
+  tap(300, 300);
+  expect(latest()[0].strokes[4]).toMatchObject({
+    brush: "cobblestone",
+    texture: true,
+    tip: "crisp",
+  });
 });
 it("confines active paint to the preview until release and discards it on pinch", () => {
   const render = vi.spyOn(terrain, "renderTerrain").mockImplementation(() => {});

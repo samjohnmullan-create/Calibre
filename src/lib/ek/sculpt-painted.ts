@@ -1,6 +1,8 @@
 import type { Feature } from "./api";
 import type { Brush } from "./atlas-drawing";
 import { readDrawing } from "./atlas-drawing-store";
+import { scatterDabs } from "./atlas-scatter";
+import type { Pt } from "./geometry";
 import { visitBrushCells } from "./sculpt-brush";
 import { plannedLandMask } from "./world-geography";
 
@@ -50,17 +52,32 @@ export function paintedRelief(
     // One stamp per stroke, including repeated samples at corners and crossings.
     const last = new Uint16Array(land.length);
     for (let i = start; i < drawing.strokes.length; i++) {
-      const { brush, points, width: diameter } = drawing.strokes[i];
-      const radius = diameter * height * 0.5;
-      if (!radius) continue;
-      visitBrushCells(clip, width, height, points, radius, (k, distanceSquared) => {
-        if (land[k] !== 1) return;
-        const metres = Math.round(
-          suggestedHeight(brush, Math.min(1, Math.sqrt(distanceSquared) / radius)),
+      const stroke = drawing.strokes[i];
+      const scatter = stroke.tip === "scatter" && stroke.brush !== "erase";
+      const paint = (points: Pt[], radius: number) => {
+        if (!radius) return;
+        visitBrushCells(
+          clip,
+          width,
+          height,
+          points,
+          radius,
+          (k, distanceSquared) => {
+            if (land[k] !== 1) return;
+            const metres = Math.round(
+              suggestedHeight(stroke.brush, Math.min(1, Math.sqrt(distanceSquared) / radius)),
+            );
+            if (last[k] !== i + 1 || metres > heights[k]) heights[k] = metres;
+            last[k] = i + 1;
+          },
+          scatter,
         );
-        if (last[k] !== i + 1 || metres > heights[k]) heights[k] = metres;
-        last[k] = i + 1;
-      });
+      };
+      if (scatter) {
+        // A scattered forest removes only the covered spots on a painted
+        // mountain. Never join the separate dabs into one solid swathe.
+        for (const { point, radius } of scatterDabs(stroke)) paint([point], radius * height);
+      } else paint(stroke.points, stroke.width * height * 0.5);
     }
   }
   return result?.some((m) => m > 0) ? result : null;

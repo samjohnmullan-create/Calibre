@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, landPath } from "./ai/atlas-draw-palette";
+import { paintScatter } from "./atlas-scatter";
 import { landDigest, type Brush, type DrawLand, type Stroke } from "./atlas-drawing";
 
-// Strokes store a brush identity and its finish, never a URL. The model's
-// input remains the exact flat-colour paintLandGuide, including erasures.
+// Resolve old colour strokes by brush ID at display time. Leave their original
+// data intact so previously rendered artwork and its digest still match.
+export const DEFAULT_GROUND = "grassland" as const;
 export function textureUrl(brush: Brush): string | undefined {
   if (brush === "erase" || !Object.hasOwn(DRAW_BRUSH_COLOURS, brush)) return;
   return "/atlas-textures/" + brush + ".webp";
@@ -107,8 +109,8 @@ export function useTerrainTextures(brushes: readonly Brush[]): TerrainTextures {
 }
 
 const tileSpan = 0.16;
-function material(ctx: CanvasRenderingContext2D, stroke: Stroke, textures: TerrainTextures) {
-  const tile = stroke.texture && textures.get(stroke.brush);
+export function terrainInk(ctx: CanvasRenderingContext2D, brush: Brush, textures: TerrainTextures) {
+  const tile = textures.get(brush === "erase" ? DEFAULT_GROUND : brush);
   if (tile) {
     const pattern = ctx.createPattern(tile, "repeat");
     if (pattern) {
@@ -118,7 +120,7 @@ function material(ctx: CanvasRenderingContext2D, stroke: Stroke, textures: Terra
       return pattern;
     }
   }
-  return DRAW_BRUSH_COLOURS[stroke.brush];
+  return brush === DEFAULT_GROUND || brush === "erase" ? DRAW_LAND_FILL : DRAW_BRUSH_COLOURS[brush];
 }
 
 function paint(
@@ -135,6 +137,11 @@ function paint(
   if (overArt && stroke.brush === "erase") ctx.globalCompositeOperation = "destination-out";
   ctx.strokeStyle = ctx.fillStyle = ink;
   ctx.lineCap = ctx.lineJoin = "round";
+  if (stroke.tip === "scatter" && stroke.brush !== "erase") {
+    paintScatter(ctx, stroke, width, height);
+    ctx.restore();
+    return;
+  }
   const dot = stroke.points.length === 1;
   if (!dot) {
     ctx.beginPath();
@@ -155,7 +162,12 @@ function paint(
       ctx.stroke();
     }
   };
-  if (typeof ink !== "string" && diameter >= 8) {
+  if (
+    typeof ink !== "string" &&
+    diameter >= 8 &&
+    stroke.tip !== "crisp" &&
+    stroke.brush !== "erase"
+  ) {
     // Feather inwards so the brush never escapes its footprint.
     pass(1, 0.13);
     pass(0.95, 0.28);
@@ -175,7 +187,7 @@ export function paintTerrainStroke(
   ctx.save();
   landPath(ctx, land);
   ctx.clip();
-  paint(ctx, stroke, material(ctx, stroke, textures), false);
+  paint(ctx, stroke, terrainInk(ctx, stroke.brush, textures), false);
   ctx.restore();
 }
 
@@ -215,16 +227,16 @@ export function renderTerrain(
   landPath(ctx, land);
   ctx.clip();
   if (prefix === null) {
-    ctx.fillStyle = DRAW_LAND_FILL;
+    ctx.fillStyle = terrainInk(ctx, DEFAULT_GROUND, textures);
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   }
   const inks = new Map<Brush, string | CanvasPattern>();
   for (let i = prefix ?? 0; i < land.strokes.length; i++) {
     const stroke = land.strokes[i];
-    let ink = stroke.texture ? inks.get(stroke.brush) : undefined;
+    let ink = inks.get(stroke.brush);
     if (!ink) {
-      ink = material(ctx, stroke, textures);
-      if (stroke.texture) inks.set(stroke.brush, ink);
+      ink = terrainInk(ctx, stroke.brush, textures);
+      inks.set(stroke.brush, ink);
     }
     paint(ctx, stroke, ink, prefix !== null);
   }

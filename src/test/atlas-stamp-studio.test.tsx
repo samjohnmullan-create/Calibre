@@ -7,6 +7,7 @@ import type { LinkedStamps } from "@/components/ek/atlas/StampArtwork";
 import type { Pt } from "@/lib/ek/geometry";
 import {
   stampIcon,
+  stampGroups,
   stampImage,
   stampInfo,
   stampKinds,
@@ -295,15 +296,16 @@ it("keeps pending and saved stamps on the same patch of ground through pan, pinc
   expect(icons()).toEqual(original);
 });
 
-it("browses all 24 new families and offers four labelled top-down images for each", () => {
+it("browses each top-down collection and offers four labelled images per family", () => {
   setup();
   click("Angled");
-  for (const group of ["biomes", "fantasy"] as const) {
-    click(group === "biomes" ? "Biomes" : "Fantasy");
+  for (const { id: group, name } of stampGroups) {
+    if (group === "terrain") continue;
+    click(name);
     expect(screen.queryByRole("group", { name: "Stamp view" })).toBeNull();
     const kinds = within(screen.getByRole("group", { name: "Stamp type" })).getAllByRole("button");
     const entries = stampKinds.filter((entry) => entry.group === group);
-    expect(kinds).toHaveLength(12);
+    expect(kinds).toHaveLength(entries.length);
     const list = within(screen.getByRole("group", { name: "Stamp variation" }));
     for (const [index, { id, name }] of entries.entries()) {
       const tile = kinds[index];
@@ -320,6 +322,99 @@ it("browses all 24 new families and offers four labelled top-down images for eac
       });
     }
   }
+});
+
+it("finds exact variants across collections, including angled views, and preserves pending stamps", async () => {
+  const { tap, icons, onSave } = setup();
+  click("Angled");
+  click("Grove");
+  click("Variation 2");
+  tap(360);
+  function search(query: string) {
+    click("Search stamps");
+    const field = screen.getByRole("searchbox", { name: "Find stamps" });
+    fireEvent.change(field, { target: { value: query } });
+    return within(screen.getByRole("group", { name: "Matching stamps" }));
+  }
+  const bridges = search("STONE   broken");
+  expect(bridges.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(bridges.getByRole("button", { name: /Broken stone bridge/ }));
+  expect(button("Structures")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Variation 4")).toHaveAttribute("aria-pressed", "true");
+  tap(400);
+  const water = search("reef lilac");
+  fireEvent.click(water.getByRole("button", { name: /Lilac coral reef/ }));
+  tap(440);
+  expect(search("non-existent").queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getByText(/No matching stamps/)).toBeVisible();
+  click("Close stamp search");
+  expect(button("Water")).toHaveAttribute("aria-pressed", "true");
+  click("Terrain");
+  expect(button("Angled")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Grove")).toHaveAttribute("aria-pressed", "true");
+  const caves = search("cave cliff angled");
+  fireEvent.click(caves.getByRole("button", { name: /Cliff cleft cave/ }));
+  tap(500);
+  const expected = [
+    stampIcon("grove", 1, "angled"),
+    stampIcon("bridge", 3),
+    stampIcon("reef", 3),
+    stampIcon("cave", 1, "angled"),
+  ];
+  expect(icons()).toEqual(expected.map(stampImage));
+  click(save);
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][0].map(({ icon }) => icon)).toEqual(expected);
+});
+
+it("rotates around each centre and keeps the chosen angle through placement, history and save", async () => {
+  const { tap, stage, onSave } = setup([
+    {
+      style: { icon: stampIcon("waterfall", 1), stamp_rotation: 45 },
+      geometry: [[0.3, 0.4]],
+    } as Feature,
+  ]);
+  const transforms = () =>
+    Array.from(stage.querySelectorAll("image"), (el) => el.getAttribute("transform"));
+  expect(transforms()).toEqual(["rotate(45 300 200)"]);
+  click("Structures");
+  click("Bridges");
+  click("Variation 2");
+  const slider = screen.getByRole("slider", { name: "Stamp rotation" });
+  click("Rotate stamp left");
+  expect(slider).toHaveValue("345");
+  click("Rotate stamp right");
+  expect(slider).toHaveValue("0");
+  fireEvent.change(slider, { target: { value: "90" } });
+  fireEvent(
+    stage,
+    Object.assign(new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 250 }), {
+      pointerId: 2,
+      pointerType: "mouse",
+    }),
+  );
+  expect(transforms().at(-1)).toBe("rotate(90 500 250)");
+  tap(500);
+  click("Rotate stamp right");
+  tap(595);
+  click("Reset stamp rotation");
+  tap(405);
+  click("Undo stamp");
+  click("Redo stamp");
+  click("Zoom in");
+  expect(transforms()).toEqual([
+    "rotate(45 300 200)",
+    "rotate(90 500 250)",
+    "rotate(105 600 250)",
+    null,
+  ]);
+  click(save);
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave.mock.calls[0][0]).toEqual([
+    { point: [0.5, 0.5], icon: stampIcon("bridge", 1), scale: 1, rotation: 90 },
+    { point: [0.6, 0.5], icon: stampIcon("bridge", 1), scale: 1, rotation: 105 },
+    { point: [0.4, 0.5], icon: stampIcon("bridge", 1), scale: 1 },
+  ]);
 });
 
 it("retains terrain angle, locked choices, size and pending placements across collections", async () => {

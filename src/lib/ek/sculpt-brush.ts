@@ -1,6 +1,17 @@
 import type { Pt } from "./geometry";
 
-export type SculptTool = "raise" | "lower" | "flatten" | "smooth" | "ridge";
+const sculptTools = [
+  "raise",
+  "lower",
+  "flatten",
+  "smooth",
+  "ridge",
+  "plateau",
+  "valley",
+  "crater",
+  "roughen",
+] as const;
+export type SculptTool = (typeof sculptTools)[number];
 export type SculptBrush = {
   tool: SculptTool;
   radius: number; // Grid cells
@@ -10,6 +21,23 @@ export type SculptBrush = {
 
 const limit = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
+
+// Sample smooth, signed noise at fixed map coordinates. Adjacent strokes
+// share the same bumps, even when the radius or pointer speed changes.
+function terrainNoise(x: number, y: number, seed: number) {
+  const sample = (i: number, j: number) => {
+    let h = seed ^ Math.imul(i, 374761393) ^ Math.imul(j, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) / 2147483648;
+  };
+  const i = Math.floor(x),
+    j = Math.floor(y);
+  const u = fade(x - i),
+    v = fade(y - j);
+  const top = sample(i, j) * u + sample(i + 1, j) * (1 - u);
+  const bottom = sample(i, j + 1) * u + sample(i + 1, j + 1) * (1 - u);
+  return top * v + bottom * (1 - v);
+}
 
 // A 1:2:1 kernel on both axes, renormalised at the coastline. Always read
 // the original stroke surface so smoothing is independent of scan order.
@@ -36,7 +64,8 @@ function smoothAt(
 }
 
 /** Visit land cells under a brush line or single dab. Radius is in grid cells
- * and may be fractional. A cell can be reached by more than one segment. */
+ * and may be fractional. A cell can be reached by more than one segment.
+ * Only generated scatter dabs can have a centre just beyond the map edge. */
 export function visitBrushCells(
   land: Uint8Array,
   width: number,
@@ -44,6 +73,7 @@ export function visitBrushCells(
   points: readonly Pt[],
   radius: number,
   visit: (k: number, distanceSquared: number) => void,
+  clipDab = false,
 ) {
   if (!Number.isFinite(radius) || radius <= 0) throw Error("Choose a positive brush radius.");
   if (
@@ -59,7 +89,8 @@ export function visitBrushCells(
   // Convert to cell centres once and remove repeated touch events.
   const path: Pt[] = [];
   for (const [u, v] of points) {
-    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1))
+    const clipped = clipDab && points.length === 1 && Number.isFinite(u) && Number.isFinite(v);
+    if (!clipped && !(u >= 0 && u <= 1 && v >= 0 && v <= 1))
       throw Error("Keep the terrain stroke inside the map.");
     const x = u * width - 0.5,
       y = v * height - 0.5;
@@ -134,7 +165,7 @@ export function sculptStroke(
     throw Error("The brush needs a matching terrain grid and land mask.");
   if (
     ![brush.strength, brush.radius, brush.target].every(Number.isFinite) ||
-    !["raise", "lower", "ridge", "flatten", "smooth"].includes(brush.tool)
+    !sculptTools.includes(brush.tool)
   )
     throw Error("Check the terrain brush settings.");
   const strength = limit(brush.strength, 0, 1);
@@ -153,6 +184,13 @@ export function sculptStroke(
   // nearest cells. A soft shoulder blends a flat plateau into its slopes.
   const core = Math.max(Math.SQRT1_2, radius * 0.55);
   const target = limit(brush.target, 0, 9000);
+  // Anchor the whole plateau to the start of the drag so the top stays
+  // level even when the path crosses a slope. Higher peaks are preserved.
+  const [u, v] = points[0];
+  const origin =
+    Math.min(height - 1, Math.floor(v * height)) * width +
+    Math.min(width - 1, Math.floor(u * width));
+  const plateau = Math.min(9000, (land[origin] ? heights[origin] : 0) + 1500);
   for (let k = 0; k < nearest.length; k++) {
     if (nearest[k] >= radius2) continue;
     const d = Math.sqrt(nearest[k]),
@@ -166,6 +204,30 @@ export function sculptStroke(
         break;
       case "ridge":
         delta = 3000 * (1 - t) * (1 - t);
+        break;
+      case "valley":
+        // Limit the incision before applying the profile so a low valley
+        // still has a V-shaped floor instead of a wide patch at sea level.
+        delta = -Math.min(1800, h) * (1 - t) * (1 - t);
+        break;
+      case "crater": {
+        const rim = 0.7;
+        delta =
+          t <= rim
+            ? 520 - (520 + Math.min(1200, h)) * fade(t / rim)
+            : 520 * fade((t - rim) / (1 - rim));
+        break;
+      }
+      case "roughen": {
+        const x = k % width,
+          y = Math.floor(k / width);
+        const hills = terrainNoise(x / 5, y / 5, 73);
+        const detail = terrainNoise(x / 2, y / 2, 349);
+        delta = (520 * hills + 230 * detail) * fade(t);
+        break;
+      }
+      case "plateau":
+        delta = Math.max(0, plateau - h) * fade(Math.max(0, (d - core) / (radius - core)));
         break;
       case "flatten":
         delta = (target - h) * fade(Math.max(0, (d - core) / (radius - core)));

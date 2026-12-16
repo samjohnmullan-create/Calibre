@@ -7,7 +7,7 @@ import {
 } from "@/lib/ek/atlas-stamps";
 import type { Feature } from "@/lib/ek/api";
 import type { Pt } from "@/lib/ek/geometry";
-import { markerScale } from "@/lib/ek/marker-editing";
+import { markerScale, stampRotation } from "@/lib/ek/marker-editing";
 
 export type GroundStamp = StampPlacement & {
   projection?: StampProjection;
@@ -26,6 +26,7 @@ export type LinkedStamps = {
 export const StampArtwork = memo(function StampArtwork({
   point,
   scale,
+  rotation = 0,
   icon,
   projection,
   opacity,
@@ -35,17 +36,26 @@ export const StampArtwork = memo(function StampArtwork({
 }: GroundStamp & { W: number; H: number; clipPath?: string }) {
   const stamp = stampInfo(icon);
   if (!stamp || !point) return null;
-  return (
+  const bounds = stampBounds(point, scale, W, H, projection);
+  // Rotate in the original map's pixel space, before parent/child calibration.
+  const turn = rotation
+    ? `rotate(${rotation} ${bounds.x + bounds.width / 2} ${bounds.y + bounds.height / 2})`
+    : "";
+  const transform = [bounds.transform, turn].filter(Boolean).join(" ") || undefined;
+  const artwork = (
     <image
       href={stamp.image}
-      {...stampBounds(point, scale, W, H, projection)}
+      {...bounds}
+      transform={transform}
       opacity={opacity}
-      clipPath={clipPath}
+      clipPath={rotation ? undefined : clipPath}
       aria-label={stamp.label}
     >
       {clipPath && <title>{stamp.label}</title>}
     </image>
   );
+  // Keep the map edge stationary when a stamp crosses it.
+  return rotation && clipPath ? <g clipPath={clipPath}>{artwork}</g> : artwork;
 });
 
 export function LinkedStampArtwork({
@@ -68,6 +78,7 @@ export function LinkedStampArtwork({
         icon={icon}
         point={point}
         scale={markerScale(f)}
+        rotation={stampRotation(f.style)}
         W={W}
         H={H}
         projection={f.stampProjection}

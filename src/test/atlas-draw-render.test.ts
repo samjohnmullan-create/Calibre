@@ -1,9 +1,15 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { encode } from "jpeg-js";
-import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { drawLandSchema, landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { scatterDabs } from "@/lib/ek/atlas-scatter";
 import { blankAssetPath } from "@/lib/ek/atlas-blank";
-import { drawFrame, paintLandGuide, DRAW_BRUSH_COLOURS } from "@/lib/ek/ai/atlas-draw-palette";
+import {
+  drawFrame,
+  paintLandGuide,
+  DRAW_BRUSH_COLOURS,
+  TERRAIN_LABELS,
+} from "@/lib/ek/ai/atlas-draw-palette";
 import { landStrip } from "@/lib/ek/ai/atlas-draw-render";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
@@ -68,6 +74,9 @@ const land: DrawLand = {
     [0.1, 0.75],
   ],
   strokes: [
+    { brush: "redsand", texture: true, width: 0.08, points: [[0.32, 0.43]] },
+    { brush: "autumn", texture: true, width: 0.06, points: [[0.31, 0.53]] },
+    { brush: "farmland", texture: true, width: 0.05, points: [[0.33, 0.66]] },
     {
       brush: "mountain",
       width: 0.05,
@@ -161,11 +170,30 @@ it("renders only pixel centres inside the selected land, protecting paper and ne
     true,
   );
 });
+it("round-trips all labelled materials with unique flat reference colours and no eraser swatch", () => {
+  const labels = Object.keys(TERRAIN_LABELS);
+  expect(labels).toHaveLength(32);
+  expect(labels.sort()).toEqual(
+    Object.keys(DRAW_BRUSH_COLOURS)
+      .filter((b) => b !== "erase")
+      .sort(),
+  );
+  expect(new Set(Object.values(DRAW_BRUSH_COLOURS)).size).toBe(labels.length + 1);
+  const strokes = labels.map((brush) => ({ ...land.strokes[0], brush }));
+  const saved = drawLandSchema.parse({ ...land, strokes });
+  expect(saved.strokes).toEqual(strokes);
+  expect(landDigest(drawLandSchema.parse(JSON.parse(JSON.stringify(saved))))).toBe(
+    landDigest(saved),
+  );
+});
 it("uses the same clipped brush and eraser order as the editor", () => {
+  const fills: string[] = [];
   const ctx = {
     save: vi.fn(),
     restore: vi.fn(),
-    fill: vi.fn(),
+    fill() {
+      fills.push(this.fillStyle);
+    },
     closePath: vi.fn(),
     clip: vi.fn(),
     fillRect: vi.fn(),
@@ -179,9 +207,38 @@ it("uses the same clipped brush and eraser order as the editor", () => {
   };
   paintLandGuide(ctx as unknown as CanvasRenderingContext2D, land, 200, 100);
   expect(ctx.clip).toHaveBeenCalledOnce();
+  expect(fills).toEqual([
+    DRAW_BRUSH_COLOURS.redsand,
+    DRAW_BRUSH_COLOURS.autumn,
+    DRAW_BRUSH_COLOURS.farmland,
+    DRAW_BRUSH_COLOURS.erase,
+  ]);
   expect(ctx.strokeStyle).toBe(DRAW_BRUSH_COLOURS.mountain);
   expect(ctx.arc).toHaveBeenCalledWith(40, 40, 1, 0, Math.PI * 2);
   expect(ctx.fillStyle).toBe(DRAW_BRUSH_COLOURS.erase);
+
+  // Use the same scatter positions as the editor, with the generator's flat
+  // colour and a separate circle for every patch, even on a long swipe.
+  const scatter = { ...land.strokes[3], texture: true as const, tip: "scatter" as const };
+  ctx.arc.mockClear();
+  ctx.stroke.mockClear();
+  paintLandGuide(
+    ctx as unknown as CanvasRenderingContext2D,
+    { ...land, strokes: [scatter] },
+    200,
+    100,
+  );
+  expect(ctx.fillStyle).toBe(DRAW_BRUSH_COLOURS.mountain);
+  expect(ctx.arc.mock.calls).toEqual(
+    scatterDabs(scatter).map(({ point: [x, y], radius }) => [
+      x * 200,
+      y * 100,
+      radius * 100,
+      0,
+      Math.PI * 2,
+    ]),
+  );
+  expect(ctx.stroke).not.toHaveBeenCalled();
 });
 it("routes to native GPT at maximum quality with a saved stencil and bills one HD map", async () => {
   provider.mockResolvedValue(
@@ -194,6 +251,12 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   const sent = JSON.parse(provider.mock.calls[0][1].body);
   expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
+  expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.redsand + " = wind-rippled red sand");
+  expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.autumn + " = gold and russet autumn woodland");
+  expect(sent.prompt).toContain(
+    DRAW_BRUSH_COLOURS.farmland + " = patchwork farmland with crops only",
+  );
+  expect(sent.prompt).not.toContain(" = erase");
   expect(sent.prompt).toContain("Do not add towns, cities, villages, buildings");
   expect(sent.prompt).toContain('Forest / Blue pine forest":[[0.5,0.5,1]]');
   expect(sent.prompt).not.toContain("Rock fissure cave");

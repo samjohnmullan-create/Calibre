@@ -1,6 +1,6 @@
 import type { Affine, Pt } from "./geometry";
 
-export type StampPlacement = { point: Pt; icon: string; scale: number };
+export type StampPlacement = { point: Pt; icon: string; scale: number; rotation?: number };
 
 // At 100%, an image covers 32 pixels per 1000 pixels of the shorter map edge.
 // A zoom or a device rotation must never change the ground beneath a stamp.
@@ -48,6 +48,8 @@ export const stampGroups = [
   { id: "terrain", name: "Terrain" },
   { id: "biomes", name: "Biomes" },
   { id: "fantasy", name: "Fantasy" },
+  { id: "structures", name: "Structures" },
+  { id: "water", name: "Water" },
 ] as const;
 export type StampGroup = (typeof stampGroups)[number]["id"];
 export type StampView = "overhead" | "angled";
@@ -305,6 +307,108 @@ const families = [
       "Blighted spectral wood",
     ],
   },
+  {
+    id: "obelisk",
+    name: "Obelisks",
+    group: "fantasy",
+    overhead: [
+      "Obsidian rune obelisk",
+      "Ivy-clad limestone obelisk",
+      "Golden sun obelisk",
+      "Cracked sapphire obelisk",
+    ],
+  },
+  {
+    id: "fairyring",
+    name: "Fairy rings",
+    group: "fantasy",
+    overhead: [
+      "Red mushroom ring",
+      "Blue flower ring",
+      "Golden toadstool ring",
+      "Violet thorn ring",
+    ],
+  },
+  {
+    id: "magicwell",
+    name: "Magic wells",
+    group: "fantasy",
+    overhead: ["Silver moonwell", "Emerald fountain", "Violet crystal well", "Fiery sunwell"],
+  },
+  {
+    id: "spire",
+    name: "Spires",
+    group: "fantasy",
+    overhead: [
+      "Violet star spire",
+      "Ice blue spires",
+      "Crimson gothic spire",
+      "Golden celestial observatory",
+    ],
+  },
+  {
+    id: "bridge",
+    name: "Bridges",
+    group: "structures",
+    overhead: ["Timber rope bridge", "Stone bridge", "Red roofed bridge", "Broken stone bridge"],
+  },
+  {
+    id: "watchtower",
+    name: "Watchtowers",
+    group: "structures",
+    overhead: [
+      "Round stone watchtower",
+      "Timber watchtower",
+      "Slate roof tower",
+      "Fire beacon tower",
+    ],
+  },
+  {
+    id: "temple",
+    name: "Temples",
+    group: "structures",
+    overhead: ["Marble temple", "Copper roof cathedral", "Stepped pyramid", "Pagoda shrine"],
+  },
+  {
+    id: "windmill",
+    name: "Windmills",
+    group: "structures",
+    overhead: [
+      "White plaster windmill",
+      "Timber windmill",
+      "Red tile windmill",
+      "Broken sail windmill",
+    ],
+  },
+  {
+    id: "waterfall",
+    name: "Waterfalls",
+    group: "water",
+    overhead: ["Rocky cascade", "Jungle waterfall", "Limestone cascade pools", "Twin alpine falls"],
+  },
+  {
+    id: "hotspring",
+    name: "Hot springs",
+    group: "water",
+    overhead: [
+      "Turquoise mineral spring",
+      "Milky blue pools",
+      "Sulphur springs",
+      "Steaming rock pool",
+    ],
+  },
+  {
+    id: "reef",
+    name: "Reefs",
+    group: "water",
+    overhead: ["Red sea fans", "Teal coral shoal", "Ivory branching coral", "Lilac coral reef"],
+  },
+  {
+    id: "whirlpool",
+    name: "Whirlpools",
+    group: "water",
+    overhead: ["Turquoise whirlpool", "Deep blue maelstrom", "Twin green eddies", "Rocky vortex"],
+  },
 ] as const satisfies readonly StampFamily[];
 export type StampKind = (typeof families)[number]["id"];
 export const stampKinds = families.map(({ id, name, group }) => ({ id, name, group }));
@@ -349,6 +453,14 @@ export function stampInfo(icon?: string) {
 }
 export function stampImage(icon?: string) {
   return stampInfo(icon)?.image;
+}
+
+export function searchStamps(query: string) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  return Array.from(catalogue.values()).filter(({ group, name, label, view }) => {
+    const text = `${group} ${name} ${label} ${view}`.toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
 }
 
 // Select once per placement. The variant travels with moves, saves and undo.

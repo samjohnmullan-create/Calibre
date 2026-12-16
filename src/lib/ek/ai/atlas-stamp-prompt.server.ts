@@ -2,11 +2,19 @@ import type { clientFromRequest } from "./user-client.server";
 import { pointInPolygon, type Pt } from "../geometry";
 import { readAllPages } from "../pagination";
 import { stampInfo, type StampGroup } from "../atlas-stamps";
+import { stampRotation } from "../marker-editing";
 
 type Db = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
 type Crop = { x0: number; y0: number; x1: number; y1: number };
 type Placement = { geometry: unknown; style: unknown; layer_id: string | null };
 const whole = { x0: 0, y0: 0, x1: 1, y1: 1 };
+const prefixes: Record<StampGroup, string> = {
+  terrain: "",
+  biomes: "Biome / ",
+  fantasy: "Fantasy / ",
+  structures: "Structure / ",
+  water: "Water / ",
+};
 
 // Never include user marker labels, notes, lore or image paths in the guide.
 // Coordinates use the same crop (including padding) as the generator's image.
@@ -48,7 +56,9 @@ export async function terrainStampPrompt(
   );
   const groups = new Map<string, number[][]>();
   const subjects = new Set<StampGroup>();
-  let ruins = false;
+  let ruins = false,
+    structures = false,
+    rotated = false;
   for (const row of rows) {
     if (row.layer_id !== null && !allowed.has(row.layer_id)) continue;
     const style = row.style as { icon?: string; marker_scale?: number } | null;
@@ -71,14 +81,16 @@ export async function terrainStampPrompt(
     // hidden landmark must not influence the rendering of another area.
     subjects.add(info.group);
     if (info.kind === "ruins") ruins = true;
-    const prefix =
-      info.group === "biomes" ? "Biome / " : info.group === "fantasy" ? "Fantasy / " : "";
-    const key = prefix + info.name + " / " + info.label;
+    if (info.group === "structures" || info.kind === "spire") structures = true;
+    const key = prefixes[info.group] + info.name + " / " + info.label;
     const list = groups.get(key) ?? [];
+    const rotation = stampRotation(style);
+    if (rotation) rotated = true;
     list.push([
       +((x - x0) / (x1 - x0)).toFixed(5),
       +((y - y0) / (y1 - y0)).toFixed(5),
       +size.toFixed(2),
+      ...(rotation ? [rotation] : []),
     ]);
     groups.set(key, list);
   }
@@ -99,10 +111,16 @@ export async function terrainStampPrompt(
   });
   return [
     "Registered terrain. Each group lists [x,y,relative prominence] in this image, normalized from top left. Match these positions and preserve coastlines, rivers and elevation.",
+    rotated &&
+      "An optional fourth value is clockwise rotation in degrees from the original overhead view. A bridge runs north to south at zero degrees.",
     subjects.has("biomes") &&
       "Blend each biome into the local vegetation, soil and relief. Merge nearby matching patches with irregular, gradual transitions. Avoid hard borders or repeated tiles.",
     subjects.has("fantasy") &&
       "Show fantasy landmarks only at their listed locations. Integrate each into the landscape, matching the overhead view, light and shadows. Keep every listed instance distinct. Do not invent extra landmarks.",
+    subjects.has("water") &&
+      "Blend water details into existing pools, coasts and courses only where compatible with local terrain and flow. Do not cut new channels or move water.",
+    structures &&
+      "Built landmarks are separate map overlays. Prepare suitable terrain at their listed sites only. Do not paint the structures themselves or infer nearby development.",
     ruins &&
       "Limit registered ruins to weathered stone traces embedded in the ground. Leave them uninhabited.",
     "Use real dimensions at map scale. Omit subpixel details on world and continental maps. Never enlarge small features to icon size or print these labels. Stamps never authorize buildings, settlements or roads.",

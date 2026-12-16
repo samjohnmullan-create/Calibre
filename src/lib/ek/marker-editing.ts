@@ -7,6 +7,10 @@ export function markerScale(f: Feature): number {
   const v = f.style?.marker_scale;
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_MARKER_SCALE, Math.max(MIN_MARKER_SCALE, v)) : 1;
 }
+export function stampRotation(style: unknown): number {
+  const v = (style as { stamp_rotation?: unknown } | null)?.stamp_rotation;
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 360 ? v : 0;
+}
 export function clampPoint(p: Pt): Pt { return [Math.max(0, Math.min(1, p[0])), Math.max(0, Math.min(1, p[1]))]; }
 export function movedMarker(origin: Pt, start: Pt, end: Pt): Pt {
   return clampPoint([origin[0] + end[0] - start[0], origin[1] + end[1] - start[1]]);

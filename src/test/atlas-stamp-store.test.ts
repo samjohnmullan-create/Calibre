@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { qk, type Feature, type Layer, type MapRow } from "@/lib/ek/api";
+import { stampRotation } from "@/lib/ek/marker-editing";
 import { saveMapStamps } from "@/lib/ek/atlas-stamp-store";
 import { stampIcon, type StampPlacement } from "@/lib/ek/atlas-stamps";
 
@@ -137,6 +138,10 @@ it("rejects unknown artwork, invalid scales and positions, and oversized batches
   for (const patch of [
     { icon: "https://bad.example/user.png" },
     { icon: stampIcon("cave", 4) },
+    { rotation: NaN },
+    { rotation: -15 },
+    { rotation: 360 },
+    { rotation: 22.5 },
     { scale: NaN },
     { scale: 0.4 },
     { scale: 3.1 },
@@ -162,4 +167,15 @@ it("never adds unconfirmed or denied inserts to the local marker list", async ()
   await expect(saveMapStamps(qc, map, stamps)).rejects.toThrow("confirm");
   expect(qc.getQueryData(featureKey)).toEqual(old);
   expect(qc.getQueryState(featureKey)?.isInvalidated).toBe(true);
+});
+
+it("keeps an angled bridge in place through persistence and treats old stamps as unrotated", async () => {
+  const [bridge, original] = await saveMapStamps(qc, map, [
+    { ...stamps[0], icon: stampIcon("bridge", 1), rotation: 75 },
+    stamps[1],
+  ]);
+  expect(bridge.geometry).toEqual([stamps[0].point]);
+  expect(stampRotation(bridge.style)).toBe(75);
+  expect(stampRotation(original.style)).toBe(0);
+  expect(stampRotation({ stamp_rotation: "rotate(20)" })).toBe(0);
 });

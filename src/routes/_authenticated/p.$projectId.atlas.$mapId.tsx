@@ -95,7 +95,7 @@ import { MAP_CONTENT, initialContentNavigation, permittedContent, type Navigatio
 import { libraryLayer, libraryMarker, markerLayers, markerLink } from "@/lib/ek/marker-library";
 import { PinMapDetails } from "@/components/ek/atlas/PinMapDetails";
 import { MarkerToolbar } from "@/components/ek/atlas/MarkerToolbar";
-import { canEditMarker, duplicateMarker, markerScale, movedMarker } from "@/lib/ek/marker-editing";
+import { canEditMarker, duplicateMarker, markerScale, stampRotation, movedMarker } from "@/lib/ek/marker-editing";
 import { FeaturePanel } from "@/components/ek/atlas/FeaturePanel";
 import { LayerPanel } from "@/components/ek/atlas/LayerPanel";
 import {usePersonalAtlasLayers} from "@/components/ek/atlas/usePersonalAtlasLayers";
@@ -188,7 +188,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const { focus, seed, terrain,year:routeYear,placeLore,flat,draw } = Route.useSearch();
   const blank=isBlankWorld(map);
   const [stampSession,setStampSession]=useState<{original:MapRow;image:string;camera:CameraCentre|null}|null>(null);
-  const [drawOpen,setDrawOpen]=useState(!!draw&&blank);
+  const [drawOpen,setDrawOpen]=useState<boolean|"paint">(!!draw&&blank);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
   function closeDrawing(){
@@ -1225,8 +1225,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        {canDesign&&!sculpting&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[500px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
+        {canDesign&&!sculpting&&<div role="toolbar" aria-label="Build map" className="flex min-w-0 shrink-0 items-center justify-start min-[680px]:justify-center gap-0.5 overflow-x-auto border-b bg-muted/30 px-1 py-0.5 sm:gap-2">
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
+          {blank&&charted.length>0&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setDrawOpen("paint");}}>Textures</Button>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt()}>Sculpt</Button>
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("river")}>River</Button>}
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("lake")}>Water</Button>}
@@ -1241,7 +1242,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           under={<>{blank&&!fogOn&&<ChartedLand features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}{elev.placementWaterUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={closeStamps}/>}
-        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
+        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
           rivers={blank?charted.flatMap(f=>{
@@ -1540,7 +1541,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
         const circular=!stamped&&(!!tokenPathOf(f)||(!bannerPathOf(f)&&!!typeOf(f)&&!symbolOf(f.style.icon)));
         const artworkSize = stamped ? stampSize(W,H,ms) * k : (circular ? TOKEN_DISPLAY_RADIUS*2 : bannerPathOf(f) ? 32 : 20) * ms;
         return <g key={f.id} data-marker-id={f.id} opacity={op}>
-          {stamped && <StampArtwork icon={f.style.icon!} point={geom[0]} scale={ms} W={W} H={H} clipPath="url(#map-stamps-clip)"/>}
+          {stamped && <StampArtwork icon={f.style.icon!} rotation={stampRotation(f.style)} point={geom[0]} scale={ms} W={W} H={H} clipPath="url(#map-stamps-clip)"/>}
           {(!stamped || sel || f.lore_entry_id) && <g transform={`translate(${x} ${y}) scale(${s})`}>
           {sel && (circular?<circle r={artworkSize/2+3} fill="none" className="stroke-primary" strokeWidth={1.5}/>:<rect x={-artworkSize / 2 - 3} y={-artworkSize / 2 - 3} width={artworkSize + 6} height={artworkSize + 6} rx={3} fill="none" className="stroke-primary" strokeWidth={1.5} />)}
           {!stamped && <g transform={`scale(${ms})`}>

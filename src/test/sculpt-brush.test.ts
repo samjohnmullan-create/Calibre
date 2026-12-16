@@ -85,31 +85,90 @@ describe("Sculpting the heightfield", () => {
     expect(sculptStroke(coastal, land, w, h, tap, tool)).toEqual(coastal);
   });
 
-  it.each(["raise", "lower", "flatten", "smooth", "ridge"] as const)(
-    "protects sea cells under %s even for a cross-map drag",
-    (tool) => {
-      const land = mask();
-      land[center] = 0;
-      land[0] = 0;
-      const before = surface();
-      before[center] = 210;
-      before[0] = 0;
-      const next = sculptStroke(
-        before,
-        land,
-        w,
-        h,
-        [
-          [0, 0],
-          [1, 1],
-        ],
-        settings(tool),
-      );
-      expect(next[center]).toBe(210);
-      expect(next[0]).toBe(0);
-      expect(next).not.toBe(before);
-    },
-  );
+  it("raises a plateau from its starting height across a slope while retaining higher peaks", () => {
+    const before = surface();
+    before[center] = 90;
+    before[center + 2] = 8700;
+    const plateau = sculptStroke(before, mask(), w, h, [at(4, 8), at(24, 8)], {
+      ...settings("plateau"),
+      strength: 1,
+    });
+    expect(plateau[center]).toBe(2300);
+    expect(plateau[center + 3 * w]).toBe(2300);
+    expect(plateau[center + 2]).toBe(8700);
+    expect(plateau[center + 4 * w]).toBeGreaterThan(800);
+    expect(plateau[center + 4 * w]).toBeLessThan(2300);
+    expect(plateau[center + 6 * w]).toBe(800);
+  });
+
+  it("cuts a V-shaped valley even on low ground and never lowers cells below sea level", () => {
+    const before = surface().fill(90);
+    const valley = sculptStroke(before, mask(), w, h, [at(4, 8), at(24, 8)], {
+      ...settings("valley"),
+      strength: 1,
+    });
+    expect(valley[center]).toBe(0);
+    expect(valley[center - w]).toBeGreaterThan(0);
+    expect(valley[center - w]).toBe(valley[center + w]);
+    expect(valley[center - w]).toBeLessThan(valley[center - 2 * w]);
+    expect(valley[center + 3 * w]).toBe(67.5);
+    expect(valley[center + 6 * w]).toBe(90);
+  });
+
+  it("depresses a crater centre, lifts its ring, and returns to the original height at the edge", () => {
+    const result = sculptStroke(surface(), mask(), w, h, tap, settings("crater"));
+    expect(result[center]).toBe(400);
+    expect(result[center + 4]).toBeGreaterThan(1000);
+    expect(result[center + 4]).toBe(result[center - 4 * w]);
+    expect(result[center + 4]).toBeGreaterThan(result[center + 5]);
+    expect(result[center + 6]).toBe(800);
+  });
+
+  it("roughens at fixed map coordinates, independent of touch samples and drag direction", () => {
+    const path = [at(1, 8), at(27, 8)];
+    const dense = Array.from({ length: 27 }, (_, i) => at(27 - i, 8));
+    const stroke = (pts: Pt[]) => sculptStroke(surface(), mask(), w, h, pts, settings("roughen"));
+    const result = stroke(path);
+    expect(stroke(dense)).toEqual(result);
+    expect(stroke([...path, ...dense])).toEqual(result);
+    expect(Math.min(...result)).toBeLessThan(750);
+    expect(Math.max(...result)).toBeGreaterThan(850);
+    expect(result[center + 6 * w]).toBe(800);
+    expect(stroke(tap)[center]).toBe(result[center]);
+  });
+
+  it.each([
+    "raise",
+    "lower",
+    "flatten",
+    "smooth",
+    "ridge",
+    "plateau",
+    "valley",
+    "crater",
+    "roughen",
+  ] as const)("protects sea cells under %s even for a cross-map drag", (tool) => {
+    const land = mask();
+    land[center] = 0;
+    land[0] = 0;
+    const before = surface();
+    before[center] = 210;
+    before[0] = 0;
+    const next = sculptStroke(
+      before,
+      land,
+      w,
+      h,
+      [
+        [0, 0],
+        [1, 1],
+      ],
+      settings(tool),
+    );
+    expect(next[center]).toBe(210);
+    expect(next[0]).toBe(0);
+    expect(next).not.toBe(before);
+  });
 
   it("clamps heights and settings, does nothing at zero pressure and rejects invalid inputs", () => {
     const high = surface().fill(8950);
@@ -134,6 +193,18 @@ describe("Sculpting the heightfield", () => {
 });
 
 describe("Brush scan conversion", () => {
+  it("clips only finite, single scatter dabs at the edge without moving their centre", () => {
+    const cells: number[] = [];
+    const visit = (pts: Pt[], clipDab = false) =>
+      visitBrushCells(mask(), w, h, pts, 1.3, (k) => cells.push(k), clipDab);
+    const outside = at(-1, 8);
+    visit([outside], true);
+    expect(cells).toEqual([8 * w]);
+    expect(() => visit([outside])).toThrow(/map/);
+    expect(() => visit([outside, at(1, 8)], true)).toThrow(/map/);
+    expect(() => visit([[0.1, NaN]], true)).toThrow(/map/);
+  });
+
   it("honours sub-cell widths supplied by painted terrain", () => {
     const covered: number[] = [];
     visitBrushCells(mask(), w, h, [at(14, 8), at(14, 8)], 0.125, (k) => covered.push(k));

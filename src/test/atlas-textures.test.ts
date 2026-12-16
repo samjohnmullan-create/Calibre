@@ -10,6 +10,7 @@ import {
   type Brush,
   type Stroke,
 } from "@/lib/ek/atlas-drawing";
+import { scatterDabs } from "@/lib/ek/atlas-scatter";
 import { layerRevision } from "@/lib/ek/atlas-layer-model";
 import { DRAW_BRUSH_COLOURS, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
 import {
@@ -77,7 +78,7 @@ it("covers every material with its own trusted, locally bundled texture", () => 
     const stroke = { ...swipe, brush };
     expect(drawLandSchema.parse({ ...land, strokes: [stroke] }).strokes[0]).toEqual(stroke);
   }
-  expect(hashes.size).toBe(16);
+  expect(hashes.size).toBe(32);
   for (const name of ["erase", "../../some/path", "constructor", "__proto__"])
     expect(textureUrl(name as Brush)).toBeUndefined();
   expect(
@@ -108,7 +109,9 @@ it("locks pattern scale to map height and clips both live and saved strokes to t
       saved = surface(h);
     paintTerrainStroke(live.ctx, land, swipe, tiles);
     renderTerrain(saved.ctx, land, tiles);
-    expect(saved.actions.slice(0, 4)).toEqual(["clip", "ground", "dot", "stroke"]);
+    expect(saved.actions.slice(0, 3)).toEqual(["clip", "ground", "dot"]);
+    expect(saved.actions.filter((a) => a === "dot")).toHaveLength(5);
+    expect(saved.actions.filter((a) => a === "stroke")).toHaveLength(5);
     expect(live.actions[0]).toBe("clip");
     expect(saved.pattern.setTransform).toHaveBeenCalledWith({
       a: (h * 0.16) / 254,
@@ -147,4 +150,53 @@ it("uses the same semantic colour for a missing tile and the generation guide", 
     expect(ctx.createPattern).not.toHaveBeenCalled();
     expect(ctx.strokeStyle).toBe(DRAW_BRUSH_COLOURS.forest);
   }
+});
+
+it("textures the ground, restores that material on erase and remembers old colour strokes without rewriting them", () => {
+  const { ctx, pattern } = surface();
+  const original = JSON.stringify(dot);
+  const ground = { width: 304 } as HTMLCanvasElement;
+  const blank = { ...land, strokes: [] };
+  const materials = new Map<Brush, HTMLCanvasElement>([
+    ["forest", sprite],
+    ["grassland", ground],
+  ]);
+  renderTerrain(ctx, blank, materials);
+  expect(ctx.fillStyle).toBe(pattern);
+  expect(ctx.createPattern).toHaveBeenCalledWith(ground, "repeat");
+  renderTerrain(ctx, { ...blank, strokes: [dot, { ...dot, brush: "erase" }] }, materials);
+  expect(ctx.createPattern).toHaveBeenCalledWith(sprite, "repeat");
+  expect(ctx.createPattern).toHaveBeenLastCalledWith(ground, "repeat");
+  expect(JSON.stringify(dot)).toBe(original);
+});
+
+it("keeps crisp paint solid and scatter patches identical across preview, saved map and model guide", () => {
+  const sharp = surface();
+  paintTerrainStroke(sharp.ctx, land, { ...swipe, tip: "crisp" }, tiles);
+  expect(sharp.actions).toEqual(["clip", "stroke"]);
+  const spray: Stroke = { ...swipe, tip: "scatter" };
+  const preview = surface(),
+    saved = surface(),
+    guide = surface();
+  paintTerrainStroke(preview.ctx, land, spray, tiles);
+  renderTerrain(saved.ctx, { ...land, strokes: [spray] }, tiles);
+  paintLandGuide(guide.ctx, { ...land, strokes: [spray] });
+  const arcs = vi.mocked(preview.ctx.arc).mock.calls;
+  expect(arcs.length).toBeGreaterThan(12);
+  expect(vi.mocked(saved.ctx.arc).mock.calls).toEqual(arcs);
+  expect(vi.mocked(guide.ctx.arc).mock.calls).toEqual(arcs);
+  expect(preview.actions).toEqual(["clip", "dot"]);
+  expect(saved.ctx.fillStyle).toBe(saved.pattern);
+  const dabs = scatterDabs(dot);
+  for (const {
+    point: [x, y],
+    radius,
+  } of dabs)
+    expect(Math.hypot((x - 0.25) * 2, y - 0.25) + radius).toBeLessThanOrEqual(dot.width / 2);
+  const long: Stroke = {
+    ...spray,
+    width: 0.005,
+    points: Array.from({ length: 1024 }, (_, i) => [i % 2, 0.5]),
+  };
+  expect(scatterDabs(long).length).toBeLessThanOrEqual(1536);
 });

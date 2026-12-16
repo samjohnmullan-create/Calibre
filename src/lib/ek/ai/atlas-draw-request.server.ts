@@ -10,7 +10,33 @@ import { authoredContextFacts } from "../world-context";
 import { isCanonical } from "../canon-status";
 import { plannedLandMask } from "../world-geography";
 import { encodeAtlasPng } from "./atlas-geography-png.server";
-import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, drawFrame } from "./atlas-draw-palette";
+import {
+  DRAW_BRUSH_COLOURS,
+  DRAW_LAND_FILL,
+  TERRAIN_LABELS,
+  drawFrame,
+} from "./atlas-draw-palette";
+
+// Short picker labels can be ambiguous at continent scale. Describe the
+// matching tile and keep human-made surfaces confined to the painted area.
+const materialDetail: Partial<Record<keyof typeof TERRAIN_LABELS, string>> = {
+  meadow: "green wildflower meadow",
+  heather: "purple heather moorland",
+  taiga: "blue-green conifer forest",
+  autumn: "gold and russet autumn woodland",
+  redsand: "wind-rippled red sand",
+  saltflat: "pale cracked salt flats",
+  badlands: "eroded ochre badlands",
+  scree: "loose grey rock scree",
+  mangrove: "mangrove canopy with tidal channels",
+  peat: "dark peat bog with reeds and pools",
+  moss: "moss-covered stones",
+  basalt: "fractured black basalt",
+  farmland: "patchwork farmland with crops only",
+  cobblestone: "cobblestone paving confined to this footprint",
+  blight: "ashen blighted ground with dark red veins",
+  crystal: "turquoise crystal beds on land",
+};
 
 type Client = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
 // Build the coastline stencil from the caller's saved geometry, independently
@@ -123,7 +149,11 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     });
   }
   const brushes = [...new Set(land.strokes.map((s) => s.brush))].filter((b) => b !== "erase");
-  const legend = brushes.map((b) => DRAW_BRUSH_COLOURS[b] + " = " + b).join(", ");
+  const legend = brushes
+    .map(
+      (b) => DRAW_BRUSH_COLOURS[b] + " = " + (materialDetail[b] ?? TERRAIN_LABELS[b].toLowerCase()),
+    )
+    .join(", ");
   const relief = get("relief_guide") === "1",
     water = get("water_guide") === "1";
   const widthKm = map.span_km ? map.span_km * drawFrame(land).span : null;

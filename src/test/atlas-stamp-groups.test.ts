@@ -81,6 +81,35 @@ it("keeps ruins uninhabited without leaking other landmarks into the scene", asy
   expect(guide).toContain("Leave them uninhabited");
   expect(guide).not.toMatch(/Portals|Solar gate|Blend each biome/);
 });
+it("identifies water and architectural overlays without adding buildings or changing water courses", async () => {
+  const guide = await terrainStampPrompt(
+    mapWith(
+      placement(stampIcon("reef", 3)),
+      placement(stampIcon("bridge", 2)),
+      placement(stampIcon("spire", 0)),
+      placement(stampIcon("windmill", 3), 0.1, 0.5, "hidden"),
+    ),
+    "p",
+    "m",
+  );
+  expect(groupsOf(guide)).toEqual({
+    "Water / Reefs / Lilac coral reef": [[0.375, 0.625, 1.25]],
+    "Structure / Bridges / Red roofed bridge": [[0.375, 0.625, 1.25]],
+    "Fantasy / Spires / Violet star spire": [[0.375, 0.625, 1.25]],
+  });
+  expect(guide).toContain("Do not cut new channels");
+  expect(guide).toContain("Do not paint the structures");
+  expect(guide).toContain("never authorize buildings, settlements or roads");
+  const onlyWater = await terrainStampPrompt(
+    mapWith(
+      placement(stampIcon("hotspring", 1)),
+      placement(stampIcon("watchtower", 0), 0.2, 0.5, "hidden"),
+    ),
+    "p",
+    "m",
+  );
+  expect(onlyWater).not.toMatch(/overlays|watchtower/i);
+});
 it("retains all registered kinds and variants in a large bounded guide", async () => {
   const rows = [];
   for (const { id, group } of stampKinds) {
@@ -95,4 +124,24 @@ it("retains all registered kinds and variants in a large bounded guide", async (
   expect(Object.keys(groups)).toHaveLength(rows.length);
   expect(Object.values(groups).flat().length).toBeLessThanOrEqual(256);
   expect(guide.length).toBeLessThan(14000);
+});
+
+it("uses an optional validated fourth value for a rotated stamp and ignores hidden angles", async () => {
+  const row = placement(stampIcon("bridge", 1));
+  const turned = { ...row, style: { ...row.style, stamp_rotation: 90 } };
+  const invalid = { ...row, style: { ...row.style, stamp_rotation: "90" } };
+  const prompt = await terrainStampPrompt(mapWith(turned, invalid), "p", "m");
+  expect(prompt).toContain("clockwise rotation in degrees");
+  expect(groupsOf(prompt)).toEqual({
+    "Structure / Bridges / Stone bridge": [
+      [0.375, 0.625, 1.25, 90],
+      [0.375, 0.625, 1.25],
+    ],
+  });
+  const plain = await terrainStampPrompt(
+    mapWith({ ...turned, layer_id: "hidden" }, invalid),
+    "p",
+    "m",
+  );
+  expect(plain).not.toContain("clockwise rotation");
 });

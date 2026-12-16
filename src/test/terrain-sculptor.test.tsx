@@ -138,6 +138,33 @@ it("keeps water fixed and applies a tap to the selected target height", () => {
   expect(button(save)).toBeDisabled();
 });
 
+it("switches landform brushes, restores a stroke and saves the resulting elevations", async () => {
+  const { tap, onSave } = setup();
+  const radius = screen.getByRole("slider", { name: "Radius" });
+  fireEvent.change(radius, { target: { value: "1" } });
+  click("Plateau");
+  tap(7);
+  click("Crater");
+  expect(radius).toHaveValue("3");
+  fireEvent.change(radius, { target: { value: "10" } });
+  tap(25);
+  click("Valley");
+  fireEvent.change(screen.getByRole("slider", { name: "Strength" }), { target: { value: "25" } });
+  tap(45);
+  click("Roughen");
+  tap(66);
+  click(undo);
+  click(redo);
+  click(save);
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  const [model] = onSave.mock.calls[0];
+  expect(heightAt(model, ...point(7))).toBe(1600);
+  expect(heightAt(model, ...point(25))).toBe(50);
+  expect(heightAt(model, ...point(32))).toBe(360);
+  expect(heightAt(model, ...point(45))).toBe(75);
+  expect([63, 64, 65, 66, 67, 68, 69].some((x) => heightAt(model, ...point(x)) !== 100)).toBe(true);
+});
+
 it("builds height with repeated taps and drops the redo branch after a new stroke", () => {
   const { tap, elevation } = setup();
   fireEvent.change(screen.getByRole("slider", { name: "Strength" }), { target: { value: "20" } });

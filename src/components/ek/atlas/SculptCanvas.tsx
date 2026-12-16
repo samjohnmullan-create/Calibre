@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,6 +15,7 @@ import { sculptStroke, type SculptBrush } from "@/lib/ek/sculpt-brush";
 import { sculptRelief } from "@/lib/ek/sculpt-relief";
 import { Button } from "@/components/ui/button";
 import { MAX_PIXEL_ZOOM, type View, type ViewportApi } from "./MapViewport";
+import { WaterPattern } from "./PaintedWater";
 import { startsNewRiver } from "./RiverDrawing";
 
 export type SculptSurface = {
@@ -400,6 +402,9 @@ export function SculptCanvas({
   const visibleRivers = separate
     ? [...rivers, { pts: draft, width: riverInput?.diameter }]
     : rivers;
+  const waterId = "live-water-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const lakePaint = `url(#${waterId}-lake)`;
+  const riverPaint = `url(#${waterId}-river)`;
   const waterRadius = diameter ? diameter / 2 : 8 * pixel;
   function reading() {
     if (tilt) return "3D preview";
@@ -554,47 +559,56 @@ export function SculptCanvas({
               preserveAspectRatio="none"
               aria-hidden
             >
+              <defs>
+                {(lake || !!lakes.length) && <WaterPattern id={waterId} height={H} kind="lake" />}
+                {(!!visibleRivers.length || (!!riverInput && !lake)) && (
+                  <WaterPattern id={waterId} height={H} kind="river" />
+                )}
+              </defs>
               {lakes.map((body, i) => (
-                <polygon key={i} points={coords(body.pts)} fill="#2e92cf" opacity={0.8} />
+                <polygon key={i} points={coords(body.pts)} fill={lakePaint} />
               ))}
               {visibleRivers.map((r, i) => (
                 <polyline
                   key={i}
                   points={coords(r.pts)}
                   fill="none"
-                  stroke={selected === i ? "#9ef5ff" : "#339ce5"}
-                  opacity={selected === i ? 1 : 0.8}
+                  stroke={riverPaint}
                   strokeWidth={r.width ? r.width * H : selected === i ? 3 : 1.6}
                   vectorEffect={r.width ? undefined : "non-scaling-stroke"}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               ))}
-              {falls.map(([x, y], i) => (
-                <circle
-                  key={i}
-                  cx={x * W}
-                  cy={y * H}
-                  r={4 * pixel}
-                  fill="#ffe496"
-                  stroke="#352916"
-                  strokeWidth={1.5}
+              {visibleRivers[selected] && (
+                <polyline
+                  points={coords(visibleRivers[selected].pts)}
+                  fill="none"
+                  stroke="#9ef5ff"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
                 />
-              ))}
+              )}
               {lake && source && (
                 <g data-lake-draft="" opacity={0.85}>
                   {mouth ? (
                     <polyline
                       points={coords(course)}
                       fill="none"
-                      stroke="#2e92cf"
+                      stroke={lakePaint}
                       strokeWidth={waterRadius * 2}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                   ) : (
-                    <circle cx={source[0] * W} cy={source[1] * H} r={waterRadius} fill="#2e92cf" />
+                    <circle
+                      cx={source[0] * W}
+                      cy={source[1] * H}
+                      r={waterRadius}
+                      fill={lakePaint}
+                    />
                   )}
                 </g>
               )}
@@ -604,7 +618,7 @@ export function SculptCanvas({
                     <polyline
                       points={coords(course)}
                       fill="none"
-                      stroke="#75edff"
+                      stroke={riverPaint}
                       strokeWidth={diameter ?? 3.5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -633,6 +647,18 @@ export function SculptCanvas({
                   )}
                 </g>
               )}
+              {falls.map(([x, y], i) => (
+                <circle
+                  key={i}
+                  cx={x * W}
+                  cy={y * H}
+                  r={4 * pixel}
+                  fill="#ffe496"
+                  stroke="#352916"
+                  strokeWidth={1.5}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
               {cursor && !pan && riverInput && (
                 <circle
                   data-water-cursor=""

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SculptCanvas, type SculptSurface } from "@/components/ek/atlas/SculptCanvas";
+import { PaintedWater } from "@/components/ek/atlas/PaintedWater";
 import type { Pt } from "@/lib/ek/geometry";
 
 // The map sits inside a taller phone viewport, with 100 px of space above and below.
@@ -42,7 +43,7 @@ function mapSurface() {
 }
 
 type Mode = "draw" | "downhill" | "lake" | "brush";
-function setup(initial: Mode = "draw", surface?: SculptSurface) {
+function setup(initial: Mode = "draw", surface?: SculptSurface, selected = -1) {
   const width = 80,
     height = 40;
   const land = new Uint8Array(width * height).fill(1);
@@ -90,8 +91,8 @@ function setup(initial: Mode = "draw", surface?: SculptSurface) {
               ]
             : []
         }
-        selected={-1}
-        falls={[]}
+        selected={selected}
+        falls={selected === -1 ? [] : [[0.5, 0.75]]}
         tilt={tilt}
         onTilt={vi.fn()}
         disabled={disabled}
@@ -242,10 +243,20 @@ it("paints independent water dabs and drags with the selected diameter over a zo
     height: "320px",
   });
   expect(stage.querySelector("polygon")).toHaveAttribute("points", "0,0 240,160 0,320");
+  const lake = stage.querySelector('pattern[id$="-lake"]')!;
+  expect(lake).toHaveAttribute("patternUnits", "userSpaceOnUse");
+  expect(lake).toHaveAttribute("height", "96");
+  expect(lake.querySelector("image")).toHaveAttribute("href", "/atlas-textures/lake.webp");
+  expect(lake.querySelector("rect")).toHaveAttribute("fill", "#2e92cf");
+  expect(stage.querySelector("polygon")).toHaveAttribute("fill", `url(#${lake.id})`);
   expect(stage.querySelector("polyline")).toHaveAttribute("stroke-width", "16");
   expect(stage.querySelector("polyline")).not.toHaveAttribute("vector-effect");
   pointer("down", 80, 40);
   expect(stage.querySelector("[data-lake-draft] circle")).toHaveAttribute("r", "16");
+  expect(stage.querySelector("[data-lake-draft] circle")).toHaveAttribute(
+    "fill",
+    `url(#${lake.id})`,
+  );
   expect(stage.querySelector("[data-water-cursor]")).toHaveAttribute("r", "16");
   pointer("up", 80, 40);
   expect(onStroke).toHaveBeenCalledExactlyOnceWith([[0.25, 0.25]]);
@@ -260,12 +271,52 @@ it("paints independent water dabs and drags with the selected diameter over a zo
   const line = () => stage.querySelector("[data-lake-draft] polyline");
   await waitFor(() => expect(line()).toHaveAttribute("points", "480,320 240,320"));
   expect(line()).toHaveAttribute("stroke-width", "64");
+  expect(line()).toHaveAttribute("stroke", `url(#${lake.id})`);
   pointer("up", 80, 160);
   expect(onStroke).toHaveBeenLastCalledWith([
     [0.5, 0.5],
     [0.25, 0.5],
   ]);
   expect(onCommit).not.toHaveBeenCalled();
+});
+
+it("keeps textured live courses and saved water independent with clear review markers", () => {
+  const surface = mapSurface();
+  const { stage, refresh } = setup("brush", surface, 0);
+  const pts: Pt[] = [
+    [0.5, 0.5],
+    [0.5, 1],
+  ];
+  const { container } = render(
+    <PaintedWater
+      width={surface.W}
+      height={surface.H}
+      water={{
+        version: 1,
+        sourceImagePath: "map.webp",
+        rivers: [{ name: "Branch", pts, width: 0.025 }],
+        lakes: [],
+      }}
+    />,
+  );
+  const live = stage.querySelector('pattern[id$="-river"]')!;
+  const saved = container.querySelector('pattern[id$="-river"]')!;
+  expect(live.id).not.toBe(saved.id);
+  expect(live.getAttribute("height")).toBe(saved.getAttribute("height"));
+  expect(live.querySelector("image")).toHaveAttribute("href", "/atlas-textures/river.webp");
+  expect(live.querySelector("rect")).toHaveAttribute("fill", "#339ce5");
+  expect(stage.querySelector("polyline")).toHaveAttribute("stroke", `url(#${live.id})`);
+  expect(container.querySelector("polyline")).toHaveAttribute("stroke", `url(#${saved.id})`);
+  expect(stage.querySelector('polyline[stroke="#9ef5ff"]')).toHaveAttribute(
+    "vector-effect",
+    "non-scaling-stroke",
+  );
+  expect(stage.querySelector('circle[fill="#ffe496"]')).not.toBeNull();
+  refresh("draw", pts, false, false, 0.025);
+  expect(stage.querySelector("[data-river-draft] polyline")).toHaveAttribute(
+    "stroke",
+    `url(#${live.id})`,
+  );
 });
 
 it("keeps separate drag previews disconnected from the previous river", async () => {

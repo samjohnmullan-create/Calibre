@@ -1,5 +1,43 @@
 import type { Brush, DrawLand } from "../atlas-drawing";
+import { paintScatter } from "../atlas-scatter";
 
+export const TERRAIN_LABELS: Record<Exclude<Brush, "erase">, string> = {
+  grassland: "Grassland",
+  forest: "Forest",
+  jungle: "Jungle",
+  savanna: "Savanna",
+  mountain: "Mountains",
+  cliff: "Cliffs",
+  volcano: "Volcano",
+  earth: "Earth",
+  beach: "Beach",
+  desert: "Desert",
+  tundra: "Tundra",
+  snow: "Snow",
+  glacier: "Glacier",
+  river: "River",
+  lake: "Lake",
+  marsh: "Marsh",
+  meadow: "Meadow",
+  heather: "Heather",
+  taiga: "Taiga",
+  autumn: "Autumn",
+  redsand: "Red sand",
+  saltflat: "Salt flats",
+  badlands: "Badlands",
+  scree: "Scree",
+  mangrove: "Mangroves",
+  peat: "Peat bog",
+  moss: "Moss",
+  basalt: "Basalt",
+  farmland: "Farmland",
+  cobblestone: "Cobblestone",
+  blight: "Blight",
+  crystal: "Crystals",
+};
+
+// Stable, distinct keys for the image model's paint guide. The visible
+// editor samples texture tiles independently of these reference colours.
 export const DRAW_LAND_FILL = "#ddc997";
 export const DRAW_BRUSH_COLOURS: Record<Brush, string> = {
   mountain: "#7e4c32",
@@ -18,6 +56,22 @@ export const DRAW_BRUSH_COLOURS: Record<Brush, string> = {
   tundra: "#908563",
   jungle: "#084b36",
   earth: "#974f25",
+  meadow: "#4dda66",
+  heather: "#bc65b6",
+  taiga: "#075e69",
+  autumn: "#f1981d",
+  redsand: "#ef5a36",
+  saltflat: "#d9cce6",
+  badlands: "#aa395d",
+  scree: "#8a99ad",
+  mangrove: "#0faf7b",
+  peat: "#522e19",
+  moss: "#50941e",
+  basalt: "#232833",
+  farmland: "#e5d536",
+  cobblestone: "#b2af98",
+  blight: "#701674",
+  crystal: "#3eecde",
   erase: DRAW_LAND_FILL,
 };
 
@@ -56,6 +110,11 @@ export function paintLandGuide(
     const diameter = stroke.width * height;
     const [x, y] = stroke.points[0];
     const colour = stroke.brush === "erase" ? ground : DRAW_BRUSH_COLOURS[stroke.brush];
+    if (stroke.tip === "scatter" && stroke.brush !== "erase") {
+      ctx.fillStyle = colour;
+      paintScatter(ctx, stroke, width, height);
+      continue;
+    }
     ctx.beginPath();
     if (stroke.points.length === 1) {
       ctx.arc(x * width, y * height, diameter / 2, 0, Math.PI * 2);

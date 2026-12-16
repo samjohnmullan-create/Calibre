@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import type { Feature } from "@/lib/ek/api";
 import type { Brush, Stroke } from "@/lib/ek/atlas-drawing";
+import { scatterDabs } from "@/lib/ek/atlas-scatter";
 import type { Pt } from "@/lib/ek/geometry";
 import { paintedRelief } from "@/lib/ek/sculpt-painted";
 
@@ -84,6 +85,36 @@ it("keeps marks inside the original coast and off water without editing inputs",
   const again = paintedRelief(features, land, width, height)!;
   expect(again).toEqual(result);
   expect(again).not.toBe(result);
+});
+
+it("lifts only scattered dabs and leaves earlier peaks intact between them, including at the map edge", () => {
+  const mountain: Stroke = { ...stamp("mountain", [[0, 0.5], centre], 0.4), tip: "scatter" };
+  const dabs = scatterDabs(mountain);
+  const lift = (...strokes: Stroke[]) => paintedRelief([area(strokes)], mask(), width, height)!;
+  const spread = lift(mountain);
+  const ridge = stamp("cliff", mountain.points, mountain.width);
+  const original = lift(ridge);
+  const patched = lift(ridge, { ...mountain, brush: "forest" });
+  const expected = original.slice();
+  const elevations = new Float32Array(original.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const k = index(x, y);
+      for (const {
+        point: [u, v],
+        radius,
+      } of dabs) {
+        const d = Math.hypot(x + 0.5 - u * width, y + 0.5 - v * height) / (radius * height);
+        if (d >= 1) continue;
+        expected[k] = 0;
+        elevations[k] = Math.max(elevations[k], Math.round(2500 * (1 - d * d * (3 - 2 * d))));
+      }
+    }
+  }
+  expect(spread).toEqual(elevations);
+  expect(patched).toEqual(expected);
+  expect(patched.some((m) => m > 0)).toBe(true);
+  expect(patched).not.toEqual(original);
 });
 
 it("declines secret, invalid, blank, or water-only input", () => {

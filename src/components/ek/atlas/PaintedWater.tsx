@@ -2,6 +2,26 @@ import { useId } from "react";
 import type { Pt } from "@/lib/ek/geometry";
 import type { Hydrology } from "@/lib/ek/hydrology";
 
+/** Map-space repeats keep the live brush and saved water aligned through
+ * zoom. The backing rectangle remains visible while the tile loads. */
+export function WaterPattern({
+  id,
+  height,
+  kind,
+}: {
+  id: string;
+  height: number;
+  kind: "lake" | "river";
+}) {
+  const tile = height * 0.15;
+  return (
+    <pattern id={id + "-" + kind} width={tile} height={tile} patternUnits="userSpaceOnUse">
+      <rect width={tile} height={tile} fill={kind === "lake" ? "#2e92cf" : "#339ce5"} />
+      <image width={tile} height={tile} href={`/atlas-textures/${kind}.webp`} opacity={0.7} />
+    </pattern>
+  );
+}
+
 /** Keep authored water in map coordinates. Older survey outlines describe
  * existing artwork and should only be highlighted in the physical view. */
 export function PaintedWater({
@@ -15,12 +35,11 @@ export function PaintedWater({
   height: number;
   land?: Pt[][];
 }) {
-  const id = useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const id = "saved-water-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
   const lakes = water.lakes.filter((lake) => lake.painted);
   const rivers = water.rivers.filter((river) => river.width !== undefined);
   if ((!rivers.length && !lakes.length) || land?.length === 0) return null;
   const points = (pts: Pt[]) => pts.map(([x, y]) => x * width + "," + y * height).join(" ");
-  const tile = height * 0.15;
   return (
     <svg
       aria-label="Painted water"
@@ -36,18 +55,8 @@ export function PaintedWater({
             ))}
           </clipPath>
         )}
-        {(["lake", "river"] as const).map((kind) => (
-          <pattern
-            key={kind}
-            id={id + "-" + kind}
-            width={tile}
-            height={tile}
-            patternUnits="userSpaceOnUse"
-          >
-            <rect width={tile} height={tile} fill={kind === "lake" ? "#2e92cf" : "#339ce5"} />
-            <image width={tile} height={tile} href={`/atlas-textures/${kind}.webp`} opacity={0.7} />
-          </pattern>
-        ))}
+        {!!lakes.length && <WaterPattern id={id} height={height} kind="lake" />}
+        {!!rivers.length && <WaterPattern id={id} height={height} kind="river" />}
       </defs>
       <g clipPath={land ? `url(#${id}-coast)` : undefined}>
         {lakes.map((lake, i) => (

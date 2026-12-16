@@ -35,7 +35,9 @@ export async function saveMapStamps(
     (n, feature) => Math.max(n, feature.sort + 1),
     0,
   );
-  const batch = Array.from(stamps, ({ point, icon, scale }, i) => {
+  const batch = Array.from(stamps, ({ point, icon, scale, rotation = 0 }, i) => {
+    if (!Number.isInteger(rotation) || rotation < 0 || rotation >= 360)
+      throw Error("Choose a rotation from 0 to 359 degrees.");
     if (!stampImage(icon) || !Number.isFinite(scale) || scale < 0.5 || scale > 3)
       throw Error("Choose a valid stamp and size.");
     if (
@@ -50,7 +52,7 @@ export async function saveMapStamps(
       project_id: map.project_id,
       kind: "marker",
       geometry: [[point[0], point[1]]],
-      style: { icon, marker_scale: scale },
+      style: { icon, marker_scale: scale, ...(rotation ? { stamp_rotation: rotation } : {}) },
       lore_entry_id: null,
       label: null,
       is_secret: false,

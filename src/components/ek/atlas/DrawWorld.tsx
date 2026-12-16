@@ -23,9 +23,10 @@ import {
   selectableContinents,
 } from "@/lib/ek/atlas-drawing-store";
 import { renderDrawLand } from "@/lib/ek/ai/atlas-draw-render";
-import { renderTerrain, useTerrainTextures } from "@/lib/ek/atlas-textures";
+import { DEFAULT_GROUND, renderTerrain, useTerrainTextures } from "@/lib/ek/atlas-textures";
 
 type DrawProps = {
+  startPainting?: boolean;
   relief?: ReactNode;
   map: MapRow;
   features: Feature[];
@@ -38,6 +39,7 @@ type DrawProps = {
   onSculpt?: () => void;
 };
 export function DrawWorld({
+  startPainting,
   relief,
   map,
   features,
@@ -257,6 +259,7 @@ export function DrawWorld({
           </div>
         ) : (
           <DrawCanvas
+            startPainting={startPainting}
             relief={sameCoast ? relief : null}
             lands={lands}
             onChange={setLands}
@@ -398,7 +401,9 @@ export function ChartedLand({
     [features, rendered],
   );
   const textures = useTerrainTextures(
-    drawings.flatMap((land) => land.strokes.filter((s) => s.texture).map((s) => s.brush)),
+    drawings.length
+      ? [DEFAULT_GROUND, ...drawings.flatMap((land) => land.strokes.map((s) => s.brush))]
+      : [],
   );
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
