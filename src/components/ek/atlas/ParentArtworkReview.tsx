@@ -9,7 +9,7 @@ import {isBlankWorld} from "@/lib/ek/atlas-blank";
 import {readDrawing} from "@/lib/ek/atlas-drawing-store";
 import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
-import {worldMasks} from "@/lib/ek/atlas-world-masks";
+import {worldMasks,worldMaskSurface} from "@/lib/ek/atlas-world-masks";
 import {activeVisual,displayArtworkPath,visualHistory,MAX_VISUAL_REVISIONS} from "@/lib/ek/atlas-visual-revisions";
 import {saveVisualArtwork,restoreVisualArtwork} from "@/lib/ek/atlas-visual-storage";
 import {loadDetailPhysical} from "@/lib/ek/atlas-detail-files";
@@ -102,7 +102,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     let result:string|undefined;
     await generateMap(form,(src,final)=>{if(final)result=src;});
     if(!result)throw Error("No completed regenerated artwork was returned.");
-    let updated=world&&masks.length?result:await preserveDetailOcean(result,reference.art,reference.coast);
+    let updated=world&&masks.some(m=>worldMaskSurface(m.meta.type)!=="land")?result:await preserveDetailOcean(result,reference.art,reference.coast);
     if(blank&&current.width&&current.height){const image=await loadImage(updated);if(Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/aspect))>.01)throw Error("The generated map has the wrong proportions.");const canvas=document.createElement("canvas");canvas.width=current.width;canvas.height=current.height;canvas.getContext("2d")!.drawImage(image,0,0,canvas.width,canvas.height);updated=canvas.toDataURL("image/png");}
     p={...p,updated};
    }

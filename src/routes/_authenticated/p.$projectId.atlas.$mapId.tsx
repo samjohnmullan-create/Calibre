@@ -62,7 +62,7 @@ import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
 import { WorldMaskStudio } from "@/components/ek/atlas/WorldMaskStudio";
 import { WorldMaskOverlay } from "@/components/ek/atlas/WorldMaskOverlay";
-import { WORLD_MASK_GROUPS, worldMasks, isWorldMaskFeature, type WorldMaskGroup } from "@/lib/ek/atlas-world-masks";
+import { WORLD_MASK_GROUPS, worldMasks, isWorldMaskFeature, worldMaskCoast, type WorldMaskGroup } from "@/lib/ek/atlas-world-masks";
 import { AtlasBuildToolbar } from "@/components/ek/atlas/AtlasBuildToolbar";
 import { DrawWorld, ChartedLand } from "@/components/ek/atlas/DrawWorld";
 import { CommitLore, rememberGeneratedSites } from "@/components/ek/atlas/CommitLore";
@@ -83,7 +83,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
 import { ViewOptions, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
 import { useMapView } from "@/lib/ek/prefs";
-import { loadWorldPlan, useMapLatitudes } from "@/lib/ek/map-files";
+import { hydrologyPath } from "@/lib/ek/hydrology";
+import { loadWorldPlan, loadWater, useMapLatitudes } from "@/lib/ek/map-files";
 import { planBiomeZones, worldPlanPath } from "@/lib/ek/world-plan";
 import { matchesMapArtwork } from "@/lib/ek/elevation";
 import { seedOf, skyRegions, spanForScale } from "@/lib/ek/weather";
@@ -392,6 +393,17 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const heightProbe = useRef<HeightProbe>(null);
   const showGround = mapView.relief && !fogOn && !globeOpen && lensId !== "physical";
   const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,placementRelief:showGround,placementWater:!fogOn&&!globeOpen&&lensId!=="physical",sculptSurface:{api,view,W,H},onEnterSculpt:()=>switchAtlasView("all"),allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const maskCoastEnabled=map.scale==="world"&&(!!worldMaskOpen||showWorldMasks);
+  const maskPlanPath=worldPlanPath(projectId,map.id),maskWaterPath=hydrologyPath(projectId,map.id);
+  const maskPlanRead=useQuery({queryKey:["world-plan",maskPlanPath],queryFn:()=>loadWorldPlan(maskPlanPath),enabled:maskCoastEnabled,staleTime:0});
+  const maskWaterRead=useQuery({queryKey:["hydrology",maskWaterPath],queryFn:()=>loadWater(maskWaterPath),enabled:maskCoastEnabled,staleTime:0});
+  const maskCoastLoading=maskCoastEnabled&&(maskPlanRead.isPending||maskWaterRead.isPending||featsLoading||layersLoading);
+  const maskCoastError=maskPlanRead.isError||maskWaterRead.isError||featsError||layersError;
+  const maskCoast=useMemo(()=>{
+   if(!maskCoastEnabled||maskCoastLoading||maskCoastError)return null;
+   const p=maskPlanRead.data,w=maskWaterRead.data,plan=matchesMapArtwork(p,map.image_path)&&(!p?.elevation.sourceImagePath||p.elevation.sourceImagePath===map.image_path)?p:null;
+   return worldMaskCoast(map,savedFeatures,layers,plan,matchesMapArtwork(w,map.image_path)?w:plan);
+  },[maskCoastEnabled,maskCoastLoading,maskCoastError,map,savedFeatures,layers,maskPlanRead.data,maskWaterRead.data]);
   const sculpting=!!elev.sculptor;
   const globeTerrain = useMemo(() => ({
     elevation: elev.model ?? null,
@@ -1264,7 +1276,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
         </AtlasBuildToolbar>}
-        {canDesign&&isWorldMap&&worldMaskOpen&&drawImage&&<WorldMaskStudio map={map} imageUrl={drawImage} features={savedFeatures} layers={layers} lore={eligibleDraftLore} initialGroup={worldMaskOpen.group} initialCamera={worldMaskOpen.camera} onClose={()=>setWorldMaskOpen(null)} onLand={()=>{setWorldMaskOpen(null);if(blank)setDrawOpen(true);else void outlineLand().then(()=>openBorders(selected)).catch(e=>toast.error((e as Error).message));}} onSculpt={()=>{setWorldMaskOpen(null);openTerrainSculpt();}} onRiver={()=>{setWorldMaskOpen(null);openTerrainSculpt("river");}} onLake={()=>{setWorldMaskOpen(null);openTerrainSculpt("lake");}} onRender={()=>{setWorldMaskOpen(null);openRender();}}/>}
+        {canDesign&&isWorldMap&&worldMaskOpen&&drawImage&&<WorldMaskStudio coast={maskCoast} coastLoading={maskCoastLoading} coastError={maskCoastError} waterUnder={elev.placementWaterUnder} map={map} imageUrl={drawImage} features={savedFeatures} layers={layers} lore={eligibleDraftLore} initialGroup={worldMaskOpen.group} initialCamera={worldMaskOpen.camera} onClose={()=>setWorldMaskOpen(null)} onLand={()=>{setWorldMaskOpen(null);if(blank)setDrawOpen(true);else void outlineLand().then(()=>openBorders(selected)).catch(e=>toast.error((e as Error).message));}} onSculpt={()=>{setWorldMaskOpen(null);openTerrainSculpt();}} onRiver={()=>{setWorldMaskOpen(null);openTerrainSculpt("river");}} onLake={()=>{setWorldMaskOpen(null);openTerrainSculpt("lake");}} onRender={()=>{setWorldMaskOpen(null);openRender();}}/>}
         {stampSession&&<AtlasStampStudio map={map} imageUrl={drawImage??stampSession.image}
           placementHeight={elev.placementHeight} initialCamera={stampSession.camera}
           linked={fogOn?undefined:{parents:visibleParents.filter(f=>!f.is_secret),children:visibleChildren.filter(f=>!f.is_secret),layers:layerById}}
@@ -1301,7 +1313,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<><Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay masks={worldMasks(savedFeatures.filter(f=>!f.is_secret&&personallyVisible(f)&&featureAtDate(f)),layers,W,H).filter(m=>!m.loreId||eligibleDraftIds.has(m.loreId)).map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={worldMasks(savedFeatures.filter(f=>!f.is_secret&&personallyVisible(f)&&featureAtDate(f)),layers,W,H).filter(m=>!m.loreId||eligibleDraftIds.has(m.loreId)).map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}

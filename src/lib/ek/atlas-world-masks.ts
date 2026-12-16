@@ -1,4 +1,6 @@
 import type {Feature,Layer,LoreEntry,MapRow} from "./api";
+import {isBlankWorld} from "./atlas-blank";
+import type {WorldPlan} from "./world-plan";
 import {isCanonical} from "./canon-status";
 import type {Pt,Rect} from "./geometry";
 import {bbox,pointInPolygon} from "./geometry";
@@ -86,3 +88,54 @@ export function maskHit(m:WorldMask,p:Pt,w:number,h:number){
  return false;
 }
 export function maskLayerName(group:WorldMaskGroup){return "World masks · "+WORLD_MASK_GROUPS.find(g=>g.id===group)!.label;}
+
+/** Physical surfaces are independent of visual layer visibility. Hiding an
+ * outline must never permit a biome to spill into the ocean. */
+export type WorldMaskCoast=Pick<WorldPlan,"landmasses"|"lakes">&{rivers?:{name:string;pts:Pt[];width?:number}[]};
+export type WorldMaskSurface="land"|"ocean"|"both";
+export function worldMaskSurface(type:WorldMaskType):WorldMaskSurface{
+ if(["shelf","deep-ocean","shallows","reef","magical-sea"].includes(type))return "ocean";
+ if(type==="eternal-storm")return "both";
+ return "land";
+}
+type CoastMap=Pick<MapRow,"id"|"project_id"|"scale"|"parent_map_id"|"image_path">;
+export function worldMaskCoast(map:CoastMap,features:readonly WorldMaskRow[],layers:readonly Pick<Layer,"id"|"category">[],plan:WorldMaskCoast|null|undefined,water:Pick<WorldMaskCoast,"lakes"|"rivers">|null|undefined):WorldMaskCoast|null{
+ const blank=isBlankWorld(map);
+ const landLayers=new Set(layers.filter(l=>l.category==="landmass").map(l=>l.id));
+ const outlines=features.filter(f=>f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!isWorldMaskFeature(f)&&!!f.layer_id&&landLayers.has(f.layer_id)&&Array.isArray(f.geometry)&&f.geometry.length>=3&&f.geometry.every(validPoint)).map(f=>f.geometry);
+ const landmasses=!blank&&plan?.landmasses.length?plan.landmasses:outlines;
+ if(!blank&&!landmasses.length)return null;
+ const rivers=(water?.rivers??plan?.rivers??[]).filter(r=>typeof r.width==="number"&&Number.isFinite(r.width)&&r.width>0);
+ return {landmasses,lakes:water?.lakes??plan?.lakes??[],...(rivers.length?{rivers}:{})};
+}
+export function maskSurfaceAt(type:WorldMaskType,point:Pt,coast:WorldMaskCoast|null,w=1,h=1):boolean{
+ const surface=worldMaskSurface(type);
+ if(!validPoint(point))return false;
+ if(surface==="both")return true;
+ if(!coast)return false;
+ const inland=coast.landmasses.some(r=>pointInPolygon(point,r));
+ if(surface==="ocean")return !inland;
+ if(!inland||coast.lakes.some(l=>pointInPolygon(point,l.pts)))return false;
+ for(const river of coast.rivers??[]){if(!river.width)continue;for(let i=1;i<river.pts.length;i++){const a=river.pts[i-1],b=river.pts[i],dx=(b[0]-a[0])*w,dy=(b[1]-a[1])*h,x=(point[0]-a[0])*w,y=(point[1]-a[1])*h,t=Math.max(0,Math.min(1,(x*dx+y*dy)/(dx*dx+dy*dy||1)));if(Math.hypot(x-t*dx,y-t*dy)<=river.width*h/2)return false;}}
+ return true;
+}
+/** Pick a label (and selection target) in the *visible* part of a mask. */
+export function maskSurfaceAnchor(m:WorldMask,w:number,h:number,coast:WorldMaskCoast|null):Pt|null{
+ const valid=(p:Pt)=>maskSurfaceAt(m.meta.type,p,coast,w,h)&&maskHit(m,p,w,h);
+ const b=bbox(m.geometry),mid:Pt=[(b.x0+b.x1)/2,(b.y0+b.y1)/2];
+ if(valid(mid))return mid;
+ const step=Math.max(1,Math.floor(m.geometry.length/32));
+ for(let i=0;i<m.geometry.length;i+=step){
+  const p=m.geometry[i],q=m.geometry[(i+1)%m.geometry.length],center:Pt=[(p[0]+q[0])/2,(p[1]+q[1])/2];
+  if(valid(p))return p;
+  if(valid(center))return center;
+  const t:Pt=[p[0]*.98+mid[0]*.02,p[1]*.98+mid[1]*.02];if(valid(t))return t;
+ }
+ const r=m.meta.mode==="brush"?m.meta.width*Math.min(w,h)/2:0;
+ const x0=Math.max(0,b.x0-r/w),x1=Math.min(1,b.x1+r/w),y0=Math.max(0,b.y0-r/h),y1=Math.min(1,b.y1+r/h);
+ for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+  const p:Pt=[x0+(x+.5)/16*(x1-x0),y0+(y+.5)/16*(y1-y0)];
+  if(valid(p))return p;
+ }
+ return null;
+}
