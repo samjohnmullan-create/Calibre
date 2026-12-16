@@ -24,7 +24,7 @@ import {activeVisual} from "../atlas-visual-revisions";
 import { worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
-import {mapScalePrompt,mapDetailLevel} from "../atlas-map-scale";
+import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-scale";
 import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 
@@ -121,6 +121,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       parts.push("WORLD DATA BRIEF — draw coastlines around these proposed land anchors. Follow the exact normalised coordinates (0..1, origin top-left), heights, river courses and biome zones below. Do not print coordinates, names, grid lines or data on the image. Natural zones follow climate; fantasy zones are distinct authored anomalies. A zone whose kind begins with 'lore:' is one of the author's own biomes: paint it as its customBiomes entry describes (look), tinted toward its colour, so it reads as its own distinct land. Preserve the sketch when supplied. Rivers flow source to mouth downhill; snow follows altitude and latitude. Data is an intended plan, not a label overlay.", JSON.stringify({...plan,elevation:elevationForPrompt(plan.elevation)}));
     } catch { return new Response("Invalid world plan.", { status: 400 }); }
   }
+  // A new world or a full-world sketch is an orbital rendering, even
+  // without a complete physical plan. Planned-world and comparison prompts
+  // independently include the same shared rule in their dedicated builders.
+  if(kind==="world"||kind==="sketch")parts.push(orbitalTerrainPrompt("world",worldPlan?.spanKm??(Number.isFinite(span)&&span>0?span:null),Number(size.split("x")[0])));
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
   if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
@@ -252,7 +256,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap}) : parts.filter(Boolean).join("\n\n");
+  const prompt = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan,Number(size.split("x")[0])) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap,pixels:Number(size.split("x")[0])}) : parts.filter(Boolean).join("\n\n");
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);
