@@ -12,6 +12,9 @@ import {
 } from "@/lib/ek/ai/atlas-draw-palette";
 import { landStrip } from "@/lib/ek/ai/atlas-draw-render";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
+import { prepareDrawLand } from "@/lib/ek/ai/atlas-draw-request.server";
+import { clientFromRequest } from "@/lib/ek/ai/user-client.server";
+import { ATLAS_TERRAIN_ONLY } from "@/lib/ek/world-artwork-prompt";
 import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
 
 const { reserve, refund, provider, read, tier } = vi.hoisted(() => ({
@@ -252,6 +255,7 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.redsand + " = wind-rippled red sand");
+  expect(sent.prompt).not.toContain("high orbit");
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.autumn + " = gold and russet autumn woodland");
   expect(sent.prompt).toContain(
     DRAW_BRUSH_COLOURS.farmland + " = patchwork farmland with crops only",
@@ -265,6 +269,29 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");
   expect(refund).not.toHaveBeenCalled();
 });
+it.each([
+  [4000, "wide satellite crop spans 2320 km", true],
+  [1500, "regional satellite crop spans 870 km", false],
+  [30, "local satellite crop spans 17.4 km", false],
+  [null, "Continental view", true],
+] as const)(
+  "scales the satellite legend to the selected crop of a %s km map",
+  async (span_km, cue, wide) => {
+    const req = request();
+    const db = (await clientFromRequest(req))!.supabase;
+    const form = await req.formData();
+    form.set("style_ref", "builtin:satellite");
+    read.mockReturnValueOnce({ ...map, span_km });
+    const prepared = await prepareDrawLand(db, projectId, (key) => String(form.get(key) ?? ""));
+    if (prepared instanceof Response) throw Error(await prepared.text());
+    expect(prepared.prompt).toContain(cue);
+    expect(prepared.prompt.includes("high orbit")).toBe(wide);
+    expect(prepared.prompt).toContain(
+      DRAW_BRUSH_COLOURS.redsand + " = " + (wide ? "red sand plains" : "wind-rippled red sand"),
+    );
+    expect(prepared.prompt).toContain(ATLAS_TERRAIN_ONLY);
+  },
+);
 it("rejects obsolete drawings or missing HD access before charging, refunds a wrongly sized result", async () => {
   expect((await handleMapArtworkRequest(request("stale"))).status).toBe(409);
   tier.mockResolvedValueOnce(0);

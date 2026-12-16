@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { Pt } from "@/lib/ek/geometry";
 import type { Hydrology } from "@/lib/ek/hydrology";
+import { terrainTileSpan } from "@/lib/ek/terrain-grain";
 
 /** Map-space repeats keep the live brush and saved water aligned through
  * zoom. The backing rectangle remains visible while the tile loads. */
@@ -13,11 +14,11 @@ export function WaterPattern({
   height: number;
   kind: "lake" | "river";
 }) {
-  const tile = height * 0.15;
+  const tile = height * terrainTileSpan(kind);
   return (
     <pattern id={id + "-" + kind} width={tile} height={tile} patternUnits="userSpaceOnUse">
-      <rect width={tile} height={tile} fill={kind === "lake" ? "#2e92cf" : "#339ce5"} />
-      <image width={tile} height={tile} href={`/atlas-textures/${kind}.webp`} opacity={0.7} />
+      <rect width={tile} height={tile} fill={kind === "lake" ? "#2e6478" : "#3b8394"} />
+      <image width={tile} height={tile} href={`/atlas-textures/${kind}.webp`} opacity={0.8} />
     </pattern>
   );
 }

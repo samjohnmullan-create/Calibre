@@ -97,13 +97,14 @@ export function fillOceanDepth({ data, width, height }: ImageData) {
         0.62 * noise(u * 6, v * 4 + 5, 6) +
         0.35 * noise(u * 13, v * 9 + 56, 13) +
         0.18 * noise(u * 38, v * 29, 38) +
-        0.09 * noise(u * 107, v * 83, 107);
+        0.09 * noise(u * 107, v * 83, 107) +
+        0.05 * noise(u * 239, v * 167 + 114, 239);
       const light = Math.min(1, Math.max(0, 0.32 + latitude * (0.22 + swells)));
       const i = (y * width + x) * 4;
       // Deep blue to clear blue-green. Both ends remain water for Atlas tracing.
-      data[i] = 18 + 59 * light;
-      data[i + 1] = 52 + 106 * light;
-      data[i + 2] = 90 + 85 * light;
+      data[i] = 16 + 53 * light;
+      data[i + 1] = 44 + 98 * light;
+      data[i + 2] = 72 + 88 * light;
       data[i + 3] = 255;
     }
   }
@@ -130,29 +131,6 @@ export function paintDrawingOcean(canvas: HTMLCanvasElement) {
   ctx.drawImage(base, 0, 0, width, height);
   base.width = base.height = 1;
 
-  // Small, soft pairs of ripples at native resolution. Keep them clear of the
-  // polar caps and wrap any mark that crosses the map edge.
-  const random = oceanRandom();
-  ctx.lineCap = "round";
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = "rgba(185,235,242,.16)";
-  ctx.beginPath();
-  for (let i = 0; i < 2150; i++) {
-    const x = random() * width,
-      y = (0.06 + random() * 0.88) * height;
-    const span = (7 + random() * 23) * Math.sin((Math.PI * y) / height);
-    const rise = 0.65 + random() * 2;
-    const draw = (left: number) => {
-      ctx.moveTo(left, y);
-      ctx.quadraticCurveTo(left + span * 0.48, y - rise, left + span, y);
-      ctx.moveTo(left + span * 0.31, y + 3.6);
-      ctx.quadraticCurveTo(left + span * 0.61, y + 3.6 - rise * 0.6, left + span * 0.86, y + 3.6);
-    };
-    draw(x);
-    if (x + span + 1 > width) draw(x - width);
-    if (x < 1) draw(x + width);
-  }
-  ctx.stroke();
   return canvas;
 }
 

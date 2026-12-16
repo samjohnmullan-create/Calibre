@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SculptCanvas, type SculptSurface } from "@/components/ek/atlas/SculptCanvas";
 import { PaintedWater } from "@/components/ek/atlas/PaintedWater";
 import type { Pt } from "@/lib/ek/geometry";
+import { terrainTileSpan } from "@/lib/ek/terrain-grain";
 
 // The map sits inside a taller phone viewport, with 100 px of space above and below.
 const bounds = { left: 10, top: 22, width: 400, height: 400 } as DOMRect;
@@ -244,10 +245,13 @@ it("paints independent water dabs and drags with the selected diameter over a zo
   });
   expect(stage.querySelector("polygon")).toHaveAttribute("points", "0,0 240,160 0,320");
   const lake = stage.querySelector('pattern[id$="-lake"]')!;
+  const tile = surface.H * terrainTileSpan("lake");
+  expect(tile).toBeLessThan(surface.H * 0.15);
   expect(lake).toHaveAttribute("patternUnits", "userSpaceOnUse");
-  expect(lake).toHaveAttribute("height", "96");
+  expect(lake).toHaveAttribute("height", String(tile));
+  expect(lake).toHaveAttribute("width", String(tile));
   expect(lake.querySelector("image")).toHaveAttribute("href", "/atlas-textures/lake.webp");
-  expect(lake.querySelector("rect")).toHaveAttribute("fill", "#2e92cf");
+  expect(lake.querySelector("rect")).toHaveAttribute("fill", "#2e6478");
   expect(stage.querySelector("polygon")).toHaveAttribute("fill", `url(#${lake.id})`);
   expect(stage.querySelector("polyline")).toHaveAttribute("stroke-width", "16");
   expect(stage.querySelector("polyline")).not.toHaveAttribute("vector-effect");
@@ -265,6 +269,7 @@ it("paints independent water dabs and drags with the selected diameter over a zo
   surface.view = { x: -100, y: 20, k: 0.75 };
   refresh("lake", [], false, false, 0.1);
   expect(canvas.parentElement).toHaveStyle({ width: "720px", height: "480px" });
+  expect(stage.querySelector('pattern[id$="-lake"]')).toHaveAttribute("height", String(tile));
   expect(stage.querySelector("[data-water-cursor]")).toHaveAttribute("r", "32");
   pointer("down", 260, 160);
   pointer("move", 80, 160);
@@ -302,9 +307,15 @@ it("keeps textured live courses and saved water independent with clear review ma
   const live = stage.querySelector('pattern[id$="-river"]')!;
   const saved = container.querySelector('pattern[id$="-river"]')!;
   expect(live.id).not.toBe(saved.id);
-  expect(live.getAttribute("height")).toBe(saved.getAttribute("height"));
+  const tile = surface.H * terrainTileSpan("river");
+  expect(tile).toBeLessThan(surface.H * 0.15);
+  for (const pattern of [live, saved]) {
+    expect(pattern).toHaveAttribute("patternUnits", "userSpaceOnUse");
+    expect(pattern).toHaveAttribute("width", String(tile));
+    expect(pattern).toHaveAttribute("height", String(tile));
+  }
   expect(live.querySelector("image")).toHaveAttribute("href", "/atlas-textures/river.webp");
-  expect(live.querySelector("rect")).toHaveAttribute("fill", "#339ce5");
+  expect(live.querySelector("rect")).toHaveAttribute("fill", "#3b8394");
   expect(stage.querySelector("polyline")).toHaveAttribute("stroke", `url(#${live.id})`);
   expect(container.querySelector("polyline")).toHaveAttribute("stroke", `url(#${saved.id})`);
   expect(stage.querySelector('polyline[stroke="#9ef5ff"]')).toHaveAttribute(

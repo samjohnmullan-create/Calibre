@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, landPath } from "./ai/atlas-draw-palette";
+import { GRAIN_SIZE, PATCHES, mixTerrainGrain, terrainTileSpan } from "./terrain-grain";
 import { paintScatter } from "./atlas-scatter";
 import { landDigest, type Brush, type DrawLand, type Stroke } from "./atlas-drawing";
 
@@ -49,12 +50,52 @@ export function seamlessTile(image: HTMLImageElement) {
   return source as HTMLCanvasElement;
 }
 
+const softEdges = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+const edgeInks = new WeakMap<CanvasPattern, CanvasPattern>();
+function aerialTile(tile: HTMLCanvasElement) {
+  if (tile.width !== tile.height) return tile;
+  try {
+    const source = tile.getContext("2d");
+    const sheet = document.createElement("canvas");
+    sheet.width = sheet.height = GRAIN_SIZE;
+    const ctx = sheet.getContext("2d");
+    if (!source || !ctx) return tile;
+    const result = ctx.createImageData(GRAIN_SIZE, GRAIN_SIZE);
+    // Downsample the feather layer once to keep the entire palette small.
+    const edge = document.createElement("canvas");
+    edge.width = edge.height = GRAIN_SIZE / 2;
+    const fade = edge.getContext("2d");
+    if (!fade) return tile;
+    const fringe = fade.createImageData(edge.width, edge.height);
+    mixTerrainGrain(source.getImageData(0, 0, tile.width, tile.height), result, fringe);
+    ctx.putImageData(result, 0, 0);
+    fade.putImageData(fringe, 0, 0);
+    softEdges.set(sheet, edge);
+    return sheet;
+  } catch {
+    // Browsers with canvas readback disabled can still paint the seamless tile.
+    return tile;
+  }
+}
+
 const listeners = new Set<() => void>();
 function subscribe(ready: () => void) {
   listeners.add(ready);
   return () => {
     listeners.delete(ready);
   };
+}
+
+// Opening a map can decode dozens of materials at once. Redraw at most once
+// per frame, even if several of those images have finished together.
+let scheduled = false;
+function notifyReady() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    for (const notify of listeners) notify();
+  });
 }
 
 function load(brush: Brush) {
@@ -68,8 +109,8 @@ function load(brush: Brush) {
       try {
         const tile = seamlessTile(image);
         if (tile) {
-          tiles.set(brush, tile);
-          for (const notify of listeners) notify();
+          tiles.set(brush, brush === "river" || brush === "lake" ? tile : aerialTile(tile));
+          notifyReady();
         }
       } catch {
         // A canvas allocation failure leaves a usable solid brush.
@@ -108,15 +149,25 @@ export function useTerrainTextures(brushes: readonly Brush[]): TerrainTextures {
   }, [decoded]);
 }
 
-const tileSpan = 0.16;
 export function terrainInk(ctx: CanvasRenderingContext2D, brush: Brush, textures: TerrainTextures) {
-  const tile = textures.get(brush === "erase" ? DEFAULT_GROUND : brush);
+  const material = brush === "erase" ? DEFAULT_GROUND : brush;
+  const tile = textures.get(material);
   if (tile) {
     const pattern = ctx.createPattern(tile, "repeat");
     if (pattern) {
       // Fixed in map coordinates, even across separate strokes and zoom levels.
-      const s = (tileSpan * ctx.canvas.height) / tile.width;
+      const edge = softEdges.get(tile);
+      const span = terrainTileSpan(material) * (edge ? PATCHES : 1);
+      const s = (span * ctx.canvas.height) / tile.width;
       pattern.setTransform({ a: s, b: 0, c: 0, d: s, e: 0, f: 0 });
+      if (edge) {
+        const fade = ctx.createPattern(edge, "repeat");
+        if (fade) {
+          const scale = (span * ctx.canvas.height) / edge.width;
+          fade.setTransform({ a: scale, d: scale });
+          edgeInks.set(pattern, fade);
+        }
+      }
       return pattern;
     }
   }
@@ -169,11 +220,20 @@ function paint(
     stroke.brush !== "erase"
   ) {
     // Feather inwards so the brush never escapes its footprint.
-    pass(1, 0.13);
-    pass(0.95, 0.28);
-    pass(0.9, 0.5);
-    pass(0.85, 0.7);
-    pass(0.8, 1);
+    const fade = edgeInks.get(ink);
+    if (fade) {
+      ctx.strokeStyle = ctx.fillStyle = fade;
+      for (let i = 0; i < 9; i++) pass(1 - i * 0.06, 0.07 + 0.011 * i * i);
+      ctx.strokeStyle = ctx.fillStyle = ink;
+      pass(0.49, 0.48);
+      pass(0.43, 1);
+    } else {
+      pass(1, 0.13);
+      pass(0.95, 0.28);
+      pass(0.9, 0.5);
+      pass(0.85, 0.7);
+      pass(0.8, 1);
+    }
   } else pass(1, 1);
   ctx.restore();
 }

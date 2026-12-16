@@ -10,6 +10,7 @@ import {
   type Brush,
   type Stroke,
 } from "@/lib/ek/atlas-drawing";
+import { GRAIN_SIZE, PATCHES, mixTerrainGrain, terrainTileSpan } from "@/lib/ek/terrain-grain";
 import { scatterDabs } from "@/lib/ek/atlas-scatter";
 import { layerRevision } from "@/lib/ek/atlas-layer-model";
 import { DRAW_BRUSH_COLOURS, paintLandGuide } from "@/lib/ek/ai/atlas-draw-palette";
@@ -114,8 +115,8 @@ it("locks pattern scale to map height and clips both live and saved strokes to t
     expect(saved.actions.filter((a) => a === "stroke")).toHaveLength(5);
     expect(live.actions[0]).toBe("clip");
     expect(saved.pattern.setTransform).toHaveBeenCalledWith({
-      a: (h * 0.16) / 254,
-      d: (h * 0.16) / 254,
+      a: (h * terrainTileSpan("forest")) / 254,
+      d: (h * terrainTileSpan("forest")) / 254,
       b: 0,
       c: 0,
       e: 0,
@@ -167,6 +168,7 @@ it("textures the ground, restores that material on erase and remembers old colou
   renderTerrain(ctx, { ...blank, strokes: [dot, { ...dot, brush: "erase" }] }, materials);
   expect(ctx.createPattern).toHaveBeenCalledWith(sprite, "repeat");
   expect(ctx.createPattern).toHaveBeenLastCalledWith(ground, "repeat");
+  expect(pattern.setTransform.mock.calls.at(-1)).toEqual(pattern.setTransform.mock.calls[0]);
   expect(JSON.stringify(dot)).toBe(original);
 });
 
@@ -199,4 +201,55 @@ it("keeps crisp paint solid and scatter patches identical across preview, saved 
     points: Array.from({ length: 1024 }, (_, i) => [i % 2, 0.5]),
   };
   expect(scatterDabs(long).length).toBeLessThanOrEqual(1536);
+});
+
+it("uses finer grain for every material and reserves broad detail for ridges", () => {
+  for (const brush of Object.keys(DRAW_BRUSH_COLOURS) as Brush[]) {
+    expect(terrainTileSpan(brush)).toBeGreaterThan(0);
+    expect(terrainTileSpan(brush)).toBeLessThan(0.16);
+  }
+  expect(terrainTileSpan("forest")).toBeLessThan(terrainTileSpan("desert"));
+  expect(terrainTileSpan("desert")).toBeLessThan(terrainTileSpan("mountain"));
+  expect(terrainTileSpan("lake")).toBeLessThan(terrainTileSpan("forest"));
+});
+
+it("keeps grain repeatable without duplicating consecutive patches or exposing seams", () => {
+  const square = (width: number) =>
+    ({ width, height: width, data: new Uint8ClampedArray(width * width * 4) }) as ImageData;
+  const source = square(254);
+  // A smooth periodic input exposes any abrupt jump across a tile boundary.
+  for (let i = 0; i < source.width ** 2; i++) {
+    source.data[i * 4] = 128 + 100 * Math.sin((2 * Math.PI * (i % source.width)) / source.width);
+    source.data[i * 4 + 1] =
+      128 + 100 * Math.cos((2 * Math.PI * Math.floor(i / source.width)) / source.width);
+  }
+  const bake = () => {
+    const tile = square(GRAIN_SIZE),
+      edge = square(GRAIN_SIZE / 2);
+    mixTerrainGrain(source, tile, edge);
+    return { tile: Buffer.from(tile.data), edge: Buffer.from(edge.data) };
+  };
+  const first = bake(),
+    second = bake();
+  expect(first.tile.equals(second.tile)).toBe(true);
+  expect(first.edge.equals(second.edge)).toBe(true);
+  const row = 4 * GRAIN_SIZE;
+  const patch = row / PATCHES;
+  expect(first.tile.subarray(0, patch).equals(first.tile.subarray(patch, patch * 2))).toBe(false);
+  let seam = 0;
+  for (let i = 0; i < GRAIN_SIZE; i++) {
+    for (const channel of [0, 1]) {
+      const x = 4 * i + channel,
+        y = row * i + channel;
+      seam = Math.max(
+        seam,
+        Math.abs(first.tile[x] - first.tile[x + row * (GRAIN_SIZE - 1)]),
+        Math.abs(first.tile[y] - first.tile[y + row - 4]),
+      );
+    }
+  }
+  expect(seam).toBeLessThan(15);
+  expect(first.tile.every((v, i) => i % 4 !== 3 || v === 255)).toBe(true);
+  expect(first.edge.some((v, i) => i % 4 === 3 && v < 100)).toBe(true);
+  expect(first.edge.every((v, i) => i % 4 !== 3 || v > 0)).toBe(true);
 });

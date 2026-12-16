@@ -79,18 +79,15 @@ describe("blank world drawing", () => {
     expect(Math.max(...blues) - Math.min(...blues)).toBeGreaterThan(25);
   });
 
-  it("draws the full-size map with a small depth field and native-resolution ripples", () => {
+  it("renders the full ocean from a small continuous field without stamped wave marks", () => {
     const ctx = {
       createImageData: vi.fn((width: number, height: number) => ({
         width,
         height,
         data: new Uint8ClampedArray(width * height * 4),
       })),
-      putImageData: vi.fn(),
+      putImageData: vi.fn<CanvasRenderingContext2D["putImageData"]>(),
       drawImage: vi.fn(),
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      quadraticCurveTo: vi.fn(),
       stroke: vi.fn(),
     };
     const mock = vi
@@ -108,8 +105,9 @@ describe("blank world drawing", () => {
         blankDimensions.width,
         blankDimensions.height,
       );
-      expect(ctx.quadraticCurveTo).toHaveBeenCalled();
-      expect(ctx.stroke).toHaveBeenCalledOnce();
+      const [{ data, width, height }] = ctx.putImageData.mock.calls[0];
+      expect(landMask(data, width, height).some(Boolean)).toBe(false);
+      expect(ctx.stroke).not.toHaveBeenCalled();
     } finally {
       mock.mockRestore();
     }

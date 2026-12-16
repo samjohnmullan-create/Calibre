@@ -46,11 +46,11 @@ export const BUILTIN_STYLES: StyleDef[] = [
     terrain: "Sketched mountain chevrons, scribbled tree clumps, wavy pencil rivers.",
     typography: "none", texture: "Off-white sketchbook paper grain.", view: TOP_DOWN,
     forbidden: [...NO_TEXT, "colour fills beyond pale washes", "digital gradients"], notes: "" } },
-  { ref: "builtin:satellite", name: "Satellite-like realism", version: 2, builtin: true, rules: {
+  { ref: "builtin:satellite", name: "Satellite-like realism", version: 3, builtin: true, rules: {
     palette: { land: "#6b7a4a", water: "#1f3f5a", ink: "#000000", accent: "#c9b98a", paper: "#1f3f5a" },
     linework: "No drawn lines at all; boundaries are natural.",
-    terrain: "Photoreal orbital surface texture of the supplied fictional terrain: forests dark green, deserts ochre, snow on peaks, sediment in existing river mouths. Never substitute real-world geography.",
-    typography: "none", texture: "Natural imagery only. Ocean fills all open water right to the image edges, with continuous blue depths and coastal shallows. No black or transparent background.", view: "Strictly nadir (straight down) orbital view of the supplied fictional planet, no curvature, no frame.",
+    terrain: "Photoreal orbital terrain. At world and continental scales use fine, low-contrast variation. No individual trees, leaves, rocks, ripples or repeating tiles at these scales.",
+    typography: "none", texture: "Ocean fills all open water to the edges, blue depths to shallows. No black or transparent background. Dark green canopies, ochre deserts, snowy peaks, sediment in river mouths.", view: "Strictly nadir (straight down) orbital view of the supplied fictional planet, no curvature, no frame. Never invent features or substitute real-world geography.",
     forbidden: [...NO_TEXT, "drawn borders", "icons", "painterly style"], notes: "" } },
 ];
 export const DEFAULT_STYLE_REF = "builtin:parchment";

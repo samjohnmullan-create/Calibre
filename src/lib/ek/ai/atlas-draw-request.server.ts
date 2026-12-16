@@ -5,6 +5,7 @@ import { imageSize } from "image-size";
 import type { clientFromRequest } from "./user-client.server";
 import { drawLandSchema, landDigest, type DrawLand } from "../atlas-drawing";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
+import { mapDetailLevel } from "../atlas-map-scale";
 import { ATLAS_FINAL_MAX_BYTES } from "../atlas-final-artwork";
 import { authoredContextFacts } from "../world-context";
 import { isCanonical } from "../canon-status";
@@ -36,6 +37,17 @@ const materialDetail: Partial<Record<keyof typeof TERRAIN_LABELS, string>> = {
   cobblestone: "cobblestone paving confined to this footprint",
   blight: "ashen blighted ground with dark red veins",
   crystal: "turquoise crystal beds on land",
+};
+// The same paint swatch represents land cover across many kilometres at orbital scale.
+const orbitalMaterial: typeof materialDetail = {
+  ...materialDetail,
+  meadow: "green meadow cover",
+  redsand: "red sand plains",
+  saltflat: "pale salt flats",
+  scree: "grey scree slopes",
+  peat: "dark peat bog",
+  moss: "green moss cover",
+  basalt: "dark basalt fields",
 };
 
 type Client = NonNullable<Awaited<ReturnType<typeof clientFromRequest>>>["supabase"];
@@ -148,16 +160,18 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
         .map((p) => [p.key.slice(0, 60), p.value.slice(0, 120)]),
     });
   }
+  const frame = drawFrame(land);
+  const widthKm = map.span_km ? map.span_km * frame.span : null;
+  const satellite = get("style_ref") === "builtin:satellite";
+  // A small island can have a local crop even when its parent is a world map.
+  const level = widthKm ? mapDetailLevel("region", widthKm) : "wide";
+  const materials = satellite && level === "wide" ? orbitalMaterial : materialDetail;
   const brushes = [...new Set(land.strokes.map((s) => s.brush))].filter((b) => b !== "erase");
   const legend = brushes
-    .map(
-      (b) => DRAW_BRUSH_COLOURS[b] + " = " + (materialDetail[b] ?? TERRAIN_LABELS[b].toLowerCase()),
-    )
+    .map((b) => DRAW_BRUSH_COLOURS[b] + " = " + (materials[b] ?? TERRAIN_LABELS[b].toLowerCase()))
     .join(", ");
   const relief = get("relief_guide") === "1",
     water = get("water_guide") === "1";
-  const widthKm = map.span_km ? map.span_km * drawFrame(land).span : null;
-  const frame = drawFrame(land);
   let stampGuide = "";
   try {
     stampGuide = await terrainStampPrompt(
@@ -178,7 +192,13 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     });
   }
   const prompt = [
-    "Render the exact selected continent as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the painted plan and existing map context. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
+    "Render the exact selected land as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the painted plan and existing map context. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
+    satellite &&
+      widthKm &&
+      `This ${level} satellite crop spans ${Number(widthKm.toPrecision(4))} km. Resolve only detail visible at this ground scale.`,
+    satellite &&
+      level === "wide" &&
+      "Continental view from high orbit. Treat brush marks and biome stamps as land cover at their saved locations. Use fine irregular tonal shifts that follow the relief. Never magnify small details or add new features.",
     "Turn the entire white footprint into natural continuous terrain right up to its edge. Match the adjoining map style. Keep neighbouring islands and the existing ocean or paper background untouched. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
     relief
       ? "The continuous shaded surface records the author’s saved elevation. Green is low, ochre is upland, brown slopes rise to rocky grey and pale summits. Follow the exact ridges, flattened plateaus, depressions and incised valleys. Translate height into natural terrain without copying guide colours."

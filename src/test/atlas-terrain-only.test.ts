@@ -57,6 +57,32 @@ describe("Atlas terrain without settlement placements", () => {
       expect(prompt).toContain("Preserve the exact location");
     },
   );
+  it("keeps fine orbital textures in world, globe, guided and comparison prompts", () => {
+    const satellite = builtinStyle("builtin:satellite")!;
+    const input = {
+      project: { name: "Coast", description: null },
+      rules: satellite.rules,
+      styleRef: satellite.ref,
+      plan,
+      brief,
+      context: "",
+    };
+    for (const prompt of [
+      plannedWorldArtworkPrompt({ ...input, globeMap: false }),
+      plannedWorldArtworkPrompt({ ...input, globeMap: true }),
+      atlasBenchmarkPrompt(satellite.rules, brief, true, plan),
+      finalAtlasImagePrompt(satellite.rules, brief, plan),
+    ]) {
+      expect(prompt).toContain("fine, low-contrast variation");
+      expect(prompt).toContain("No individual trees, leaves, rocks, ripples");
+      expect(prompt).toContain("Ocean fills all open water");
+      expect(prompt).toContain("No black or transparent background");
+      expect(prompt).toContain(ATLAS_TERRAIN_ONLY);
+    }
+    const limited = finalAtlasImagePrompt(satellite.rules, "x".repeat(250), plan);
+    expect(limited).toContain("No individual trees, leaves, rocks, ripples");
+    expect(imagePromptBytes(limited)).toBeLessThanOrEqual(3500);
+  });
   it("keeps terrain restrictions inside the model budget on guided and comparison renders", () => {
     const large = "🌏".repeat(500);
     const style = { ...rules, notes: large, linework: large, terrain: large, texture: large };
