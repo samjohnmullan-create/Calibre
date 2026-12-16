@@ -4,7 +4,7 @@ Satellite assets are photographic nadir cutouts, distinct from illustrated/angle
 
 ## First satellite landforms
 
-16 locally bundled 288×288 alpha WebPs, four variations for each family: river deltas, salt basins, karst formations and volcanic fields. The original atlas was generated as an evenly spaced four-by-four sheet. Each cutout was sliced, padded, checked on an olive ground and encoded independently; all retain alpha. The catalogue supplies trusted descriptive labels for search, previews and generation guidance.
+28 locally bundled 288×288 alpha WebPs, four variations for each family: river deltas, salt basins, karst formations, volcanic fields, tidal flats, glacial landforms and erosion features. Two original atlases were generated as evenly spaced four-by-four sheets; four oblique coastal-cliff cutouts were rejected. Each cutout was sliced, padded, checked on an olive ground and encoded independently; all retain alpha. The catalogue supplies trusted descriptive labels for search, previews and generation guidance.
 
 On first save each satellite family creates a named Natural geography overlay, e.g. `Satellite · River deltas`. It is reused on later saves, can be shown/hidden/locked independently, and is never substituted with an unrelated layer when locked. Existing stamps retain their old IDs and layers. Grouping by family avoids hundreds of individual layer controls on a large map. Each placement is still independently editable.
 

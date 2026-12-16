@@ -434,6 +434,24 @@ const families = [
     group: "satellite",
     overhead: ["Dark basalt lava flow", "Black volcanic caldera", "Volcanic ash field", "Ancient red-brown lava tongues"],
   },
+  {
+    id: "tidalflat",
+    name: "Tidal flats",
+    group: "satellite",
+    overhead: ["Branching tidal mudflat", "Dark sediment tidal flat", "Exposed sandy shoal", "Turquoise shallow sandbank"],
+  },
+  {
+    id: "moraine",
+    name: "Glacial landforms",
+    group: "satellite",
+    overhead: ["Arcuate glacial moraine", "Boulder-strewn terminal moraine", "Parallel lateral moraines", "Glacial drumlin field"],
+  },
+  {
+    id: "erosion",
+    name: "Erosion features",
+    group: "satellite",
+    overhead: ["Red sandstone gullies", "Eroded clay ravines", "Arid alluvial gravel fan", "Alpine scree apron"],
+  },
 ] as const satisfies readonly StampFamily[];
 export type StampKind = (typeof families)[number]["id"];
 export const stampKinds = families.map(({ id, name, group }) => ({ id, name, group }));

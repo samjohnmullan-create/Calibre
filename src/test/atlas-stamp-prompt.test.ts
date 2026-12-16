@@ -12,14 +12,14 @@ import {
   stampKinds,
 } from "@/lib/ek/atlas-stamps";
 
-it("ships 176 overhead and 16 angled transparent images with unique names and trusted paths", () => {
+it("ships 188 overhead and 16 angled transparent images with unique names and trusted paths", () => {
   const labels = new Set(),
     images = new Set(),
     hashes = new Set();
   let overhead = 0;
   for (const [group, count] of [
     ["terrain", 4],
-    ["satellite", 4],
+    ["satellite", 7],
     ["biomes", 12],
     ["fantasy", 16],
     ["structures", 4],
@@ -47,10 +47,10 @@ it("ships 176 overhead and 16 angled transparent images with unique names and tr
         expect(fresh).not.toBe(i);
       }
   }
-  expect(overhead).toBe(176);
-  expect(labels.size).toBe(192);
-  expect(images.size).toBe(192);
-  expect(hashes.size).toBe(192);
+  expect(overhead).toBe(188);
+  expect(labels.size).toBe(204);
+  expect(images.size).toBe(204);
+  expect(hashes.size).toBe(204);
   expect(stampImage("https://other.invalid")).toBeUndefined();
   expect(stampImage("terrain-overhead-cave-4")).toBeUndefined();
 });
