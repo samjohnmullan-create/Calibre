@@ -23,6 +23,7 @@ import {
   selectableContinents,
 } from "@/lib/ek/atlas-drawing-store";
 import { renderDrawLand } from "@/lib/ek/ai/atlas-draw-render";
+import { terrainInterpretation, type TerrainInterpretation } from "@/lib/ek/atlas-render-style";
 import { DEFAULT_GROUND, renderTerrain, useTerrainTextures } from "@/lib/ek/atlas-textures";
 
 type DrawProps = {
@@ -72,6 +73,7 @@ export function DrawWorld({
   const [basis, setBasis] = useState(() => drawingBasis(features));
   const [draft, setDraft] = useState(false);
   const [options, setOptions] = useState(false);
+  const [interpretation, setInterpretation] = useState<TerrainInterpretation>("natural");
   useEffect(() => setOptions(false), [selected]);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState("");
@@ -160,6 +162,7 @@ export function DrawWorld({
             active,
             imageUrl,
             lands.filter((l) => l.id !== active.id),
+            interpretation,
           ),
         );
         return;
@@ -364,6 +367,19 @@ export function DrawWorld({
                 </span>
               </div>
               <div className="flex w-full flex-wrap items-center gap-2 border-t pt-2 lg:w-auto lg:border-0 lg:pt-0">
+                <label className="flex flex-1 min-w-36 items-center gap-1">
+                  <span className="sr-only">Terrain interpretation</span>
+                  <select
+                    aria-label="Terrain interpretation"
+                    className="h-10 w-full rounded border bg-background px-2 text-sm"
+                    value={interpretation}
+                    disabled={disabled || invalid}
+                    onChange={(e) => setInterpretation(terrainInterpretation(e.target.value))}
+                  >
+                    <option value="natural">Natural · interpret terrain</option>
+                    <option value="precise">Precise · follow brushwork</option>
+                  </select>
+                </label>
                 <SparkButton
                   size="sm"
                   className="min-h-10"
@@ -373,7 +389,9 @@ export function DrawWorld({
                 >
                   {ready ? "Redraw terrain" : "Render terrain"}
                 </SparkButton>
-                <span className="flex-1 text-muted-foreground">Uses saved elevation, water and painted terrain.</span>
+                <span className="w-full text-muted-foreground">
+                  {interpretation === "natural" ? "Organic terrain and natural detail. Coastlines and saved water stay fixed." : "Keep painted material shapes closer to the drawing."}
+                </span>
               </div>
             </>
           ) : (

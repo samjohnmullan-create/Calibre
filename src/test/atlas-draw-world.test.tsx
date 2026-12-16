@@ -182,6 +182,7 @@ it("saves a land brush loop once and waits for approval before applying a terrai
     expect.objectContaining({ id: land.id }),
     "paper",
     [],
+    "natural",
   );
   expect(db.apply).not.toHaveBeenCalled();
   ui.click("Apply terrain");
@@ -232,4 +233,16 @@ it("keeps render visible outside the compact lore panel without losing the drawi
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
   expect(db.render).not.toHaveBeenCalled();
+});
+
+it("lets the author opt into precise painting before starting a paid render", async () => {
+  const ui = setup();
+  const choice = ui.getByLabelText("Terrain interpretation");
+  expect(choice).toHaveValue("natural");
+  fireEvent.change(choice, { target: { value: "precise" } });
+  expect(db.render).not.toHaveBeenCalled();
+  ui.click("Render terrain");
+  await ui.findByAltText("Proposed terrain for Aster");
+  expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise");
+  expect(db.apply).not.toHaveBeenCalled();
 });
