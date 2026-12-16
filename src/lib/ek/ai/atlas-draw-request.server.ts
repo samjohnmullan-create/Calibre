@@ -21,6 +21,7 @@ import {
 // Short picker labels can be ambiguous at continent scale. Describe the
 // matching tile and keep human-made surfaces confined to the painted area.
 const materialDetail: Partial<Record<keyof typeof TERRAIN_LABELS, string>> = {
+  beach: "pale sandy beach visibly distinct from inland soil",
   meadow: "green wildflower meadow",
   heather: "purple heather moorland",
   taiga: "blue-green conifer forest",
@@ -221,6 +222,8 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
         legend +
         ". Keep each feature inside its exact brush footprint. Preserve all river courses, enclosed lakes, raised ridges, forests and other authored features where marked. Blend transitions naturally."
       : "",
+    brushes.includes("beach") &&
+      "Keep painted beaches visibly sandy across their exact brush footprint, not merely an invisible coastline line. Do not replace them with grass, rock or water.",
     land.strokes.some((s) => s.feather) &&
       "Blended guide colours are feathered transitions between adjoining materials. Match their softness and extent without introducing a third biome.",
     facts &&

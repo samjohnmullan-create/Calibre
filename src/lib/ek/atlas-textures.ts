@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, landPath } from "./ai/atlas-draw-palette";
+import { DRAW_BRUSH_COLOURS, DRAW_LAND_FILL, drawFrame, landPath } from "./ai/atlas-draw-palette";
 import { GRAIN_SIZE, PATCHES, mixTerrainGrain, terrainTileSpan } from "./terrain-grain";
 import { paintBrush } from "./atlas-brush";
 import { landDigest, type Brush, type DrawLand, type Stroke } from "./atlas-drawing";
@@ -149,7 +149,12 @@ export function useTerrainTextures(brushes: readonly Brush[]): TerrainTextures {
   }, [decoded]);
 }
 
-export function terrainInk(ctx: CanvasRenderingContext2D, brush: Brush, textures: TerrainTextures) {
+export function terrainInk(
+  ctx: CanvasRenderingContext2D,
+  brush: Brush,
+  textures: TerrainTextures,
+  worldHeight = ctx.canvas.height,
+) {
   const material = brush === "erase" ? DEFAULT_GROUND : brush;
   const tile = textures.get(material);
   if (tile) {
@@ -158,12 +163,12 @@ export function terrainInk(ctx: CanvasRenderingContext2D, brush: Brush, textures
       // Fixed in map coordinates, even across separate strokes and zoom levels.
       const edge = softEdges.get(tile);
       const span = terrainTileSpan(material) * (edge ? PATCHES : 1);
-      const s = (span * ctx.canvas.height) / tile.width;
+      const s = (span * worldHeight) / tile.width;
       pattern.setTransform({ a: s, b: 0, c: 0, d: s, e: 0, f: 0 });
       if (edge) {
         const fade = ctx.createPattern(edge, "repeat");
         if (fade) {
-          const scale = (span * ctx.canvas.height) / edge.width;
+          const scale = (span * worldHeight) / edge.width;
           fade.setTransform({ a: scale, d: scale });
           edgeInks.set(pattern, fade);
         }
@@ -172,6 +177,48 @@ export function terrainInk(ctx: CanvasRenderingContext2D, brush: Brush, textures
     }
   }
   return brush === DEFAULT_GROUND || brush === "erase" ? DRAW_LAND_FILL : DRAW_BRUSH_COLOURS[brush];
+}
+
+/** Load the same materials used by the editor before starting a paid render. */
+export async function loadTerrainTextures(brushes: readonly Brush[]): Promise<TerrainTextures> {
+  const materials = [...new Set(brushes.filter(textureUrl))];
+  await Promise.all(materials.map(load));
+  const result = new Map<Brush, HTMLCanvasElement>();
+  for (const brush of materials) {
+    const tile = tiles.get(brush);
+    if (!tile) throw Error("Could not load the " + brush + " texture. Try again before rendering.");
+    result.set(brush, tile);
+  }
+  return result;
+}
+
+/** A transparent, registered correction layer. It never fills unpainted land.
+ * Eraser strokes remove earlier paint from the correction, revealing AI art. */
+export function paintAuthoredMaterials(
+  ctx: CanvasRenderingContext2D,
+  land: DrawLand,
+  textures: TerrainTextures,
+) {
+  const { x, y, span } = drawFrame(land);
+  const width = ctx.canvas.width / span;
+  const height = ctx.canvas.height / span;
+  ctx.save();
+  ctx.translate(-x * width, -y * height);
+  landPath(ctx, land, width, height);
+  ctx.clip();
+  const inks = new Map<Brush, string | CanvasPattern>();
+  for (const stroke of land.strokes) {
+    let ink = inks.get(stroke.brush);
+    if (!ink) {
+      ink = terrainInk(ctx, stroke.brush, textures, height);
+      inks.set(stroke.brush, ink);
+    }
+    paintBrush(ctx, stroke, ink, width, height, {
+      overArt: true,
+      edge: typeof ink === "string" ? undefined : edgeInks.get(ink),
+    });
+  }
+  ctx.restore();
 }
 
 function paint(

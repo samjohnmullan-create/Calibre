@@ -1,13 +1,15 @@
 import type { MapRow } from "../api";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
-import { landDigest, validateLand, type DrawLand } from "../atlas-drawing";
+import { landDigest, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
 import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
 import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt } from "../geometry";
 import { DEFAULT_STYLE_REF } from "../map-styles";
 import { plannedLandMask } from "../world-geography";
 import { drawFrame } from "./atlas-draw-palette";
-import { loadDrawGeography, paintPhysicalGuide } from "./atlas-draw-relief";
+import { loadDrawGeography, paintPhysicalGuide, paintRegisteredWater } from "./atlas-draw-relief";
+import { loadTerrainTextures, paintAuthoredMaterials, terrainInk, type TerrainTextures } from "../atlas-textures";
+import type { Hydrology } from "../hydrology";
 import { generateMap, loadImage } from "./map-gen-client";
 
 function context(width: number, height: number, read = false) {
@@ -47,6 +49,9 @@ function compose(
   candidate: HTMLImageElement,
   land: DrawLand,
   others: DrawLand[],
+  material: CanvasRenderingContext2D | undefined,
+  water: Hydrology | null,
+  textures: TerrainTextures,
 ) {
   const { width, height } = blankDimensions;
   const { x, y, span } = drawFrame(land);
@@ -58,6 +63,25 @@ function compose(
       if (!mask.includes(1)) continue;
       strip.clearRect(0, 0, width, 192);
       strip.drawImage(candidate, x * width, y * height - top, span * width, span * height);
+      // The model may omit narrow beaches or relocate a river. Preserve user
+      // paint using the editor's actual material (not the flat guide swatch),
+      // with some underlying generated lighting/detail visible.
+      if (material) {
+        strip.globalAlpha = 0.72;
+        strip.drawImage(material.canvas, x * width, y * height - top, span * width, span * height);
+        strip.globalAlpha = 1;
+      }
+      if (water) {
+        strip.save();
+        strip.translate(0, -top);
+        paintRegisteredWater(
+          strip, water, width, height,
+          terrainInk(strip, "river", textures, height),
+          terrainInk(strip, "lake", textures, height),
+          1.5, 0,
+        );
+        strip.restore();
+      }
       const pixels = strip.getImageData(0, 0, width, 192);
       for (let i = 0; i < mask.length; i++) if (!mask[i]) pixels.data[i * 4 + 3] = 0;
       strip.putImageData(pixels, 0, 0);
@@ -88,6 +112,17 @@ export async function renderDrawLand(
   const [active, physical] = await Promise.all([loadImage(baseUrl), loadDrawGeography(map)]);
   if (active.naturalWidth !== width || active.naturalHeight !== height)
     throw Error("The active artwork no longer fits this world.");
+  // Surveys describe water that was already present in the old illustration.
+  // Guide the AI with all accepted water, but only enforce author-painted water.
+  const authoredWater = physical.water && {
+    ...physical.water,
+    rivers: physical.water.rivers.filter((river) => river.width !== undefined),
+    lakes: physical.water.lakes.filter((lake) => lake.painted),
+  };
+  const brushes: Brush[] = land.strokes.map((stroke) => stroke.brush);
+  if (authoredWater?.rivers.length) brushes.push("river");
+  if (authoredWater?.lakes.length) brushes.push("lake");
+  const textures = await loadTerrainTextures(brushes);
   const { x, y, span } = drawFrame(land);
   const guide = context(2048, 1024);
   const form = new FormData();
@@ -115,7 +150,13 @@ export async function renderDrawLand(
   form.set("land_digest", landDigest(land));
   form.set("style_ref", map.style_ref || DEFAULT_STYLE_REF);
   const base = context(width, height);
+  let material: CanvasRenderingContext2D | undefined;
   try {
+    // Allocate and prepare corrections before the paid request.
+    if (land.strokes.length) {
+      material = context(2048, 1024);
+      paintAuthoredMaterials(material, land, textures);
+    }
     base.drawImage(active, 0, 0);
     let src: string | undefined;
     await generateMap(form, (frame, final) => {
@@ -125,12 +166,13 @@ export async function renderDrawLand(
     const candidate = await loadImage(src);
     if (candidate.naturalWidth !== width || candidate.naturalHeight !== height)
       throw Error("Unexpected terrain image size. The original map is unchanged.");
-    compose(base, candidate, land, others);
+    compose(base, candidate, land, others, material, authoredWater, textures);
     const url = base.canvas.toDataURL("image/png");
     if (!url.startsWith("data:image/png;base64,"))
       throw Error("This device could not export the edited map.");
     return url;
   } finally {
     base.canvas.width = 1;
+    if (material) material.canvas.width = 1;
   }
 }
