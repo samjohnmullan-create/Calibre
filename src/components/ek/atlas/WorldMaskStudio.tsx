@@ -15,11 +15,11 @@ import type {Feature,MapRow,Layer,LoreEntry} from "@/lib/ek/api";
 import type {Pt} from "@/lib/ek/geometry";
 import type {CameraCentre} from "@/lib/ek/atlas-camera";
 
-type Props={coast:WorldMaskCoast|null;coastLoading:boolean;coastError?:boolean;waterUnder?:ReactNode;map:MapRow;imageUrl:string;features:Feature[];layers:Layer[];lore:LoreEntry[];initialGroup:WorldMaskGroup;initialCamera?:CameraCentre|null;onClose:()=>void;onLand:()=>void;onSculpt:()=>void;onRiver:()=>void;onLake:()=>void;onRender:()=>void};
+type Props={coast:WorldMaskCoast|null;coastLoading:boolean;coastError?:boolean;waterUnder?:ReactNode;map:MapRow;imageUrl:string;originalUrl?:string|null;features:Feature[];layers:Layer[];lore:LoreEntry[];initialGroup:WorldMaskGroup;initialCamera?:CameraCentre|null;onClose:()=>void;onLand:()=>void;onSculpt:()=>void;onRiver:()=>void;onLake:()=>void;onRender:()=>void};
 const limit=(p:Pt):Pt=>[Math.max(0,Math.min(1,p[0])),Math.max(0,Math.min(1,p[1]))];
 const inside=(p:Pt)=>p.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
 
-export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,imageUrl,features,layers,lore,initialGroup,initialCamera,onClose,onLand,onSculpt,onRiver,onLake,onRender}:Props){
+export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,imageUrl,originalUrl,features,layers,lore,initialGroup,initialCamera,onClose,onLand,onSculpt,onRiver,onLake,onRender}:Props){
  const qc=useQueryClient(),api=useRef<ViewportApi>(null),W=map.width??1,H=map.height??1;
  const [group,setGroup]=useState(initialGroup),[type,setType]=useState<WorldMaskType>(()=>WORLD_MASK_TYPES.find(t=>t[1]===initialGroup)![0]);
  const [tool,setTool]=useState<"brush"|"area"|"pan"|"select">("brush"),[width,setWidth]=useState(.04),[strength,setStrength]=useState(100),[feather,setFeather]=useState(40);
@@ -142,7 +142,7 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
    </div>
    <div className="relative min-h-0 flex-1">
     <MapViewport ref={api} imageUrl={imageUrl} W={W} H={H} initialCamera={initialCamera} singleTapMode cursor={tool==="pan"?"grab":"crosshair"} onTap={addPoint} onObjectStart={brushStart} onObjectMove={brushMove} onObjectEnd={brushEnd} onObjectCancel={cancelStroke}
-     under={<>{isBlankWorld(map)&&<ChartedLand features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}</>}
+     under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}</>}
      overlay={<WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>}/>
     <p className="pointer-events-none absolute inset-x-2 top-2 mx-auto w-fit rounded bg-background/90 p-2 text-center text-xs shadow">{instruction}</p>
    </div>

@@ -42,6 +42,12 @@ export function clipDetailGeometry(points:Pt[],kind:string,transform:Affine):Pt[
  }
  return result;
 }
+// Clip real edges as open lines. A polygon intersection would also draw
+// synthetic "coastlines" where the selection cuts through inland terrain.
+export function clipDetailOutline(points:Pt[],closed:boolean,transform:Affine=[1,0,0,0,1,0]):Pt[][]{
+ if(points.length<2)return [];
+ return clipDetailGeometry(closed?close(points):points,"line",transform);
+}
 export function clippedDetailFeatures(features:readonly Feature[],transform:Affine){
  const out:Feature[]=[];
  for(const f of features){
@@ -66,8 +72,10 @@ function segmentDistance(p:Pt,a:Pt,b:Pt,sx:number,sy:number){
  const ax=(a[0]-p[0])*sx,ay=(a[1]-p[1])*sy,dx=(b[0]-a[0])*sx,dy=(b[1]-a[1])*sy;
  const t=clamp(-(ax*dx+ay*dy)/(dx*dx+dy*dy||1));return Math.hypot(ax+t*dx,ay+t*dy);
 }
-export function localGeography(p:Pt,physical:DetailPhysical):LocalGeography{
- const {plan,water,elevation,latitudes,spanKm,aspect,world}=physical;
+export function localGeography(p:Pt,physical:DetailPhysical,crop?:Rect):LocalGeography{
+ const {plan,elevation,latitudes,spanKm,aspect,world}=physical;
+ const water=physical.water??plan;
+ const transform=crop?rectToAffine(crop):null;
  const latitude=latitudes?latAt(latitudes,p[1]):null;
  const land=plan?.landmasses?.length?plan.landmasses.some(r=>pointInPolygon(p,r)):null;
  const inLake=!!water?.lakes.some(l=>pointInPolygon(p,l.pts));
@@ -76,14 +84,19 @@ export function localGeography(p:Pt,physical:DetailPhysical):LocalGeography{
   if(!spanKm||spanKm<=0||!rings.length||world&&latitude===null)return null;
   const sx=spanKm*(world?Math.max(.01,Math.cos(latitude!*Math.PI/180)):1),sy=spanKm/(world?2:aspect);
   let best=Infinity;
-  for(const ring of rings)for(let i=0;i<(closed?ring.length:ring.length-1);i++){
-   const a=ring[i],b=ring[(i+1)%ring.length];if(!a||!b)continue;
-   for(const offset of world?[-1,0,1]:[0])best=Math.min(best,segmentDistance(p,[a[0]+offset,a[1]],[b[0]+offset,b[1]],sx,sy));
+   for(const ring of rings){
+    if(ring.length<2)continue;
+    // Measure in parent coordinates, but only to segments inside the selection.
+    const paths=transform?clipDetailOutline(ring,closed,transform).map(path=>path.map(q=>applyAffine(transform,q))):[closed?close(ring):ring];
+    for(const path of paths)for(let i=1;i<path.length;i++){
+     const a=path[i-1],b=path[i];
+     for(const offset of world?[-1,0,1]:[0])best=Math.min(best,segmentDistance(p,[a[0]+offset,a[1]],[b[0]+offset,b[1]],sx,sy));
+    }
   }
   return Number.isFinite(best)?Math.round(best*10)/10:null;
  };
  const coastKm=nearest(plan?.landmasses??[],true),riverKm=nearest(water?.rivers.map(r=>r.pts)??[],false),lakeKm=nearest(water?.lakes.map(l=>l.pts)??[],true);
- const setting:LocalGeography["setting"]=inLake?"lake":land===false?"offshore":coastKm!==null&&coastKm<=8?"coastal":riverKm!==null&&riverKm<=3?"river":lakeKm!==null&&lakeKm<=3?"lake":land===true&&coastKm!==null?"inland":"unknown";
+ const setting:LocalGeography["setting"]=inLake?"lake":land===false?"offshore":coastKm!==null&&coastKm<=8?"coastal":riverKm!==null&&riverKm<=3?"river":lakeKm!==null&&lakeKm<=3?"lake":land===true&&(crop||coastKm!==null)?"inland":"unknown";
  return {setting,elevationM,latitude:latitude===null?null:Math.round(latitude*100)/100,meanTemperatureC:latitude===null||elevationM===null?null:Math.round(temperatureC(latitude,elevationM)*10)/10,coastKm,riverKm,lakeKm};
 }
 export function cropDetailPhysical(physical:DetailPhysical,rect:Rect,drawnLand?:Pt[][]):{plan:WorldPlan|null;warning:string|null}{
@@ -100,7 +113,7 @@ export function cropDetailPhysical(physical:DetailPhysical,rect:Rect,drawnLand?:
  const candidate={version:1 as const,landmasses,rivers,lakes,biomes,elevation:model,
   latitudes:{...latitudes,north:latAt(latitudes,rect.y0),south:latAt(latitudes,rect.y1)},
   spanKm:spanKm?spanKm*(rect.x1-rect.x0):null,
-  customBiomes:plan?.customBiomes,seasonalClimate:plan?.seasonalClimate};
+  customBiomes:plan?.customBiomes?.filter(b=>biomes.some(zone=>zone.kind===b.id)),seasonalClimate:plan?.seasonalClimate};
  // Do not silently simplify a physical boundary or drop water when the
  // existing file schema cannot represent it. Parent remains authoritative.
  const parsed=worldPlanInputSchema.safeParse(candidate);
@@ -146,14 +159,14 @@ export function detailContext(features:readonly Feature[],entries:readonly LoreE
   guides.push({anchor:{code:"A"+(guides.length+1),name:name.slice(0,120),type:(entry?.type??"annotation").slice(0,80),kind:f.kind as DetailAnchor["kind"],point:clean(point),summary:(entry?.summary??"").slice(0,300),facts:facts(entry,entry?.type==="settlement"?10:6),artwork,...(footprint?{footprint,placementId:f.id.replace(/:0$/,""),entryVersion:entry?.updated_at}:{})},geometry:f.geometry});
  }
  const context:DetailContext={version:1,scale,widthKm:widthKm??undefined,
-  focus:focus?{name:focus.name.slice(0,120),type:focus.type.slice(0,80),artwork:depict(focus.type)&&(focus.type!=="settlement"||!!focusCode),
-   code:focusCode}:undefined,
-  subject:facts(focus,12),anchors:guides.map(g=>g.anchor),omitted:Math.max(0,seen.size-guides.length),geography,registeredPhysical};
+  focus:focus&&focusCode?{name:focus.name.slice(0,120),type:focus.type.slice(0,80),artwork:true,code:focusCode}:
+   focus?.type==="settlement"?{name:"",type:"settlement",artwork:false}:undefined,
+  subject:focusCode?facts(focus,12):[],anchors:guides.map(g=>g.anchor),omitted:Math.max(0,seen.size-guides.length),geography,registeredPhysical};
  // Cap actual serialized payload; each complete anchor stays intact.
  while(JSON.stringify(context).length>18000&&guides.length){guides.pop();context.anchors=guides.map(g=>g.anchor);context.omitted++;}
  if(context.focus?.code&&!context.anchors.some(a=>a.code===context.focus?.code)){
-  context.focus.code=undefined;
-  if(context.focus.type==="settlement")context.focus.artwork=false;
+  context.focus=undefined;
+  context.subject=[];
  }
  return {context,guides};
 }
@@ -162,16 +175,17 @@ export function detailContextPrompt(context:DetailContext,pixels?:number){
  const towns=render.filter(a=>a.type==="settlement");
  const focus=context.focus;
  const local=mapDetailLevel(context.scale??"region",context.widthKm)==="local";
- const allowedFocus=focus?.type!=="settlement"||towns.some(a=>a.code===focus.code);
+ // Older clients may send a previous selection after the crop has moved.
+ const allowedFocus=focus?.artwork&&render.some(a=>a.code===focus.code&&a.name===focus.name&&a.type===focus.type);
  const rules=towns.length?
   "Settlement whitelist (the complete list). Match the physical diameter at each exact centre. Guide dots indicate position only. "+towns.map(a=>a.code+" = "+a.footprint!.diameterKm+" km across"+(a.footprint!.fraction?" ("+Number((a.footprint!.fraction*100).toPrecision(3))+"% of map width)":"")).join(", ")+"."
   :"No eligible settlement placements. Leave the land free of villages, towns, cities, houses, blocks, settlement icons and built-up textures. Replace any such marks in the reference with surrounding natural terrain.";
- // Keep private database IDs and overlay-only settlement records out of the artwork prompt.
- const anchors=context.anchors.filter(a=>a.type!=="settlement"||towns.includes(a)).map(({placementId:_,entryVersion:__,...a})=>a);
+ // Keep database IDs and all overlay-only records out of the artwork prompt.
+ const anchors=render.map(({placementId:_,entryVersion:__,...a})=>a);
  return [
-  mapScalePrompt(context.scale??"region",context.widthKm,pixels),rules,
+  mapScalePrompt(context.scale??"region",context.widthKm,pixels,context.scale==="world"),rules,
   "REGISTERED DETAIL CONTEXT — supplied worldbuilding data only. Coordinates are normalized in the cropped image, top-left origin. Render listed physical locations once at their positions and real scale. Keep nonphysical lore as overlays only. Preserve areas and routes. Remove reference marks, codes, tokens and labels.",
-  allowedFocus && focus?.artwork && "Primary subject: "+JSON.stringify(focus.name)+" ("+focus.type+"). Integrate it "+(focus.code?"at guide "+focus.code:"within the requested area")+". This is the same subject as its guide, never an extra copy.",
+  allowedFocus && focus && "Primary subject: "+JSON.stringify(focus.name)+" ("+focus.type+"). Integrate it at guide "+focus.code+". This is the same subject as its guide, never an extra copy.",
   render.length>0 && "Draw these physical features in the finished image even if missing from the parent: "+render.map(a=>a.code+" "+JSON.stringify(a.name)+" ("+a.type+") at "+Math.round(1000*a.point[0])/10+"% across, "+Math.round(1000*a.point[1])/10+"% down").join(", ")+".",
   local&&towns.length>0&&"Within listed footprints use the recorded population, architecture, streets and approaches only where the resolution permits.",
   "Blend biomes into the terrain. Depict features at natural size where the scale permits. Ignore artwork=false markers when drawing.",

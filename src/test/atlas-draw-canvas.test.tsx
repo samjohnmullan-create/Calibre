@@ -490,3 +490,18 @@ it("previews erasing over finished art on a copy and restores it on cancel", () 
   expect(overlay).not.toBeVisible();
   expect(update).not.toHaveBeenCalled();
 });
+
+it("lets the author reshape, undo and restore rendered land without deleting its identity", () => {
+  const { send, click, latest, getByLabelText } = setup([painted], false, false, false, true);
+  click("Water");
+  send("down", 300, 60);
+  send("move", 300, 140);
+  send("up", 300, 200);
+  expect(latest()[0]).toMatchObject({ id: painted.id, loreId: painted.loreId, strokes: painted.strokes });
+  expect(pointInPolygon([0.3, 0.3], latest()[0].ring)).toBe(false);
+  click("Undo");
+  expect(latest()).toEqual([painted]);
+  click("Edit");
+  expect(getByLabelText("Delete continent")).toBeDisabled();
+  expect(getByLabelText("Coast roughness")).toBeEnabled();
+});

@@ -1,12 +1,13 @@
 import { supabase } from "@/integrations/supabase/client";
 import { type Feature, type MapRow, signedUrl } from "./api";
-import { loadImage } from "./ai/map-gen-client";
+import {clipDetailGeometry} from "./atlas-detail-context";
+import {drawRegionCrop,loadImage} from "./ai/map-gen-client";
 import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
 import { isBlankWorld } from "./atlas-blank";
 import { loadDetailPhysical } from "./atlas-detail-files";
 import { validMapTransform } from "./atlas-integrity";
 import { spanOf } from "./distance";
-import { applyAffine, coverageFromAffine, invertAffine, type Affine, type Pt } from "./geometry";
+import { type Rect, rectToAffine, applyAffine, coverageFromAffine, invertAffine, type Affine, type Pt } from "./geometry";
 import { plannedLandMask } from "./world-geography";
 import type { WorldPlan } from "./world-plan";
 import { orderWorldMasks, worldMaskSurface, worldMaskType, type WorldMask, type WorldMaskType } from "./atlas-world-masks";
@@ -212,7 +213,7 @@ export function worldOceanTreatments(masks:readonly WorldMask[]){
  * from a previous AI revision or child blend that may already contain
  * phantom land. Apply only bounded marine tones; inland lakes and all
  * continents are excluded from the marine treatment. */
-export async function worldOceanReference(original:string,coast:Coast,masks:readonly WorldMask[]){
+export async function worldOceanReference(original:string,coast:Coast,masks:readonly WorldMask[],crop?:Rect){
   if(!coast.landmasses?.length)throw Error("Register the world coastline before rendering.");
   const treatments=worldOceanTreatments(masks);
   const image=await loadImage(original),iw=image.naturalWidth,ih=image.naturalHeight;
@@ -220,7 +221,10 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
   // Ocean is a continuous texture; prepare at 2K to avoid allocating two
   // 4K colour buffers on phones. The final coastline is rasterised separately
   // at the native candidate size, so its geometry does not lose resolution.
-  const scale=Math.min(1,2048/Math.max(iw,ih)),w=Math.max(2,Math.round(iw*scale)),h=Math.max(2,Math.round(ih*scale));
+  const dx=crop?crop.x1-crop.x0:1,dy=crop?crop.y1-crop.y0:1;
+  const scale=Math.min(1,2048/Math.max(iw*dx,ih*dy)),w=Math.max(2,Math.round(iw*dx*scale)),h=Math.max(2,Math.round(ih*dy*scale));
+  const tf=crop?rectToAffine(crop):identity;
+  const project=([x,y]:Pt):Pt=>crop?[(x-crop.x0)/dx,(y-crop.y0)/dy]:[x,y];
   const canvas=document.createElement("canvas"),paint=document.createElement("canvas");
   canvas.width=w;canvas.height=h;paint.width=treatments.length?w:1;paint.height=treatments.length?h:1;
   const output=canvas.getContext("2d"),g=paint.getContext("2d");
@@ -230,7 +234,7 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
     if(closed)g!.closePath();
   }
   try{
-    output.drawImage(image,0,0,w,h);
+    if(crop)drawRegionCrop(image,crop,output,w,h);else output.drawImage(image,0,0,w,h);
     if(!treatments.length)return canvas.toDataURL("image/png");
     // Last paint wins within each category; water depth, coastal and
     // phenomena categories remain independent just as in the mask editor.
@@ -240,10 +244,15 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
         const group=worldMaskType(mask.meta.type)?.[1];
         if(group!==category)continue;
         const area=mask.meta.mode==="area";
-        path(mask.geometry,area);
+        if(area)path(mask.geometry.map(project),true);
+        else{
+          g.beginPath();
+          for(const line of clipDetailGeometry(mask.geometry,"line",tf))
+            line.forEach(([x,y],i)=>i?g.lineTo(x*w,y*h):g.moveTo(x*w,y*h));
+        }
         g.globalAlpha=1;
         g.fillStyle=g.strokeStyle=tone;
-        if(!area){g.lineWidth=mask.meta.width*Math.min(w,h);g.lineCap="round";g.lineJoin="round";}
+        if(!area){g.lineWidth=mask.meta.width*Math.min(w/dx,h/dy);g.lineCap="round";g.lineJoin="round";}
         // Clear previous paint in this footprint first, then lay down the
         // strength-adjusted water tint. No cumulative stroke opacity.
         g.globalCompositeOperation="destination-out";
@@ -256,7 +265,7 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
       // Union of actual coastlines, not an even-odd polygon that can reopen
       // overlapping land. Lake holes intentionally remain protected.
       g.globalAlpha=1;g.globalCompositeOperation="destination-out";
-      for(const ring of coast.landmasses){path(ring,true);g.fill();}
+      for(const ring of coast.landmasses){path(ring.map(project),true);g.fill();}
       g.globalCompositeOperation="source-over";
       output.globalAlpha=.32;
       output.drawImage(paint,0,0);

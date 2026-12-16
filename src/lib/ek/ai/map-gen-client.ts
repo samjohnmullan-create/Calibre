@@ -2,10 +2,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles";
-import { toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
+import { rectToAffine, toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
 import type { MapGrid } from "@/lib/ek/map-grid";
-import {clippedDetailFeatures,detailCoastAgreement,detailLandRetention,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
+import {clipDetailGeometry,clipDetailOutline,clippedDetailFeatures,detailCoastAgreement,detailLandRetention,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
 import type {WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
@@ -105,11 +105,38 @@ export async function annotateMap(url: string, max: number, a: MapAnnotation): P
 }
 
 /** The preflight and the AI request use the exact same normalised source crop. */
-function drawRegionCrop(img:HTMLImageElement,r:Rect,g:CanvasRenderingContext2D,outW:number,outH:number){
+export function drawRegionCrop(img:HTMLImageElement,r:Rect,g:CanvasRenderingContext2D,outW:number,outH:number){
   const W=img.naturalWidth,H=img.naturalHeight;
   if(![r.x0,r.y0,r.x1,r.y1,W,H,outW,outH].every(Number.isFinite)||r.x0< -1e-8||r.y0< -1e-8||r.x1>1+1e-8||r.y1>1+1e-8||r.x1<=r.x0||r.y1<=r.y0||W<=0||H<=0)throw Error("The selected map area is invalid.");
   g.imageSmoothingQuality="high";
-  g.drawImage(img,r.x0*W,r.y0*H,(r.x1-r.x0)*W,(r.y1-r.y0)*H,0,0,outW,outH);
+  if(r.x0===0&&r.y0===0&&r.x1===1&&r.y1===1){
+    g.drawImage(img,0,0,outW,outH);
+    return;
+  }
+  // Scaling straight from the atlas lets smoothing sample neighbouring
+  // artwork. Copy only texels centred in the selection at native resolution.
+  function range(lo:number,hi:number,size:number){
+    const start=Math.max(0,Math.ceil(lo*size-.5)),end=Math.min(size,Math.ceil(hi*size-.5));
+    if(end>start)return {start,count:end-start};
+    // A subpixel crop may have no centre. Use the pixel under its midpoint.
+    return {start:Math.max(0,Math.min(size-1,Math.floor((lo+hi)*size/2))),count:1};
+  }
+  const {start:x,count:w}=range(r.x0,r.x1,W),{start:y,count:h}=range(r.y0,r.y1,H);
+  const cut=document.createElement("canvas");
+  cut.width=w+2;cut.height=h+2;
+  try{
+    const c=cut.getContext("2d");
+    if(!c)throw new Error("Could not isolate the selected map area.");
+    c.imageSmoothingEnabled=false;
+    c.drawImage(img,x,y,w,h,1,1,w,h);
+    // Repeat the inner edges so fractional crops keep their precise mapping
+    // without introducing transparent seams or pixels from outside the frame.
+    c.drawImage(cut,1,1,w,1,1,0,w,1);
+    c.drawImage(cut,1,h,w,1,1,h+1,w,1);
+    c.drawImage(cut,1,0,1,h+2,0,0,1,h+2);
+    c.drawImage(cut,w,0,1,h+2,w+1,0,1,h+2);
+    g.drawImage(cut,1+r.x0*W-x,1+r.y0*H-y,(r.x1-r.x0)*W,(r.y1-r.y0)*H,0,0,outW,outH);
+  }finally{cut.width=1;}
 }
 export async function previewRegion(url:string,r:Rect,aspect:number) {
   const img=await loadImage(url),w=Math.max(2,Math.round(480*Math.min(1,aspect))),h=Math.max(2,Math.round(480*Math.min(1,1/aspect)));
@@ -129,18 +156,35 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
   const g = c.getContext("2d")!;
   drawRegionCrop(img,r,g,outW,outH);
   const preview = c.toDataURL("image/jpeg", 0.9);
+  // Clip centrelines before stroking. Canvas clipping alone lets a thick pen
+  // outside the crop leave a visible mark along its edge.
+  const path=(pts:Pt[],closed:boolean,color:string,width:number,tf?:Affine)=>{
+    for(const line of clipDetailOutline(pts,closed,tf)){
+      g.beginPath();
+      line.forEach(([x,y],i)=>i?g.lineTo(x*outW,y*outH):g.moveTo(x*outW,y*outH));
+      g.strokeStyle=color;g.lineWidth=width;g.stroke();
+    }
+  };
+  const tf=rectToAffine(r);
   for (const geom of guides) {
-    g.strokeStyle = "rgba(220,40,40,.9)"; g.fillStyle = "rgba(220,40,40,.9)"; g.lineWidth = 3;
-    const pts = geom.map((p) => [((p[0] - r.x0) / (r.x1 - r.x0)) * outW, ((p[1] - r.y0) / (r.y1 - r.y0)) * outH]);
-    if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0], pts[0][1], 6, 0, Math.PI * 2); g.fill(); }
-    else { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+    const colour="rgba(220,40,40,.9)";
+    if(geom.length===1){
+      const point=clipDetailGeometry(geom,"marker",tf)[0]?.[0];
+      if(point){g.fillStyle=colour;g.beginPath();g.arc(point[0]*outW,point[1]*outH,6,0,Math.PI*2);g.fill();}
+    }else path(geom,false,colour,3,tf);
   }
   if(registered){
-    const path=(pts:Pt[],closed:boolean,color:string,width:number)=>{if(!pts.length)return;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0]*outW,p[1]*outH):g.moveTo(p[0]*outW,p[1]*outH));if(closed)g.closePath();g.strokeStyle=color;g.lineWidth=width;g.stroke();};
     for(const ring of registered.plan?.landmasses??[])path(ring,true,"#21d9ef",2.5);
     for(const lake of registered.plan?.lakes??[])path(lake.pts,true,"#21d9ef",2.5);
     for(const river of registered.plan?.rivers??[])path(river.pts,false,"#21d9ef",3);
-    for(const {anchor,geometry} of registered.anchors){if(anchor.kind!=="marker")path(geometry,anchor.kind==="area","rgba(235,57,152,.85)",2);const [x,y]=anchor.point;g.beginPath();g.arc(x*outW,y*outH,7,0,Math.PI*2);g.fillStyle="#da297f";g.fill();g.font="bold 15px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;g.strokeText(anchor.code,x*outW+9,y*outH-5);g.fillStyle="#fff";g.fillText(anchor.code,x*outW+9,y*outH-5);}
+    for(const {anchor,geometry} of registered.anchors){
+      if(anchor.kind!=="marker")path(geometry,anchor.kind==="area","rgba(235,57,152,.85)",2);
+      if(!anchor.point.every(n=>n>=0&&n<=1))continue;
+      const [x,y]=anchor.point;
+      g.beginPath();g.arc(x*outW,y*outH,7,0,Math.PI*2);g.fillStyle="#da297f";g.fill();
+      g.font="bold 15px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;
+      g.strokeText(anchor.code,x*outW+9,y*outH-5);g.fillStyle="#fff";g.fillText(anchor.code,x*outW+9,y*outH-5);
+    }
   }
   const guidePreview=c.toDataURL("image/jpeg",.9);
   const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));

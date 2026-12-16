@@ -155,3 +155,10 @@ export function landDigest(land: DrawLand): string {
     loreId: land.loreId ?? null,
   });
 }
+
+/** A reshaped continent can retain old brush paths in the undo history.
+ * Only describe paths with a centre or crossing on the current land. */
+export function strokesOnLand(land:DrawLand) {
+  return land.strokes.filter(stroke=>stroke.points.some((p,i)=>
+    ringsMeet(land.ring,i?[stroke.points[i-1],p]:[p])));
+}

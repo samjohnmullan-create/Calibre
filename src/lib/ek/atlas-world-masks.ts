@@ -26,7 +26,7 @@ export const WORLD_MASK_TYPES=[
 export type WorldMaskType=typeof WORLD_MASK_TYPES[number][0];
 export const worldMaskType=(id:unknown)=>WORLD_MASK_TYPES.find(t=>t[0]===id);
 export type WorldMaskStyle={version:1;type:WorldMaskType;mode:"area"|"brush";width:number;strength:number;feather:number};
-export type WorldMask={id:string;geometry:Pt[];meta:WorldMaskStyle;name:string;loreId:string|null;legacy?:boolean;sort:number;layerId:string|null};
+export type WorldMask={id:string;geometry:Pt[];meta:WorldMaskStyle;name:string;loreId:string|null;legacy?:boolean;centre?:Pt;sort:number;layerId:string|null};
 export type WorldMaskRow=Pick<Feature,"id"|"kind"|"geometry"|"style"|"label"|"lore_entry_id"|"layer_id"|"sort"> & {is_secret?:boolean;valid_from?:number|null;valid_to?:number|null};
 export const isWorldMaskFeature=(f:Pick<Feature,"style">)=>!!(f.style as {atlas_world_mask?:unknown})?.atlas_world_mask;
 export function validWorldMaskStyle(value:unknown):WorldMaskStyle|null{
@@ -53,7 +53,7 @@ export function legacyWorldMask(f:WorldMaskRow,w:number,h:number):WorldMask|null
  const stamp=stampInfo(f.style?.icon),type=stamp&&LEGACY[stamp.kind];
  if(!type)return null;
  const width=Math.max(.002,Math.min(.25,stampSize(w,h,Math.max(.5,Math.min(4,f.style.marker_scale??1)))/Math.min(w,h)));
- return {id:f.id,geometry:maskEllipse(f.geometry[0],width,w,h),meta:{version:1,type,mode:"area",width,strength:80,feather:40},name:stamp!.name,loreId:f.lore_entry_id,legacy:true,sort:f.sort??0,layerId:f.layer_id};
+ return {id:f.id,geometry:maskEllipse(f.geometry[0],width,w,h),meta:{version:1,type,mode:"area",width,strength:80,feather:40},name:stamp!.name,loreId:f.lore_entry_id,legacy:true,centre:f.geometry[0],sort:f.sort??0,layerId:f.layer_id};
 }
 export function orderWorldMasks(masks:readonly WorldMask[]):WorldMask[]{
  return [...masks].sort((a,b)=>Number(!!b.legacy)-Number(!!a.legacy)||a.sort-b.sort||a.id.localeCompare(b.id));

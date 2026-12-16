@@ -1,7 +1,8 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
 import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,worldMaskSurface,worldMaskDisplayGroups,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
-import {semanticMaskSheet} from "@/lib/ek/ai/atlas-world-mask-guide.server";
+import {registeredPaint} from "@/lib/ek/atlas-world-paint";
+import {paintInstructions,semanticMaskSheet} from "@/lib/ek/ai/atlas-world-mask-guide.server";
 import type {Pt} from "@/lib/ek/geometry";
 const rect={x0:0,y0:0,x1:1,y1:1};
 const allLand:WorldMaskCoast={landmasses:[[[0,0],[1,0],[1,1],[0,1]]],lakes:[]};
@@ -92,5 +93,38 @@ describe("world terrain masks",()=>{
   expect(maskHit(m,[.4,.54],2000,1000)).toBe(true);expect(maskHit(m,[.4,.56],2000,1000)).toBe(false);
   expect(maskOverlaps(m,{x0:.3,y0:.53,x1:.5,y1:.54},2000,1000)).toBe(true);
   expect(maskOverlaps(m,{x0:.3,y0:.6,x1:.5,y1:.8},2000,1000)).toBe(false);
+ });
+});
+
+describe("registered paint supplied to the image model",()=>{
+ it("keeps minimum-width horizontal strokes at world scale and resolves coincident terrain layers",()=>{
+  const small:WorldMask={...mask("coastal-sand"),geometry:[[.1,.5],[.9,.5]],meta:{...mask("coastal-sand").meta,mode:"brush",width:.002}};
+  const guide=registeredPaint([small,mask("mountains"),mask("forest")],rect,4000,2000,allLand);
+  expect([guide.width,guide.height]).toEqual([1024,512]);
+  expect(guide.extents.get("coastal-sand")!.pixels).toBeGreaterThan(800);
+  expect(guide.anchors.get("coastal-sand")![0]).toBeCloseTo(.5,2);
+  const prompt=paintInstructions(guide,new Map());
+  expect(prompt).toContain("Mountain range");
+  expect(prompt).toContain("Temperate forest");
+  expect(prompt).toContain("Sandy coastline");
+  expect(prompt).not.toMatch(/six.panel/i);
+ });
+ it("omits broad exterior brush halos, exterior stamp centres and text on a clipped through-stroke",()=>{
+  const frame={x0:.25,y0:.25,x1:.75,y1:.75};
+  const through:WorldMask={...mask("forest"),geometry:[[0,.5],[1,.5]],meta:{...mask("forest").meta,mode:"brush",width:.1},loreId:"route",name:"Far shore"};
+  const outside:WorldMask={...mask("rift"),geometry:[[.24,.35],[.24,.55]],meta:{...mask("rift").meta,mode:"brush",width:.25}};
+  const stamp:WorldMask={...mask("crystals"),legacy:true,centre:[.24,.5]};
+  const guide=registeredPaint([outside,through,stamp],frame,4000,2000,allLand);
+  expect(guide.visible.map(m=>m.id)).toEqual(["forest"]);
+  expect(guide.extents.get("forest")!.bounds).toEqual([0,expect.any(Number),1,expect.any(Number)]);
+  expect(guide.signature).toBe(registeredPaint([through],frame,4000,2000,allLand).signature);
+  expect(paintInstructions(guide,new Map([["route",{name:"Off-frame island"}]]))).not.toMatch(/Off-frame|Far shore|crystal|rift/i);
+ });
+ it("never reads a neighbouring island in a padded single-land render",()=>{
+  const neighbour:WorldMask={...mask("desert"),geometry:[[.7,.2],[.95,.2],[.95,.8],[.7,.8]]};
+  const guide=registeredPaint([mask("forest"),neighbour],rect,4000,2000,allLand,{selection:coast.landmasses[0]});
+  expect(guide.visible.map(m=>m.id)).toEqual(["forest"]);
+  expect(guide.extents.get("forest")!.bounds[2]).toBe(.5);
+  expect(paintInstructions(guide,new Map(),true)).not.toContain("desert");
  });
 });

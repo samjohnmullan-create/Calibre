@@ -16,11 +16,15 @@ import {cropDetailPhysical,localGeography,detailContext,clippedDetailFeatures,de
 import {nextScale} from "@/lib/ek/atlas-zoom";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {isBlankWorld} from "@/lib/ek/atlas-blank";
-import {readDrawing} from "@/lib/ek/atlas-drawing-store";
+import {readDrawing,previousDrawingRing} from "@/lib/ek/atlas-drawing-store";
 import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
 import {isWorldMaskFeature,worldMasks,worldMaskCoast} from "@/lib/ek/atlas-world-masks";
-import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
+import {regionArtworkIssue,saveRegionArtwork} from "@/lib/ek/atlas-repaint";
+import {TerrainPaintPreview,useTerrainPaint} from "../atlas/TerrainPaintPreview";
+import {bbox} from "@/lib/ek/geometry";
+import {featuresQuery,layersQuery} from "@/lib/ek/api";
+import {mapDetailLevel,kmPerPixel,cropSpanKm} from "@/lib/ek/atlas-map-scale";
 import {detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean,worldOceanReference,projectRegisteredCoast} from "@/lib/ek/atlas-detail-ocean";
 import {fmtDist,spanOf} from "@/lib/ek/distance";
 import {worldPlanPath} from "@/lib/ek/world-plan";
@@ -28,7 +32,7 @@ import {hydrologyPath} from "@/lib/ek/hydrology";
 import {climatePath} from "@/lib/ek/climate";
 import {isCanonical} from "@/lib/ek/canon-status";
 import { MAP_SCALES } from "@/lib/ek/lore-types";
-import { carryOver, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork,previewRegion,loadImage } from "@/lib/ek/ai/map-gen-client";
+import { carryOver, drawRegionCrop, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork,previewRegion,loadImage } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
 import {AtlasAreaFrame} from "../atlas/AtlasAreaFrame";
 import { cleanModel, elevationPath, matchesMapArtwork, resampleElevation } from "@/lib/ek/elevation";
@@ -44,7 +48,8 @@ import { cn } from "@/lib/utils";
 
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange }: {
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, initialRepaint=false }: {
+  initialRepaint?:boolean;
   projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -59,13 +64,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const spanKm=spanOf(parent.id,maps);
   const physical=useQuery({queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm],queryFn:()=>loadDetailPhysical(parent,spanKm),staleTime:0,retry:1});
   const [entryId, setEntryId] = useState<string | null>(presetEntryId ?? null);
-  const entry = lore.find((e) => e.id === entryId);
+  const [repaint,setRepaint]=useState(initialRepaint);
+  const entry = repaint?undefined:lore.find((e) => e.id === entryId);
   const [name, setName] = useState(quick?.name ?? "");
   const [picking, setPicking] = useState(false);
-  const [scale, setScale] = useState(quick?.scale ?? nextScale[parent.scale] ?? "region");
+  const [childScale, setScale] = useState(quick?.scale ?? nextScale[parent.scale] ?? "region");
+  const scale=repaint?parent.scale:childScale;
   const [styleRef, setStyleRef] = useState(parent.style_ref ?? DEFAULT_STYLE_REF);
   const [brief, setBrief] = useState("");
-  const widthKm=(spanKm??physical.data?.spanKm??0)*(rect.x1-rect.x0)||null;
+  const widthKm=cropSpanKm(spanKm??parent.span_km,rect.x1-rect.x0);
   const level=mapDetailLevel(scale,widthKm);
   const isTown = entry?.type==="settlement"&&level==="local";
   const population=entry?.type==="settlement"?settlementLoreDefaults(entry.properties).population:null;
@@ -83,9 +90,54 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const standardSize = sizeForAspect(((rect.x1 - rect.x0) * (parent.width ?? 1)) / ((rect.y1 - rect.y0) * (parent.height ?? 1)));
   const sz=highRes?(SIZE_OPTIONS.find(s=>s.aspect===standardSize.aspect&&s.label.includes("High res"))??standardSize):standardSize;
   const [outW, outH] = sz.size.split("x").map(Number);
-  const unsavedArtLand=isBlankWorld(parent)?features.flatMap(f=>readDrawing(f)??[]).filter(d=>activeVisual(parent)?.terrain?.[d.id]!==landDigest(d)):[];
-  const basisLand=JSON.stringify(unsavedArtLand.map(d=>[d.id,landDigest(d)]));
-  const source=useQuery({queryKey:["detail-drawn-reference",parent.id,parentUrl,basisLand],enabled:!!parentUrl&&unsavedArtLand.length>0,queryFn:async()=>{const im=await loadImage(parentUrl!);const c=document.createElement("canvas");c.width=im.naturalWidth;c.height=im.naturalHeight;const g=c.getContext("2d")!;g.drawImage(im,0,0);for(const d of unsavedArtLand){g.beginPath();d.ring.forEach(([x,y],i)=>i?g.lineTo(x*c.width,y*c.height):g.moveTo(x*c.width,y*c.height));g.closePath();g.fillStyle=DRAW_LAND_FILL;g.fill();}return c.toDataURL("image/png");},staleTime:60_000,gcTime:60_000});
+  const unsavedArtLand=isBlankWorld(parent)?allWorldFeatures.filter(f=>!f.is_secret&&f.valid_from==null&&f.valid_to==null).flatMap(f=>readDrawing(f)??[]).filter(d=>activeVisual(parent)?.terrain?.[d.id]!==landDigest(d)):[];
+  const resolution=kmPerPixel(widthKm,outW);
+  const covered:Record<string,string>={};
+  let repaintIssue=repaint?regionArtworkIssue(parent,rect):null;
+  if(repaint){
+    for(const land of unsavedArtLand){
+      const feature=allWorldFeatures.find(f=>f.id===land.id);
+      const prior=feature?previousDrawingRing(feature,activeVisual(parent)?.terrain?.[land.id]):null;
+      const b=bbox([...land.ring,...(prior??[])]);
+      if(b.x1<=rect.x0||b.x0>=rect.x1||b.y1<=rect.y0||b.y0>=rect.y1)continue;
+      if(b.x0<rect.x0||b.y0<rect.y0||b.x1>rect.x1||b.y1>rect.y1){
+        repaintIssue="Include the full changed coastline in the frame or render that land first.";
+        break;
+      }
+      covered[land.id]=landDigest(land);
+    }
+  }
+  const priorCoasts=unsavedArtLand.flatMap(land=>{
+    const feature=allWorldFeatures.find(f=>f.id===land.id);
+    const ring=feature&&previousDrawingRing(feature,activeVisual(parent)?.terrain?.[land.id]);
+    return ring?[ring]:[];
+  });
+  const basisLand=JSON.stringify([unsavedArtLand.map(d=>[d.id,landDigest(d)]),priorCoasts]);
+  const source=useQuery({
+    queryKey:["detail-drawn-reference",parent.id,parentUrl,basisLand],enabled:!!parentUrl&&unsavedArtLand.length>0,
+    queryFn:async()=>{
+      const im=await loadImage(parentUrl!);
+      const c=document.createElement("canvas");c.width=im.naturalWidth;c.height=im.naturalHeight;
+      try{
+        const g=c.getContext("2d")!;
+        g.drawImage(im,0,0);
+        const path=(ring:Feature["geometry"])=>{
+          g.beginPath();
+          ring.forEach(([x,y],i)=>i?g.lineTo(x*c.width,y*c.height):g.moveTo(x*c.width,y*c.height));
+          g.closePath();
+        };
+        // Retire the previous shoreline in the preview as well as in the render.
+        if(priorCoasts.length&&parent.image_path){
+          const ocean=await loadImage(await signedUrl(parent.image_path));
+          for(const ring of priorCoasts){
+            g.save();path(ring);g.clip();g.drawImage(ocean,0,0,c.width,c.height);g.restore();
+          }
+        }
+        for(const d of unsavedArtLand){path(d.ring);g.fillStyle=DRAW_LAND_FILL;g.fill();}
+        return c.toDataURL("image/png");
+      }finally{c.width=1;}
+    },staleTime:60_000,gcTime:60_000,
+  });
   const sourceUrl=unsavedArtLand.length?source.data??null:parentUrl;
   const areaKey=JSON.stringify([displayArtworkPath(parent),rect,basisLand]);
   const sourcePreview=useQuery({queryKey:["atlas-area-preview",parent.id,areaKey,sz.aspect],enabled:!!sourceUrl,queryFn:()=>previewRegion(sourceUrl!,rect,sz.aspect),staleTime:60_000,gcTime:60_000,retry:1});
@@ -117,19 +169,27 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   }
   const registered=useMemo(()=>{try{return physical.data?cropDetailPhysical(physical.data,rect,registeredCoast.source?.landmasses):{plan:null,warning:"Accepted physical data not available."};}catch(e){return {plan:null,warning:e instanceof Error?e.message:"Could not register physical data."};}},[physical.data,rect,registeredCoast.source]);
   const emptyGeo:LocalGeography={setting:"unknown",elevationM:null,latitude:null,meanTemperatureC:null,coastKm:null,riverKm:null,lakeKm:null};
-  const subjectPoint=safeFeatures.find(f=>f.lore_entry_id===entryId&&f.kind==="marker"&&f.geometry[0]&&f.geometry[0][0]>=rect.x0&&f.geometry[0][0]<=rect.x1&&f.geometry[0][1]>=rect.y0&&f.geometry[0][1]<=rect.y1)?.geometry[0]??[(rect.x0+rect.x1)/2,(rect.y0+rect.y1)/2] as [number,number];
-  const geography=physical.data?localGeography(subjectPoint,physical.data):emptyGeo;
+  const subjectPoint=safeFeatures.find(f=>!!entry&&f.lore_entry_id===entry.id&&f.kind==="marker"&&f.geometry[0]&&f.geometry[0][0]>=rect.x0&&f.geometry[0][0]<=rect.x1&&f.geometry[0][1]>=rect.y0&&f.geometry[0][1]<=rect.y1)?.geometry[0]??[(rect.x0+rect.x1)/2,(rect.y0+rect.y1)/2] as [number,number];
+  const geography=physical.data?localGeography(subjectPoint,physical.data,rect):emptyGeo;
   const plan=isTown&&Number.isInteger(pop)&&pop>0&&pop<=100000000?planDetailedSettlement({population:pop,peoplePerHousehold:household,householdsPerBuilding,economy,water:waterSetting==="auto"?geography.setting:waterSetting,defences}):null;
-  const context=detailContext(inside,lore,entry,geography,!!registeredCoast.guide,scale,widthKm,outW);
+  // Keep intersecting geometry for inheritance. Do not send names or facts
+  // of partially clipped areas/routes whose subjects extend out of view.
+  const localIds=new Set(safeFeatures.filter(f=>f.geometry.every(([x,y])=>x>=rect.x0&&x<=rect.x1&&y>=rect.y0&&y<=rect.y1)).map(f=>f.id));
+  const context=detailContext(inside.filter(f=>localIds.has(f.id.replace(/:\d+$/,""))),lore,entry,geography,!!registeredCoast.guide,scale,widthKm,outW);
   const town=context.context.anchors.find(a=>a.type==="settlement"&&a.code===context.context.focus?.code);
-  const townProblem=entry?.type==="settlement"&&!town?.artwork
+  const townProblem=repaint?repaintIssue:entry?.type==="settlement"&&!town?.artwork
     ? inside.some(f=>f.kind==="marker"&&f.lore_entry_id===entry.id)
       ? "This pin needs a recorded size, population or tier and at least one pixel of map width. Edit the lore or select a smaller area."
       : "Place this town on the map inside the selected area before generating."
     : scale==="settlement"&&entry?.type!=="settlement"?"Choose a town already placed in this area or select a different map scale.":"";
   const placed= new Set(inside.filter(f=>f.kind==="marker").map(f=>f.lore_entry_id));
-  const currentBasis=JSON.stringify({artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
-  const readyToGenerate=!townProblem&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(!entryId||!!entry)&&!!name.trim()&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const masks=isWorld?worldMasks(allWorldFeatures,layers,parent.width??1,parent.height??1).filter(mask=>!mask.loreId||lore.some(e=>e.id===mask.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||parent.realm_id===e.realm_id))):[];
+  const guide=useTerrainPaint(masks,registeredCoast.source,rect,parent.width??1,parent.height??1);
+  const paintSignature=guide.paint?.signature??"empty";
+  const featuresBasis=(list:Feature[])=>JSON.stringify(list.map(f=>[f.id,f.updated_at]).sort());
+  const layersBasis=(list:typeof layers)=>JSON.stringify(list.map(l=>[l.id,l.category,l.visible]).sort());
+  const currentBasis=JSON.stringify({repaint,paintSignature,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
+  const readyToGenerate=!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -150,19 +210,27 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // A previous AI world revision may already contain phantom land.
       // Rebuild its water from the immutable original before taking the
       // crop, and use the same clean reference to constrain the result.
-      let cleanSource=sourceUrl;
+      let cleanSource=sourceUrl,sourceRect=rect;
       if(isWorld&&registeredCoast.source&&parent.image_path){
-        const masks=worldMasks(allWorldFeatures,layers,parent.width??1,parent.height??1).filter(mask=>!mask.loreId||lore.some(e=>e.id===mask.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||parent.realm_id===e.realm_id)));
-        const water=await worldOceanReference(await signedUrl(parent.image_path),registeredCoast.source,masks);
-        cleanSource=await preserveDetailOcean(sourceUrl,water,registeredCoast.source);
+        const water=await worldOceanReference(await signedUrl(parent.image_path),registeredCoast.source,guide.paint?.visible??[],rect);
+        // Isolate both sources before interpolation or compositing. In
+        // particular, the edge of a neighbouring island must not enter the guide.
+        const cut=document.createElement("canvas");
+        cut.width=outW;cut.height=outH;
+        try{
+          const g=cut.getContext("2d");if(!g)throw Error("Could not prepare the selected frame.");
+          drawRegionCrop(await loadImage(sourceUrl),rect,g,outW,outH);
+          cleanSource=await preserveDetailOcean(cut.toDataURL("image/png"),water,coast);
+          sourceRect={x0:0,y0:0,x1:1,y1:1};
+        }finally{cut.width=1;}
       }
-      const {file,preview,guidePreview}=await cropRegion(cleanSource,rect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
+      const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
       setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind", plan ? "settlement" : "region"); form.set("style_ref", styleRef); form.set("size", sz.size);
-      form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(parent.scale==="world")form.set("world_masks","1");
-      form.set("brief", brief); form.set("place_name", name); form.set("place_summary", entry?.summary ?? "");
-      form.set("context", parent.name);form.set("detail_context",JSON.stringify(context.context));
+      form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
+      form.set("brief",brief);
+      form.set("detail_context",JSON.stringify(context.context));
       if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
       let finalUrl:string|null=null;
@@ -181,11 +249,25 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   }
 
   async function accept() {
-    if (!img || !final || !name.trim()||!reviewed||basis!==currentBasis||!artReview?.aspectMatches||!detailLandSafe(artReview?.landRetention)||busy) return;
+    if (!img || !final || (!repaint&&!name.trim())||!reviewed||basis!==currentBasis||!artReview?.aspectMatches||!detailLandSafe(artReview?.landRetention)||busy) return;
     setBusy(true);
     try {
       // Validate all carried markers before saving the new map or any related lore.
       await verifyParentArtwork();
+      if(repaint){
+        if(!parentUrl||repaintIssue)throw Error(repaintIssue??"Reopen the active map.");
+        const [fresh,visibleLayers]=await Promise.all([
+          qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),
+          qc.fetchQuery({...layersQuery(projectId),staleTime:0}),
+        ]);
+        if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))
+          throw Error("The map layers changed. Check the new paint and generate again.");
+        await saveRegionArtwork(parent,parentUrl,img,rect,covered);
+        await qc.invalidateQueries({queryKey:qk.maps(projectId)});
+        toast.success("Area updated. The previous map is in artwork history.");
+        onClose();
+        return;
+      }
       const carriedPreview = carryOver(safeFeatures.filter((f) => !entryId || f.lore_entry_id !== entryId).map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
         const linked = lore.find((e) => e.id === f.lore_entry_id);
         return f.kind === "marker" && linked ? { ...f, ...markerLink(f, linked, layers) } : f;
@@ -250,36 +332,47 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        {!img&&!busy&&<div className="space-y-2">
+          <div role="group" aria-label="Generation destination" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+            {[false,true].map(value=><button key={String(value)} type="button" aria-pressed={repaint===value}
+              className={cn("min-h-11 rounded-md px-2 text-sm font-medium",repaint===value?"bg-background shadow-sm":"text-muted-foreground")}
+              onClick={()=>{setRepaint(value);setReviewed(false);setErr(null);setBasis(null);}}>
+              {value?"Update this map":"New detailed map"}
+            </button>)}
+          </div>
+          <p className="text-xs text-muted-foreground">{repaint?"The frame fits inside your selection. Check its edges before rendering. Earlier artwork stays in history.":"Create a separate close-up linked to this map."}</p>
+        </div>}
         {parentUrl&&!img&&!busy&&<section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
             <span className="font-medium">Area to generate</span><span className="text-muted-foreground">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
           </div>
           <div className="grid min-h-24 place-items-center overflow-hidden rounded-md border bg-canvas">
             {sourcePreview.data?<img src={sourcePreview.data.url} alt="Exact source crop sent to Spark before geography guides" className="max-h-[28dvh] w-full object-contain" draggable={false}/>
-            :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
+            :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError||source.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
           </div>
-          {sourcePreview.isError&&<Button type="button" variant="outline" size="sm" onClick={()=>void sourcePreview.refetch()}>Retry source preview</Button>}
-          <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
+          {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
+          <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?"Orbital terrain":level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
+          {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
           <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame}/>
           {mostlyWater&&<div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2">
             <p>This crop is mostly water. If you intended to generate a continent, fit the nearby landmass or adjust the area first.</p>
             <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
           </div>}
         </section>}
-        <div className="space-y-1.5"><Label>Name</Label>
+        {!repaint&&<div className="space-y-1.5"><Label>Name</Label>
           {entry ? <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><span>{entry.name} <span className="text-muted-foreground">· linked lore</span></span><button onClick={() => setEntryId(null)} className="text-xs text-muted-foreground hover:text-foreground">Unlink</button></div>
             : <><Input placeholder="e.g. Graymarch" value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
               <button type="button" onClick={() => setPicking(!picking)} className="text-xs text-muted-foreground underline">{picking ? "Cancel" : "Or link existing lore"}</button>
               {picking && <EntryPicker entries={lore.filter(e=>e.type!=="settlement"||placed.has(e.id))} onPick={(e) => { setEntryId(e.id); setPicking(false); }} />}</>}
-        </div>
+        </div>}
         {townProblem&&<p role="alert" className="text-xs text-destructive">{townProblem}</p>}
         {!parentUrl && <p role="status" className="text-sm">Waiting for the current artwork…</p>}
-        {quick && !entry && <p className="text-xs text-muted-foreground">This close-up stays linked to its parent map without adding a new lore entry.</p>}
+        {!repaint && quick && !entry && <p className="text-xs text-muted-foreground">This close-up stays linked to its parent map without adding a new lore entry.</p>}
         <details className="space-y-3 rounded-lg border p-3">
           <summary className="cursor-pointer text-sm font-medium">Advanced settings
           </summary>
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5"><Label>Scale</Label><Select value={scale} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-1.5"><Label>Scale</Label><Select value={scale} disabled={repaint} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
           <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={highRes} disabled={busy} onChange={e=>setHighRes(e.target.checked)}/>High resolution</label></div>
         </div>
         <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} parent={parent} parentUrl={parentUrl} /></div>
@@ -300,7 +393,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </div>
         )}
         <div className="space-y-1.5"><Label>Brief <span className="text-muted-foreground">(optional)</span></Label><Textarea rows={2} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
-        {inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
+        {!repaint&&inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {(crop || img || busy) && (
           <div className="space-y-2">
@@ -317,10 +410,10 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         <div className="sticky bottom-0 z-10 flex gap-2 bg-popover py-2">
           {img && final ? <>
             <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
-            <Button className="h-11 flex-1" disabled={busy||!reviewed||basis!==currentBasis||!artReview?.aspectMatches||!detailLandSafe(artReview?.landRetention)} onClick={accept}><Check className="mr-1.5 h-4 w-4" />Use this map</Button>
-          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={generate}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : "Generate detailed map"}</SparkButton>}
+            <Button className="h-11 flex-1" disabled={busy||!reviewed||basis!==currentBasis||!artReview?.aspectMatches||!detailLandSafe(artReview?.landRetention)} onClick={accept}><Check className="mr-1.5 h-4 w-4" />{repaint?"Apply to map":"Use this map"}</Button>
+          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={generate}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
         </div>
-        <p className="text-xs text-muted-foreground">Nothing is saved until you choose “Use this map”. Generated art is approximate until calibrated; accepted physical geography is independent of the art.</p>
+        <p className="text-xs text-muted-foreground">{repaint?"Only pixels inside this frame change when you choose “Apply to map”.":"Nothing is saved until you choose “Use this map”. Generated art is approximate until calibrated."}</p>
       </div>
     </div>
   );

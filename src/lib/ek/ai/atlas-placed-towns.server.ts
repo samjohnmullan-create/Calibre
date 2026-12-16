@@ -3,7 +3,7 @@ import type { clientFromRequest } from "./user-client.server";
 import type { DetailContext } from "../atlas-detail-context";
 import { isCanonical } from "../canon-status";
 import { spanOf } from "../distance";
-import { scaleWidthKm, settlementFootprint } from "../atlas-map-scale";
+import { cropSpanKm, scaleWidthKm, settlementFootprint } from "../atlas-map-scale";
 import { settlementLoreDefaults } from "../settlement";
 import { activeVisual, visualHistory } from "../atlas-visual-revisions";
 import type { MapRow } from "../api";
@@ -29,6 +29,29 @@ export async function artworkSpan(
   return spanOf(map.id, data);
 }
 
+function detailParent(db: Client, project: string, parentId: string) {
+  return db
+    .from("maps")
+    .select("id,parent_map_id,span_km,realm_id")
+    .eq("project_id", project)
+    .eq("id", z.string().uuid().parse(parentId))
+    .maybeSingle();
+}
+
+/** Verify the crop's ground width even when there are no settlement pins. */
+export async function verifiedDetailSpan(
+  db: Client,
+  projectId: string,
+  parentId: string,
+  region: { x0: number; x1: number },
+): Promise<number | null> {
+  const { x0, x1 } = region;
+  if (!(x0 >= 0 && x0 < x1 && x1 <= 1)) throw Error("Invalid crop width.");
+  const { data, error } = await detailParent(db, projectId, parentId);
+  if (error || !data) throw Error("Cannot verify map scale.");
+  return cropSpanKm(await artworkSpan(db, projectId, data), x1 - x0);
+}
+
 // The UI is a preview. Check the saved pin, current public lore and crop again
 // before reserving coins. Never use a client-provided diameter or population.
 export async function verifyDetailTowns(
@@ -38,19 +61,17 @@ export async function verifyDetailTowns(
   crop: string,
   ctx: DetailContext,
   pixels: number,
+  verifiedSpan?: number | null,
 ) {
+  // An uncalibrated parent clears any client-supplied measurement.
+  if (verifiedSpan !== undefined) ctx.widthKm = verifiedSpan ?? undefined;
   const towns = ctx.anchors.filter((a) => a.type === "settlement" && a.artwork);
   if (!towns.length) return null;
   const region = detailCropSchema.parse(JSON.parse(crop));
   const tf = rectToAffine(region);
   const ids = towns.map((t) => z.string().uuid().parse(t.placementId));
   const [source, pins] = await Promise.all([
-    db
-      .from("maps")
-      .select("id,parent_map_id,span_km,realm_id")
-      .eq("project_id", project)
-      .eq("id", z.string().uuid().parse(parentId))
-      .maybeSingle(),
+    detailParent(db, project, parentId),
     db
       .from("map_features")
       .select("id,geometry,lore_entry_id")
@@ -71,10 +92,10 @@ export async function verifyDetailTowns(
       .eq("type", "settlement")
       .eq("is_secret", false)
       .in("id", linked),
-    artworkSpan(db, project, source.data),
+    verifiedSpan === undefined ? artworkSpan(db, project, source.data) : null,
   ]);
   if (entries.error) throw Error("Cannot check settlement lore.");
-  ctx.widthKm = span ? span * (region.x1 - region.x0) : undefined;
+  if (verifiedSpan === undefined) ctx.widthKm = cropSpanKm(span, region.x1 - region.x0) ?? undefined;
   const width = scaleWidthKm(ctx.scale ?? "region", ctx.widthKm);
   let focusPopulation: number | null = null;
   for (const a of towns) {

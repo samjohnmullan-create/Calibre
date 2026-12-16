@@ -14,7 +14,7 @@ import { layerRevision } from "./atlas-layer-model";
 import { isCanonical } from "./canon-status";
 import { isBlankWorld } from "./atlas-blank";
 import { visualHistory } from "./atlas-visual-revisions";
-import { pointInPolygon } from "./geometry";
+import { pointInPolygon, type Pt } from "./geometry";
 import { ringsMeet } from "./world-geology";
 
 export function isDrawn(f: Feature) {
@@ -44,11 +44,37 @@ export function selectableContinents(map: MapRow, lore: LoreEntry[]) {
       isCanonical(e.properties),
   );
 }
-export function drawingLocks(map: MapRow, features: Feature[], layers: Layer[]) {
-  // Even when a user restores the original artwork, its saved revisions still reference these coastlines.
-  const locked = new Set(
-    visualHistory(map)?.revisions.flatMap((r) => Object.keys(r.terrain ?? {})) ?? [],
-  );
+/** A revision protects the identity of a landmass, not the editable coastline. */
+export function renderedDrawingIds(map: MapRow) {
+  return new Set(visualHistory(map)?.revisions.flatMap((r) => Object.keys(r.terrain ?? {})) ?? []);
+}
+
+// Keep the ring the artwork was made against. On repeated edits, the saved
+// drawing may already differ from that ring. Keep the first one per digest.
+// Only geometry is stored, with at most one entry per artwork revision.
+export function previousDrawingRing(feature: Feature, digest?: string): Pt[] | null {
+  if (!digest || feature.is_secret || !isDrawn(feature)) return null;
+  const history = (feature.style as { atlas_draw?: { coasts?: Record<string, unknown> } }).atlas_draw?.coasts;
+  if (!history || !Object.hasOwn(history, digest)) return null;
+  const result = drawLandSchema.shape.ring.safeParse(history[digest]);
+  return result.success ? result.data : null;
+}
+
+export function drawingCoasts(map: MapRow, feature: Feature | undefined, next: DrawLand) {
+  if (!feature) return undefined;
+  const coasts: Record<string, Pt[]> = {};
+  const changed = layerRevision(feature.geometry) !== layerRevision(next.ring);
+  for (const revision of visualHistory(map)?.revisions ?? []) {
+    const digest = revision.terrain?.[feature.id];
+    if (!digest || Object.hasOwn(coasts, digest)) continue;
+    const ring = previousDrawingRing(feature, digest) ?? (changed ? feature.geometry : null);
+    if (ring && layerRevision(ring) !== layerRevision(next.ring)) coasts[digest] = ring;
+  }
+  return Object.keys(coasts).length ? coasts : undefined;
+}
+
+export function drawingLocks(_map: MapRow, features: Feature[], layers: Layer[]) {
+  const locked = new Set<string>();
   const political = new Set(layers.filter((l) => l.category === "political").map((l) => l.id));
   const boundaries = features.filter(
     (f) => f.kind === "area" && f.layer_id && political.has(f.layer_id),
@@ -117,6 +143,7 @@ export function checkDrawings(
   if (!landLayers.length) throw Error("Show and unlock a landmass layer to draw.");
   const allowed = new Set(selectableContinents(map, lore).map((e) => e.id));
   const locked = drawingLocks(map, features, layers);
+  const rendered = renderedDrawingIds(map);
   const ids = new Set(lands.map((l) => l.id));
   if (ids.size !== lands.length) throw Error("Two drawings have the same identifier.");
   for (const f of features.filter(isDrawn)) {
@@ -124,7 +151,9 @@ export function checkDrawings(
       throw Error("Check the saved drawings and unlock their landmass layers before saving.");
     const next = lands.find((l) => l.id === f.id);
     if (locked.has(f.id) && (!next || layerRevision(next.ring) !== layerRevision(f.geometry)))
-      throw Error("Coastlines with borders or rendered artwork are locked.");
+      throw Error("Reconcile this continent’s political boundaries before moving its coast.");
+    if (rendered.has(f.id) && !next)
+      throw Error("A rendered continent can be reshaped but cannot be removed or merged away.");
   }
   const otherLand = features.filter(
     (f) =>
@@ -159,7 +188,7 @@ export async function saveDrawings(qc: QueryClient, map: MapRow, basis: string, 
         geometry: land.ring as never,
         style: {
           ...(!old ? { fill: 0.12 } : old.style),
-          atlas_draw: { version: 1, strokes: land.strokes },
+          atlas_draw: { version: 1, strokes: land.strokes, coasts: drawingCoasts(map, old, land) },
         } as never,
       },
       sort: features.length + i,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronUp } from "lucide-react";
@@ -11,11 +11,13 @@ import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
 import { layerRevision } from "@/lib/ek/atlas-layer-model";
 import { activeVisual, visualHistory, MAX_VISUAL_REVISIONS } from "@/lib/ek/atlas-visual-revisions";
 import { saveVisualArtwork } from "@/lib/ek/atlas-visual-storage";
-import { pointInPolygon } from "@/lib/ek/geometry";
+import { pointInPolygon, type Pt } from "@/lib/ek/geometry";
 import {
   checkDrawings,
   drawingBasis,
   drawingLocks,
+  renderedDrawingIds,
+  previousDrawingRing,
   isDrawn,
   loadDrawingState,
   readDrawing,
@@ -35,6 +37,7 @@ type DrawProps = {
   layers: Layer[];
   lore: LoreEntry[];
   imageUrl: string | null;
+  originalUrl?: string | null;
   selectedId: string | null;
   onClose: () => void;
   onBorders: (id: string) => void;
@@ -49,6 +52,7 @@ export function DrawWorld({
   layers,
   lore,
   imageUrl,
+  originalUrl,
   selectedId,
   onClose,
   onBorders,
@@ -90,6 +94,8 @@ export function DrawWorld({
   const shown = history?.revisions.find((r) => r.id === history.active);
   const rendered = useMemo(() => shown?.terrain ?? {}, [shown]);
   const locked = useMemo(() => drawingLocks(start, features, layers), [start, features, layers]);
+  const retained = useMemo(() => renderedDrawingIds(start), [start]);
+  const previous = useMemo(() => oldShores(features, lands, rendered), [features, lands, rendered]);
   const continents = useMemo(() => selectableContinents(map, lore), [map, lore]);
   const ready = !!active && rendered[active.id] === landDigest(active);
   const disabled = !!busy || draft || changed;
@@ -165,6 +171,7 @@ export function DrawWorld({
             imageUrl,
             lands.filter((l) => l.id !== active.id),
             interpretation,
+            ...(previous.length ? [{ previous, originalUrl }] as const : [] as const),
           ),
         );
         return;
@@ -273,6 +280,8 @@ export function DrawWorld({
             imageUrl={imageUrl}
             rendered={rendered}
             lockedIds={locked}
+            retainedIds={retained}
+            restoredWater={<RestoredWater previous={previous} current={lands} originalUrl={originalUrl} />}
             disabled={!!busy || changed || invalid}
             onDraft={setDraft}
           />
@@ -361,7 +370,7 @@ export function DrawWorld({
                 </select>
                 <span className="text-muted-foreground">
                   {ready ? "Rendered" : dirty ? "Unsaved" : "Charted"}
-                  {locked.has(active.id) ? " · Coast locked" : ""}
+                  {locked.has(active.id) ? " · Coast locked by borders" : retained.has(active.id) ? " · Coast editable" : ""}
                 </span>
                 <span className="text-muted-foreground">
                   {rendered[active.id] &&
@@ -389,7 +398,7 @@ export function DrawWorld({
                   disabled={disabled || invalid || !imageUrl || full}
                   onClick={() => void run("render")}
                 >
-                  {ready ? "Redraw terrain" : "Render terrain"}
+                  {retained.has(active.id) ? "Re-render land" : "Render terrain"}
                 </SparkButton>
                 <span className="w-full text-muted-foreground">
                   {interpretation === "natural" ? "Organic terrain and natural detail. Coastlines and saved water stay fixed." : "Keep painted material shapes closer to the drawing."}
@@ -407,21 +416,46 @@ export function DrawWorld({
   );
 }
 
+/** Restore only retired shoreline pixels. Preserve other land and marine
+ * artwork, including when users restore an older visual revision. */
+function oldShores(features: Feature[], lands: DrawLand[], rendered?: Record<string, string>) {
+  if (!rendered) return [];
+  return lands.flatMap((land) => {
+    const feature = features.find((f) => f.id === land.id);
+    const digest = rendered[land.id];
+    if (!feature || !digest) return [];
+    const ring = previousDrawingRing(feature, digest) ?? feature.geometry;
+    return layerRevision(ring) !== layerRevision(land.ring) ? [ring] : [];
+  });
+}
+
+function RestoredWater({previous, current, originalUrl}: {previous: Pt[][]; current: DrawLand[]; originalUrl?: string | null}) {
+  const id = useId();
+  if (!previous.length || !originalUrl) return null;
+  return <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
+    <defs><mask id={id} maskUnits="userSpaceOnUse" x={0} y={0} width={1} height={1}>
+      {previous.map((ring, i) => <polygon key={i} fill="white" points={ring.join(" ")} />)}
+      {current.map((land) => <polygon key={land.id} fill="black" points={land.ring.join(" ")} />)}
+    </mask></defs>
+    <image href={originalUrl} width={1} height={1} preserveAspectRatio="none" mask={`url(#${id})`} />
+  </svg>;
+}
+
 export function ChartedLand({
   features,
   rendered,
+  originalUrl,
 }: {
   features: Feature[];
   rendered?: Record<string, string>;
+  originalUrl?: string | null;
 }) {
+  const lands = useMemo(() => features.flatMap((f) => readDrawing(f) ?? []), [features]);
+  const previous = useMemo(() => oldShores(features, lands, rendered), [features, lands, rendered]);
   const ref = useRef<HTMLCanvasElement>(null);
   const drawings = useMemo(
-    () =>
-      features.flatMap((f) => {
-        const land = readDrawing(f);
-        return land && rendered?.[f.id] !== landDigest(land) ? [land] : [];
-      }),
-    [features, rendered],
+    () => lands.filter((land) => rendered?.[land.id] !== landDigest(land)),
+    [lands, rendered],
   );
   const textures = useTerrainTextures(
     drawings.length
@@ -435,6 +469,8 @@ export function ChartedLand({
     for (const land of drawings) renderTerrain(ctx, land, textures, rendered?.[land.id]);
   }, [drawings, rendered, textures]);
   return (
+    <>
+    <RestoredWater previous={previous} current={lands} originalUrl={originalUrl} />
     <canvas
       className="pointer-events-none absolute inset-0 size-full"
       ref={ref}
@@ -442,5 +478,6 @@ export function ChartedLand({
       height={960}
       aria-hidden
     />
+    </>
   );
 }

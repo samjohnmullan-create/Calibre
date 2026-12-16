@@ -158,6 +158,16 @@ export function rectToAspect(r: Rect, aspect: number, W: number, H: number): Rec
   return { x0: x0 / W, y0: y0 / H, x1: (x0 + w) / W, y1: (y0 + h) / H };
 }
 
+/** A user-drawn re-render rectangle is an outer limit. Fit a supported
+ * raster inside it, without pulling in pixels beyond either chosen corner. */
+export function aspectInsideSelection(r: Rect, aspect: number, W: number, H: number): Rect {
+  const n = normRect(r);
+  const dx = n.x1 - n.x0, dy = n.y1 - n.y0;
+  const insetX = Math.max(0, (dx - dy * H * aspect / W) / 2);
+  const insetY = Math.max(0, (dy - dx * W / (aspect * H)) / 2);
+  return { x0:n.x0+insetX, y0:n.y0+insetY, x1:n.x1-insetX, y1:n.y1-insetY };
+}
+
 /**
  * Project parent-map shapes into a child map (child = inverse of child→parent transform).
  * Scale rule: keep shapes that touch the child frame; drop areas that swallow the whole frame
