@@ -45,7 +45,7 @@ export const MapViewport = forwardRef<ViewportApi, {
   }, [W, H]);
   const clampK = (k: number) => { const f = fitK(); return Math.min(Math.max(k, f * 0.35), Math.max(f, MAX_PIXEL_ZOOM)); };
 
-  const setView = useCallback((v: View) => { setViewState(v); cbs.current.onViewChange?.(v); }, []);
+  const setView = useCallback((v: View) => { viewRef.current=v; setViewState(v); cbs.current.onViewChange?.(v); }, []);
   const fit = useCallback(() => {
     const n = el.current; if (!n) return; const r = { width: n.clientWidth, height: n.clientHeight };
     const k = fitK();
