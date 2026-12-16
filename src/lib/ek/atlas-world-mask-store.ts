@@ -1,7 +1,7 @@
 import type {QueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
-import {featuresQuery,layersQuery,loreIndexQuery,qk,type Feature,type MapRow} from "./api";
-import {readWorldMask,validWorldMaskStyle,worldMaskType,worldMaskLore,maskLayerName,WORLD_MASK_GROUPS,worldMaskCoast,worldMaskSurface,maskSurfaceAnchor,type WorldMask} from "./atlas-world-masks";
+import {featuresQuery,layersQuery,loreIndexQuery,qk,type Feature,type MapRow,type Layer} from "./api";
+import {readWorldMask,validWorldMaskStyle,worldMaskType,worldMaskLore,maskLayerName,WORLD_MASK_GROUPS,worldMaskCoast,worldMaskSurface,maskSurfaceAnchor,MAX_WORLD_MASK_BATCH,type WorldMask} from "./atlas-world-masks";
 import {displayArtworkPath} from "./atlas-visual-revisions";
 import {loadWorldPlan,loadWater} from "./map-files";
 import {worldPlanPath} from "./world-plan";
@@ -58,6 +58,64 @@ export async function saveWorldMask(qc:QueryClient,map:MapRow,mask:WorldMask){
  const result=old?await supabase.from("map_features").update({...row,updated_at:new Date().toISOString()} as never).eq("project_id",map.project_id).eq("map_id",map.id).eq("id",old.id).eq("updated_at",old.updated_at).select("id").single()
  :await supabase.from("map_features").insert(row as never).select("id").single();
  if(result.error||!result.data)throw Error(result.error?.message??"Could not confirm the saved mask.");
+ await refresh(qc,map);
+}
+
+/** Save one paint session in a single feature insert. Retain stable IDs for
+ * retry and never update a previously persisted stroke during a batch. */
+export async function saveWorldMasks(qc:QueryClient,map:MapRow,masks:readonly WorldMask[]){
+ if(!masks.length)return;
+ if(masks.length>MAX_WORLD_MASK_BATCH||new Set(masks.map(m=>m.id)).size!==masks.length)throw Error("Save a smaller set of terrain strokes.");
+ const {features,layers,lore}=await verified(qc,map);
+ const checked=masks.map(mask=>{
+  const meta=validWorldMaskStyle(mask.meta),type=meta&&worldMaskType(meta.type);
+  if(!meta||!type||mask.legacy||!readWorldMask({id:mask.id,kind:meta.mode==="brush"?"line":"area",geometry:mask.geometry,style:{atlas_world_mask:meta},label:mask.name,lore_entry_id:mask.loreId,layer_id:null,sort:0}))throw Error("Draw a valid terrain mask.");
+  if(meta.mode==="area"&&outlineError(mask.geometry,true))throw Error("Draw a non-intersecting area outline.");
+  if(mask.loreId&&!worldMaskLore(map,lore,type[1]).some(e=>e.id===mask.loreId))throw Error("Choose established public lore from the appropriate world and category.");
+  return {mask,meta,type};
+ });
+ if(checked.some(m=>worldMaskSurface(m.meta.type)!=="both")){
+  const [p,w]=await Promise.all([loadWorldPlan(worldPlanPath(map.project_id,map.id)),loadWater(hydrologyPath(map.project_id,map.id))]);
+  const plan=matchesMapArtwork(p,map.image_path)&&(!p?.elevation.sourceImagePath||p.elevation.sourceImagePath===map.image_path)?p:null;
+  const coast=worldMaskCoast(map,features,layers,plan,matchesMapArtwork(w,map.image_path)?w:plan);
+  if(!coast)throw Error("Register the coastline first.");
+  for(const {mask,meta} of checked)if(worldMaskSurface(meta.type)!=="both"&&!maskSurfaceAnchor(mask,map.width??1,map.height??1,coast))throw Error("One of the terrain strokes no longer overlaps its allowed physical surface.");
+ }
+ const byName=new Map(layers.map(l=>[l.name,l])),groups=new Map<string,Layer>();
+ // Verify every layer before writing any strokes.
+ for(const {type} of checked){
+  const name=maskLayerName(type[1]),group=WORLD_MASK_GROUPS.find(g=>g.id===type[1])!;
+  if(groups.has(name))continue;
+  let layer=byName.get(name);
+  if(layer&&layer.category!==group.category)throw Error("A world mask layer has an incompatible category.");
+  if(layer&&(!layer.visible||layer.locked))throw Error("Show and unlock "+name+" before painting.");
+  if(!layer){
+   const id=await deterministicLayerId(map.project_id,name);
+   const result=await supabase.from("overlay_layers").insert({id,project_id:map.project_id,name,category:group.category,color:type[3],sort:Math.max(0,...layers.map(l=>l.sort+1))+groups.size}).select("*").single();
+   if(result.error||!result.data){await qc.invalidateQueries({queryKey:qk.layers(map.project_id)});throw Error("Layer creation could not be confirmed. Retry saving your strokes.");}
+   layer=result.data;byName.set(name,layer);
+  }
+  if(!layer.visible||layer.locked)throw Error("Show and unlock "+name+" before painting.");
+  groups.set(name,layer);
+ }
+ await qc.invalidateQueries({queryKey:qk.layers(map.project_id)});
+ const existing=new Map(features.map(f=>[f.id,f]));
+ let next=Math.max(0,...features.map(f=>f.sort+1));
+ const rows=checked.flatMap(({mask,meta,type})=>{
+  const layer=groups.get(maskLayerName(type[1]))!,label=mask.loreId?null:mask.name.trim().slice(0,120)||type[2];
+  const old=existing.get(mask.id);
+  if(old){
+   const saved=readWorldMask(old);
+   const same=saved&&saved.layerId===layer.id&&saved.loreId===mask.loreId&&old.label===label&&JSON.stringify(saved.geometry)===JSON.stringify(mask.geometry)&&saved.meta.type===meta.type&&saved.meta.mode===meta.mode&&saved.meta.width===meta.width&&saved.meta.strength===meta.strength&&saved.meta.feather===meta.feather;
+   if(!same)throw Error("A stroke changed while saving. Review the saved masks before retrying.");
+   return []; // The same batch may have succeeded before an interrupted response.
+  }
+  return [{id:mask.id,project_id:map.project_id,map_id:map.id,kind:meta.mode==="brush"?"line":"area",geometry:mask.geometry,style:{atlas_world_mask:meta,color:type[3]},lore_entry_id:mask.loreId,label,layer_id:layer.id,sort:next++,is_secret:false}];
+ });
+ if(rows.length){
+  const result=await supabase.from("map_features").insert(rows as never).select("id");
+  if(result.error||result.data?.length!==rows.length||rows.some(r=>!result.data?.some(x=>x.id===r.id))){await refresh(qc,map);throw Error(result.error?.message??"Could not confirm all terrain strokes. Retry saving.");}
+ }
  await refresh(qc,map);
 }
 export async function removeWorldMask(qc:QueryClient,map:MapRow,id:string){
