@@ -11,6 +11,7 @@ import { plannedLandMask } from "./world-geography";
 import type { WorldPlan } from "./world-plan";
 
 export type Coast = Pick<WorldPlan, "landmasses" | "lakes">;
+export type DetailGeometryGuide = Pick<WorldPlan, "landmasses" | "lakes" | "rivers">;
 const identity: Affine = [1, 0, 0, 0, 1, 0];
 
 // Transform entire rings, including vertices outside this view. The scanline
@@ -20,6 +21,7 @@ export function detailCoast(
   features: readonly Feature[],
   plan: Coast | null,
   transform: Affine = identity,
+  savedWater?: Pick<WorldPlan, "lakes"> | null,
 ): Coast | null {
   const inverse = invertAffine(transform);
   if (!inverse) throw Error("Check the position of this map before restoring water.");
@@ -39,12 +41,31 @@ export function detailCoast(
       .map((f) => project(f.geometry));
     if (!landmasses.length)
       throw Error("Open the rendered world and check its drawn coastline first.");
-    return { landmasses, lakes: [] };
+    return { landmasses, lakes: (savedWater?.lakes ?? plan?.lakes ?? []).map(l => ({ ...l, pts: project(l.pts) })) };
   }
   if (!plan?.landmasses?.length) return null;
   return {
     landmasses: plan.landmasses.map(project),
-    lakes: plan.lakes.map((l) => ({ ...l, pts: project(l.pts) })),
+    lakes: (savedWater?.lakes ?? plan.lakes).map((l) => ({ ...l, pts: project(l.pts) })),
+  };
+}
+
+/** Coast and water guides do not depend on a complete elevation/biome
+ * plan. Keep whole transformed rings so a crop's artificial frame is never
+ * mistaken for a new shoreline. Canvas clips geometry at the frame. */
+export function detailGeometryGuide(
+  coast: Coast | null,
+  water: Pick<WorldPlan, "rivers" | "lakes"> | null | undefined,
+  transform: Affine,
+): DetailGeometryGuide | null {
+  if (!coast && !water) return null;
+  const inverse = invertAffine(transform);
+  if (!inverse) throw Error("Check the position of this area.");
+  const project = (points: Pt[]) => points.map(p => applyAffine(inverse, p));
+  return {
+    landmasses: coast?.landmasses ?? [],
+    lakes: coast?.lakes ?? (water?.lakes ?? []).map(l => ({ ...l, pts: project(l.pts) })),
+    rivers: (water?.rivers ?? []).map(r => ({ ...r, pts: project(r.pts) })),
   };
 }
 
@@ -186,13 +207,11 @@ async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow
     if (error) throw Error("Could not read the parent coastline.");
     features = data as unknown as Feature[];
   }
-  const physical = isBlankWorld(parent)
-    ? null
-    : await loadDetailPhysical(parent, spanOf(parent.id, maps));
+  const physical = await loadDetailPhysical(parent, spanOf(parent.id, maps));
   const plan = physical?.plan
     ? { ...physical.plan, lakes: physical.water?.lakes ?? physical.plan.lakes }
     : null;
-  const coast = detailCoast(parent, features, plan, tf);
+  const coast = detailCoast(parent, features, plan, tf, physical.water);
   return { coast, tf, image, base };
 }
 export async function previewRestoredOcean(child: MapRow, parent: MapRow, maps: MapRow[]) {

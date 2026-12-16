@@ -1,5 +1,5 @@
 import { ringsMeet } from "./world-geology";
-import type { Feature, LoreEntry } from "./api";
+import type { Feature, LoreEntry, MapRow } from "./api";
 import { isCanonical } from "./canon-status";
 import { bbox, pointInPolygon, type Pt, type Rect } from "./geometry";
 
@@ -130,4 +130,11 @@ export function overlapsRenderedLand(
       f.geometry.length >= 3 &&
       ringsMeet(frame, f.geometry),
   );
+}
+
+/** A newly generated close-up is its own artwork. Do not automatically
+ * cover the parent continent with an unapproved AI image. The parent
+ * artwork review handles deliberate blending. Imported maps retain insets. */
+export function showChildArtworkOnParent(child: Pick<MapRow, "generated">) {
+  return !child.generated;
 }

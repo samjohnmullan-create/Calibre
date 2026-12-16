@@ -208,7 +208,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       catch{return new Response("A settlement pin, its lore or the map scale changed. Reopen this area before generating.",{status:409});}
     }
     parts.push(
-      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep every shoreline, island, river, mountain and forest in place.",
+      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep every shoreline, island, river, mountain and forest in place. Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):ATLAS_TERRAIN_ONLY,
       placeName && "Area name for context only: "+placeName,

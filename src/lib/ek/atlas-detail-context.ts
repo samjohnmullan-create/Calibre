@@ -86,20 +86,21 @@ export function localGeography(p:Pt,physical:DetailPhysical):LocalGeography{
  const setting:LocalGeography["setting"]=inLake?"lake":land===false?"offshore":coastKm!==null&&coastKm<=8?"coastal":riverKm!==null&&riverKm<=3?"river":lakeKm!==null&&lakeKm<=3?"lake":land===true&&coastKm!==null?"inland":"unknown";
  return {setting,elevationM,latitude:latitude===null?null:Math.round(latitude*100)/100,meanTemperatureC:latitude===null||elevationM===null?null:Math.round(temperatureC(latitude,elevationM)*10)/10,coastKm,riverKm,lakeKm};
 }
-export function cropDetailPhysical(physical:DetailPhysical,rect:Rect):{plan:WorldPlan|null;warning:string|null}{
+export function cropDetailPhysical(physical:DetailPhysical,rect:Rect,drawnLand?:Pt[][]):{plan:WorldPlan|null;warning:string|null}{
  const {plan,water,elevation,latitudes,spanKm}=physical;
- if(!plan?.landmasses?.length||!elevation||!latitudes)return {plan:null,warning:"No complete accepted physical plan is available. Use the parent artwork as reference; inherited terrain may be approximate."};
- const tf=rectToAffine(rect),landmasses=plan.landmasses.flatMap(g=>clipDetailGeometry(g,"area",tf));
+ const sourceLand=plan?.landmasses?.length?plan.landmasses:drawnLand;
+ if(!sourceLand?.length||!elevation||!latitudes)return {plan:null,warning:"No complete accepted physical plan is available. Registered coastlines and water can still guide artwork; inherited elevation may be approximate."};
+ const tf=rectToAffine(rect),landmasses=sourceLand.flatMap(g=>clipDetailGeometry(g,"area",tf));
  if(!landmasses.length)return {plan:null,warning:"The selected crop contains no recorded permanent land. Review its location before generating."};
- const rivers=(water?.rivers??plan.rivers).flatMap(r=>clipDetailGeometry(r.pts,"line",tf).map(pts=>({name:r.name,pts})));
- const lakes=(water?.lakes??plan.lakes).flatMap(r=>clipDetailGeometry(r.pts,"area",tf).map(pts=>({name:r.name,pts})));
- const biomes=plan.biomes.flatMap(r=>clipDetailGeometry(r.pts,"area",tf).map(pts=>({...r,pts})));
+ const rivers=(water?.rivers??plan?.rivers??[]).flatMap(r=>clipDetailGeometry(r.pts,"line",tf).map(pts=>({name:r.name,pts})));
+ const lakes=(water?.lakes??plan?.lakes??[]).flatMap(r=>clipDetailGeometry(r.pts,"area",tf).map(pts=>({...r,pts})));
+ const biomes=(plan?.biomes??[]).flatMap(r=>clipDetailGeometry(r.pts,"area",tf).map(pts=>({...r,pts})));
  const model=resampleElevation(elevation,tf);
  if(!model)return {plan:null,warning:"Elevation could not be inherited for this crop."};
  const candidate={version:1 as const,landmasses,rivers,lakes,biomes,elevation:model,
   latitudes:{...latitudes,north:latAt(latitudes,rect.y0),south:latAt(latitudes,rect.y1)},
   spanKm:spanKm?spanKm*(rect.x1-rect.x0):null,
-  customBiomes:plan.customBiomes,seasonalClimate:plan.seasonalClimate};
+  customBiomes:plan?.customBiomes,seasonalClimate:plan?.seasonalClimate};
  // Do not silently simplify a physical boundary or drop water when the
  // existing file schema cannot represent it. Parent remains authoritative.
  const parsed=worldPlanInputSchema.safeParse(candidate);
@@ -183,4 +184,17 @@ export function detailCoastAgreement(expected:Uint8Array,actual:Uint8Array){
  for(let i=0;i<expected.length;i++)if(expected[i]){land++;if(actual[i])landMatch++;}else{water++;if(!actual[i])waterMatch++;}
  if(Math.min(land,water)<expected.length*.04)return null;
  return Math.round((landMatch/land+waterMatch/water)*50);
+}
+
+/** A crop wholly inside a continent has no sea pixels, so balanced coast
+ * agreement is inconclusive. Measure the retained land independently. */
+export const MIN_DETAIL_LAND_RETENTION = 80;
+export function detailLandRetention(expected: Uint8Array, actual: Uint8Array): number | null {
+ if(expected.length!==actual.length||!expected.length)return null;
+ let land=0,match=0;
+ for(let i=0;i<expected.length;i++)if(expected[i]){land++;if(actual[i])match++;}
+ return land<8?null:Math.round(match*100/land);
+}
+export function detailLandSafe(retention: number | null | undefined) {
+ return retention==null||retention>=MIN_DETAIL_LAND_RETENTION;
 }

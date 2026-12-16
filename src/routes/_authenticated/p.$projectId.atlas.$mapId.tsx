@@ -54,7 +54,7 @@ import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
 import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "@/lib/ek/atlas-placement-history";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
-import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand } from "@/lib/ek/atlas-zoom";
+import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent } from "@/lib/ek/atlas-zoom";
 import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
 import { isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
@@ -1513,7 +1513,7 @@ function Overlay({ incorporatedChildren, grid, visibleRect, parentGrid, placemen
         const cov = coverageOf(c)!; const ctr = centroid(cov);
         const m = transformOf(c); const bp = kidBannerOf?.(c);
         return <g key={c.id}>
-          {m && !suppressAreaFills && !incorporatedChildren.has(c.id) && <ChildInset map={c} m={m} W={W} H={H} />}
+          {m && !suppressAreaFills && !incorporatedChildren.has(c.id) && showChildArtworkOnParent(c) && <ChildInset map={c} m={m} W={W} H={H} />}
           <polygon points={cov.map(P).join(" ")} fill="none" className="stroke-foreground/40" strokeWidth={1} strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />
           {bp && <MapBanner path={bp} name={c.name} x={ctr[0] * W - 16 * s} y={ctr[1] * H - 46 * s} size={32 * s} />}
           <text x={ctr[0] * W} y={ctr[1] * H} textAnchor="middle" fontSize={13 * s} className="font-display" fill="white" letterSpacing={1.5 * s} style={{ paintOrder: "stroke" }} stroke="rgba(0,0,0,.7)" strokeWidth={3.5 * s}>{c.name}</text>

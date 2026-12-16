@@ -5,7 +5,7 @@ import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles
 import { toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
 import type { MapGrid } from "@/lib/ek/map-grid";
-import {clippedDetailFeatures,detailCoastAgreement,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
+import {clippedDetailFeatures,detailCoastAgreement,detailLandRetention,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
 import type {WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
@@ -105,7 +105,7 @@ export async function annotateMap(url: string, max: number, a: MapAnnotation): P
 }
 
 /** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
-export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:WorldPlan|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
+export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:Pick<WorldPlan,"landmasses"|"lakes"|"rivers">|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
   const img = await loadImage(url);
   const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement("canvas"); c.width = outW; c.height = outH;
@@ -128,6 +128,7 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
   }
   const guidePreview=c.toDataURL("image/jpeg",.9);
   const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));
+  c.width = 1;
   return { file: new File([blob], "region.png", { type: "image/png" }), preview,guidePreview };
 }
 
@@ -176,11 +177,21 @@ export function carryOver(parentFeatures: Feature[], m: Affine, childMapId: stri
  const now=new Date().toISOString();
  return clippedDetailFeatures(parentFeatures,m).map(f=>({...f,id:crypto.randomUUID(),map_id:childMapId,layer_id:f.layer_id??layerFallback,created_at:now,updated_at:now}));
 }
-export async function reviewDetailArtwork(url:string,plan:WorldPlan|null,aspect:number){
- const img=await loadImage(url),w=Math.max(2,Math.round(256*Math.min(1,aspect))),h=Math.max(2,Math.round(256*Math.min(1,1/aspect)));
+export async function reviewDetailArtwork(url:string,plan:Pick<WorldPlan,"landmasses"|"lakes">|null,aspect:number,reference?:string){
+ const [img,original]=await Promise.all([loadImage(url),reference?loadImage(reference):Promise.resolve(null)]),w=Math.max(2,Math.round(256*Math.min(1,aspect))),h=Math.max(2,Math.round(256*Math.min(1,1/aspect)));
  const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d");if(!g)throw Error("Cannot inspect detail artwork.");
  g.drawImage(img,0,0,w,h);
- return {aspectMatches:Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/aspect))<.04,coastAgreement:plan?.landmasses?.length?detailCoastAgreement(plannedLandMask(plan,w,h),artworkLandMask(g.getImageData(0,0,w,h).data,w,h)):null};
+ try {
+  const expected=plan?.landmasses?.length?plannedLandMask(plan,w,h):null;
+  const actual=expected?artworkLandMask(g.getImageData(0,0,w,h).data,w,h):null;
+  let landRetention=expected&&actual?detailLandRetention(expected,actual):null;
+  // Colour classification is unreliable for some stylised maps. Only enforce
+  // retention when the registered land is recognisable in the source crop.
+  if(expected&&original){g.clearRect(0,0,w,h);g.drawImage(original,0,0,w,h);const baseline=detailLandRetention(expected,artworkLandMask(g.getImageData(0,0,w,h).data,w,h));if(baseline==null||baseline<80)landRetention=null;}
+  return {aspectMatches:Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/aspect))<.04,
+   coastAgreement:expected&&actual?detailCoastAgreement(expected,actual):null,
+   landRetention};
+ } finally {c.width=1;}
 }
 
 /** Outline landmasses on a map image in the browser (coastline trace on a ~720px copy for coast-hugging outlines). */

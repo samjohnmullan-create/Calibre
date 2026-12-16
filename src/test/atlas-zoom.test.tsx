@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AtlasZoomActions } from "@/components/ek/atlas/AtlasZoomActions";
-import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand } from "@/lib/ek/atlas-zoom";
+import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent } from "@/lib/ek/atlas-zoom";
 import type { MapRow } from "@/lib/ek/api";
 import type { Pt } from "@/lib/ek/geometry";
 
@@ -116,4 +116,10 @@ it("offers close-ups of rendered coastline, including narrow inlets, and skips u
   expect(overlapsRenderedLand(view, [area])).toBe(false);
   expect(overlapsRenderedLand(view, [area], { other: "v1" })).toBe(false);
   expect(overlapsRenderedLand(view, [{ ...area, is_secret: true }], terrain)).toBe(false);
+});
+
+
+it("keeps generated close-up artwork separate from its parent until an explicit reconciliation",()=>{
+ expect(showChildArtworkOnParent({generated:true})).toBe(false);
+ expect(showChildArtworkOnParent({generated:false})).toBe(true);
 });
