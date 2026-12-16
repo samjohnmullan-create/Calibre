@@ -1,6 +1,6 @@
 import {expect, it, vi} from "vitest";
 import type {MapRow, Feature, Layer} from "@/lib/ek/api";
-import {landDigest, type DrawLand} from "@/lib/ek/atlas-drawing";
+import {landDigest, strokesOnLand, type DrawLand} from "@/lib/ek/atlas-drawing";
 import {drawingCoasts, previousDrawingRing, checkDrawings} from "@/lib/ek/atlas-drawing-store";
 import {retiredLandStrip} from "@/lib/ek/ai/atlas-draw-render";
 
@@ -46,4 +46,13 @@ it("restores vacated pixels only and keeps islands and untouched open ocean",()=
   const island:DrawLand={...land,id:"other",ring:[[.65,.45],[.75,.45],[.75,.55],[.65,.55]]};
   const strip=retiredLandStrip([land.ring],[edit,island],100,50,20,10);
   expect([20,60,70,85].map(x=>strip[5*100+x])).toEqual([0,1,0,0]);
+});
+
+it("drops old brush edges beyond an edited coast while retaining through-strokes",()=>{
+  const painted:DrawLand={...edit,strokes:[
+    {brush:"beach",points:[[.56,.45]],width:.1},
+    {brush:"river",points:[[.02,.45],[.8,.45]],width:.01},
+    {brush:"forest",points:[[.3,.3]],width:.05}
+  ]};
+  expect(strokesOnLand(painted).map(s=>s.brush)).toEqual(["river","forest"]);
 });

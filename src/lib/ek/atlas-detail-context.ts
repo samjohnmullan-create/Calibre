@@ -159,7 +159,8 @@ export function detailContext(features:readonly Feature[],entries:readonly LoreE
   guides.push({anchor:{code:"A"+(guides.length+1),name:name.slice(0,120),type:(entry?.type??"annotation").slice(0,80),kind:f.kind as DetailAnchor["kind"],point:clean(point),summary:(entry?.summary??"").slice(0,300),facts:facts(entry,entry?.type==="settlement"?10:6),artwork,...(footprint?{footprint,placementId:f.id.replace(/:0$/,""),entryVersion:entry?.updated_at}:{})},geometry:f.geometry});
  }
  const context:DetailContext={version:1,scale,widthKm:widthKm??undefined,
-  focus:focus&&focusCode?{name:focus.name.slice(0,120),type:focus.type.slice(0,80),artwork:true,code:focusCode}:undefined,
+  focus:focus&&focusCode?{name:focus.name.slice(0,120),type:focus.type.slice(0,80),artwork:true,code:focusCode}:
+   focus?.type==="settlement"?{name:"",type:"settlement",artwork:false}:undefined,
   subject:focusCode?facts(focus,12):[],anchors:guides.map(g=>g.anchor),omitted:Math.max(0,seen.size-guides.length),geography,registeredPhysical};
  // Cap actual serialized payload; each complete anchor stays intact.
  while(JSON.stringify(context).length>18000&&guides.length){guides.pop();context.anchors=guides.map(g=>g.anchor);context.omitted++;}

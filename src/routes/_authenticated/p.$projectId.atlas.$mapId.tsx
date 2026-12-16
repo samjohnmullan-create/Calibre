@@ -49,7 +49,7 @@ import { qk } from "@/lib/ek/api";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useFeatures, useLayers, useLoreIndex, useMaps, useMyRole, useRelationships, useSignedUrl, type Feature, type MapRow } from "@/lib/ek/api";
 import { FieldGuideButton } from "@/components/ek/FieldGuide";
-import { projectIntoChild, projectIntoParent, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, type Pt, type Rect } from "@/lib/ek/geometry";
+import { projectIntoChild, projectIntoParent, bbox, centroid, invertAffine, pointInPolygon, rectToAspect, aspectInsideSelection, type Pt, type Rect } from "@/lib/ek/geometry";
 import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
 import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "@/lib/ek/atlas-placement-history";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
@@ -937,7 +937,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   function openDetail(r: Rect, entryId: string | null = null, repaint = false) {
     const a = sizeForAspect(((r.x1 - r.x0) * W) / Math.max(1e-6, (r.y1 - r.y0) * H)).aspect;
     if(!canReadSecrets||mode!=="edit"||!url||elev.drafts.elevation||elev.drafts.water){toast.info("Finish terrain drafts and switch to edit mode before generating detail.");return;}
-    const rect=rectToAspect(r, a, W, H);
+    const rect=repaint?aspectInsideSelection(r,a,W,H):rectToAspect(r,a,W,H);
     if(blank&&!repaint&&(!visualUrl||!overlapsRenderedLand(rect,visible,visual?.terrain))){toast.info("Render terrain in this area before generating a close-up.");return;}
     setDetail({ rect, entryId, repaint }); setSelected(null);setCommandsOpen(false);
   }

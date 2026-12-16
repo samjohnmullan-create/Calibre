@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {aspectInsideSelection} from "@/lib/ek/geometry";
 import type { MapRow } from "@/lib/ek/api";
 import { appendVisual } from "@/lib/ek/atlas-visual-revisions";
 import { regionArtworkIssue, regionPixelBounds, saveRegionArtwork } from "@/lib/ek/atlas-repaint";
@@ -74,4 +75,16 @@ describe("re-render a region on the current map", () => {
     await expect(saveRegionArtwork(parent, "active", "new", crop)).rejects.toThrow(/fit/);
     expect(f.save).not.toHaveBeenCalled();
   });
+});
+
+it("fits the supported output entirely inside two selected corners",()=>{
+  const raw={x0:.12,y0:.25,x1:.93,y1:.65};
+  for(const aspect of [1,1.5,2/3]){
+    const frame=aspectInsideSelection(raw,aspect,3840,1920);
+    expect(frame.x0).toBeGreaterThanOrEqual(raw.x0);
+    expect(frame.y0).toBeGreaterThanOrEqual(raw.y0);
+    expect(frame.x1).toBeLessThanOrEqual(raw.x1);
+    expect(frame.y1).toBeLessThanOrEqual(raw.y1);
+    expect(2*(frame.x1-frame.x0)/(frame.y1-frame.y0)).toBeCloseTo(aspect);
+  }
 });

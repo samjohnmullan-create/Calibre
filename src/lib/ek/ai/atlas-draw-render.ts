@@ -1,6 +1,6 @@
 import type { MapRow } from "../api";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
-import { landDigest, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
+import { landDigest, strokesOnLand, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
 import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
 import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt } from "../geometry";
@@ -161,6 +161,7 @@ export async function renderDrawLand(
     rivers: physical.water.rivers.filter((river) => river.width !== undefined),
     lakes: physical.water.lakes.filter((lake) => lake.painted),
   };
+  const renderLand = {...land, strokes:strokesOnLand(land)};
   const preserve = (brush: Brush) => preserveTerrainBrush(brush, interpretation);
   const hasCorrection = land.strokes.some((stroke) => preserve(stroke.brush));
   // Later brushes must still mask any earlier sand/water correction. If no
@@ -176,7 +177,7 @@ export async function renderDrawLand(
     // land.ring. Never provide surrounding islands as style or terrain cues.
     guide.fillStyle = "#235e7c";
     guide.fillRect(0, 0, 2048, 1024);
-    paintPhysicalGuide(guide, land, physical, map.span_km);
+    paintPhysicalGuide(guide, renderLand, physical, map.span_km);
     if (physical.elevation) form.set("relief_guide", "1");
     if (physical.water) form.set("water_guide", "1");
     const blob = await new Promise<Blob | null>((resolve) =>
@@ -205,7 +206,7 @@ export async function renderDrawLand(
     // Allocate and prepare corrections before the paid request.
     if (hasCorrection) {
       material = context(2048, 1024);
-      paintAuthoredMaterials(material, land, textures, preserve);
+      paintAuthoredMaterials(material, renderLand, textures, preserve);
     }
     base.drawImage(active, 0, 0);
     if (edit && water) restoreRetiredLand(base, water, edit.previous, [land, ...others]);

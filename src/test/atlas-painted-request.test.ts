@@ -4,13 +4,13 @@ import { imageSize } from "image-size";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 import { encodeAtlasPng } from "@/lib/ek/ai/atlas-geography-png.server";
 
-const { generate } = vi.hoisted(() => ({ generate: vi.fn() }));
+const { generate,reserve } = vi.hoisted(() => ({ generate: vi.fn(),reserve:vi.fn(async()=>"ledger") }));
 vi.mock("@/lib/ek/ai/openrouter-artwork.server", () => ({
   generateOpenRouterArtwork: generate,
   ArtworkProviderError: class extends Error {},
 }));
 vi.mock("@/lib/ek/ai/coins.server", () => ({
-  reserveCoins: async () => "ledger", refundCoins: vi.fn(),
+  reserveCoins: reserve, refundCoins: vi.fn(),
   sparkModeOf: async () => "lite", userTier: async () => 3,
 }));
 vi.mock("@/lib/ek/ai/atlas-physical-context.server", () => ({
@@ -60,7 +60,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh") {
+async function render(kind: "region" | "refresh",stale=false) {
+  reserve.mockClear();
   generate.mockReset().mockResolvedValue(new Response("mock artwork"));
   const region = kind === "region";
   const body = new FormData();
@@ -68,6 +69,7 @@ async function render(kind: "region" | "refresh") {
   body.set("project_id", project.id);
   body.set("map_id", parent.id);
   body.set("world_masks", "1");
+  if(stale)body.set("paint_signature","old-paint");
   body.set("style_ref", "builtin:satellite");
   body.set("size", region ? "1024x1024" : "2048x1024");
   if (region) {
@@ -90,6 +92,13 @@ async function render(kind: "region" | "refresh") {
   const result = await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map", {
     method: "POST", body,
   }));
+  if(stale){
+    expect(result.status).toBe(409);
+    expect(await result.text()).toMatch(/terrain paint changed/);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    return {prompt:"",guideBytes:new Uint8Array()};
+  }
   expect(result.status, await result.text()).toBe(200);
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
@@ -118,4 +127,9 @@ it("uses the saved crop scale without towns and excludes outside masks and ambie
   // Removing out-of-frame paint must leave both provider inputs identical.
   strokes = [paint("forest", 0.375)];
   expect(await render("region")).toEqual({ prompt, guideBytes });
+});
+
+it("blocks changed paint before reserving coins or requesting an image",async()=>{
+  await render("region",true);
+  await render("refresh",true);
 });

@@ -6,7 +6,7 @@ import { rulesToPrompt, type StyleRules } from "../map-styles";
 import { z } from "zod";
 import { imageSize } from "image-size";
 import type { clientFromRequest } from "./user-client.server";
-import { drawLandSchema, landDigest, type DrawLand } from "../atlas-drawing";
+import { drawLandSchema, landDigest, strokesOnLand, type DrawLand } from "../atlas-drawing";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
 import { cropSpanKm, scaleWidthKm, mapDetailLevel, orbitalTerrainPrompt } from "../atlas-map-scale";
 import { ATLAS_FINAL_MAX_BYTES } from "../atlas-final-artwork";
@@ -173,7 +173,8 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   // A small island can have a local crop even when its parent is a world map.
   const level = widthKm ? mapDetailLevel("region", widthKm) : "wide";
   const materials = satellite && level === "wide" ? orbitalMaterial : materialDetail;
-  const brushes = [...new Set(land.strokes.map((s) => s.brush))].filter((b) => b !== "erase");
+  const strokes=strokesOnLand(land);
+  const brushes = [...new Set(strokes.map((s) => s.brush))].filter((b) => b !== "erase");
   const legend = brushes
     .map((b) => DRAW_BRUSH_COLOURS[b] + " = " + (materials[b] ?? TERRAIN_LABELS[b].toLowerCase()))
     .join(", ");
@@ -242,7 +243,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
       (natural
         ? "Keep painted beaches visibly sandy in the marked coastal area, but interpret their shapes as actual beaches: vary the width and colour naturally, feather the inland edge, and make the sand, vegetation and coastline transitions coherent. Do not erase the beach."
         : "Keep painted beaches visibly sandy across their exact brush footprint, not merely an invisible coastline line. Do not replace them with grass, rock or water."),
-    land.strokes.some((s) => s.feather) &&
+    strokes.some((s) => s.feather) &&
       (natural
         ? "Feathered guide colours indicate broad ecological transitions, not gradients to copy. Build irregular ecotones with natural land-cover changes."
         : "Blended guide colours are feathered transitions between adjoining materials. Match their softness and extent without introducing a third biome."),

@@ -107,8 +107,37 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       covered[land.id]=landDigest(land);
     }
   }
-  const basisLand=JSON.stringify(unsavedArtLand.map(d=>[d.id,landDigest(d)]));
-  const source=useQuery({queryKey:["detail-drawn-reference",parent.id,parentUrl,basisLand],enabled:!!parentUrl&&unsavedArtLand.length>0,queryFn:async()=>{const im=await loadImage(parentUrl!);const c=document.createElement("canvas");c.width=im.naturalWidth;c.height=im.naturalHeight;const g=c.getContext("2d")!;g.drawImage(im,0,0);for(const d of unsavedArtLand){g.beginPath();d.ring.forEach(([x,y],i)=>i?g.lineTo(x*c.width,y*c.height):g.moveTo(x*c.width,y*c.height));g.closePath();g.fillStyle=DRAW_LAND_FILL;g.fill();}return c.toDataURL("image/png");},staleTime:60_000,gcTime:60_000});
+  const priorCoasts=unsavedArtLand.flatMap(land=>{
+    const feature=allWorldFeatures.find(f=>f.id===land.id);
+    const ring=feature&&previousDrawingRing(feature,activeVisual(parent)?.terrain?.[land.id]);
+    return ring?[ring]:[];
+  });
+  const basisLand=JSON.stringify([unsavedArtLand.map(d=>[d.id,landDigest(d)]),priorCoasts]);
+  const source=useQuery({
+    queryKey:["detail-drawn-reference",parent.id,parentUrl,basisLand],enabled:!!parentUrl&&unsavedArtLand.length>0,
+    queryFn:async()=>{
+      const im=await loadImage(parentUrl!);
+      const c=document.createElement("canvas");c.width=im.naturalWidth;c.height=im.naturalHeight;
+      try{
+        const g=c.getContext("2d")!;
+        g.drawImage(im,0,0);
+        const path=(ring:Feature["geometry"])=>{
+          g.beginPath();
+          ring.forEach(([x,y],i)=>i?g.lineTo(x*c.width,y*c.height):g.moveTo(x*c.width,y*c.height));
+          g.closePath();
+        };
+        // Retire the previous shoreline in the preview as well as in the render.
+        if(priorCoasts.length&&parent.image_path){
+          const ocean=await loadImage(await signedUrl(parent.image_path));
+          for(const ring of priorCoasts){
+            g.save();path(ring);g.clip();g.drawImage(ocean,0,0,c.width,c.height);g.restore();
+          }
+        }
+        for(const d of unsavedArtLand){path(d.ring);g.fillStyle=DRAW_LAND_FILL;g.fill();}
+        return c.toDataURL("image/png");
+      }finally{c.width=1;}
+    },staleTime:60_000,gcTime:60_000,
+  });
   const sourceUrl=unsavedArtLand.length?source.data??null:parentUrl;
   const areaKey=JSON.stringify([displayArtworkPath(parent),rect,basisLand]);
   const sourcePreview=useQuery({queryKey:["atlas-area-preview",parent.id,areaKey,sz.aspect],enabled:!!sourceUrl,queryFn:()=>previewRegion(sourceUrl!,rect,sz.aspect),staleTime:60_000,gcTime:60_000,retry:1});
@@ -308,10 +337,10 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             {[false,true].map(value=><button key={String(value)} type="button" aria-pressed={repaint===value}
               className={cn("min-h-11 rounded-md px-2 text-sm font-medium",repaint===value?"bg-background shadow-sm":"text-muted-foreground")}
               onClick={()=>{setRepaint(value);setReviewed(false);setErr(null);setBasis(null);}}>
-              {value?"Re-render this area":"New detailed map"}
+              {value?"Update this map":"New detailed map"}
             </button>)}
           </div>
-          <p className="text-xs text-muted-foreground">{repaint?"Update this frame on the current map. Review it first and restore earlier artwork from history.":"Create a separate close-up linked to this map."}</p>
+          <p className="text-xs text-muted-foreground">{repaint?"The frame fits inside your selection. Check its edges before rendering. Earlier artwork stays in history.":"Create a separate close-up linked to this map."}</p>
         </div>}
         {parentUrl&&!img&&!busy&&<section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -319,9 +348,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </div>
           <div className="grid min-h-24 place-items-center overflow-hidden rounded-md border bg-canvas">
             {sourcePreview.data?<img src={sourcePreview.data.url} alt="Exact source crop sent to Spark before geography guides" className="max-h-[28dvh] w-full object-contain" draggable={false}/>
-            :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
+            :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError||source.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
           </div>
-          {sourcePreview.isError&&<Button type="button" variant="outline" size="sm" onClick={()=>void sourcePreview.refetch()}>Retry source preview</Button>}
+          {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
           <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?"Orbital terrain":level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
           {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
           <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame}/>
@@ -364,7 +393,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </div>
         )}
         <div className="space-y-1.5"><Label>Brief <span className="text-muted-foreground">(optional)</span></Label><Textarea rows={2} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
-        {inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
+        {!repaint&&inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {(crop || img || busy) && (
           <div className="space-y-2">
