@@ -10,6 +10,7 @@ type Placement = { geometry: unknown; style: unknown; layer_id: string | null };
 const whole = { x0: 0, y0: 0, x1: 1, y1: 1 };
 const prefixes: Record<StampGroup, string> = {
   terrain: "",
+  satellite: "Satellite / ",
   biomes: "Biome / ",
   fantasy: "Fantasy / ",
   structures: "Structure / ",
@@ -103,20 +104,30 @@ export async function terrainStampPrompt(
       total <= 256 ? places.length : 1 + Math.floor(((256 - groups.size) * places.length) / total);
     return [
       label,
-      places.filter(
-        (_, i) =>
-          Math.floor((i * count) / places.length) !== Math.floor(((i - 1) * count) / places.length),
-      ),
+      places
+        .filter(
+          (_, i) =>
+            Math.floor((i * count) / places.length) !== Math.floor(((i - 1) * count) / places.length),
+        )
+        // On very dense guides, sub-0.1% precision is ample and keeps all
+        // registered semantic labels in the prompt budget.
+        .map((placement) =>
+          groups.size > 128
+            ? placement.map((n, i) => (i < 2 ? +n.toFixed(3) : n))
+            : placement,
+        ),
     ];
   });
   return [
-    "Registered terrain. Each group lists [x,y,relative prominence] in this image, normalized from top left. Match these positions and preserve coastlines, rivers and elevation.",
+    "Registered terrain: each group lists [x,y,relative prominence], normalized from top left. Preserve positions, coastlines, rivers and elevation.",
     rotated &&
-      "An optional fourth value is clockwise rotation in degrees from the original overhead view. A bridge runs north to south at zero degrees.",
+      "Optional fourth value: clockwise rotation in degrees. A bridge runs north to south at zero degrees.",
+    subjects.has("satellite") &&
+      "Blend satellite landforms into soil and relief, preserving the actual heightfield and coastline. Deltas and tidal flats must fit existing waterways; do not invent rivers or lakes.",
     subjects.has("biomes") &&
-      "Blend each biome into the local vegetation, soil and relief. Merge nearby matching patches with irregular, gradual transitions. Avoid hard borders or repeated tiles.",
+      "Blend each biome into local soil, vegetation and relief with irregular, gradual transitions. Avoid hard borders and repeated tiles.",
     subjects.has("fantasy") &&
-      "Show fantasy landmarks only at their listed locations. Integrate each into the landscape, matching the overhead view, light and shadows. Keep every listed instance distinct. Do not invent extra landmarks.",
+      "Show fantasy landmarks only at their listed locations. Match overhead view and lighting; keep each instance distinct. Do not invent extra landmarks.",
     subjects.has("water") &&
       "Blend water details into existing pools, coasts and courses only where compatible with local terrain and flow. Do not cut new channels or move water.",
     structures &&

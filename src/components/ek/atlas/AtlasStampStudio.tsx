@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Castle,
+  Globe,
   Leaf,
   Maximize,
   Minus,
@@ -60,6 +61,7 @@ const inside = (p: Pt) => p.every((n) => n >= 0 && n <= 1);
 const variants = [0, 1, 2, 3];
 const groupIcons = {
   terrain: Mountain,
+  satellite: Globe,
   biomes: Leaf,
   fantasy: Sparkles,
   structures: Castle,
@@ -465,7 +467,7 @@ export function AtlasStampStudio({
                   <div
                     role="group"
                     aria-label="Stamp collection"
-                    className="grid shrink-0 grid-cols-[1fr_1fr_1fr_1.35fr_.9fr] gap-0.5 rounded-lg bg-muted p-0.5"
+                    className="grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-muted p-0.5"
                   >
                     {stampGroups.map(({ id, name }) => {
                       const Icon = groupIcons[id];

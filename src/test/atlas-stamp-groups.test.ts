@@ -145,3 +145,16 @@ it("uses an optional validated fourth value for a rotated stamp and ignores hidd
   );
   expect(plain).not.toContain("clockwise rotation");
 });
+
+it("includes satellite landform labels in its guide while preserving physical geography", async () => {
+  const guide = await terrainStampPrompt(
+    mapWith(placement(stampIcon("riverdelta", 0)), placement(stampIcon("karst", 3))),
+    "world", "map",
+  );
+  expect(groupsOf(guide)).toEqual({
+    "Satellite / River deltas / Braided river delta": [[0.375, 0.625, 1.25]],
+    "Satellite / Karst formations / Limestone tor field": [[0.375, 0.625, 1.25]],
+  });
+  expect(guide).toContain("preserving the actual heightfield and coastline");
+  expect(guide).toContain("do not invent rivers");
+});

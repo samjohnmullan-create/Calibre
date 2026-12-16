@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { qk, type Feature, type Layer, type MapRow } from "@/lib/ek/api";
@@ -5,7 +6,7 @@ import { stampRotation } from "@/lib/ek/marker-editing";
 import { saveMapStamps } from "@/lib/ek/atlas-stamp-store";
 import { stampIcon, type StampPlacement } from "@/lib/ek/atlas-stamps";
 
-const { from, insert } = vi.hoisted(() => ({ from: vi.fn(), insert: vi.fn() }));
+const { from, insert, insertLayers } = vi.hoisted(() => ({ from: vi.fn(), insert: vi.fn(), insertLayers: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from } }));
 
 const map = {
@@ -29,6 +30,8 @@ const layer = (category: string, patch: Partial<Layer> = {}) =>
     category,
     visible: true,
     locked: false,
+    sort: 0,
+    name: category,
     ...patch,
   }) as Layer;
 let qc: QueryClient;
@@ -47,11 +50,19 @@ beforeEach(() => {
       error: null,
     }),
   }));
+  insertLayers.mockImplementation((rows: Layer[]) => ({
+    select: async () => {
+      const created = rows.map((row) => ({ ...row, visible: true, locked: false }));
+      layers.push(...created);
+      return { data: created, error: null };
+    },
+  }));
   from.mockImplementation((table: string) => {
     if (table === "map_features") return { insert };
     if (table === "overlay_layers")
       return {
         select: () => ({ eq: () => ({ order: async () => ({ data: layers, error: null }) }) }),
+        insert: insertLayers,
       };
     if (table !== "maps") throw Error("Unexpected table");
     const read = {
@@ -178,4 +189,24 @@ it("keeps an angled bridge in place through persistence and treats old stamps as
   expect(stampRotation(bridge.style)).toBe(75);
   expect(stampRotation(original.style)).toBe(0);
   expect(stampRotation({ stamp_rotation: "rotate(20)" })).toBe(0);
+});
+
+it("gives each satellite landform family a persistent separate layer and reuses it", async () => {
+  const satellite: StampPlacement[] = [
+    { ...stamps[0], icon: stampIcon("riverdelta", 0) },
+    { ...stamps[1], icon: stampIcon("karst", 1) },
+    { ...stamps[0], icon: stampIcon("riverdelta", 3) },
+    stamps[0],
+  ];
+  const saved = await saveMapStamps(qc, map, satellite);
+  expect(insertLayers).toHaveBeenCalledOnce();
+  const [delta, karst] = insertLayers.mock.calls[0][0] as Layer[];
+  expect(delta.name).toBe("Satellite · River deltas");
+  expect(karst.name).toBe("Satellite · Karst formations");
+  expect(saved.map((row) => row.layer_id)).toEqual([delta.id, karst.id, delta.id, "natural"]);
+  expect((await saveMapStamps(qc, map, [satellite[1]]))[0].layer_id).toBe(karst.id);
+  expect(insertLayers).toHaveBeenCalledOnce();
+  layers = layers.map((row) => row.id === delta.id ? { ...row, locked: true } : row);
+  await expect(saveMapStamps(qc, map, [satellite[0]])).rejects.toThrow(/unlock.*Satellite/);
+  expect(insertLayers).toHaveBeenCalledOnce();
 });
