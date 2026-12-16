@@ -1,8 +1,12 @@
 import type {QueryClient} from "@tanstack/react-query";
 import {supabase} from "@/integrations/supabase/client";
 import {featuresQuery,layersQuery,loreIndexQuery,qk,type Feature,type MapRow} from "./api";
-import {readWorldMask,validWorldMaskStyle,worldMaskType,worldMaskLore,maskLayerName,WORLD_MASK_GROUPS,type WorldMask} from "./atlas-world-masks";
+import {readWorldMask,validWorldMaskStyle,worldMaskType,worldMaskLore,maskLayerName,WORLD_MASK_GROUPS,worldMaskCoast,worldMaskSurface,maskSurfaceAnchor,type WorldMask} from "./atlas-world-masks";
 import {displayArtworkPath} from "./atlas-visual-revisions";
+import {loadWorldPlan,loadWater} from "./map-files";
+import {worldPlanPath} from "./world-plan";
+import {hydrologyPath} from "./hydrology";
+import {matchesMapArtwork} from "./elevation";
 import {outlineError} from "./atlas-outline-edit";
 
 async function verified(qc:QueryClient,map:MapRow){
@@ -30,6 +34,13 @@ export async function saveWorldMask(qc:QueryClient,map:MapRow,mask:WorldMask){
  if(!meta||!type||mask.legacy)throw Error("Choose valid world terrain.");
  if(meta.mode==="area"&&outlineError(mask.geometry,true))throw Error("Draw a non-intersecting area outline.");
  const {features,layers,lore}=await verified(qc,map);
+ if(worldMaskSurface(meta.type)!=="both"){
+  const [p,w]=await Promise.all([loadWorldPlan(worldPlanPath(map.project_id,map.id)),loadWater(hydrologyPath(map.project_id,map.id))]);
+  const plan=matchesMapArtwork(p,map.image_path)&&(!p?.elevation.sourceImagePath||p.elevation.sourceImagePath===map.image_path)?p:null;
+  const coast=worldMaskCoast(map,features,layers,plan,matchesMapArtwork(w,map.image_path)?w:plan);
+  if(!coast)throw Error("Register the coastline first.");
+  if(!maskSurfaceAnchor(mask,map.width??1,map.height??1,coast))throw Error("The mask does not overlap its allowed physical surface.");
+ }
  if(mask.loreId&&!worldMaskLore(map,lore,type[1]).some(e=>e.id===mask.loreId))throw Error("Choose established public lore from the appropriate world and category.");
  const old=features.find(f=>f.id===mask.id);
  if(old&&(!readWorldMask(old)||!layers.some(l=>l.id===old.layer_id&&l.visible&&!l.locked)))throw Error("This mask is locked, hidden or no longer editable.");

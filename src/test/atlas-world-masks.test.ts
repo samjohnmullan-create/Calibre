@@ -1,19 +1,63 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
-import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
+import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,worldMaskSurface,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
 import {semanticMaskSheet} from "@/lib/ek/ai/atlas-world-mask-guide.server";
 import type {Pt} from "@/lib/ek/geometry";
 const rect={x0:0,y0:0,x1:1,y1:1};
+const allLand:WorldMaskCoast={landmasses:[[[0,0],[1,0],[1,1],[0,1]]],lakes:[]};
+const coast:WorldMaskCoast={landmasses:[[[0,0],[.5,0],[.5,1],[0,1]]],lakes:[{name:"Lake",pts:[[.15,.4],[.3,.4],[.3,.6],[.15,.6]]}]};
+function pixel(sheet:ReturnType<typeof semanticMaskSheet>,group:number,x:number,y:number){const w=sheet.width/2,h=sheet.height/3,i=((Math.floor(group/2)*h+Math.floor(y*h))*sheet.width+group%2*w+Math.floor(x*w))*4;return Array.from(sheet.rgba.slice(i,i+3)).map(v=>v.toString(16).padStart(2,"0")).join("");}
 const geometry:Pt[]=[[.2,.2],[.8,.2],[.8,.8],[.2,.8]];
 const mask=(type:WorldMask["meta"]["type"],id=type):WorldMask=>({id,geometry,meta:{version:1,type,mode:"area",width:.04,strength:100,feather:40},name:id,loreId:null,layerId:null,sort:0});
 const row=(m:WorldMask):WorldMaskRow=>({id:m.id,geometry:m.geometry,kind:m.meta.mode==="area"?"area":"line",style:{atlas_world_mask:m.meta},label:m.name,lore_entry_id:null,layer_id:m.layerId,sort:m.sort});
 describe("world terrain masks",()=>{
  it("has one unique palette entry for every terrain type",()=>{expect(WORLD_MASK_GROUPS).toHaveLength(6);expect(new Set(WORLD_MASK_TYPES.map(t=>t[3])).size).toBe(WORLD_MASK_TYPES.length);});
  it("keeps overlapping biome and fantasy regions independent in registered panels",()=>{
-  const sheet=semanticMaskSheet([mask("forest"),mask("corruption")],rect,2000,1000);
+  const sheet=semanticMaskSheet([mask("forest"),mask("corruption")],rect,2000,1000,allLand);
   const w=sheet.width/2,h=sheet.height/3;
   const pixel=(group:number)=>{const i=((Math.floor(group/2)*h+Math.floor(h/2))*sheet.width+group%2*w+Math.floor(w/2))*4;return Array.from(sheet.rgba.slice(i,i+3)).map(v=>v.toString(16).padStart(2,"0")).join("");};
   expect(pixel(3)).toBe(worldMaskType("forest")![3].slice(1));expect(pixel(5)).toBe(worldMaskType("corruption")![3].slice(1));expect(pixel(0)).toBe("000000");
+ });
+ it("clips land and ocean masks to different physical surfaces and retains lakes",()=>{
+  const area={...mask("forest"),geometry:allLand.landmasses[0]};
+  const ocean={...area,id:"reef",meta:{...area.meta,type:"reef" as const}};
+  const storm={...area,id:"storm",meta:{...area.meta,type:"eternal-storm" as const}};
+  const sheet=semanticMaskSheet([area,ocean,storm],rect,2000,1000,coast);
+  const forest=worldMaskType("forest")![3].slice(1),reef=worldMaskType("reef")![3].slice(1),stormColor=worldMaskType("eternal-storm")![3].slice(1);
+  expect(pixel(sheet,3,.1,.5)).toBe(forest);expect(pixel(sheet,3,.22,.5)).toBe("000000");expect(pixel(sheet,3,.8,.5)).toBe("000000");
+  expect(pixel(sheet,4,.1,.5)).toBe("000000");expect(pixel(sheet,4,.22,.5)).toBe("000000");expect(pixel(sheet,4,.8,.5)).toBe(reef);
+  expect(pixel(sheet,5,.1,.5)).toBe(stormColor);expect(pixel(sheet,5,.8,.5)).toBe(stormColor);
+ });
+ it("clips brush strokes and zoomed crops using the same coastline",()=>{
+  const m:WorldMask={...mask("coastal-sand"),meta:{...mask("coastal-sand").meta,mode:"brush",width:.2},geometry:[[.1,.8],[.9,.8]]};
+  const sheet=semanticMaskSheet([m],{x0:.25,y0:.6,x1:.75,y1:1},2000,1000,coast);
+  expect(pixel(sheet,4,.25,.5)).toBe(worldMaskType("coastal-sand")![3].slice(1));expect(pixel(sheet,4,.75,.5)).toBe("000000");
+  const off=semanticMaskSheet([m],{x0:.6,y0:.6,x1:.95,y1:1},2000,1000,coast);
+  expect(off.anchors.size).toBe(0);
+  expect(maskSurfaceAnchor(m,2000,1000,coast)?.[0]).toBeLessThan(.5);
+ });
+ it("protects authored river widths from land masks",()=>{
+  const c={...coast,rivers:[{name:"Wide river",pts:[[.1,.1],[.1,.9]] as Pt[],width:.1}]};
+  const area={...mask("forest"),geometry:allLand.landmasses[0]};
+  const sheet=semanticMaskSheet([area],rect,2000,1000,c);
+  expect(pixel(sheet,3,.1,.2)).toBe("000000");
+  expect(pixel(sheet,3,.18,.2)).toBe(worldMaskType("forest")![3].slice(1));
+  expect(maskSurfaceAt("forest",[.1,.2],c,2000,1000)).toBe(false);
+ });
+ it("fails closed when a coastline has not been registered",()=>{
+  expect(maskSurfaceAt("forest",[.1,.5],null)).toBe(false);
+  expect(maskSurfaceAt("reef",[.8,.5],null)).toBe(false);
+  expect(maskSurfaceAt("eternal-storm",[.8,.5],null)).toBe(true);
+  expect(semanticMaskSheet([mask("forest"),mask("reef")],rect,2000,1000,null).anchors.size).toBe(0);
+ });
+ it("uses registered land even when its outline layer is hidden",()=>{
+  const project="p",id="m",map={id,project_id:project,scale:"world",parent_map_id:null,image_path:project+"/maps/"+id+"/blank-v1.webp"};
+  const f={...row(mask("forest")),style:{},layer_id:"land",geometry:coast.landmasses[0]};
+  const hidden=[{id:"land",category:"landmass",visible:false}];
+  const c=worldMaskCoast(map,[f],hidden,null,{lakes:coast.lakes});
+  expect(c).toEqual(coast);
+  expect(worldMaskSurface("forest")).toBe("land");
+  expect(worldMaskSurface("reef")).toBe("ocean");
  });
  it("excludes secret, historical and hidden masks and rejects invalid data",()=>{
   const m=mask("reef");
