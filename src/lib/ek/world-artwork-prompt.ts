@@ -2,6 +2,7 @@ import {rulesToPrompt,type StyleRules} from "./map-styles";
 import type {WorldPlan} from "./world-plan";
 import {plannedLandCoverage} from "./world-land-balance";
 import {polarDirection} from "./polar-settings";
+import {orbitalTerrainPrompt} from "./atlas-map-scale";
 // These artwork passes receive terrain guides, never verified town placements.
 export const ATLAS_TERRAIN_ONLY = "Natural terrain only. No settlement placements are supplied. Do not add towns, cities, villages, buildings, castles, urban textures, settlement symbols or connecting roads, even if suggested by the brief, lore, style or reference.";
 export const GLOBE_LAYOUT = [
@@ -28,14 +29,15 @@ export function globeSurfaceStyle(rules: StyleRules, styleRef: string) {
 
 /** A planned map is an image EDIT. Never ask the image model to redesign continents
  * from the initial brief, seed or Earth-like climate instructions. */
-export function plannedWorldArtworkPrompt(input:{project:{name:string;description:string|null};rules:StyleRules;styleRef:string;plan:WorldPlan;brief:string;context:string;globeMap:boolean}){
- const {project,rules,styleRef,plan,brief,context,globeMap}=input;
+export function plannedWorldArtworkPrompt(input:{project:{name:string;description:string|null};rules:StyleRules;styleRef:string;plan:WorldPlan;brief:string;context:string;globeMap:boolean;pixels?:number}){
+ const {project,rules,styleRef,plan,brief,context,globeMap,pixels}=input;
  const fraction=plannedLandCoverage(plan);
  const parts=[
   "IMAGE EDIT — edit the attached authoritative physical geography guide in place. It is a fictional planet, NOT Earth. Do not substitute a known real-world or previously generated map. Preserve the exact location, size and silhouette of every continent, island, lake and river, including their empty ocean gaps. Change only the surface rendering. No new land or water features, moving, scaling, rotation or recentering.",
   `The reference contains ${plan.landmasses?.length??0} planned landmass outlines${fraction===null?"":`, approximately ${Math.round(fraction*100)}% of the rectangular image is land`}, ${plan.rivers.length} planned river paths and ${plan.lakes.length} planned lakes. The reference's pixel positions override any creative direction. Keep the mountain belts and biome cores shown; naturally intermix vegetation and colours at internal biome edges, without straight polygon cutoffs. Blue areas are water; lighter ocean shelf colours remain water. Do not turn polar oceans into new continents.`,
   plan.polarSettings?polarDirection(plan.polarSettings)+" Preserve pale blue sea ice in the reference as ice floating over ocean, not a new landmass.":"",
   globeMap?GLOBE_LAYOUT:"Keep the same rectangular top-down projection and edges.",
+  orbitalTerrainPrompt("world",plan.spanKm,pixels),
   globeMap?globeSurfaceStyle(rules,styleRef):rulesToPrompt(rules),
   "Treat satellite or orbital realism as a surface texture and lighting treatment only, never a photograph of Earth. Render the supplied fictional geography at the same projection, with natural relief, snow, vegetation and water colours; do not add clouds or lighting artifacts.",
   `Fictional world: ${project.name.slice(0,120)}. Author direction, only where compatible with the fixed reference: ${brief.slice(0,600)}`,
