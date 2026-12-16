@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
-import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,worldMaskSurface,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
+import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,worldMaskSurface,worldMaskDisplayGroups,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
 import {semanticMaskSheet} from "@/lib/ek/ai/atlas-world-mask-guide.server";
 import type {Pt} from "@/lib/ek/geometry";
 const rect={x0:0,y0:0,x1:1,y1:1};
@@ -17,6 +17,27 @@ describe("world terrain masks",()=>{
   const w=sheet.width/2,h=sheet.height/3;
   const pixel=(group:number)=>{const i=((Math.floor(group/2)*h+Math.floor(h/2))*sheet.width+group%2*w+Math.floor(w/2))*4;return Array.from(sheet.rgba.slice(i,i+3)).map(v=>v.toString(16).padStart(2,"0")).join("");};
   expect(pixel(3)).toBe(worldMaskType("forest")![3].slice(1));expect(pixel(5)).toBe(worldMaskType("corruption")![3].slice(1));expect(pixel(0)).toBe("000000");
+ });
+ it("lets the latest stroke overpaint only its own category",()=>{
+  const old={...mask("lowland"),sort:1};
+  const newer={...mask("mountains"),sort:3};
+  const forest={...mask("forest"),sort:2};
+  const sheet=semanticMaskSheet([newer,old,forest],rect,2000,1000,allLand);
+  expect(pixel(sheet,1,.5,.5)).toBe(worldMaskType("mountains")![3].slice(1));
+  expect(pixel(sheet,3,.5,.5)).toBe(worldMaskType("forest")![3].slice(1));
+  expect(sheet.anchors.has(old.id)).toBe(false);
+  expect(sheet.anchors.has(newer.id)).toBe(true);
+  expect(sheet.anchors.has(forest.id)).toBe(true);
+  const groups=worldMaskDisplayGroups([newer,old,forest],"elevation",true);
+  expect(groups.map(g=>g.group)).toEqual(["biomes","elevation"]);
+  expect(groups[1].masks.map(m=>m.id)).toEqual([old.id,newer.id]);
+  expect(worldMaskDisplayGroups([newer,old,forest],"elevation",false).map(g=>g.group)).toEqual(["elevation"]);
+ });
+ it("retains only the uncovered portion of older mask metadata",()=>{
+  const old={...mask("lowland"),sort:1},newer={...mask("mountains"),sort:2,geometry:[[.5,.2],[.8,.2],[.8,.8],[.5,.8]] as Pt[]};
+  const sheet=semanticMaskSheet([old,newer],rect,2000,1000,allLand);
+  expect(sheet.anchors.get(old.id)?.[0]).toBeLessThan(.5);
+  expect(sheet.anchors.get(newer.id)?.[0]).toBeGreaterThanOrEqual(.5);
  });
  it("clips land and ocean masks to different physical surfaces and retains lakes",()=>{
   const area={...mask("forest"),geometry:allLand.landmasses[0]};
