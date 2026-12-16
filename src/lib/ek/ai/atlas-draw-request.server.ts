@@ -1,3 +1,4 @@
+import { worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import { terrainInterpretation, type TerrainInterpretation } from "../atlas-render-style";
@@ -177,9 +178,11 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     .join(", ");
   const relief = get("relief_guide") === "1",
     water = get("water_guide") === "1";
-  let stampGuide = "";
+  let stampGuide = "", maskGuide:Blob|null=null;
   try {
-    stampGuide = await terrainStampPrompt(
+    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span}):null;
+    if(guide?.world){stampGuide=guide.prompt;maskGuide=guide.image;}
+    else stampGuide = await terrainStampPrompt(
       db,
       projectId,
       mapId,
@@ -192,7 +195,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
       land.ring,
     );
   } catch {
-    return new Response("Could not confirm this continent’s map stamps. Try again.", {
+    return new Response("Could not confirm this continent’s terrain guides. Try again.", {
       status: 409,
     });
   }
@@ -249,7 +252,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   ]
     .filter(Boolean)
     .join("\n");
-  return { prompt, mask: stencil(land), interpretation };
+  return { prompt, mask: stencil(land), interpretation, maskGuide };
 }
 
 /** Built-in satellite colours are reference families, not pixel-exact

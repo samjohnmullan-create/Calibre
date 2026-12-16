@@ -27,6 +27,7 @@ import { terrainInterpretation, type TerrainInterpretation } from "@/lib/ek/atla
 import { DEFAULT_GROUND, renderTerrain, useTerrainTextures } from "@/lib/ek/atlas-textures";
 
 type DrawProps = {
+  coastOnly?:boolean;
   startPainting?: boolean;
   relief?: ReactNode;
   map: MapRow;
@@ -40,6 +41,7 @@ type DrawProps = {
   onSculpt?: () => void;
 };
 export function DrawWorld({
+  coastOnly,
   startPainting,
   relief,
   map,
@@ -262,7 +264,7 @@ export function DrawWorld({
           </div>
         ) : (
           <DrawCanvas
-            startPainting={startPainting}
+            coastOnly={coastOnly} startPainting={startPainting}
             relief={sameCoast ? relief : null}
             lands={lands}
             onChange={setLands}
