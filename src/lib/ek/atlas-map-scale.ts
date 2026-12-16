@@ -29,12 +29,41 @@ export function mapDetailLevel(scale: string, widthKm?: number | null) {
 
 const rounded = (n: number) => Number(n.toPrecision(4));
 
+/** A geographic mask is an extent, not the silhouette of an oversized
+ * object. Use the registered ground resolution even when a renderer returns
+ * a higher-resolution image. Numeric examples are scale cues, not new lore. */
+export function orbitalTerrainPrompt(
+  scale: string,
+  widthKm?: number | null,
+  pixels?: number,
+  options: { inset?: boolean; compact?: boolean } = {},
+) {
+  const width = scaleWidthKm(scale, widthKm);
+  const sample = width && pixels && Number.isFinite(pixels) && pixels > 0 ? width / pixels : null;
+  const known = typeof widthKm === "number" && Number.isFinite(widthKm) && widthKm > 0;
+  return [
+    "ORBITAL SCALE — " + (options.inset
+      ? "this crop is an inset for the distant whole-world view, not a close-up landscape."
+      : scale === "world"
+        ? "whole planet at once, as seen from high orbit, with every geographic feature at its true planetary footprint."
+        : "distant continental terrain, with only detail visible at the actual ground resolution."),
+    width ? (known ? "Registered" : "Approximate") + " map width " + rounded(width) + " km." : "",
+    sample ? "At the requested raster width, " + rounded(sample) + " km per pixel; a 1 km feature spans " + rounded(1 / sample) + " px, 10 km spans " + rounded(10 / sample) + " px, 100 km spans " + rounded(100 / sample) + " px." : "",
+    options.compact
+      ? "Masks are broad zones, not giant objects: many tiny mountain ridges, mottled forests, narrow coastal and water traces. No individual trees, rocks, buildings, wave crests, oversized peaks or fantasy props."
+      : "A painted mask is a broad terrain zone, never one giant object. Render mountain belts as many fine ridges, forests as mottled canopy colour, beaches and rivers as narrow traces only where physically visible. No individual trees, rocks, buildings, wave crests, oversized peaks, volcano cones, or giant fantasy props. Magical regions read as natural-scale changes of colour, terrain or atmosphere.",
+    options.compact
+      ? "Higher resolution is finer sampling, never a closer camera. Omit subpixel objects; preserve the coastline and registered water."
+      : "Higher resolution means finer sampling, never a closer camera. Omit subpixel objects; preserve registered coastlines and waterways. Save recognisable close-up details for the deeper map layers.",
+  ].filter(Boolean).join(" ");
+}
+
 export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: number) {
   const width = scaleWidthKm(scale, widthKm);
   const level = mapDetailLevel(scale, widthKm);
   return [
     "Map scale " + scale + ".",
-    width &&
+    level !== "wide" && width &&
       "Full map width " +
         (widthKm ? "" : "approximately ") +
         rounded(width) +
@@ -42,7 +71,7 @@ export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: 
         (pixels ? " at " + rounded(width / pixels) + " km per pixel." : "."),
     "Only explicitly placed settlement records may appear. Never invent settlements from names, scenery, other lore or reference textures. Never enlarge a footprint for visibility. Omit anything smaller than one pixel.",
     level === "wide"
-      ? "Continental view. Resolve mountain ranges, basins and forest belts. Even a major placed city is at most a faint tonal patch within its recorded footprint. No individual buildings, city blocks, streets, roofs or town icons."
+      ? orbitalTerrainPrompt(scale, widthKm, pixels) + " Even a major placed city is at most a faint tonal patch within its recorded footprint. No individual buildings, city blocks, streets, roofs or town icons."
       : level === "regional"
         ? "Regional view. Show eligible settlements as subtle compact patches at their recorded diameters. No individual buildings, roofs or street grids."
         : "Local view. Only resolve features large enough to be visible at this ground resolution. Clip at the frame instead of shrinking a larger site to fit.",

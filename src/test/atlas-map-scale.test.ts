@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Feature, LoreEntry } from "@/lib/ek/api";
 import { editedPinProperties, mapArtworkFacts } from "@/lib/ek/atlas-pin-fields";
-import { mapDetailLevel, settlementFootprint } from "@/lib/ek/atlas-map-scale";
+import { mapDetailLevel, mapScalePrompt, orbitalTerrainPrompt, settlementFootprint } from "@/lib/ek/atlas-map-scale";
 import {
   clippedDetailFeatures,
   detailContext,
@@ -9,6 +9,8 @@ import {
   detailContextSchema,
 } from "@/lib/ek/atlas-detail-context";
 import { builtinStyle, rulesToPrompt } from "@/lib/ek/map-styles";
+import { plannedWorldArtworkPrompt } from "@/lib/ek/world-artwork-prompt";
+import type {WorldPlan} from "@/lib/ek/world-plan";
 
 const geo = {
   setting: "inland",
@@ -148,4 +150,44 @@ describe("Map scale from saved lore", () => {
     expect(style).not.toContain("paper/background #000000");
     expect(style).toContain("Ocean fills all open water");
   });
+});
+
+describe("High-orbit world artwork scale",()=>{
+ it("converts known world extent into ground sampling and keeps small features tiny",()=>{
+  const prompt=mapScalePrompt("world",40000,4000);
+  expect(prompt).toContain("whole planet at once");
+  expect(prompt).toContain("10 km per pixel");
+  expect(prompt).toContain("a 1 km feature spans 0.1 px");
+  expect(prompt).toContain("100 km spans 10 px");
+  expect(prompt).toContain("broad terrain zone, never one giant object");
+  expect(prompt).toContain("many fine ridges");
+  expect(prompt).toContain("No individual trees");
+  expect(prompt).toContain("never a closer camera");
+  expect(prompt).toContain("preserve registered coastlines and waterways");
+  const double=mapScalePrompt("world",40000,8000);
+  expect(double).toContain("Registered map width 40000 km");
+  expect(double).toContain("5 km per pixel");
+ });
+ it("labels an uncalibrated world estimate and applies parent sampling to an inset",()=>{
+  expect(orbitalTerrainPrompt("world",null,2048)).toContain("Approximate map width 40000 km");
+  expect(orbitalTerrainPrompt("world",40000,4000,{inset:true})).toContain("inset for the distant whole-world view");
+  expect(orbitalTerrainPrompt("world",40000,4000,{inset:true})).toContain("10 km per pixel");
+ });
+ it("lets deeper maps reveal local detail rather than imposing the whole-planet viewing scale",()=>{
+  expect(mapScalePrompt("continent",4000,4000)).toContain("distant continental terrain");
+  expect(mapScalePrompt("continent",4000,4000)).toContain("1 km per pixel");
+  expect(mapScalePrompt("region",150,1500)).toContain("Regional view");
+  expect(mapScalePrompt("region",150,1500)).not.toContain("ORBITAL SCALE");
+  expect(mapScalePrompt("settlement",3,1500)).toContain("Local view");
+  expect(mapScalePrompt("settlement",3,1500)).not.toContain("whole planet");
+ });
+ it("includes orbital scale in the planned-world image edit without relaxing the coastline",()=>{
+  const plan={spanKm:24000,landmasses:[[[.2,.2],[.8,.2],[.8,.8],[.2,.8]]],rivers:[],lakes:[]} as WorldPlan;
+  const prompt=plannedWorldArtworkPrompt({project:{name:"Annwn",description:null},rules:builtinStyle("builtin:satellite")!.rules,styleRef:"builtin:satellite",plan,brief:"Dramatic terrain",context:"",globeMap:true,pixels:4000});
+  expect(prompt).toContain("6 km per pixel");
+  expect(prompt).toContain("whole planet at once");
+  expect(prompt).toContain("never one giant object");
+  expect(prompt).toContain("Preserve the exact location, size and silhouette of every continent");
+  expect(prompt).toContain("Dramatic terrain");
+ });
 });

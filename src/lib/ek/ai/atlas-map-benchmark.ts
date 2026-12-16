@@ -4,6 +4,7 @@ import type {StyleRules} from "../map-styles";
 import type {WorldPlan} from "../world-plan";
 import {plannedLandCoverage} from "../world-land-balance";
 import {polarDirection} from "../polar-settings";
+import {orbitalTerrainPrompt} from "../atlas-map-scale";
 
 export const ATLAS_MAP_TEST_MODELS=[
  {id:TENCENT_IMAGE_MODEL,label:"Tencent HY Image 3.5",maxReferences:1,resolution:"2K"},
@@ -25,16 +26,17 @@ function bounded(text:string,max:number){
  return out;
 }
 /** One identical compact instruction for all candidates; the reference carries geometry. */
-export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean,plan?:WorldPlan){
+export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean,plan?:WorldPlan,pixels?:number){
  const coverage=plan?plannedLandCoverage(plan):null;
  return [
   "IMAGE EDIT — render the attached authoritative physical fantasy world map as finished cartography. It is the exact geometry, not a style suggestion. Preserve every coastline, island, lake, river course, mountain location and biome extent at the same normalized coordinates. Keep the same framing and projection. Change visual treatment only; do not add major geographic features. This is a fictional planet, not Earth. Never substitute real-world geography.",
   plan?`Retain ${plan.landmasses?.length??0} landmass outlines${coverage===null?"":`, about ${Math.round(coverage*100)}% of the rectangular image is land`}. Preserve the ocean gaps, including polar ocean; satellite realism describes surface treatment only.`:"",
   plan?.polarSettings?polarDirection(plan.polarSettings)+" Preserve pale blue sea ice over ocean. Never interpret it as permanent land.":"",
   globe?"Use one continuous seamless 2:1 equirectangular world texture; north pole at top, south pole at bottom, equator halfway down. The left and right edges are the same meridian. No globe curvature or interrupted hemispheres.":"Use the same flat, edge-to-edge top-down map projection as the input.",
+  orbitalTerrainPrompt("world",plan?.spanKm,pixels,{compact:true}),
   "Render only the supplied natural features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
-  "Palette: "+bounded(JSON.stringify(rules.palette),240)+". Terrain style: "+bounded(rules.terrain,420)+". Linework: "+bounded(rules.linework,240)+". Texture: "+bounded(rules.texture,180)+". Style notes: "+bounded(rules.notes??"",180)+".",
-  "Author's world direction (only where compatible with the fixed geography): "+bounded(brief,400),
+  "Palette: "+bounded(JSON.stringify(rules.palette),200)+". Terrain style: "+bounded(rules.terrain,280)+". Linework: "+bounded(rules.linework,100)+". Texture: "+bounded(rules.texture,130)+". Style notes: "+bounded(rules.notes??"",100)+".",
+  "Author's world direction (only where compatible with the fixed geography): "+bounded(brief,200),
   ATLAS_TERRAIN_ONLY,
  ].join("\n\n");
 }

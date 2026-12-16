@@ -8,7 +8,7 @@ import { imageSize } from "image-size";
 import type { clientFromRequest } from "./user-client.server";
 import { drawLandSchema, landDigest, type DrawLand } from "../atlas-drawing";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
-import { mapDetailLevel } from "../atlas-map-scale";
+import { mapDetailLevel, orbitalTerrainPrompt } from "../atlas-map-scale";
 import { ATLAS_FINAL_MAX_BYTES } from "../atlas-final-artwork";
 import { authoredContextFacts } from "../world-context";
 import { isCanonical } from "../canon-status";
@@ -201,6 +201,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   }
   const prompt = [
     "Render the exact selected land as finished terrain in a flat top-down 2:1 map crop. Reference 1 is the painted plan and existing map context. Reference 2 is a registered black and white stencil: WHITE is all land to render, BLACK must stay unchanged. Use the exact framing, orientation, scale, coastline and island silhouette. No recentering, stretching or zoom.",
+    orbitalTerrainPrompt("world", map.span_km, map.width ?? blankDimensions.width, {inset:true}),
     satellite &&
       widthKm &&
       `This ${level} satellite crop spans ${Number(widthKm.toPrecision(4))} km. Resolve only detail visible at this ground scale.`,
