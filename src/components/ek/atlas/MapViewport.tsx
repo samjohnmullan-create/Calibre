@@ -34,7 +34,7 @@ export const MapViewport = forwardRef<ViewportApi, {
   const viewRef = useRef(view); viewRef.current = view;
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ moved: boolean; startX: number; startY: number; dist?: number; mid?: { x: number; y: number }; startView: View } | null>(null);
-  const lastTap = useRef(0);
+  const lastTap = useRef<{time:number;x:number;y:number}|null>(null);
   const objectGesture = useRef(false);
   const cbs = useRef({ onViewChange, onTap, onDoubleTap }); cbs.current = { onViewChange, onTap, onDoubleTap };
 
@@ -137,6 +137,7 @@ export const MapViewport = forwardRef<ViewportApi, {
     hold.current = undefined;
   }
   function cancelGesture() {
+    lastTap.current=null;
     clearHold();
     if (objectGesture.current) onObjectCancel?.();
     objectGesture.current = false;
@@ -161,6 +162,7 @@ export const MapViewport = forwardRef<ViewportApi, {
       }
     }
     else if (pts.length === 2) {
+      lastTap.current=null;
       if (objectGesture.current) onObjectCancel?.(); objectGesture.current = false;
       const r = el.current!.getBoundingClientRect();
       gesture.current = { moved: true, startX: 0, startY: 0, startView: viewRef.current,
@@ -182,7 +184,7 @@ export const MapViewport = forwardRef<ViewportApi, {
       setView({ k, x: mid.x - (g.mid.x - g.startView.x) * f, y: mid.y - (g.mid.y - g.startView.y) * f });
     } else if (pts.length === 1) {
       const dx = e.clientX - g.startX, dy = e.clientY - g.startY;
-      if (!g.moved && Math.hypot(dx, dy) > 6) { clearHold(); g.moved = true; }
+      if (!g.moved && Math.hypot(dx, dy) > 6) { clearHold(); lastTap.current=null; g.moved = true; }
       if (g.moved && objectGesture.current) onObjectMove?.(toNorm(e.clientX, e.clientY));
       else if (g.moved && !placementMode) setView({ ...g.startView, x: g.startView.x + dx, y: g.startView.y + dy });
     }
@@ -197,9 +199,9 @@ export const MapViewport = forwardRef<ViewportApi, {
       if (g && !g.moved && wasSingle) {
         const p = toNorm(e.clientX, e.clientY);
         const now = Date.now();
-        if (placementMode || singleTapMode) { cbs.current.onTap?.(p, e); lastTap.current = 0; }
-        else if (now - lastTap.current < 300) { cbs.current.onDoubleTap?.(p); lastTap.current = 0; }
-        else { lastTap.current = now; cbs.current.onTap?.(p, e); }
+        if (placementMode || singleTapMode) { cbs.current.onTap?.(p, e); lastTap.current = null; }
+        else if (cbs.current.onDoubleTap&&lastTap.current&&now-lastTap.current.time<300&&Math.hypot(e.clientX-lastTap.current.x,e.clientY-lastTap.current.y)<24) { cbs.current.onDoubleTap(p); lastTap.current = null; }
+        else { lastTap.current = {time:now,x:e.clientX,y:e.clientY}; cbs.current.onTap?.(p, e); }
       }
       gesture.current = null;
     } else if (pointers.current.size === 1) {

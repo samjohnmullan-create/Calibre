@@ -874,3 +874,10 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
     border-left: 1px solid var(--border);
   }
 }
+
+/* The geographic navigation and quick-zone panels sit outside the transformed
+ * map so their controls remain readable at every zoom level. */
+.atlas-area-card { position:absolute; z-index:31; top:.5rem; left:.5rem; width:min(21rem,calc(100% - 1rem)); max-height:calc(100% - var(--atlas-dock) - 1rem); overflow:auto; border-radius:.75rem; }
+.atlas-zone-panel { position:absolute; z-index:32; right:.5rem; top:.5rem; width:min(19rem,calc(100% - 1rem)); max-height:calc(100% - var(--atlas-dock) - 1rem); overflow:auto; border-radius:.75rem; }
+@media(min-width:1024px){ .atlas-area-card {left:calc(var(--atlas-rail) + .5rem);max-height:calc(100% - 1rem);} .atlas-zone-panel{right:3.75rem;max-height:calc(100% - 1rem);} }
+@media(max-width:767px){ .atlas-zone-panel { top:auto; bottom:calc(var(--atlas-dock) + .5rem); right:3.65rem; max-height:min(46dvh,calc(100% - var(--atlas-dock) - 1rem)); width:min(22rem,calc(100% - 4.1rem)); } .atlas-area-card{width:min(21rem,calc(100% - 1rem));max-height:min(45dvh,calc(100% - var(--atlas-dock) - 1rem));} }

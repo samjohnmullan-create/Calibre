@@ -38,3 +38,14 @@ it("cancels a held marker on pinch",()=>{
   send("up",40,2);send("up",30);
   expect(cancel).toHaveBeenCalledOnce();expect(end).not.toHaveBeenCalled();
 });
+it("recognises only nearby double taps and does not swallow adjacent selections",()=>{
+  vi.useFakeTimers();vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
+  const tap=vi.fn(),double=vi.fn();
+  const {container}=render(<MapViewport W={100} H={100} onTap={tap} onDoubleTap={double}/>);
+  const stage=container.firstElementChild as HTMLElement;stage.setPointerCapture=vi.fn();
+  const send=(name:string,x:number)=>fireEvent(stage,Object.assign(new MouseEvent("pointer"+name,{bubbles:true,clientX:x,clientY:10}),{pointerId:1,pointerType:"touch"}));
+  const click=(x:number)=>{send("down",x);send("up",x);};
+  click(10);vi.advanceTimersByTime(100);click(80);
+  expect(tap).toHaveBeenCalledTimes(2);expect(double).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(100);click(81);expect(double).toHaveBeenCalledOnce();
+});
