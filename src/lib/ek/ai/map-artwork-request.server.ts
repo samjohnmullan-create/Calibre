@@ -21,7 +21,9 @@ import {prepareDrawLand, drawLandResponse, drawLandStylePrompt} from "./atlas-dr
 import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
-const MAX_IMAGE = 12 * 1024 * 1024;
+import { ATLAS_REFERENCE_BUCKET, ATLAS_REFERENCE_FIELD, ATLAS_REFERENCE_LIMIT, atlasReferencePath } from "../atlas-map-transport";
+import type {clientFromRequest as requestClient} from "./user-client.server";
+type CallerDb=NonNullable<Awaited<ReturnType<typeof requestClient>>>["supabase"];
 
 import {activeVisual} from "../atlas-visual-revisions";
 import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
@@ -31,8 +33,8 @@ import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-s
 import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 
-async function mapReference(value: FormDataEntryValue | null): Promise<Blob | null> {
-  if (!(value instanceof File) || !value.size || value.size > MAX_IMAGE) return null;
+async function mapReference(value: FormDataEntryValue | Blob | null): Promise<Blob | null> {
+  if (!(value instanceof Blob) || !value.size || value.size > ATLAS_REFERENCE_LIMIT) return null;
   try {
     const bytes = new Uint8Array(await value.arrayBuffer());
     const { type, width, height } = imageSize(bytes);
@@ -42,6 +44,29 @@ async function mapReference(value: FormDataEntryValue | null): Promise<Blob | nu
   } catch {
     return null;
   }
+}
+
+/** Read only the caller-scoped private upload, with a streaming byte cap.
+ * Never accept a URL or arbitrary storage path, and remove disposable inputs
+ * once read (including rejected image data). */
+async function stagedMapReference(db:CallerDb,path:string,signal:AbortSignal):Promise<Blob|null>{
+ const store=db.storage.from(ATLAS_REFERENCE_BUCKET);
+ try{
+  const {data,error}=await store.download(path,{},{cache:"no-store",signal}).asStream();
+  if(error||!data)return null;
+  const reader=data.getReader();const parts:Uint8Array<ArrayBuffer>[]=[];let total=0;
+  try{
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    if(!(value instanceof Uint8Array))return null;
+    total+=value.byteLength;if(total>ATLAS_REFERENCE_LIMIT)return null;
+    parts.push(new Uint8Array(value));
+   }
+  }finally{await reader.cancel().catch(()=>{});}
+  return await mapReference(new Blob(parts));
+ }catch{return null;}
+ finally{try{await store.remove([path]);}catch{/* The client also cleans up its own upload. */}}
 }
 
 export async function handleMapArtworkRequest(request: Request): Promise<Response> {
@@ -87,6 +112,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) return new Response("Only world owners and editors can generate maps.", { status: 403 });
+  const uploaded=form.getAll(ATLAS_REFERENCE_FIELD),inline=form.getAll("image");
+  const uploadPath=uploaded.length===1&&typeof uploaded[0]==="string"
+    ?atlasReferencePath(projectId,caller.userId,uploaded[0]):null;
+  // The authenticated project/editor check precedes all private file access.
+  if(inline.length>1||uploaded.length>1||uploaded.length===1&&(!uploadPath||inline.length||kind==="world"))
+    return new Response("Invalid map reference upload. Reopen the render.",{status:400});
   let refreshScale="";
   let terrainSource: { mapId: string; crop?: z.infer<typeof detailCropSchema> } | undefined;
   if(refresh){
@@ -153,9 +184,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
   if(benchmarkModel&&(kind!=="world"||!geographyReferenceRequired||!atlasBenchmarkSettings(benchmarkModel,size)))return new Response("Map model comparisons require an original planned world at a supported standard size.",{status:400});
+  const staged=uploadPath?await stagedMapReference(supabase,uploadPath,request.signal):null;
+  if(uploadPath&&!staged)return new Response("Could not read the uploaded map reference. Retry the render; no generation was started.",{status:400});
+  const reference=()=>staged?Promise.resolve(staged):mapReference(form.get("image"));
   let image: Blob | null = null, stencil: Blob | null = null, maskGuide:Blob|null=null;
   if (drawing) {
-    image = await mapReference(form.get("image"));
+    image = await reference();
     if (!image) return new Response("Attach a valid drawing reference.", { status: 400 });
     const ref = imageSize(new Uint8Array(await image.arrayBuffer()));
     if (ref.width !== 2048 || ref.height !== 1024) return new Response("Invalid terrain guide proportions.", { status: 400 });
@@ -183,7 +217,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     let patch: z.infer<typeof commitPatchSchema>;
     try { patch = commitPatchSchema.parse(JSON.parse(raw)); }
     catch { return new Response("Invalid site coordinates or change list.", { status: 400 }); }
-    image = await mapReference(form.get("image"));
+    image = await reference();
     if (!image) return new Response("A valid crop of the current artwork is required.", { status: 400 });
     const { data: map, error } = await supabase.from("maps").select("id,project_id,realm_id,scale,updated_at,image_path,span_km,parent_map_id,width,height,visual_artwork")
       .eq("project_id", projectId).eq("id", mapId).maybeSingle();
@@ -200,11 +234,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     // position terrain incorrectly in these small placement crops.
     if (patch.crop) terrainSource = { mapId: map.id, crop: patch.crop };
   } else if(refresh){
-    image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
+    image=await reference();if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
     parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. " +
       terrainEdges + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
-    image = await mapReference(form.get("image"));
+    image = await reference();
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
     parts.push(
       "The input image is the creator's rough blockout sketch. Render it as a finished, fully painted map in the style above.",
@@ -213,7 +247,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       str("sketch_summary") && `Sketch contains: ${str("sketch_summary")}.`, brief && `Creator's brief: ${brief}`, context && `Known world lore: ${context}`,
     );
   } else {
-    image = await mapReference(form.get("image"));
+    image = await reference();
     if (!image) return new Response("Choose a PNG, JPEG or WebP region reference under 12 MB.", { status: 400 });
     const detailRaw=form.get("detail_context");
     const pixels=Number(size.split("x")[0]);
@@ -310,6 +344,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         scale:editContext.scale??"region",globe:globeMap,precise:str("interpretation")==="precise"})
     : full;
   if(!prompt)return new Response("These map details exceed this model’s prompt limit. Choose Tencent or shorten the brief.",{status:400});
+  if([image,stencil,maskGuide].reduce((sum,ref)=>sum+(ref?.size??0),0)>ATLAS_REFERENCE_LIMIT)
+    return new Response("The map guide and masks together exceed the renderer's reference limit. Reopen the render or reduce the guide detail.",{status:400});
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);

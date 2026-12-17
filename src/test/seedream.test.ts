@@ -54,6 +54,12 @@ describe("Seedream cover trial and fill prices", () => {
     await expect(streamImage("/api/generate-artwork", {}, vi.fn())).rejects.toThrow("did not finish");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it("never replays a map request if the completed stream is missing", async ()=>{
+    const fetcher=vi.fn().mockResolvedValue(new Response(": keepalive\n\n"));
+    vi.stubGlobal("fetch",fetcher);
+    await expect(streamImage("/api/generate-map",new FormData(),vi.fn())).rejects.toThrow("No automatic retry");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("decodes the final Seedream frame as JPEG", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('event: image_generation.completed\ndata: {"b64_json":"YWJj"}\n\n', { headers: { "X-Image-Format": "jpeg", "X-Image-Replay": "disabled" } })));
     const frame = vi.fn(); await streamImage("/api/generate-artwork", {}, frame);
