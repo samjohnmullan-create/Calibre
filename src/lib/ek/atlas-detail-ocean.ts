@@ -1,9 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
 import { type Feature, type MapRow, signedUrl } from "./api";
-import {clipDetailGeometry} from "./atlas-detail-context";
 import {drawRegionCrop,loadImage} from "./ai/map-gen-client";
 import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
-import { oceanSurface, type OceanView } from "./atlas-ocean-surface";
+import { oceanPaint, oceanSurface, type OceanView } from "./atlas-ocean-surface";
 import { inheritedCoast } from "./atlas-ancestor-coast";
 import { previousDrawingRing } from "./atlas-drawing-store";
 import { isBlankWorld } from "./atlas-blank";
@@ -13,7 +12,7 @@ import { spanOf } from "./distance";
 import { type Rect, rectToAffine, applyAffine, coverageFromAffine, invertAffine, type Affine, type Pt } from "./geometry";
 import { plannedLandMask } from "./world-geography";
 import type { WorldPlan } from "./world-plan";
-import { orderWorldMasks, worldMaskSurface, worldMaskType, type WorldMask, type WorldMaskType } from "./atlas-world-masks";
+import { orderWorldMasks, worldMaskSurface, type WorldMask, type WorldMaskType } from "./atlas-world-masks";
 
 export type Coast = Pick<WorldPlan, "landmasses" | "lakes">;
 export type DetailGeometryGuide = Pick<WorldPlan, "landmasses" | "lakes" | "rivers">;
@@ -234,56 +233,49 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
   // at the native candidate size, so its geometry does not lose resolution.
   const dx=crop?crop.x1-crop.x0:1,dy=crop?crop.y1-crop.y0:1;
   const scale=Math.min(1,2048/Math.max(iw*dx,ih*dy)),w=Math.max(2,Math.round(iw*dx*scale)),h=Math.max(2,Math.round(ih*dy*scale));
-  const tf=crop?rectToAffine(crop):identity;
-  const project=([x,y]:Pt):Pt=>crop?[(x-crop.x0)/dx,(y-crop.y0)/dy]:[x,y];
-  const canvas=document.createElement("canvas"),paint=document.createElement("canvas");
-  canvas.width=w;canvas.height=h;paint.width=treatments.length?w:1;paint.height=treatments.length?h:1;
-  const output=canvas.getContext("2d"),g=paint.getContext("2d");
-  if(!output||!g)throw Error("Could not prepare the ocean layer.");
-  function path(points:Pt[],closed:boolean){
-    g!.beginPath();points.forEach(([x,y],i)=>i?g!.lineTo(x*w,y*h):g!.moveTo(x*w,y*h));
-    if(closed)g!.closePath();
-  }
+  const canvas=document.createElement("canvas");
+  canvas.width=w;canvas.height=h;
+  const output=canvas.getContext("2d",{willReadFrequently:!!treatments.length});
+  if(!output)throw Error("Could not prepare the ocean layer.");
   try{
     if(crop)drawRegionCrop(image,crop,output,w,h);else output.drawImage(image,0,0,w,h);
-    if(!treatments.length)return canvas.toDataURL("image/png");
-    // Last paint wins within each category; water depth, coastal and
-    // phenomena categories remain independent just as in the mask editor.
-    for(const category of ["land","water","phenomena"] as const){
-      g.clearRect(0,0,w,h);
-      for(const {mask,tone} of treatments){
-        const group=worldMaskType(mask.meta.type)?.[1];
-        if(group!==category)continue;
-        const area=mask.meta.mode==="area";
-        if(area)path(mask.geometry.map(project),true);
-        else{
-          g.beginPath();
-          for(const line of clipDetailGeometry(mask.geometry,"line",tf))
-            line.forEach(([x,y],i)=>i?g.lineTo(x*w,y*h):g.moveTo(x*w,y*h));
-        }
-        g.globalAlpha=1;
-        g.fillStyle=g.strokeStyle=tone;
-        if(!area){g.lineWidth=mask.meta.width*Math.min(w/dx,h/dy);g.lineCap="round";g.lineJoin="round";}
-        // Clear previous paint in this footprint first, then lay down the
-        // strength-adjusted water tint. No cumulative stroke opacity.
-        g.globalCompositeOperation="destination-out";
-        if(area)g.fill();else g.stroke();
-        g.globalCompositeOperation="source-over";
-        g.globalAlpha=mask.meta.strength/100;
-        if(area)g.fill();else g.stroke();
-        g.globalAlpha=1;
+    const paint=oceanPaint(w,h,treatments.map(t=>t.mask),crop);
+    if(!paint)return canvas.toDataURL("image/png");
+    // Sample the same feathered field as the satellite renderer instead of
+    // stroking opaque paths onto the guide. Exclude continental interiors,
+    // including all lake basins, at the actual reference resolution.
+    const projected=crop?projectRegisteredCoast(coast,rectToAffine(crop)):coast;
+    const continent={landmasses:projected.landmasses,lakes:[]};
+    const colour=(type:WorldMaskType)=>{
+      const hex=OCEAN_TONES[type]!;
+      return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    };
+    const shelf=colour("shelf"),deep=colour("deep-ocean"),reef=colour("reef"),shoal=colour("shallows");
+    const magic=colour("magical-sea"),storm=colour("eternal-storm");
+    let lastYield=performance.now();
+    for(let top=0;top<h;){
+      const rows=h-top===129?127:Math.min(128,h-top);
+      const land=coastStrip(continent,w,h,top,rows);
+      const pixels=output.getImageData(0,top,w,rows),data=pixels.data;
+      const tint=(i:number,tone:number[],value:number)=>{
+        for(let c=0;c<3;c++)data[i+c]+=(tone[c]-data[i+c])*Math.abs(value)*.32;
+      };
+      for(let j=0;j<land.length;j++){
+        if(land[j]||data[j*4+3]<250)continue;
+        const t=paint(j%w,top+Math.floor(j/w));
+        if(t.depth)tint(j*4,t.depth>0?shelf:deep,t.depth);
+        if(t.reef)tint(j*4,t.reef>0?reef:shoal,t.reef);
+        if(t.magic)tint(j*4,t.magic>0?magic:storm,t.magic);
       }
-      // Union of actual coastlines, not an even-odd polygon that can reopen
-      // overlapping land. Lake holes intentionally remain protected.
-      g.globalAlpha=1;g.globalCompositeOperation="destination-out";
-      for(const ring of coast.landmasses){path(ring.map(project),true);g.fill();}
-      g.globalCompositeOperation="source-over";
-      output.globalAlpha=.32;
-      output.drawImage(paint,0,0);
-      output.globalAlpha=1;
+      output.putImageData(pixels,0,top);
+      top+=rows;
+      if(top<h&&performance.now()-lastYield>55){
+        await new Promise(resolve=>setTimeout(resolve,0));
+        lastYield=performance.now();
+      }
     }
     return canvas.toDataURL("image/png");
-  }finally{canvas.width=paint.width=1;}
+  }finally{canvas.width=1;}
 }
 
 // Shared by the manual repair and the refresh preview. Build this reference

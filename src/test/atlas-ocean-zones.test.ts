@@ -60,3 +60,18 @@ it("retains subpixel taps without expanding their footprint", () => {
   expect(reef[centre]).toBeLessThan(100);
   expect(reef.filter(v => v !== 0)).toHaveLength(4);
 });
+
+it("mixes the transition into the previous depth once and retains the latest core under retracing", () => {
+  const prior = mask("deep-ocean", full, 1, 65);
+  const ridge = mask("shelf", [[.2,.5],[.8,.5]], 2, 80);
+  const current = () => .5;
+  const once = oceanZones(100,100,[prior,ridge],undefined,current)!;
+  const retraced = {...ridge,geometry:[...ridge.geometry,ridge.geometry[0]]};
+  const twice = oceanZones(100,100,[prior,retraced],undefined,current)!;
+  expect(twice.depth).toEqual(once.depth);
+  expect(once.depth[5050]).toBe(80);
+  expect(once.depth[6050]).toBe(-65);
+  expect(once.depth[5950]).toBeLessThan(-45);
+  expect(once.depth[5650]).toBeGreaterThan(-30);
+  expect(once.depth[5650]).toBeLessThan(65);
+});

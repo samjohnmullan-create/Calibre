@@ -75,3 +75,45 @@ describe("painted sandy shoreline",()=>{
   expect(await applySandyCoast("unchanged",[],coast)).toBe("unchanged");
  });
 });
+
+describe("satellite shoreline at the output scale",()=>{
+ it("keeps a 3% world repaint narrow and still allows a physical beach at local scale",()=>{
+  const crop={x0:.485,x1:.515,y0:.485,y1:.515};
+  const region=render([whole],coast,{satellite:true,crop,spanKm:40000,destinationWidth:3840},1024,512);
+  expect(region.alpha(511,256)).toBeGreaterThan(50);
+  for(let y=0;y<512;y++){
+   expect(region.alpha(505,y)).toBe(0);
+   expect(region.alpha(512,y)).toBe(0);
+  }
+  const local=render([whole],coast,{satellite:true,spanKm:2},1024,512);
+  expect(local.alpha(505,256)).toBeGreaterThan(0);
+ });
+
+ it("softens old connected sand without sampling across a stencil, recolouring rivers or erasing deserts",()=>{
+  const w=300,h=256;
+  const source=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const yellow=x>=129&&x<150||x>99&&x<112;
+   source.set(yellow?[246,220,164,255]:[75,102,55,255],4*(x+y*w));
+  }
+  const ctx={getImageData:(_x:number,y:number,_w:number,rows:number)=>({
+   data:source.slice(4*y*w,4*(y+rows)*w),
+  })} as unknown as CanvasRenderingContext2D;
+  const desert:WorldMask={...whole,id:"desert",meta:{...whole.meta,type:"desert"},
+    geometry:[[0,.7],[1,.7],[1,.8],[0,.8]]};
+  const selection:Pt[]=[[0,.05],[1,.05],[1,.9],[0,.9]];
+  const geo={...coast,rivers:[{name:"River",width:.04,pts:[[.15,.25],[.6,.25]] as Pt[]}]};
+  const overlay=new Uint8ClampedArray(source.length);
+  sandyCoastStrips(w,h,[whole,desert],geo,{satellite:true,selection,spanKm:1000},
+    ({top,rgba})=>overlay.set(rgba,top*w*4),ctx);
+  const pixel=(x:number,y:number)=>Array.from(overlay.slice((y*w+x)*4,(y*w+x+1)*4));
+  for(const row of [126,127,128,129]){
+    const tone=pixel(136,row);
+    expect(tone[3]).toBeGreaterThan(165);
+    expect(tone[0]).toBeLessThan(151);
+    expect(pixel(150,row)[3]).toBe(0);
+    expect(pixel(106,row)[3]).toBe(0);
+  }
+  for(const row of [0,64,194,250])expect(pixel(136,row)[3]).toBe(0);
+ });
+});

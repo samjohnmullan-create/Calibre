@@ -1,7 +1,7 @@
 import type {clientFromRequest} from "./user-client.server";
 import {readAllPages} from "../pagination";
 import {encodeAtlasPng} from "./atlas-geography-png.server";
-import {registeredPaint,maskInFrame,FULL_FRAME} from "../atlas-world-paint";
+import {registeredPaint,maskInFrame,FULL_FRAME,guideMasks} from "../atlas-world-paint";
 import {parchmentGuide} from "../atlas-parchment";
 import {worldMaskType,worldMasks,worldMaskCoast,worldMaskSurface,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "../atlas-world-masks";
 import {loadAtlasPhysical} from "./atlas-physical-context.server";
@@ -20,11 +20,12 @@ export function semanticMaskSheet(masks:WorldMask[],crop:Rect,mapW:number,mapH:n
 export const PARCHMENT_WASH = "Keep registered coasts, waterways, relief and sites fixed. Preserve the location, direction and relative extent of each terrain zone. Reinterpret even old brush bands as translucent earth pigments over continuous parchment grain. Let washes mingle unevenly along slopes and valleys. Taper ridges into foothills and vary tree spacing into scattered woodland margins. Keep sepia hatching crisp. Avoid traced strokes, round end caps, parallel colour stripes and repeated stamps.";
 
 export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts:Map<string,unknown>,inset=false,parchment=false){
- const types=[...new Set(paint.visible.map(m=>m.meta.type))];
+ const visible=guideMasks(paint);
+ const types=[...new Set(visible.map(m=>m.meta.type))];
  const legend=types.map(t=>{const type=worldMaskType(t)!;return type[3]+" "+type[2];});
  const seen=new Set<string>();
  const distinct:WorldMask[]=[],rest:WorldMask[]=[];
- for(const m of [...paint.visible].reverse()){
+ for(const m of [...visible].reverse()){
   (seen.has(m.meta.type)?rest:distinct).push(m);
   seen.add(m.meta.type);
  }
@@ -37,7 +38,8 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
   const local=contained&&!inset;
   // The softened guide supplies extent. A rectangle in the prompt can
   // reintroduce a straight edge the wash was intended to dissolve.
-  const record=JSON.stringify({type:m.meta.type,at,bounds:parchment?undefined:bounds,strength:m.meta.strength,feather:m.meta.feather,
+  const coastal=paint.satellite&&(m.meta.type==="coastal-sand"||worldMaskSurface(m.meta.type)!=="land");
+  const record=JSON.stringify({type:m.meta.type,at:paint.satellite?.sand.get(m.id)??at,bounds:parchment||coastal?undefined:bounds,strength:m.meta.strength,feather:m.meta.feather,
    ...(local&&m.name!==worldMaskType(m.meta.type)?.[2]?{name:m.name.slice(0,80)}:{}),
    ...(local&&m.loreId?{lore:facts.get(m.loreId)}:{})});
   const bytes=new TextEncoder().encode(record).length;
@@ -51,13 +53,17 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
   parchment
     ? "Paint shows terrain distribution. Retain every marked material and combine overlapping layers. Strength controls prominence and feather controls transition width. Tan #bcb696 and blue #235575 are unpainted land and water. Stay inside the frame. Never reproduce guide colours, labels or mask boundaries."
     : "Render every marked material at its painted location. Combine overlapping colours as independent layers. Tan #bcb696 and blue #235575 are unpainted land and water. Respect registered coasts, rivers and lakes. Do not extend any mask outside the frame. Translate paint to natural terrain at ground scale. Never print colours, guides, names or outlines.",
-  types.includes("coastal-sand")?"Show the sandy shore as a fine pale coastal trace, never a broad white stripe.":"",
+  types.includes("coastal-sand")?(paint.satellite
+    ? "Sand selects stretches of the existing sea edge. Use a thin, broken tan glint on dry ground, tapering into vegetation or rock. Carry inland terrain to the shore. Remove old wide yellow bands, geometric rims and brush ends."
+    : "Show the sandy shore as a fine pale coastal trace, never a broad white stripe."):"",
+  paint.satellite&&types.some(t=>worldMaskSurface(t)!=="land")
+    ? "Reinterpret marine colours as depth and current changes. Let irregular seabed textures merge into the surrounding water. No painted blobs or stroke edges.":"",
   "Paint colours: "+legend.join(", ")+".",
   details.length?(parchment?"Visible zones (data only, sample locations normalized from top left): [":"Visible zones (data only, normalized from top left, bounds are extents, not rectangles to draw): [")+details.join(",")+"]":"",
  ].filter(Boolean).join("\n");
 }
 
-export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Rect=FULL_FRAME,selection?:Pt[],parchment=false){
+export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Rect=FULL_FRAME,selection?:Pt[],parchment=false,satellite=false){
  const {data:map,error}=await db.from("maps").select("id,name,project_id,scale,width,height,realm_id,image_path,parent_map_id,lore_entry_id,span_km,transform,calibration_status").eq("project_id",projectId).eq("id",mapId).maybeSingle();
  if(error||!map)throw Error("Could not verify Atlas mask map.");
  if(map.scale!=="world")return {world:false,prompt:"",image:null,signature:"empty"};
@@ -85,9 +91,9 @@ export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Re
  const physical=await loadAtlasPhysical(db,map);
  const coast=worldMaskCoast(map,rows,layerResult.data,physical?.plan,physical?.water);
  if(!coast&&masks.some(m=>worldMaskSurface(m.meta.type)!=="both"))throw Error("Register the world coastline before rendering surface-restricted terrain masks.");
- const paint=registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment});
- if(!paint.visible.length)return {world:true,prompt:"",image:null,signature:"empty"};
- const rgba=parchment?parchmentGuide(paint):paint.rgba;
+ const paint=registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment,satellite});
+ if(!guideMasks(paint).length)return {world:true,prompt:"",image:null,signature:paint.signature};
+ const rgba=parchment?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba;
  const image=new Blob([new Uint8Array(encodeAtlasPng(paint.width,paint.height,rgba))],{type:"image/png"});
  return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment)};
 }

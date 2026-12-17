@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {it,expect} from "vitest";
-import {offshoreDistance,oceanProfile,oceanSurface,type OceanView} from "@/lib/ek/atlas-ocean-surface";
+import {offshoreDistance,oceanProfile,oceanPaint,oceanSurface,type OceanView} from "@/lib/ek/atlas-ocean-surface";
+import type {WorldMask} from "@/lib/ek/atlas-world-masks";
 import type {Pt} from "@/lib/ek/geometry";
 
 const ring:Pt[]=[[0,0],[.5,0],[.5,1],[0,1]];
@@ -95,4 +96,39 @@ it("retains physical depth colour on a surveyed satellite layer",()=>{
   const mixed=render({...world,bathymetry:"normal"}).rgb(178,81);
   expect(mixed[2]).toBeGreaterThan(base[2]);
   expect(255).toBeGreaterThan(mixed[2]);
+});
+
+const enchanted: WorldMask = {
+  id:"glow", name:"Glowing water", sort:1, layerId:null, loreId:null,
+  geometry:[[.2,.5],[.85,.5]],
+  meta:{ type:"magical-sea", mode:"brush", version:1, width:.2, strength:82, feather:0 },
+};
+
+it("replaces the marine capsule with irregular soft edges while preserving strength and crop registration",()=>{
+  const paint=oceanPaint(300,200,[enchanted])!;
+  const soft=oceanPaint(300,200,[{...enchanted,meta:{...enchanted.meta,feather:100}}])!;
+  const crop={x0:.25,y0:.25,x1:.75,y1:.75};
+  const inset=oceanPaint(150,100,[enchanted],crop)!;
+  const edge:number[]=[];
+  for(let x=100;x<200;x++){
+    expect(paint(x,100).magic).toBeCloseTo(.82);
+    expect(paint(x,120).magic).toBe(0);
+    expect(paint(x,119).magic).toBeLessThan(.1);
+    const tint=paint(x,111).magic;
+    expect(soft(x,111).magic).toBeLessThanOrEqual(tint);
+    expect(inset(x-75,61).magic).toBeCloseTo(tint);
+    edge.push(tint);
+  }
+  expect(Math.max(...edge)-Math.min(...edge)).toBeGreaterThan(.25);
+  expect(oceanPaint(150,100,[{...enchanted,geometry:[[.2,.24],[.8,.24]]}],crop)).toBeNull();
+});
+
+it("keeps the existing sea visible under glowing currents and leaves land and unpainted water alone",()=>{
+  const ordinary=render(regional);
+  const sea=render({...regional,masks:[enchanted]});
+  for(const x of [42,159,308]) expect(sea.rgb(x,80)).toEqual(ordinary.rgb(x,80));
+  const colour=Array.from({length:70},(_,x)=>sea.rgb(190+x,80)[2]-ordinary.rgb(190+x,80)[2]);
+  expect(Math.max(...colour)).toBeGreaterThan(15);
+  expect(Math.max(...colour)-Math.min(...colour)).toBeGreaterThan(8);
+  expect(Math.max(...colour)).toBeLessThan(70);
 });

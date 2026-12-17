@@ -1,3 +1,5 @@
+import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
+import {renderModels} from "@/lib/ek/atlas-render-model";
 import { mapCoinActions } from "@/lib/ek/coins";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -20,7 +22,7 @@ import {readDrawing,previousDrawingRing} from "@/lib/ek/atlas-drawing-store";
 import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
 import {isWorldMaskFeature,worldMasks,worldMaskCoast} from "@/lib/ek/atlas-world-masks";
-import {applySandyCoast} from "@/lib/ek/atlas-shoreline";
+import {applySandyCoast,hasSandyCoast} from "@/lib/ek/atlas-shoreline";
 import {blendParchment} from "@/lib/ek/atlas-parchment-wash";
 import {regionArtworkIssue,saveRegionArtwork} from "@/lib/ek/atlas-repaint";
 import {TerrainPaintPreview,useTerrainPaint} from "../atlas/TerrainPaintPreview";
@@ -74,6 +76,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const scale=repaint?parent.scale:childScale;
   const [styleRef, setStyleRef] = useState(parent.style_ref ?? DEFAULT_STYLE_REF);
   const parchment=styleRef==="builtin:parchment";
+  const satellite=styleRef==="builtin:satellite";
+  const [renderModel,setRenderModel]=useState("");
   const [brief, setBrief] = useState("");
   const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
   const physical=useQuery({
@@ -196,12 +200,37 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     : scale==="settlement"&&entry?.type!=="settlement"?"Choose a town already placed in this area or select a different map scale.":"";
   const placed= new Set(inside.filter(f=>f.kind==="marker").map(f=>f.lore_entry_id));
   const masks=isWorld?worldMasks(allWorldFeatures,layers,parent.width??1,parent.height??1).filter(mask=>!mask.loreId||lore.some(e=>e.id===mask.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||parent.realm_id===e.realm_id))):[];
-  const guide=useTerrainPaint(masks,registeredCoast.source,rect,parent.width??1,parent.height??1,parchment);
+  const guide=useTerrainPaint(masks,registeredCoast.source,rect,parent.width??1,parent.height??1,parchment,satellite);
   const paintSignature=guide.paint?.signature??"empty";
+  // The quick comparison uses only the existing crop and registered
+  // geography. It never enters the generation or artwork approval flow.
+  const [showCoast,setShowCoast]=useState(false);
+  const canPreviewCoast=satellite&&!!sourcePreview.data&&!!registeredCoast.coast?.landmasses?.length&&!guide.error;
+  const oceanView={
+    scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,
+    polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
+    repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
+    rivers:registeredCoast.guide?.rivers,
+  };
+  const coastalPreview=useQuery({
+    queryKey:["atlas-coastal-preview",projectId,parent.id,areaKey,scale,repaint,sz.aspect,paintSignature,
+      physical.dataUpdatedAt,authoritativeFeatures.dataUpdatedAt,sourcePreview.dataUpdatedAt,oceanView.spanKm],
+    enabled:showCoast&&canPreviewCoast&&!busy&&!img,retry:false,staleTime:60_000,gcTime:60_000,
+    queryFn:async()=>{
+      const original=sourcePreview.data!.url;
+      const sea=await preserveDetailOcean(original,original,registeredCoast.coast,undefined,false,oceanView);
+      return isWorld&&registeredCoast.source?applySandyCoast(sea,masks,registeredCoast.source,{
+        crop:rect,spanKm:spanKm??parent.span_km,satellite:true,
+      }):sea;
+    },
+  });
+  const comparison=showCoast&&canPreviewCoast?coastalPreview.data:null;
   const featuresBasis=(list:Feature[])=>JSON.stringify(list.map(f=>[f.id,f.updated_at]).sort());
   const layersBasis=(list:typeof layers)=>JSON.stringify(list.map(l=>[l.id,l.category,l.visible]).sort());
-  const currentBasis=JSON.stringify({repaint,paintSignature,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
-  const readyToGenerate=!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const renderKind=plan?"settlement":"region";
+  const compatible=!renderModel||renderModels(renderKind,sz.size).some(m=>m.id===renderModel);
+  const currentBasis=JSON.stringify({repaint,paintSignature,renderModel,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
+  const readyToGenerate=compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -236,10 +265,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           sourceRect={x0:0,y0:0,x1:1,y1:1};
         }finally{cut.width=1;}
       }
+      if(satellite&&isWorld&&registeredCoast.source&&hasSandyCoast(masks)){
+        cleanSource=await applySandyCoast(cleanSource,masks,registeredCoast.source,{
+          crop:rect,spanKm:spanKm??parent.span_km,satellite:true,
+        });
+      }
       const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
       setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
-      form.set("project_id", projectId); form.set("kind", plan ? "settlement" : "region"); form.set("style_ref", styleRef); form.set("size", sz.size);
+      form.set("project_id", projectId); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
       form.set("brief",brief);
       form.set("detail_context",JSON.stringify(context.context));
@@ -251,11 +285,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // A replacement returns to the original map's scale. A child receives
       // its own physical span and detail at the new raster resolution.
       let protectedArt=styleRef==="builtin:satellite"&&coast
-        ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,{
-          scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
-          repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
-          rivers:registeredCoast.guide?.rivers,
-        })
+        ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,oceanView)
         :await preserveDetailOcean(finalUrl,preview,coast);
       if(parchment&&coast?.landmasses?.length){
         // The guide projects river points. Recorded widths are relative to
@@ -265,7 +295,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         protectedArt=await blendParchment(protectedArt,{...coast,rivers},{inset:repaint,amount:.7});
       }
       const updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
-        crop:rect,spanKm:spanKm??parent.span_km,
+        crop:rect,spanKm:spanKm??parent.span_km,satellite,
         destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,
       }):protectedArt;
       const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview);
@@ -378,9 +408,14 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             <span className="font-medium">Area to generate</span><span className="text-muted-foreground">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
           </div>
           <div className="grid min-h-24 place-items-center overflow-hidden rounded-md border bg-canvas">
-            {sourcePreview.data?<img src={sourcePreview.data.url} alt="Exact source crop sent to Spark before geography guides" className="max-h-[28dvh] w-full object-contain" draggable={false}/>
+            {sourcePreview.data?<img src={comparison??sourcePreview.data.url} alt={comparison?"Satellite coastline preview":"Current map crop"} className="max-h-[28dvh] w-full object-contain" draggable={false}/>
             :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError||source.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
           </div>
+          {canPreviewCoast&&<div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button type="button" variant="outline" className="min-h-10" aria-pressed={showCoast}
+              onClick={()=>setShowCoast(v=>!v)}>{showCoast?"Show current crop":"Preview coastline · free"}</Button>
+            {showCoast&&<span className="text-muted-foreground">{coastalPreview.isError?"Preview unavailable. Showing the current crop.":comparison?"Local preview · no changes saved":"Blending the coastline…"}</span>}
+          </div>}
           {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
           <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?(parchment?"World terrain":"Orbital terrain"):level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
           {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
@@ -390,6 +425,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
           </div>}
         </section>}
+        <RenderModelPicker kind={renderKind} size={sz.size} value={renderModel} onChange={setRenderModel} disabled={busy}/>
         {!repaint&&<div className="space-y-1.5"><Label>Name</Label>
           {entry ? <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><span>{entry.name} <span className="text-muted-foreground">· linked lore</span></span><button onClick={() => setEntryId(null)} className="text-xs text-muted-foreground hover:text-foreground">Unlink</button></div>
             : <><Input placeholder="e.g. Graymarch" value={name} onChange={(e) => setName(e.target.value)} className="h-11" />

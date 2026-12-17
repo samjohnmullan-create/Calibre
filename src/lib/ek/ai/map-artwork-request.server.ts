@@ -1,3 +1,5 @@
+import { renderModels } from "../atlas-render-model";
+import { atlasRenderPrompt } from "./atlas-render-prompt";
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
 import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
@@ -13,7 +15,7 @@ import { imageSize } from "image-size";
 import {atlasBenchmarkSettings,atlasBenchmarkPrompt} from "./atlas-map-benchmark";
 import {atlasMapQueueMetaSchema,atlasWorldArtworkModelSchema,atlasQueueMetadataFits} from "../atlas-map-queue";
 import {z} from "zod";
-import {ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE} from "../atlas-final-artwork";
+import {ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE, ATLAS_FINAL_TENCENT_SIZE} from "../atlas-final-artwork";
 import {prepareDrawLand, drawLandResponse, drawLandStylePrompt} from "./atlas-draw-request.server";
 import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 
@@ -60,7 +62,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     (refresh || kind === "region" || kind === "settlement");
   const terrainEdges = parchment
     ? PARCHMENT_WASH + " Retain unrelated terrain beyond the transitions."
-    : refresh ? "Preserve unpainted areas." : "Preserve unpainted terrain.";
+    : styleRef==="builtin:satellite"&&str("interpretation")!=="precise"
+      ? "Preserve unpainted terrain. Blend old artificial coastal bands into adjacent land and natural shoals. Follow the registered edge exactly, without adding sandy borders."
+      : refresh ? "Preserve unpainted areas." : "Preserve unpainted terrain.";
   const worldMap = kind === "world" || kind === "sketch" || refresh;
   const globeMap = worldMap && isGlobeMapSize(size);
   if (drawing ? (size !== ATLAS_FINAL_GPT_SIZE || benchmarkModel || artworkModel || backgroundJob)
@@ -68,6 +72,16 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     return new Response("Invalid request.", { status: 400 });
   }
 
+  // Planned worlds and background jobs keep their own model contract.
+  // Reject a stale, unsupported or ambiguous picker value before billing.
+  const editing = kind==="draw-land"||kind==="refresh"||kind==="region"||kind==="settlement";
+  const requested = form.getAll("render_model");
+  const choices = editing ? renderModels(kind,size) : [];
+  const selected = requested.length ? choices.find(m=>m.id===requested[0]) : choices[0];
+  if(requested.length&&(requested.length!==1||!selected||benchmarkModel||backgroundJob||artworkModel))
+    return new Response("Choose a valid map renderer for this size.",{status:400});
+  const renderModel=selected?.id;
+  const editContext:Partial<Parameters<typeof atlasRenderPrompt>[0]>={};
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
   if (roleError || !allowed) return new Response("Only world owners and editors can generate maps.", { status: 403 });
@@ -82,6 +96,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     try{
       const span=await artworkSpan(supabase,projectId,parent);
       const towns=await refreshTowns(supabase,parent,span,w);
+      Object.assign(editContext,{widthKm:span,scale:parent.scale,towns});
       terrainSource = { mapId: parent.id };
       refreshScale=[mapScalePrompt(parent.scale,span,w),parent.scale==="world"?"GEOGRAPHY LOCK: The registered coastline defines the only land. Treat existing open ocean, including shelves and reef areas, as water, not a new surface to populate. Never add an enclosing continent, coastal land halo, new islands, detached terrain or background copies. Use creative natural terrain interpretation inside the established land footprints. The editor separately composites registered marine tones; do not trade the land-water boundary for visual flair.":"",towns.length?
         "Only retain settlements at these registered normalized centres, with these diameters. Remove all other settlements. "+JSON.stringify(towns):
@@ -142,6 +157,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (ref.width !== 2048 || ref.height !== 1024) return new Response("Invalid terrain guide proportions.", { status: 400 });
     const prepared = await prepareDrawLand(supabase, projectId, str);
     if (prepared instanceof Response) return prepared;
+    Object.assign(editContext,prepared.renderContext);
     stencil = prepared.mask;
     maskGuide=prepared.maskGuide;
     parts.splice(0, parts.length, prepared.prompt, drawLandStylePrompt(rules, styleRef, prepared.interpretation));
@@ -225,6 +241,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       try{population=await verifyDetailTowns(supabase,projectId,str("map_id"),str("crop"),detail,pixels,verifiedSpan);}
       catch{return new Response("A settlement pin, its lore or the map scale changed. Reopen this area before generating.",{status:409});}
     }
+    Object.assign(editContext,{detail,scale:detail?.scale??"region",widthKm:verifiedSpan??detail?.widthKm});
     parts.push(
       "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. " +
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
@@ -241,7 +258,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         if(typeof planning!=="string"||planning.length>2000)throw Error("Invalid settlement planning");
         const input=settlementPlanningInputSchema.parse(JSON.parse(planning));
         if(input.population!==population)throw Error("Population changed");
-        parts.push(detailedSettlementPrompt(planDetailedSettlement(input)),"Keep the subject at its registered position and diameter. Do not recenter or duplicate it.");
+        editContext.settlement=detailedSettlementPrompt(planDetailedSettlement(input));
+        parts.push(editContext.settlement,"Keep the subject at its registered position and diameter. Do not recenter or duplicate it.");
       }catch{return new Response("Invalid settlement planning assumptions.",{status:400});}
     }
     parts.push("The settlement whitelist and geographic scale take precedence over every style, image and brief. No extra towns or villages.");
@@ -249,13 +267,14 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (terrainSource) {
     try {
       const { mapId, crop } = terrainSource;
-      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment):null;
+      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,styleRef==="builtin:satellite"&&str("interpretation")!=="precise"):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
         return new Response("The visible terrain paint changed. Reopen the area and check its guide before rendering.",{status:409});
-      if(guide?.world){maskGuide=guide.image;if(guide.prompt)parts.unshift(guide.prompt);}
+      if(guide?.world){editContext.guide=guide.prompt;maskGuide=guide.image;if(guide.prompt)parts.unshift(guide.prompt);}
       const stamps = guide?.world?"":crop
         ? await terrainStampPrompt(supabase, projectId, mapId, crop)
         : await terrainStampPrompt(supabase, projectId, mapId);
+      editContext.stamps=stamps;
       if (stamps)
         parts.push(
           stamps,
@@ -271,7 +290,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
   );
-  const prompt = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan,Number(size.split("x")[0])) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap,pixels:Number(size.split("x")[0])}) : parts.filter(Boolean).join("\n\n");
+  const full = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan,Number(size.split("x")[0])) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap,pixels:Number(size.split("x")[0])}) : parts.filter(Boolean).join("\n\n");
+  const prompt=renderModel&&renderModel!==TENCENT_IMAGE_MODEL
+    ? atlasRenderPrompt({...editContext,full,model:renderModel,kind,size,styleRef,rules,brief:drawing?"":brief,
+        scale:editContext.scale??"region",globe:globeMap,precise:str("interpretation")==="precise"})
+    : full;
+  if(!prompt)return new Response("These map details exceed this model’s prompt limit. Choose Tencent or shorten the brief.",{status:400});
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
   const tier = await userTier(caller.userId);
@@ -302,12 +326,20 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (drawing && stencil) {
       references.push({path: "drawing-stencil", label: "Registered land mask", image: stencil});
       if(maskGuide)references.push({path:"world-paint",label:"Selected land paint",image:maskGuide});
-      const art = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, undefined,
-        {map:true, binary:true, legacyModel:ATLAS_FINAL_GPT, nativeAtlasFinal:true});
-      return await drawLandResponse(art, stream);
+      const art = renderModel===ATLAS_FINAL_GPT
+        ? await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,undefined,
+          {map:true,binary:true,legacyModel:ATLAS_FINAL_GPT,nativeAtlasFinal:true})
+        : await generateOpenRouterArtwork(apiKey,prompt,ATLAS_FINAL_TENCENT_SIZE,false,references,request.signal,renderModel,
+          renderModel===TENCENT_IMAGE_MODEL
+            ? {map:true,binary:true,cloudResolution:"4K",tencent:{aspectRatio:"2:1"}}
+            : {map:true,binary:true,atlasEdit:true});
+      return await drawLandResponse(art,stream,renderModel);
     }
     if(maskGuide)references.unshift({path:"world-paint",label:"Current registered terrain paint",image:maskGuide});
-    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL, (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
+    const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
+      renderModel&&renderModel!==TENCENT_IMAGE_MODEL
+      ? {map:true,binary:!stream,atlasEdit:true}
+      : (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});
     if (stream) return result;
