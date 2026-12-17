@@ -1,6 +1,7 @@
 import type {clientFromRequest} from "./user-client.server";
 import {readAllPages} from "../pagination";
 import {encodeAtlasPng} from "./atlas-geography-png.server";
+import {islandGuide} from "./atlas-island-guide.server";
 import {registeredPaint,maskInFrame,FULL_FRAME,guideMasks} from "../atlas-world-paint";
 import {parchmentGuide} from "../atlas-parchment";
 import {worldMaskType,worldMasks,worldMaskCoast,worldMaskSurface,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "../atlas-world-masks";
@@ -63,7 +64,9 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
  ].filter(Boolean).join("\n");
 }
 
-export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Rect=FULL_FRAME,selection?:Pt[],parchment=false,satellite=false){
+export async function worldMaskGuide(db:Db,projectId:string,mapId:string,area?:Rect,selection?:Pt[],parchment=false,satellite=false){
+ const crop=area??FULL_FRAME;
+ const detail=!!area&&!selection;
  const {data:map,error}=await db.from("maps").select("id,name,project_id,scale,width,height,realm_id,image_path,parent_map_id,lore_entry_id,span_km,transform,calibration_status").eq("project_id",projectId).eq("id",mapId).maybeSingle();
  if(error||!map)throw Error("Could not verify Atlas mask map.");
  if(map.scale!=="world")return {world:false,prompt:"",image:null,signature:"empty"};
@@ -77,7 +80,7 @@ export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Re
  const layerResult=await db.from("overlay_layers").select("id,visible,category").eq("project_id",projectId);
  if(layerResult.error||!layerResult.data)throw Error("Could not check mask layers.");
  let masks=worldMasks(rows,layerResult.data as Pick<Layer,"id"|"visible"|"category">[],map.width,map.height).filter(m=>maskInFrame(m,crop,map.width!,map.height!));
- if(!masks.length)return {world:true,prompt:"",image:null,signature:"empty"};
+ if(!masks.length&&!detail)return {world:true,prompt:"",image:null,signature:"empty"};
  if(masks.length>1600)throw Error("Too many world mask areas in this crop. Render a smaller area.");
  const ids=[...new Set(masks.flatMap(m=>m.loreId?[m.loreId]:[]))];
  const facts=new Map<string,unknown>();
@@ -87,13 +90,16 @@ export async function worldMaskGuide(db:Db,projectId:string,mapId:string,crop:Re
   for(const e of result.data)if(!e.is_secret&&isCanonical(e.properties)&&(!map.realm_id||!e.realm_id||e.realm_id===map.realm_id))facts.set(e.id,{name:e.name.slice(0,120),summary:e.summary?.slice(0,300),facts:authoredContextFacts(e.properties).slice(0,6).map(p=>[p.key.slice(0,60),p.value.slice(0,100)])});
  }
  masks=masks.filter(m=>!m.loreId||facts.has(m.loreId));
- if(!masks.length)return {world:true,prompt:"",image:null,signature:"empty"};
+ if(!masks.length&&!detail)return {world:true,prompt:"",image:null,signature:"empty"};
  const physical=await loadAtlasPhysical(db,map);
  const coast=worldMaskCoast(map,rows,layerResult.data,physical?.plan,physical?.water);
  if(!coast&&masks.some(m=>worldMaskSurface(m.meta.type)!=="both"))throw Error("Register the world coastline before rendering surface-restricted terrain masks.");
- const paint=registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment,satellite});
- if(!guideMasks(paint).length)return {world:true,prompt:"",image:null,signature:paint.signature};
+ const paint=masks.length?registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment,satellite}):null;
+ const painted=!!paint&&guideMasks(paint).length>0;
+ const islands=detail&&coast?.landmasses?.length
+   ?islandGuide(coast,crop,(crop.x1-crop.x0)*map.width/((crop.y1-crop.y0)*map.height),painted):null;
+ if(!paint||!painted)return {world:true,prompt:"",image:islands?.stencil??null,signature:paint?.signature??"empty",islands:islands?.instructions};
  const rgba=parchment?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba;
  const image=new Blob([new Uint8Array(encodeAtlasPng(paint.width,paint.height,rgba))],{type:"image/png"});
- return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment)};
+ return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment),islands:islands?.instructions};
 }

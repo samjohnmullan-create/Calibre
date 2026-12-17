@@ -40,6 +40,19 @@ export function plannedLandMask(plan: Pick<WorldPlan,"landmasses"|"lakes">, widt
   paint(plan.lakes.map(l=>l.pts),0);
   return mask;
 }
+/** Rasterize a native-size strip. The water and land passes must agree at every pixel centre. */
+export function coastStrip(coast: Pick<WorldPlan,"landmasses"|"lakes">, width: number, height: number, top: number, rows: number) {
+  const local = (ring: Pt[]) => ring.map(([x, y]): Pt => [x, (y * height - top) / rows]);
+  return plannedLandMask(
+    {
+      landmasses: coast.landmasses?.map(local),
+      lakes: coast.lakes.map((l) => ({ ...l, pts: local(l.pts) })),
+    },
+    width,
+    rows,
+  );
+}
+
 /** Shared annual simulation for accepted plans, flat maps and globes. */
 export type AtlasClimateConfig={geography?:Pick<WorldPlan,"landmasses"|"lakes">|null;climateFeedback?:ClimateFeedbackModel;seasonalClimate?:SeasonalClimateSettings};
 export function climateFeedbackAvailable(config:AtlasClimateConfig,latitudes:Latitudes,world:boolean){

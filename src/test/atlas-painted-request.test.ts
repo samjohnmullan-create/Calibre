@@ -5,7 +5,7 @@ import { imageSize } from "image-size";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 import { encodeAtlasPng } from "@/lib/ek/ai/atlas-geography-png.server";
 
-const { generate,reserve,coast } = vi.hoisted(() => ({ coast: { right: 1 }, generate: vi.fn(),reserve:vi.fn(async()=>"ledger") }));
+const { generate,reserve,coast } = vi.hoisted(() => ({ coast: { right: 1, island: false }, generate: vi.fn(),reserve:vi.fn(async()=>"ledger") }));
 vi.mock("@/lib/ek/ai/openrouter-artwork.server", () => ({
   generateOpenRouterArtwork: generate,
   ArtworkProviderError: class extends Error {},
@@ -16,7 +16,10 @@ vi.mock("@/lib/ek/ai/coins.server", () => ({
 }));
 vi.mock("@/lib/ek/ai/atlas-physical-context.server", () => ({
   loadAtlasPhysical: async () => ({
-    plan: { landmasses: [[[0, 0], [coast.right, 0], [coast.right, 1], [0, 1]]], lakes: [], rivers: [] },
+    plan: { landmasses: coast.island ? [
+      [[.34375,.4375],[.40625,.4375],[.40625,.5625],[.34375,.5625]],
+      [[.8,.4],[.95,.4],[.95,.6],[.8,.6]],
+    ] : [[[0, 0], [coast.right, 0], [coast.right, 1], [0, 1]]], lakes: [], rivers: [] },
   }),
 }));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
@@ -58,11 +61,12 @@ function from(table: string) {
 beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
   coast.right = 1;
+  coast.island = false;
   strokes = [paint("forest", 0.375), paint("crystals", 0.85)];
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false) {
+async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false,stencil=false) {
   reserve.mockClear();
   generate.mockReset().mockResolvedValue(new Response("mock artwork"));
   const region = kind === "region";
@@ -72,6 +76,7 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   body.set("project_id", project.id);
   body.set("map_id", parent.id);
   body.set("world_masks", "1");
+  if(stencil)body.set("paint_signature","empty");
   if(stale)body.set("paint_signature","old-paint");
   body.set("style_ref", style);
   body.set("interpretation", interpretation);
@@ -112,14 +117,15 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   expect(result.status, await result.text()).toBe(200);
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
-  expect(refs[0].path).toBe("world-paint");
+  expect(refs).toHaveLength(2);
+  expect(refs[0].path).toBe(stencil?"island-stencil":"world-paint");
   expect(refs[1].path).toBe("map-reference");
   const guideBytes = new Uint8Array(await refs[0].image.arrayBuffer());
   const guide = imageSize(guideBytes);
   expect(guide.type).toBe("png");
   expect(guide.width! / guide.height!).toBe(region ? 1 : 2);
   expect(Buffer.from(await refs[1].image.arrayBuffer())).toEqual(source);
-  expect(prompt).toMatch(/forest/i);
+  if(!stencil)expect(prompt).toMatch(/forest/i);
   return { prompt: prompt as string, guideBytes };
 }
 
@@ -142,6 +148,32 @@ it("uses the saved crop scale without towns and excludes outside masks and ambie
 it("blocks changed paint before reserving coins or requesting an image",async()=>{
   await render("region",true);
   await render("refresh",true);
+});
+
+it.each([undefined, ATLAS_FINAL_SEEDREAM_55])("protects a small unpainted island with a clipped stencil for %s",async model=>{
+  coast.island=true;
+  strokes=[paint("crystals",.85)];
+  const {prompt,guideBytes}=await render("region",false,"builtin:satellite","natural",model,false,true);
+  expect(prompt).toContain("Reference 1 is a stencil");
+  expect(prompt).toContain("6.25% of this crop");
+  expect(prompt).toContain("[[0.4995,0.4995]]");
+  expect(prompt).not.toMatch(/crystal|current paint|Excluded/i);
+  if(model)expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(3500);
+  // Only the central quarter of each axis in this crop is dry.
+  const pixels=new Uint8ClampedArray(1024*1024*4);
+  for(let i=3;i<pixels.length;i+=4)pixels[i]=255;
+  for(let y=384;y<640;y++)pixels.fill(255,(y*1024+384)*4,(y*1024+640)*4);
+  expect(Buffer.from(guideBytes).equals(encodeAtlasPng(1024,1024,pixels))).toBe(true);
+});
+
+it.each([undefined, ATLAS_FINAL_SEEDREAM_55])("keeps paint first and supplies the same island position for %s",async model=>{
+  coast.island=true;
+  const {prompt}=await render("region",false,"builtin:satellite","natural",model);
+  expect(prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
+  expect(prompt).toContain("6.25% of this crop");
+  expect(prompt).toContain("[[0.4995,0.4995]]");
+  expect(prompt).not.toMatch(/crystal|stencil|Excluded/i);
+  if(model)expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(3500);
 });
 
 it.each(["refresh", "region"] as const)("softens the parchment %s guide without losing placement or paint intent", async kind => {
