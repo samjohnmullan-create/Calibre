@@ -8,10 +8,10 @@ import {renderModels} from "@/lib/ek/atlas-render-model";
 import { mapCoinActions } from "@/lib/ek/coins";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
-import { X, RefreshCw, Check, Castle } from "lucide-react";
+import { X, RefreshCw, Check, Castle, Download, Layers, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { createEntry, createRelationship, qk, uploadMapImage, useLoreIndex, useLayers, useFeatures, signedUrl, type Feature, type MapRow, type Property, useMaps } from "@/lib/ek/api";
 import { markerLink } from "@/lib/ek/marker-library";
@@ -45,6 +45,8 @@ import { MAP_SCALES } from "@/lib/ek/lore-types";
 import { carryOver, drawRegionCrop, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork,type AreaReview,previewRegion,loadImage } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
 import {AtlasAreaFrame} from "../atlas/AtlasAreaFrame";
+import {DetailRenderOverlay,type DetailOverlaySnapshot} from "../atlas/DetailRenderOverlay";
+import {byRenderId,changedRenderInputs,renderBasis} from "@/lib/ek/atlas-render-review";
 import { cleanModel, elevationPath, matchesMapArtwork, resampleElevation } from "@/lib/ek/elevation";
 import { EntryPicker } from "../EntryPicker";
 import { Button } from "@/components/ui/button";
@@ -66,13 +68,14 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { data: lore = [] } = useLoreIndex(projectId);
+  const loreQuery=useLoreIndex(projectId),{data:lore=[]}=loreQuery;
   const layerQuery=useLayers(projectId),{data:layers=[]}=layerQuery;
   const authoritativeFeatures=useFeatures(parent.id);
   const isWorld=parent.scale==="world",coastPending=isWorld&&(authoritativeFeatures.isPending||layerQuery.isPending),coastReadError=isWorld&&(authoritativeFeatures.isError||layerQuery.isError);
-  const allWorldFeatures=authoritativeFeatures.data??[];
+  const allWorldFeatures=useMemo(()=>byRenderId(authoritativeFeatures.data??[]),[authoritativeFeatures.data]);
+  const orderedFeatures=useMemo(()=>byRenderId(features),[features]);
   const { data: styles = [] } = useStyles(projectId);
-  const {data:maps=[]}=useMaps(projectId);
+  const mapQuery=useMaps(projectId),{data:maps=[]}=mapQuery;
   const spanKm=spanOf(parent.id,maps);
 
   const [entryId, setEntryId] = useState<string | null>(presetEntryId ?? null);
@@ -105,6 +108,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [economy,setEconomy]=useState<SettlementPlanningInput["economy"]>("mixed"),[waterSetting,setWaterSetting]=useState<SettlementPlanningInput["water"]|"auto">("auto"),[defences,setDefences]=useState<SettlementPlanningInput["defences"]>("unknown");
   const [highRes,setHighRes]=useState(!!target),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<AreaReview|null>(null);
   const [expanded,setExpanded]=useState(false);
+  const [overlay,setOverlay]=useState<DetailOverlaySnapshot|null>(null),[showMasks,setShowMasks]=useState(false),[maskOpacity,setMaskOpacity]=useState(.85);
+  const importRef=useRef<HTMLInputElement>(null);
+  const [renderedSettings,setRenderedSettings]=useState<{styleRef:string;brief:string;inheritBrief:boolean;highRes:boolean;renderModel:string;name:string;childScale:string;entryId:string|null;household:number;householdsPerBuilding:number;economy:typeof economy;waterSetting:typeof waterSetting;defences:typeof defences}|null>(null);
   const [busy, setBusy] = useState(false);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [crop, setCrop] = useState<string | null>(null);
@@ -169,7 +175,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const sourcePreview=useQuery({queryKey:["atlas-area-preview",parent.id,areaKey,sz.aspect],enabled:!!sourceUrl,queryFn:()=>previewRegion(sourceUrl!,rect,sz.aspect),staleTime:60_000,gcTime:60_000,retry:1});
   const pop = Number(population);
   const m = rectToAffine(rect);
-  const safeFeatures=useMemo(()=>features.filter(f=>!isWorldMaskFeature(f)&&!f.is_secret&&(!f.lore_entry_id||lore.some(e=>e.id===f.lore_entry_id&&!e.is_secret&&isCanonical(e.properties)))),[features,lore]);
+  const safeFeatures=useMemo(()=>orderedFeatures.filter(f=>!isWorldMaskFeature(f)&&!f.is_secret&&(!f.lore_entry_id||lore.some(e=>e.id===f.lore_entry_id&&!e.is_secret&&isCanonical(e.properties)))),[orderedFeatures,lore]);
   const clipped=useMemo(()=>{try{return {features:clippedDetailFeatures(safeFeatures,m),error:null};}catch(e){return {features:[],error:e instanceof Error?e.message:"Could not clip features"};}},[safeFeatures,rect]); // eslint-disable-line react-hooks/exhaustive-deps
   const inside=clipped.features;
   const registeredCoast=useMemo(()=>{
@@ -178,18 +184,20 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const data=physical.data;
       if(isWorld&&coastPending)return {source:null,coast:null,guide:null,error:null};
       if(coastReadError)throw Error("Could not read the registered world coastline. Reopen this area.");
-      const source=isWorld?worldMaskCoast(parent,allWorldFeatures,layers,data.plan,data.water):detailCoast(parent,features,data.inherited??data.plan,undefined,data.water);
+      const source=isWorld?worldMaskCoast(parent,allWorldFeatures,layers,data.plan,data.water):detailCoast(parent,orderedFeatures,data.inherited??data.plan,undefined,data.water);
       if(isWorld&&!source?.landmasses?.length)throw Error("Register the world coastline before generating detail.");
       const tf=rectToAffine(rect);
       const coast=source?projectRegisteredCoast(source,tf):null;
       return {source,coast,guide:detailGeometryGuide(coast,data.water??data.plan,tf),error:null};
     }catch(e){return {source:null,coast:null,guide:null,error:e instanceof Error?e.message:"Could not register coastline."};}
-  },[physical.data,parent,features,rect,isWorld,coastPending,coastReadError,allWorldFeatures,layers]);
+  },[physical.data,parent,orderedFeatures,rect,isWorld,coastPending,coastReadError,allWorldFeatures,layers]);
   const landPercent=useMemo(()=>detailLandPercent(registeredCoast.coast),[registeredCoast.coast]);
   const mostlyWater=landPercent!==null?landPercent<15:sourcePreview.data?.artworkLand!=null&&sourcePreview.data.artworkLand<8;
   const waterConfirmed=!mostlyWater||confirmedWater===areaKey;
   function changeFrame(next:Rect){
     if(busy||target||zoneId)return;
+    if(img&&!window.confirm("Changing the frame clears this preview. Download the draft first if you want to keep it. Change frame?"))return;
+    setOverlay(null);setShowMasks(false);setRenderedSettings(null);
     setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
     onRectChange(next);
   }
@@ -247,31 +255,56 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const inheritedBrief=(repaint||inheritBrief&&blueprint.data?.inherit)?blueprint.data?.brief??"":"";
   const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm);
   const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!zoneId||!!selectedZone&&!selectedZone.locked&&selectedZone.kind!=="protected");
-  const currentBasis=JSON.stringify({repaint,paintSignature,renderModel,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,inheritBrief,blueprint:blueprint.data,zoneId,zoneBrief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
+  const currentBasis=renderBasis({
+    frame:{repaint,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,width:parent.width,height:parent.height},
+    subject:{entryId,scale,styleRef,zoneId},settings:{size:sz.size},
+    instructions:{brief,inheritBrief,blueprint:blueprint.data,zoneBrief},
+    placements:{plan,context:context.context,geometry:byRenderId(inside).map(f=>[f.id,f.updated_at,f.geometry])},
+    paint:{paintSignature,maskBasis:(isWorld?allWorldFeatures:orderedFeatures).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at])},
+    geography:{basisLand,physical:registered.plan,guide:registeredCoast.guide},
+  });
+  const basisChanges=basis===currentBasis?[]:changedRenderInputs(basis,currentBasis);
+  const canRecheckDraft=!basisChanges.includes("Map frame or artwork")&&!basisChanges.includes("Map identity or scale");
+  // Model and free display name apply to the next request/save; neither can
+  // invalidate an image that has already been returned by the provider.
+  useEffect(()=>{setReviewed(false);},[currentBasis]);
   const originalOnly=artReview?.recovery?.originalOnly;
   // A recovered original is useful as a linked close-up. It cannot fulfil
   // a town render or mark a pending land edit as newly rendered.
   const originalBlocked=originalOnly&&(repaint||!!plan||!!target);
   const safeReview=!!artReview?.aspectMatches&&canUseDetailLand(artReview)&&!originalBlocked;
   const duplicateTarget=!!target&&maps.some(m=>m.parent_map_id===parent.id&&!!m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef);
-  const readyToGenerate=zoneReady&&!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const inputsReady=!loreQuery.isPending&&!loreQuery.isError&&!mapQuery.isPending&&!mapQuery.isError&&!authoritativeFeatures.isPending&&!authoritativeFeatures.isError&&!layerQuery.isPending&&!layerQuery.isError;
+  const readyToGenerate=inputsReady&&zoneReady&&!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
     const latest = await supabase.from("maps").select("id,project_id,image_path,width,height,visual_artwork")
       .eq("project_id",projectId).eq("id",parent.id).single();
-    if (latest.error || !latest.data || latest.data.image_path!==parent.image_path ||
+    if (latest.error || !latest.data || latest.data.image_path!==parent.image_path || latest.data.width!==parent.width || latest.data.height!==parent.height ||
       displayArtworkPath(latest.data)!==displayArtworkPath(parent)) {
       throw Error("The parent artwork changed or could not be checked. Reopen the area to continue.");
     }
   }
 
-  async function generate() {
+  function restoreRenderSettings(){
+    if(!renderedSettings||busy)return;
+    const v=renderedSettings;setEntryId(v.entryId);setName(v.name);setScale(v.childScale);setStyleRef(v.styleRef);setBrief(v.brief);setInheritBrief(v.inheritBrief);setHighRes(v.highRes);setRenderModel(v.renderModel);setHousehold(v.household);setHouseholdsPerBuilding(v.householdsPerBuilding);setEconomy(v.economy);setWaterSetting(v.waterSetting);setDefences(v.defences);setReviewed(false);setErr(null);
+  }
+  async function downloadDraft(){
+    if(!img)return;
+    try{const blob=await(await fetch(img)).blob();if(!blob.size)throw Error("The draft image is unavailable.");const ext=blob.type==='image/webp'?'webp':blob.type==='image/jpeg'?'jpg':'png';const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`${name.trim().replace(/[^a-z0-9_-]+/gi,'-')||'atlas'}-draft.${ext}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){toast.error((e as Error).message);}
+  }
+  async function generate(imported?:File) {
     if(!readyToGenerate||!sourceUrl)return;
-    setBusy(true); setErr(null); setImg(null); setCrop(null);setGuidePreview(null);setShowGuide(false);setFinal(false);setReviewed(false);setArtReview(null);setExpanded(false);setBasis(currentBasis);
+    // Keep the preceding render until a replacement completes successfully.
+    setBusy(true);setErr(null);setReviewed(false);
+    let importedUrl:string|null=null;
+    const renderSnapshot:DetailOverlaySnapshot={plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:[...zoneGuideRings(promptZones),...croppedProtected.map((z,i)=>({code:`Lock ${i+1}`,geometry:z.geometry}))],paint:guide.paint};
+    const settings={styleRef,brief,inheritBrief,highRes,renderModel,name,childScale,entryId,household,householdsPerBuilding,economy,waterSetting,defences};
     try {
       await verifyParentArtwork();
-      if(JSON.stringify(await readBlueprint(parent))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Reopen this area.");
+      if(renderBasis(await readBlueprint(parent))!==renderBasis(blueprint.data))throw Error("Render instructions changed. Reopen this area.");
       const coast=registeredCoast.coast;
       // A previous AI world revision may already contain phantom land.
       // Rebuild its water from the immutable original before taking the
@@ -296,7 +329,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         });
       }
       const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:zoneGuideRings(promptZones)});
-      setCrop(preview);setGuidePreview(guidePreview);
+      if(!img){setCrop(preview);setGuidePreview(guidePreview);}
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
@@ -306,7 +339,12 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
       let finalUrl:string|null=null;
-      await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
+      if(imported){
+        if(!["image/png","image/jpeg","image/webp"].includes(imported.type)||imported.size>40*1024*1024)throw Error("Choose a PNG, JPEG or WebP under 40 MB.");
+        importedUrl=URL.createObjectURL(imported);const bitmap=await loadImage(importedUrl);
+        if(Math.max(bitmap.naturalWidth,bitmap.naturalHeight)>8192||bitmap.naturalWidth*bitmap.naturalHeight>16777216||Math.abs(Math.log((bitmap.naturalWidth/bitmap.naturalHeight)/sz.aspect))>=.04)throw Error("The image must match this frame’s aspect ratio and be no larger than 16 megapixels.");
+        finalUrl=importedUrl;
+      }else await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
       if(!finalUrl)throw Error("No finished map was returned.");
       // A replacement returns to the original map's scale. A child receives
       // its own physical span and detail at the new raster resolution.
@@ -328,35 +366,36 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // Only the clean, identically framed source may restore missing land.
       // A recovered draft must pass the same geography and approval checks.
       const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview,true);
-      setArtReview(review);
+      const result=review.recovery?.url?await protectZoneArtwork(review.recovery.url,preview,croppedProtected.map(z=>z.geometry)):updated;
+      // Some paths retain the imported blob URL; keep an independent data URL
+      // before revoking the browser's source object URL.
+      let resultUrl=result;
+      if(result===importedUrl){const reader=new FileReader();resultUrl=await new Promise<string>((res,rej)=>{reader.onload=()=>res(String(reader.result));reader.onerror=()=>rej(Error("Could not preserve the imported image."));reader.readAsDataURL(imported!);});}
+      // Commit image, comparison and all frozen inputs together, even if the
+      // live editor refetched while Spark was working.
+      setCrop(preview);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
       const safeLand=canUseDetailLand(review);
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
-      setImg(review.recovery?.url?await protectZoneArtwork(review.recovery.url,preview,croppedProtected.map(z=>z.geometry)):updated);setFinal(true);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+      setImg(resultUrl);setFinal(true);
+    } catch (e) { setErr((e as Error).message); } finally { if(importedUrl)URL.revokeObjectURL(importedUrl);setBusy(false); }
   }
 
   async function accept() {
-    if (!img || !final || (!repaint&&!name.trim())||!reviewed||basis!==currentBasis||!safeReview||busy) return;
+    if (!img || !final || (!repaint&&!name.trim())||!reviewed||basis!==currentBasis||!safeReview||!inputsReady||busy) return;
     setBusy(true);
     try {
       // Validate all carried markers before saving the new map or any related lore.
       await verifyParentArtwork();
-      if(JSON.stringify(await readBlueprint(parent))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Generate again.");
+      if(renderBasis(await readBlueprint(parent))!==renderBasis(blueprint.data))throw Error("Render instructions changed. Generate again.");
+      const [fresh,visibleLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),qc.fetchQuery({...layersQuery(projectId),staleTime:0})]);
+      if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))throw Error("The area’s geometry or layers changed. Your draft is preserved; inspect the updated inputs before saving.");
       if(target){
-        const [fresh,visibleLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),qc.fetchQuery({...layersQuery(projectId),staleTime:0})]);
-        if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))throw Error("The area's geometry or layers changed. Reopen the render manager.");
         const existing=await supabase.from("maps").select("id,lore_entry_id,name,style_ref,image_path").eq("project_id",projectId).eq("parent_map_id",parent.id);
         if(existing.error||existing.data?.some(m=>m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef))throw Error("An independent render already exists for this area and style. Open it to refresh.");
       }
       if(repaint){
         if(!parentUrl||repaintIssue)throw Error(repaintIssue??"Reopen the active map.");
-        const [fresh,visibleLayers]=await Promise.all([
-          qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),
-          qc.fetchQuery({...layersQuery(projectId),staleTime:0}),
-        ]);
-        if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))
-          throw Error("The map layers changed. Check the new paint and generate again.");
         await saveRegionArtwork(parent,parentUrl,img,rect,zoneId?undefined:covered,selectedZone?.geometry,protectedZones.map(z=>z.geometry));
         if(blueprint.data&&zoneId&&selectedZone){const prior=blueprint.data;try{await saveBlueprint(parent,{...prior,zones:prior.zones.map(z=>z.id===zoneId?{...z,rendered:zoneSignature(selectedZone)}:z)},prior);await qc.invalidateQueries({queryKey:blueprintKey(parent)});}catch{toast.warning("Artwork saved, but zone status could not be updated. Check the saved instructions.");}}
         await qc.invalidateQueries({queryKey:qk.maps(projectId)});
@@ -521,17 +560,25 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
               {crop ? <img src={showGuide&&guidePreview?guidePreview:crop} alt={showGuide?"Registered geography and anchors":"Original region"} className="absolute inset-0 h-full w-full object-cover" />
                 : sourcePreview.data&&<img src={sourcePreview.data.url} alt="Original region while preparing" className="absolute inset-0 h-full w-full object-cover" draggable={false} />}
               {img && <img src={img} alt={artReview?.recovery?"Map with restored land":"Generated map"} style={{ opacity: final ? fade : 1 }} className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", final ? "blur-0" : "blur-2xl")} />}
-              {busy && !final && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
+              {overlay&&showMasks&&<DetailRenderOverlay snapshot={overlay} opacity={maskOpacity}/>}
+              {busy && <p className="absolute inset-0 grid animate-pulse place-items-center text-sm text-muted-foreground">Drawing the region…</p>}
             </div>
-            {img&&final&&<Button type="button" size="sm" variant="ghost" aria-pressed={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Fit preview":"Enlarge preview"}</Button>}
-            {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setFade(showGuide?1:0);}}>{showGuide?"Show result":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>{artReview?.recovery?"Restored":"New"}</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<p className="text-xs text-destructive">Inputs changed since generation. Generate again before saving.</p>}{safeReview&&basis===currentBasis&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-4 shrink-0" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{originalOnly?"I reviewed this close-up and want to keep the original terrain.":target?"I confirm the complete outline and anchor alignment match the saved parent geography.":"I reviewed the crop, anchor placement and geographic alignment."}</label>}</>}
+            {img&&final&&<div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="ghost" aria-pressed={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Fit preview":"Enlarge preview"}</Button><Button type="button" size="sm" variant="outline" onClick={downloadDraft}><Download className="mr-1.5 h-4 w-4"/>Download draft</Button>{overlay&&<Button type="button" size="sm" variant={showMasks?"secondary":"outline"} aria-pressed={showMasks} onClick={()=>{setShowMasks(v=>!v);setShowGuide(false);setFade(1);}}><Layers className="mr-1.5 h-4 w-4"/>{showMasks?"Hide masks":"Show masks"}</Button>}</div>}
+            {showMasks&&overlay&&<div className="space-y-2 text-xs"><div className="flex flex-wrap gap-x-3 gap-y-1"><span className="text-cyan-400">● Coast & water</span><span className="text-pink-400">● Anchors</span><span className="text-fuchsia-400">● Instruction / locked zones</span>{overlay.paint&&<span>Coloured areas · terrain paint</span>}</div><div className="flex items-center gap-3"><span>Mask opacity</span><Slider aria-label="Mask opacity" value={[maskOpacity]} min={.1} max={1} step={.05} onValueChange={([v])=>setMaskOpacity(v)}/></div><p className="text-muted-foreground">Inputs used for this draft. The overlay is not saved into the image.</p></div>}
+            {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setShowMasks(false);setFade(showGuide?1:0);}}>{showGuide?"Show result":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>{artReview?.recovery?"Restored":"New"}</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<div className="space-y-2 rounded-md border border-amber-500/50 p-3 text-xs"><p className="font-medium">Draft preserved — {basisChanges.join(', ')} changed.</p><p className="text-muted-foreground">Restore the original render settings to use this draft if its registered geography is unchanged. Otherwise download it, or review the saved image against the current frame without spending coins.</p>{renderedSettings&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={restoreRenderSettings}>Restore render settings</Button>}</div>}{safeReview&&basis===currentBasis&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-4 shrink-0" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{originalOnly?"I reviewed this close-up and want to keep the original terrain.":target?"I confirm the complete outline and anchor alignment match the saved parent geography.":"I reviewed the crop, anchor placement and geographic alignment."}</label>}</>}
           </div>
         )}
+        <input ref={importRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void generate(file);}}/>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={()=>importRef.current?.click()}><Upload className="mr-1.5 h-4 w-4"/>Review saved image</Button>
+          {img&&final&&!originalBlocked&&canRecheckDraft&&basis!==currentBasis&&<Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={async()=>{if(!window.confirm("Recheck this draft against the current map inputs? Coast and protected artwork may be restored to match the registered map. No AI generation will be charged."))return;try{const blob=await(await fetch(img)).blob();await generate(new File([blob],"atlas-draft",{type:blob.type}));}catch(e){toast.error((e as Error).message);}}}>Recheck this draft</Button>}
+        </div>
+        <p className="text-xs text-muted-foreground">Review an existing image for this exact frame without another AI render. Atlas checks alignment and retains protected areas; confirm the masks and placements before saving.</p>
         <div className="sticky bottom-0 z-10 flex gap-2 bg-popover py-2">
           {img && final ? <>
-            <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={generate}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
-            <Button className="h-11 flex-1" disabled={busy||!reviewed||basis!==currentBasis||!safeReview} onClick={accept}><Check className="mr-1.5 h-4 w-4" />{repaint?"Apply to map":originalOnly&&!originalBlocked?"Use close-up":"Use this map"}</Button>
-          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={generate}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
+            <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={()=>void generate()}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
+            <Button className="h-11 flex-1" disabled={busy||!inputsReady||!name.trim()&&!repaint||!reviewed||basis!==currentBasis||!safeReview} onClick={accept}><Check className="mr-1.5 h-4 w-4" />{repaint?"Apply to map":originalOnly&&!originalBlocked?"Use close-up":"Use this map"}</Button>
+          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
         </div>
         <p className="text-xs text-muted-foreground">{repaint?"Only pixels inside this frame change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
       </div>
