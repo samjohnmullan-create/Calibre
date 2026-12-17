@@ -1,5 +1,6 @@
 import type { MapRow } from "./api";
-import type { Rect } from "./geometry";
+import type { Rect,Pt } from "./geometry";
+import {traceZone} from "./atlas-zone-artwork";
 import { loadImage } from "./ai/map-gen-client";
 import { activeVisual, MAX_VISUAL_REVISIONS, visualHistory } from "./atlas-visual-revisions";
 import { saveVisualArtwork } from "./atlas-visual-storage";
@@ -45,6 +46,8 @@ export async function saveRegionArtwork(
   candidate: string,
   rect: Rect,
   terrain?: Record<string, string>,
+  selection?: readonly Pt[],
+  protectedRings: readonly Pt[][] = [],
 ) {
   const issue = regionArtworkIssue(parent, rect);
   if (issue) throw Error(issue);
@@ -71,8 +74,10 @@ export async function saveRegionArtwork(
     ctx.beginPath();
     ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
     ctx.clip();
+    if(selection){traceZone(ctx,selection,w,h);ctx.clip();}
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(patch, rect.x0 * w, rect.y0 * h, sw, sh);
+    for(const ring of protectedRings){ctx.save();traceZone(ctx,ring,w,h);ctx.clip();ctx.drawImage(base,0,0);ctx.restore();}
     png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
   } finally {
     canvas.width = 1;

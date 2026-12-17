@@ -5,6 +5,7 @@ import {isCanonical} from "./canon-status";
 import {permanentLocation,type LocationEdge} from "./geographic-realm";
 import {activeVisual,childArtworkFingerprint} from "./atlas-visual-revisions";
 import {validMapTransform} from "./atlas-integrity";
+import {settlementZone} from "./atlas-render-blueprint";
 import {DEFAULT_STYLE_REF} from "./map-styles";
 
 export const hierarchyScales=["world","continent","kingdom","province","region","settlement","district","building"] as const;
@@ -30,11 +31,11 @@ export function wholeAreaFrame(points:readonly Pt[],w:number,h:number):Rect|null
  return null;
 }
 export type RenderTarget={id:string;entryId:string|null;name:string;scale:string;rect:Rect|null;maps:MapRow[];reason?:string};
-export function renderTargets(parent:MapRow,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],relationships:readonly LocationEdge[],maps:readonly MapRow[]):RenderTarget[]{
+export function renderTargets(parent:MapRow,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],relationships:readonly LocationEdge[],maps:readonly MapRow[],spanKm?:number|null):RenderTarget[]{
  const entries=new Map(lore.filter(e=>!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||e.realm_id===parent.realm_id)).map(e=>[e.id,e]));
  const rank=(s:string)=>hierarchyScales.indexOf(s as typeof hierarchyScales[number]);
  const areaLayers=new Set(layers.filter(l=>l.category==="landmass").map(l=>l.id));
- const candidates=new Map<string,{entryId:string|null;name:string;scale:string;points:Pt[]}>();
+ const candidates=new Map<string,{entryId:string|null;name:string;scale:string;points:Pt[];reason?:string}>();
  for(const f of features){
   if(f.map_id!==parent.id||f.is_secret||f.valid_from!=null||f.valid_to!=null||f.kind!=="area"||f.geometry.length<3||f.style?.region_proposal||f.lore_entry_id===parent.lore_entry_id&&!!f.lore_entry_id)continue;
   const e=f.lore_entry_id?entries.get(f.lore_entry_id):undefined;
@@ -45,6 +46,15 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
   const id=e?.id??f.id, prior=candidates.get(id);
   if(prior)for(const pt of f.geometry)prior.points.push(pt);
   else candidates.set(id,{entryId:e?.id??null,name:e?.name??f.label??"Island "+f.id.slice(0,6),scale,points:[...f.geometry]});
+ }
+ // A settlement marker is a render target only when its canonical physical
+ // footprint can be located. Never invent a diameter or silently shrink it.
+ if(rank(parent.scale)<rank("settlement"))for(const e of entries.values()){
+  if(e.type!=="settlement"||e.id===parent.lore_entry_id)continue;
+  const pins=features.filter(f=>f.map_id===parent.id&&f.lore_entry_id===e.id&&f.kind==="marker"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&f.geometry.length===1);
+  if(!pins.length)continue;
+  const box=pins.length===1?settlementZone(e.properties,pins[0].geometry[0],spanKm??parent.span_km,parent.width??0,parent.height??0):null;
+  candidates.set(e.id,{entryId:e.id,name:e.name,scale:"settlement",points:box?.inside?box.geometry:[],reason:pins.length!==1?"Resolve duplicate town placements.":!box?"Set a real map width and settlement size in lore.":!box.inside?"The settlement extends outside this map.":undefined});
  }
  // Skip intermediate levels only when no mapped canonical intermediate exists.
  // Never infer a country from a region's name or rewrite an existing parent.
@@ -60,7 +70,7 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
   if(intermediate.length)return [];
   // Explicit conflicting geographic homes must be resolved in lore first.
   const explicitParents=[...chain].filter(a=>entries.get(a)?.type!=="world");
-  const reason=parent.lore_entry_id&&parent.scale!=="world"&&explicitParents.length&&!chain.has(parent.lore_entry_id)?"Review this area's geographic parent in lore.":undefined;
+  const reason=t.reason??(parent.lore_entry_id&&parent.scale!=="world"&&explicitParents.length&&!chain.has(parent.lore_entry_id)?"Review this area's geographic parent in lore.":undefined);
   const rect=wholeAreaFrame(t.points,parent.width??0,parent.height??0);
   const related=children.filter(m=>t.entryId?m.lore_entry_id===t.entryId:!m.lore_entry_id&&m.name===t.name);
   return [{id,entryId:t.entryId,name:t.name,scale:t.scale,rect,maps:related,reason}];

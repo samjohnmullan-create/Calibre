@@ -1,3 +1,4 @@
+import {assertNoProtectedZones} from "@/lib/ek/atlas-blueprint-store";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, LoaderCircle, Sparkles } from "lucide-react";
@@ -375,6 +376,7 @@ export function CommitLore({
     void run("Checking placements…", async () => {
       let latest = await currentPlans();
       batch.forEach(({ plan }) => verify(plan, latest.plans));
+      for(const {plan} of batch)await assertNoProtectedZones(plan.map);
       for (const [i, item] of batch.entries()) {
         if (i) {
           latest = await currentPlans();
@@ -404,6 +406,7 @@ export function CommitLore({
     void run("Saving artwork…", async () => {
       verify(next.plan, (await currentPlans()).plans);
       const target = next.plan.map;
+      await assertNoProtectedZones(target);
       await saveVisualArtwork(
         target,
         [],

@@ -27,7 +27,7 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
  const project=([x,y]:Pt):Pt=>[(x-crop.x0)/dx,(y-crop.y0)/dy];
  const tf=rectToAffine(crop);
  const selected=options.selection?plannedLandMask({landmasses:[options.selection.map(project)],lakes:[]},w,h):null;
- const continents=coast?.landmasses.map(r=>r.map(project))??[];
+ const continents=coast?.landmasses?.map(r=>r.map(project))??[];
  const land=coast?plannedLandMask({landmasses:continents,lakes:coast.lakes.map(l=>({...l,pts:l.pts.map(project)}))},w,h):null;
  const continental=coast?plannedLandMask({landmasses:continents,lakes:[]},w,h):null;
  const paintStroke=(pts:Pt[],radius:number,set:(x:number,y:number)=>void,partial?:(x:number,y:number,p:Pt)=>void)=>{

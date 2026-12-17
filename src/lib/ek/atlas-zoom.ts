@@ -1,3 +1,6 @@
+import {DEFAULT_STYLE_REF} from "./map-styles";
+import {validMapTransform} from "./atlas-integrity";
+import {coverageFromAffine} from "./geometry";
 import { ringsMeet } from "./world-geology";
 import type { Feature, LoreEntry, MapRow } from "./api";
 import { isCanonical } from "./canon-status";
@@ -132,11 +135,11 @@ export function overlapsRenderedLand(
   );
 }
 
-/** A newly generated close-up is its own artwork. Do not automatically
- * cover the parent continent with an unapproved AI image. The parent
- * artwork review handles deliberate blending. Imported maps retain insets. */
-export function showChildArtworkOnParent(child: Pick<MapRow, "generated">) {
-  return !child.generated;
+/** Live child art is a non-destructive preview. Only aligned same-style
+ * maps may overlay a parent; the user still explicitly approves parent artwork. */
+export function showChildArtworkOnParent(child: Pick<MapRow,"image_path"|"transform"|"calibration_status"|"style_ref">,parent:Pick<MapRow,"style_ref">) {
+ const tf=validMapTransform(child.transform);
+ return !!child.image_path&&child.calibration_status==="calibrated"&&(child.style_ref??DEFAULT_STYLE_REF)===(parent.style_ref??DEFAULT_STYLE_REF)&&!!tf&&coverageFromAffine(tf).every(p=>p.every(n=>n>=-1e-8&&n<=1+1e-8));
 }
 
 /** Use the same current, calibrated camera for the outline and the actual crop. */

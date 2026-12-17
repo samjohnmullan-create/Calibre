@@ -13,6 +13,7 @@ vi.mock("@/lib/ek/api", () => ({
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    storage:{from:()=>({list:async()=>({data:[],error:null})})},
     from: () => {
       const q = { select: () => q, eq: () => q, in: db.rows };
       return q;

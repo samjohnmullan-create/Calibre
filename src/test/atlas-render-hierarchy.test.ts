@@ -29,6 +29,17 @@ describe("independent area renders",()=>{
   expect(renderTargets(sub,[area("r","region"),area("s","state")].map(f=>({...f,map_id:sub.id})),layers,entries,edges,[sub]).map(t=>t.id)).toEqual(["state"]);
   expect(renderTargets(sub,[{...area("r","region"),map_id:sub.id}],layers,entries,edges,[sub]).map(t=>t.id)).toEqual(["region"]);
  });
+ it("creates physically sized town targets and refuses an off-map or duplicate footprint",()=>{
+  const town=lore("town","settlement",[{key:"Settlement width (km)",value:"2"}]);
+  const parent={...map,scale:"region",lore_entry_id:null,span_km:20};
+  const pin={...area("town-pin","town"),kind:"marker",geometry:[[.5,.5]]} as Feature;
+  const target=renderTargets(parent,[pin],layers,[town],[],[parent])[0];
+  expect(target.scale).toBe("settlement");
+  expect(target.rect!.x1-target.rect!.x0).toBeGreaterThanOrEqual(.1);
+  expect(target.rect!.x1-target.rect!.x0).toBeLessThan(.25);
+  expect(renderTargets(parent,[{...pin,geometry:[[.01,.01]]}],layers,[town],[],[parent])[0].reason).toMatch(/outside/);
+  expect(renderTargets(parent,[pin,{...pin,id:"second"}],layers,[town],[],[parent])[0].reason).toMatch(/duplicate/);
+ });
  it("excludes secret features, draft lore, and historical placements",()=>{
   expect(renderTargets(map,[{...area("s","continent"),is_secret:true},{...area("h","country"),valid_from:10},area("d","draft")],layers,[...entries,lore("draft","continent",[{key:"_canon_status",value:"draft"}])],edges,[map])).toEqual([]);
  });

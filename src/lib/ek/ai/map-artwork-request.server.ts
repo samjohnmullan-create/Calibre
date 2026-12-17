@@ -116,7 +116,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   }
   if (!rules) return new Response("Choose a style.", { status: 400 });
 
-  const brief = str("brief"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
+  const zoneBrief=form.get("zone_brief");
+  if(zoneBrief!==null&&(typeof zoneBrief!=="string"||zoneBrief.length>12000||!(refresh||kind==="region"||kind==="settlement")))return new Response("Render instructions exceed the supported limit. Select a smaller area or shorten them.",{status:400});
+  const brief = [str("brief"),typeof zoneBrief==="string"?zoneBrief:""].filter(Boolean).join("\n"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
   const parts = [
     (kind==="region"||kind==="settlement")&&form.has("crop") ? "Render only the selected map rectangle. Never infer neighbouring geography or extend features beyond that frame." :
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
@@ -247,8 +249,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,terrainSource?.crop?mapScalePrompt("region",verifiedSpan,pixels):""].join(" "),
-      !terrainSource?.crop && placeName && "Area name for context only: "+placeName,
-      !terrainSource?.crop && placeSummary && "About this place: "+placeSummary, !terrainSource?.crop && context && "Nearby lore: "+context, brief && "Terrain direction: "+brief,
+      !terrainSource?.crop && placeName ? "Area name for context only: "+placeName : "",
+      !terrainSource?.crop && placeSummary ? "About this place: "+placeSummary : "", !terrainSource?.crop && context ? "Nearby lore: "+context : "", brief && "Terrain direction: "+brief,
     );
     if (kind === "settlement" && detail) {
       const planning=form.get("settlement_planning");

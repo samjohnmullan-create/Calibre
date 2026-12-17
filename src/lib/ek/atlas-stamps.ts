@@ -8,6 +8,11 @@ export function stampSize(width: number, height: number, scale: number) {
   return 0.032 * Math.min(width, height) * scale;
 }
 
+/** Convert the existing registered stamp width to physical ground distance.
+ * Unknown world scale remains unknown; never infer a kilometre value. */
+export function stampGroundKm(width:number,height:number,scale:number,spanKm?:number|null){
+ return spanKm&&spanKm>0&&width>0&&height>0?stampSize(width,height,scale)*spanKm/width:null;
+}
 export type StampProjection = {
   width: number | null;
   height: number | null;

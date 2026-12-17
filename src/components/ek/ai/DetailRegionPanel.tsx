@@ -1,3 +1,6 @@
+import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
+import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
@@ -55,8 +58,9 @@ import { cn } from "@/lib/utils";
 
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, initialRepaint=false, target }: {
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, initialRepaint=false, target, zoneId }: {
   target?:RenderTarget;
+  zoneId?:string;
   initialRepaint?:boolean;
   projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
 }) {
@@ -83,6 +87,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const satellite=styleRef==="builtin:satellite";
   const [renderModel,setRenderModel]=useState("");
   const [brief, setBrief] = useState("");
+  const blueprint=useBlueprint(parent),[inheritBrief,setInheritBrief]=useState(true);
   const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
   const physical=useQuery({
     queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm,inheritOcean?maps.map(m=>[m.id,m.updated_at]):null],
@@ -184,7 +189,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const mostlyWater=landPercent!==null?landPercent<15:sourcePreview.data?.artworkLand!=null&&sourcePreview.data.artworkLand<8;
   const waterConfirmed=!mostlyWater||confirmedWater===areaKey;
   function changeFrame(next:Rect){
-    if(busy||target)return;
+    if(busy||target||zoneId)return;
     setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
     onRectChange(next);
   }
@@ -234,14 +239,22 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const layersBasis=(list:typeof layers)=>JSON.stringify(list.map(l=>[l.id,l.category,l.visible]).sort());
   const renderKind=plan?"settlement":"region";
   const compatible=!renderModel||renderModels(renderKind,sz.size).some(m=>m.id===renderModel);
-  const currentBasis=JSON.stringify({repaint,paintSignature,renderModel,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
+  const resolvedZones=(blueprint.data?.zones??[]).map(z=>resolveZone(z,safeFeatures,lore,parent,spanKm)).filter((z):z is RenderZone=>!!z);
+  const protectedZones=(blueprint.data?.zones??[]).filter(z=>z.locked||z.kind==="protected").map(z=>resolvedZones.find(r=>r.id===z.id)??z);
+  const selectedZone=zoneId?resolvedZones.find(z=>z.id===zoneId):undefined;
+  let croppedZones:RenderZone[]=[];let croppedProtected:RenderZone[]=[];let zoneClipError=false;try{croppedZones=cropZones([...resolvedZones.filter(z=>!z.locked&&z.kind!=="protected"),...protectedZones],rect);croppedProtected=croppedZones.filter(z=>z.locked||z.kind==="protected");}catch{zoneClipError=true;}
+  const promptZones=zoneId?croppedZones.filter(z=>z.id===zoneId):croppedZones;
+  const inheritedBrief=(repaint||inheritBrief&&blueprint.data?.inherit)?blueprint.data?.brief??"":"";
+  const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm);
+  const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!zoneId||!!selectedZone&&!selectedZone.locked&&selectedZone.kind!=="protected");
+  const currentBasis=JSON.stringify({repaint,paintSignature,renderModel,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,name,entryId,scale,styleRef,brief,inheritBrief,blueprint:blueprint.data,zoneId,zoneBrief,size:sz.size,plan,context:context.context,geometry:inside.map(f=>[f.id,f.updated_at,f.geometry]),maskBasis:(isWorld?allWorldFeatures:features).filter(isWorldMaskFeature).map(f=>[f.id,f.updated_at]),basisLand,physical:registered.plan,guide:registeredCoast.guide});
   const originalOnly=artReview?.recovery?.originalOnly;
   // A recovered original is useful as a linked close-up. It cannot fulfil
   // a town render or mark a pending land edit as newly rendered.
   const originalBlocked=originalOnly&&(repaint||!!plan||!!target);
   const safeReview=!!artReview?.aspectMatches&&canUseDetailLand(artReview)&&!originalBlocked;
   const duplicateTarget=!!target&&maps.some(m=>m.parent_map_id===parent.id&&!!m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef);
-  const readyToGenerate=!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const readyToGenerate=zoneReady&&!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -258,6 +271,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     setBusy(true); setErr(null); setImg(null); setCrop(null);setGuidePreview(null);setShowGuide(false);setFinal(false);setReviewed(false);setArtReview(null);setExpanded(false);setBasis(currentBasis);
     try {
       await verifyParentArtwork();
+      if(JSON.stringify(await readBlueprint(parent))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Reopen this area.");
       const coast=registeredCoast.coast;
       // A previous AI world revision may already contain phantom land.
       // Rebuild its water from the immutable original before taking the
@@ -281,12 +295,13 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           crop:rect,spanKm:spanKm??parent.span_km,satellite:true,
         });
       }
-      const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork)});
+      const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:zoneGuideRings(promptZones)});
       setCrop(preview);setGuidePreview(guidePreview);
       const form = new FormData();
       form.set("project_id", projectId); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
-      form.set("brief",brief);
+      form.set("brief","");
+      if(zoneBrief)form.set("zone_brief",zoneBrief);
       form.set("detail_context",JSON.stringify(context.context));
       if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
@@ -305,10 +320,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           ?{...r,width:r.width/(rect.y1-rect.y0)}:r);
         protectedArt=await blendParchment(protectedArt,{...coast,rivers},{inset:repaint,amount:.7});
       }
-      const updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
+      let updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
         crop:rect,spanKm:spanKm??parent.span_km,satellite,
         destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,
       }):protectedArt;
+      updated=await protectZoneArtwork(updated,preview,croppedProtected.map(z=>z.geometry));
       // Only the clean, identically framed source may restore missing land.
       // A recovered draft must pass the same geography and approval checks.
       const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview,true);
@@ -316,7 +332,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const safeLand=canUseDetailLand(review);
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
-      setImg(review.recovery?.url??updated);setFinal(true);
+      setImg(review.recovery?.url?await protectZoneArtwork(review.recovery.url,preview,croppedProtected.map(z=>z.geometry)):updated);setFinal(true);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -326,6 +342,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     try {
       // Validate all carried markers before saving the new map or any related lore.
       await verifyParentArtwork();
+      if(JSON.stringify(await readBlueprint(parent))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Generate again.");
       if(target){
         const [fresh,visibleLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),qc.fetchQuery({...layersQuery(projectId),staleTime:0})]);
         if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))throw Error("The area's geometry or layers changed. Reopen the render manager.");
@@ -340,13 +357,14 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         ]);
         if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))
           throw Error("The map layers changed. Check the new paint and generate again.");
-        await saveRegionArtwork(parent,parentUrl,img,rect,covered);
+        await saveRegionArtwork(parent,parentUrl,img,rect,zoneId?undefined:covered,selectedZone?.geometry,protectedZones.map(z=>z.geometry));
+        if(blueprint.data&&zoneId&&selectedZone){const prior=blueprint.data;try{await saveBlueprint(parent,{...prior,zones:prior.zones.map(z=>z.id===zoneId?{...z,rendered:zoneSignature(selectedZone)}:z)},prior);await qc.invalidateQueries({queryKey:blueprintKey(parent)});}catch{toast.warning("Artwork saved, but zone status could not be updated. Check the saved instructions.");}}
         await qc.invalidateQueries({queryKey:qk.maps(projectId)});
         toast.success("Area updated. The previous map is in artwork history.");
         onClose();
         return;
       }
-      const carriedPreview = carryOver(safeFeatures.filter((f) => !entryId || f.lore_entry_id !== entryId).map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
+      const carriedPreview = carryOver(safeFeatures.filter((f) => !entryId || f.lore_entry_id !== entryId || entry?.type==="settlement"&&f.kind==="marker").map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
         const linked = lore.find((e) => e.id === f.lore_entry_id);
         return f.kind === "marker" && linked ? { ...f, ...markerLink(f, linked, layers) } : f;
       });
@@ -372,9 +390,16 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         const saved=await Promise.all([saveJson(worldPlanPath(projectId,row.id),p),saveJson(elevationPath(projectId,row.id),p.elevation),saveJson(hydrologyPath(projectId,row.id),{version:1,sourceImagePath:childPath,rivers:p.rivers,lakes:p.lakes}),saveJson(climatePath(projectId,row.id),p.latitudes)]);
         if(saved.some(s=>s.error))toast.warning("Child map saved, but some inherited physical files could not be written. Check its terrain before using it.");
       }else await carryElevation(row.id, childPath);
+      if(brief.trim()||inheritedBrief||croppedZones.length){
+        const newMap={...parent,id:row.id,image_path:childPath};
+        const initial=emptyBlueprint(childPath);
+        const zones=croppedZones.filter(z=>z.loreId!==entryId||z.kind!=="settlement").map(z=>{const next={...z,id:crypto.randomUUID(),rendered:undefined};return {...next,rendered:zoneSignature(next)};});
+        try{await saveBlueprint(newMap,{...initial,brief:[inheritedBrief,brief].filter(Boolean).join("\n"),zones,inherit:inheritBrief},initial);}
+        catch{toast.warning("Child artwork saved, but render instructions could not be retained. Reopen its instructions before updating.");}
+      }
       const style = styles.find((s) => s.ref === styleRef);
       await supabase.from("map_generations").insert({ project_id: projectId, map_id: row.id, kind: plan ? "settlement" : "region", style_ref: styleRef, style_version: style?.version ?? 1, brief: brief || null, settlement_plan: (plan as never) ?? null });
-      const carried = carriedPreview.filter((f) => !eid || f.lore_entry_id !== eid).map((f) => ({ ...f, map_id: row.id, geometry: f.geometry as never, style: f.style as never }));
+      const carried = carriedPreview.filter((f) => !eid || f.lore_entry_id !== eid || entry?.type==="settlement"&&f.kind==="marker").map((f) => ({ ...f, map_id: row.id, geometry: f.geometry as never, style: f.style as never }));
       if (carried.length) { const { error: ce } = await supabase.from("map_features").insert(carried as never); if (ce) toast.error(`Map saved, but existing places couldn't be copied: ${ce.message}`); }
       if (onCreated) {
         try {
@@ -436,7 +461,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
           <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?(parchment?"World terrain":"Orbital terrain"):level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
           {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
-          <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||busy}/>
+          <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||!!zoneId||busy}/>
           {mostlyWater&&<div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2">
             <p>This crop is mostly water. {isWorld&&landPercent?"Atlas will guide the model to the islands in this frame. ":""}For more land detail, choose Fit nearby landmass above.</p>
             <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
@@ -476,7 +501,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             </details>
           </div>
         )}
-        <div className="space-y-1.5"><Label>Brief <span className="text-muted-foreground">(optional)</span></Label><Textarea rows={2} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
+        {zoneClipError&&<p role="alert" className="text-xs text-destructive">A zone cannot be represented in this crop. Adjust its boundary before rendering.</p>}
+        {blueprint.isError&&<p role="alert" className="text-xs text-destructive">Could not read saved render instructions. Reopen the area to retry.</p>}
+        {zoneBrief.length>12000&&<p role="alert" className="text-xs text-destructive">Instructions exceed the render limit. Choose a smaller area or shorten the instructions.</p>}
+        {promptZones.length>0&&<p className="text-xs text-muted-foreground">{promptZones.length} instruction zones registered in this render.</p>}
+        <div className="space-y-1.5"><Label>Render instructions <span className="text-muted-foreground">(saved with new child)</span></Label>{!repaint&&blueprint.data?.inherit&&!!blueprint.data.brief&&<label className="text-xs flex gap-2"><input type="checkbox" checked={inheritBrief} onChange={e=>setInheritBrief(e.target.checked)}/>Inherit parent map instructions</label>}<Textarea rows={3} maxLength={900} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
         {!repaint&&inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {artReview?.recovery&&basis===currentBasis&&<div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
@@ -485,7 +514,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             ? "Spark returned too little land detail. Atlas kept the original terrain. "+(originalBlocked?"Fit the landmass or change models to generate new terrain.":"You can keep it as a close-up or fit the landmass for a new render.")
             : "Atlas restored missing terrain from the original crop and kept the new detail elsewhere. Check the shoreline before saving."}</p>
         </div>}
-        {img&&final&&parentUrl&&!busy&&<AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||busy}/>}
+        {img&&final&&parentUrl&&!busy&&<AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||!!zoneId||busy}/>}
         {(crop || img || busy) && (
           <div className="space-y-2">
             <div className="relative mx-auto overflow-hidden rounded-lg border bg-canvas" style={{ aspectRatio: `${outW}/${outH}`, width: final&&!expanded?`min(100%, ${39*sz.aspect}dvh)`:"100%" }}>

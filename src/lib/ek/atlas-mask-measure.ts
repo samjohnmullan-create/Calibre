@@ -54,7 +54,7 @@ export function measureMask(mask: WorldMask, coast: WorldMaskCoast | null, W: nu
 
   add(points, 0, radius);
   if (coast && surface !== "both") {
-    for (const ring of coast.landmasses) add(ring.map(project), 1);
+    for (const ring of coast.landmasses??[]) add(ring.map(project), 1);
     if (surface === "land") {
       for (const lake of coast.lakes) add(lake.pts.map(project), 2);
       for (const river of coast.rivers ?? []) if (river.width) add(river.pts.map(project), 2, river.width * H / 2);

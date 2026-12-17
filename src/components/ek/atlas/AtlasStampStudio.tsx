@@ -27,6 +27,7 @@ import {
   nextStampVariant,
   searchStamps,
   stampSize,
+  stampGroundKm,
   stampGroups,
   stampInfo,
   stampIcon,
@@ -48,6 +49,7 @@ import { MapViewport, useViewport, type ViewportApi } from "./MapViewport";
 
 type Props = {
   map: MapRow;
+  spanKm?: number|null;
   imageUrl: string;
   under: ReactNode;
   existing: Feature[];
@@ -152,6 +154,7 @@ function StampLayer({
 
 export function AtlasStampStudio({
   map,
+  spanKm,
   imageUrl,
   under,
   existing,
@@ -196,6 +199,7 @@ export function AtlasStampStudio({
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [zoom, setZoom] = useState(initialCamera?.k ?? 0);
+  const groundKm=stampGroundKm(map.width??1,map.height??1,scale,spanKm);
   const pixelWidth = stampSize(map.width ?? 1, map.height ?? 1, scale) * zoom;
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [error, setError] = useState("");
@@ -613,6 +617,7 @@ export function AtlasStampStudio({
                       {pixelWidth < 1 ? "<1" : Math.round(pixelWidth)} px
                     </span>
                   </label>
+                  <p className="text-xs text-muted-foreground">{groundKm===null?"Set map width for physical stamp dimensions.":groundKm>=1?groundKm.toPrecision(3)+" km ground width":(groundKm*1000).toPrecision(3)+" m ground width"}. Zoom does not change ground size. For narrower detail, use a child map.</p>
                   <div className="flex shrink-0 items-center gap-1 text-xs">
                     <label className="flex min-w-0 flex-1 items-center gap-2">
                       Rotate

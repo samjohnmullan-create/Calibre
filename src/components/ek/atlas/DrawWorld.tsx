@@ -1,3 +1,4 @@
+import {assertNoProtectedZones} from "@/lib/ek/atlas-blueprint-store";
 import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -72,7 +73,7 @@ function shorelineForLand(
       !e.is_secret && isCanonical(e.properties) && (!map.realm_id || !e.realm_id || e.realm_id === map.realm_id))));
   if (!masks.some(m => m.meta.type === "coastal-sand")) return;
   const coast = worldMaskCoast(map, features, layers, null, null);
-  if (!coast?.landmasses.length) throw Error("Register the coastline before rendering sand.");
+  if (!coast?.landmasses?.length) throw Error("Register the coastline before rendering sand.");
   return { masks, coast, frame };
 }
 
@@ -168,6 +169,7 @@ export function DrawWorld({
     setError("");
     setBusy("Checking drawing…");
     try {
+      if(task==="render"||task==="apply")await assertNoProtectedZones(start);
       let checkedBasis = basis;
       if (dirty) {
         setBusy("Saving outlines and terrain…");
