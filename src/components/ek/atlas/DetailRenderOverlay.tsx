@@ -4,6 +4,7 @@ import type {DetailAnchor} from '@/lib/ek/atlas-detail-context';
 import type {WorldPlan} from '@/lib/ek/world-plan';
 import type {Pt} from '@/lib/ek/geometry';
 import type {registeredPaint} from '@/lib/ek/atlas-world-paint';
+import {parchmentGuide} from '@/lib/ek/atlas-parchment';
 
 export type DetailOverlaySnapshot={
  plan:Pick<WorldPlan,'landmasses'|'lakes'|'rivers'>|null;
@@ -17,7 +18,7 @@ export function DetailRenderOverlay({snapshot,opacity}:{snapshot:DetailOverlaySn
  const ref=useRef<HTMLCanvasElement>(null),paint=snapshot.paint;
  useEffect(()=>{
   const g=ref.current?.getContext('2d');if(!g||!paint)return;
-  const pixels=g.createImageData(paint.width,paint.height);pixels.data.set(paint.rgba);g.putImageData(pixels,0,0);
+  const pixels=g.createImageData(paint.width,paint.height);pixels.data.set(paint.paper?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba);g.putImageData(pixels,0,0);
  },[paint]);
  const lines=(points:Pt[],closed:boolean,color:string,key:string)=>clipDetailOutline(points,closed).map((line,i)=><polyline key={key+':'+i} points={line.map(([x,y])=>`${x*1000},${y*1000}`).join(' ')} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>);
  return <div aria-label="Registered input mask overlay" className="pointer-events-none absolute inset-0" style={{opacity}}>
