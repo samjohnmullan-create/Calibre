@@ -5,14 +5,15 @@ import type {ReactNode} from "react";
 import type {MapRow} from "@/lib/ek/api";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 const f=vi.hoisted(()=>{
- const world={id:"world",project_id:"project",name:"Annwn",scale:"world",parent_map_id:null,image_path:"project/maps/world/blank-v1.webp",width:3840,height:1920,updated_at:"now",visual_artwork:null};
+ const world={id:"world",project_id:"project",name:"Annwn",scale:"world",style_ref:undefined as string|undefined,parent_map_id:null,image_path:"project/maps/world/blank-v1.webp",width:3840,height:1920,updated_at:"now",visual_artwork:null};
  const ring=[[.2,.2],[.8,.2],[.8,.8],[.2,.8]];
  const features=[{id:"continent",kind:"area",geometry:ring,layer_id:"coast",sort:0,style:{},label:"Continent",lore_entry_id:null,is_secret:false},{id:"shallows",kind:"area",geometry:[[0,0],[1,0],[1,1],[0,1]],layer_id:"water",sort:1,style:{atlas_world_mask:{version:1,type:"shallows",mode:"area",width:.05,strength:100,feather:20}},label:"Shallows",lore_entry_id:null,is_secret:false}];
  const layers=[{id:"coast",category:"landmass",visible:false},{id:"water",category:"natural",visible:true}];
- return {world,ring,features,layers,maps:[world],lore:[],sand:vi.fn(),water:vi.fn(),protect:vi.fn(),generate:vi.fn(),save:vi.fn(),crop:vi.fn(),review:vi.fn()};
+ return {world,ring,features,layers,maps:[world],lore:[],wash:vi.fn(),sand:vi.fn(),water:vi.fn(),protect:vi.fn(),generate:vi.fn(),save:vi.fn(),crop:vi.fn(),review:vi.fn()};
 });
 vi.mock("@/integrations/supabase/client",()=>({supabase:{}}));
 vi.mock("@/lib/ek/api",()=>({useMaps:()=>({data:f.maps}),useLoreIndex:()=>({data:f.lore}),useFeatures:()=>({data:f.features,isPending:false,isError:false}),useLayers:()=>({data:f.layers,isPending:false,isError:false}),useSignedUrl:()=>({data:"immutable-original.webp"}),qk:{maps:()=>["maps"]},featuresQuery:()=>({queryKey:["features"],queryFn:async()=>f.features}),layersQuery:()=>({queryKey:["layers"],queryFn:async()=>f.layers})}));
+vi.mock("@/lib/ek/atlas-parchment-wash",()=>({blendParchment:f.wash}));
 vi.mock("@/lib/ek/atlas-shoreline",()=>({
  applySandyCoast:f.sand,
  hasSandyCoast:(masks:{meta:{type:string}}[])=>masks.some(m=>m.meta.type==="coastal-sand"),
@@ -28,6 +29,7 @@ vi.mock("@/components/ek/SparkButton",()=>({SparkButton:({children,onClick,disab
 vi.mock("@/components/ui/slider",()=>({Slider:()=>null}));
 beforeEach(()=>{
  vi.clearAllMocks();
+ f.wash.mockImplementation(async(art:string)=>art);
  f.water.mockResolvedValue("trusted-ocean");
  f.protect.mockImplementation(async(candidate:string)=>candidate==="ai-phantom-land"?"coast-locked-candidate":"coast-locked-reference");
  f.crop.mockResolvedValue({file:new File(["test"],"reference.png",{type:"image/png"})});
@@ -47,6 +49,9 @@ it("never bypasses the immutable coastline lock when an ocean mask is present, e
  expect(f.water).toHaveBeenCalledWith("immutable-original.webp",expect.objectContaining({landmasses:[f.ring]}),expect.arrayContaining([expect.objectContaining({meta:expect.objectContaining({type:"shallows"})})]));
  await waitFor(()=>expect(f.review).toHaveBeenCalledWith("data:image/png;base64,AA==",expect.anything(),2));
  await waitFor(()=>expect(ui.getByAltText("Candidate artwork").getAttribute("src")).not.toBe("ai-phantom-land"));
+ expect(f.generate.mock.calls[0][0].get("brief")).toContain("fine sepia penwork");
+ expect(f.wash).toHaveBeenCalledWith("data:image/png;base64,AA==",expect.objectContaining({landmasses:[f.ring]}),{amount:.7});
+ expect(f.wash.mock.invocationCallOrder[0]).toBeGreaterThan(f.protect.mock.invocationCallOrder.at(-1)!);
 });
 it("previews a free repair without calling the image generator or saving automatically",async()=>{
  const ui=setup(),button=ui.getByRole("button",{name:"Repair world coastline · free"}) as HTMLButtonElement;
@@ -88,6 +93,52 @@ it("offers satellite water for existing worlds without billing, saving or changi
    expect.objectContaining({landmasses:[f.ring]}),undefined,false,
    expect.objectContaining({scale:"world",masks:expect.arrayContaining([expect.objectContaining({meta:expect.objectContaining({type:"shallows"})})])})));
  await ui.findByAltText("Candidate artwork");
+ expect(f.wash).not.toHaveBeenCalled();
  expect(f.generate).not.toHaveBeenCalled();
  expect(f.save).not.toHaveBeenCalled();
+});
+
+it("blends only the visible parchment locally and requires review before saving",async()=>{
+ f.wash.mockResolvedValueOnce("blended-parchment");
+ const ui=setup();
+ const button=await ui.findByRole("button",{name:"Blend parchment · free"});
+ await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(button);
+ const image=await ui.findByAltText("Candidate artwork");
+ expect(image.getAttribute("src")).toBe("blended-parchment");
+ expect(ui.getByAltText("Current parent artwork").getAttribute("src")).toBe("immutable-original.webp");
+ expect(f.wash).toHaveBeenCalledWith("immutable-original.webp",expect.objectContaining({landmasses:[f.ring]}));
+ expect(f.review).toHaveBeenCalledWith("blended-parchment",expect.anything(),2);
+ expect(f.generate).not.toHaveBeenCalled();
+ expect(f.water).not.toHaveBeenCalled();
+ expect(f.protect).not.toHaveBeenCalled();
+ expect(f.sand).not.toHaveBeenCalled();
+ const approve=ui.getByRole("button",{name:"Approve & use artwork"}) as HTMLButtonElement;
+ expect(approve.disabled).toBe(true);
+ expect(f.save).not.toHaveBeenCalled();
+ fireEvent.click(ui.getByRole("checkbox"));
+ fireEvent.click(approve);
+ await waitFor(()=>expect(f.save.mock.calls[0]?.slice(1,4)).toEqual([[],"blended-parchment","terrain"]));
+});
+it("does not offer to save an unchanged parchment image",async()=>{
+ const ui=setup();
+ const button=await ui.findByRole("button",{name:"Blend parchment · free"});
+ await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(button);
+ expect((await ui.findByRole("alert")).textContent).toContain("No parchment colour");
+ expect(ui.queryByAltText("Candidate artwork")).toBeNull();
+ expect(f.generate).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
+});
+it("leaves satellite terrain rendering outside the parchment path",async()=>{
+ f.world.style_ref="builtin:satellite";
+ try{
+  const ui=setup(),button=ui.getByRole("button",{name:"Render world terrain"}) as HTMLButtonElement;
+  await waitFor(()=>expect(button.disabled).toBe(false));
+  expect(ui.queryByRole("button",{name:"Blend parchment · free"})).toBeNull();
+  fireEvent.click(button);
+  await ui.findByAltText("Candidate artwork");
+  expect(f.generate.mock.calls[0][0].get("brief")).toContain("orbital map");
+  expect(f.wash).not.toHaveBeenCalled();
+ }finally{f.world.style_ref=undefined;}
 });

@@ -21,6 +21,7 @@ import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
 import {isWorldMaskFeature,worldMasks,worldMaskCoast} from "@/lib/ek/atlas-world-masks";
 import {applySandyCoast} from "@/lib/ek/atlas-shoreline";
+import {blendParchment} from "@/lib/ek/atlas-parchment-wash";
 import {regionArtworkIssue,saveRegionArtwork} from "@/lib/ek/atlas-repaint";
 import {TerrainPaintPreview,useTerrainPaint} from "../atlas/TerrainPaintPreview";
 import {bbox} from "@/lib/ek/geometry";
@@ -72,6 +73,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [childScale, setScale] = useState(quick?.scale ?? nextScale[parent.scale] ?? "region");
   const scale=repaint?parent.scale:childScale;
   const [styleRef, setStyleRef] = useState(parent.style_ref ?? DEFAULT_STYLE_REF);
+  const parchment=styleRef==="builtin:parchment";
   const [brief, setBrief] = useState("");
   const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
   const physical=useQuery({
@@ -194,7 +196,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     : scale==="settlement"&&entry?.type!=="settlement"?"Choose a town already placed in this area or select a different map scale.":"";
   const placed= new Set(inside.filter(f=>f.kind==="marker").map(f=>f.lore_entry_id));
   const masks=isWorld?worldMasks(allWorldFeatures,layers,parent.width??1,parent.height??1).filter(mask=>!mask.loreId||lore.some(e=>e.id===mask.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||parent.realm_id===e.realm_id))):[];
-  const guide=useTerrainPaint(masks,registeredCoast.source,rect,parent.width??1,parent.height??1);
+  const guide=useTerrainPaint(masks,registeredCoast.source,rect,parent.width??1,parent.height??1,parchment);
   const paintSignature=guide.paint?.signature??"empty";
   const featuresBasis=(list:Feature[])=>JSON.stringify(list.map(f=>[f.id,f.updated_at]).sort());
   const layersBasis=(list:typeof layers)=>JSON.stringify(list.map(l=>[l.id,l.category,l.visible]).sort());
@@ -248,13 +250,20 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       if(!finalUrl)throw Error("No finished map was returned.");
       // A replacement returns to the original map's scale. A child receives
       // its own physical span and detail at the new raster resolution.
-      const protectedArt=styleRef==="builtin:satellite"&&coast
+      let protectedArt=styleRef==="builtin:satellite"&&coast
         ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,{
           scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
           repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
           rivers:registeredCoast.guide?.rivers,
         })
         :await preserveDetailOcean(finalUrl,preview,coast);
+      if(parchment&&coast?.landmasses?.length){
+        // The guide projects river points. Recorded widths are relative to
+        // the parent height and must also be converted into crop coordinates.
+        const rivers=registeredCoast.guide?.rivers.map(r=>"width" in r&&typeof r.width==="number"
+          ?{...r,width:r.width/(rect.y1-rect.y0)}:r);
+        protectedArt=await blendParchment(protectedArt,{...coast,rivers},{inset:repaint,amount:.7});
+      }
       const updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
         crop:rect,spanKm:spanKm??parent.span_km,
         destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,
@@ -373,7 +382,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError||source.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
           </div>
           {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
-          <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?"Orbital terrain":level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
+          <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?(parchment?"World terrain":"Orbital terrain"):level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
           {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
           <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame}/>
           {mostlyWater&&<div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2">

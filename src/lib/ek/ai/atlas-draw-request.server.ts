@@ -1,4 +1,4 @@
-import { worldMaskGuide } from "./atlas-world-mask-guide.server";
+import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import { terrainInterpretation, type TerrainInterpretation } from "../atlas-render-style";
@@ -170,6 +170,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   const satellite = get("style_ref") === "builtin:satellite";
   const interpretation = terrainInterpretation(get("interpretation"));
   const natural = interpretation === "natural";
+  const parchment = natural && get("style_ref")==="builtin:parchment";
   // A small island can have a local crop even when its parent is a world map.
   const level = widthKm ? mapDetailLevel("region", widthKm) : "wide";
   const materials = satellite && level === "wide" ? orbitalMaterial : materialDetail;
@@ -182,7 +183,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     water = get("water_guide") === "1";
   let stampGuide = "", maskGuide:Blob|null=null;
   try {
-    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring):null;
+    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring,parchment):null;
     if(get("paint_signature") && guide?.signature !== get("paint_signature"))
       return new Response("Shoreline paint changed. Reopen the drawing and check its terrain before rendering.", {status:409});
     if(guide?.world){stampGuide=guide.prompt;maskGuide=guide.image;}
@@ -212,7 +213,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     satellite &&
       level === "wide" &&
       "Continental view from high orbit. Treat brush marks and biome stamps as land cover at their saved locations. Use fine irregular tonal shifts that follow the relief. Never magnify small details. Do not invent major geography.",
-    natural
+    parchment ? "NATURAL INTERPRETATION: " + PARCHMENT_WASH : natural
       ? "NATURAL INTERPRETATION: the coloured painting is a schematic design, not final artwork. Exact geography means the coastline, framing, accepted elevation and registered waterways/landmarks. Biome colours show intended land cover near their marked locations, not literal brush silhouettes. Use artistic judgement to make a convincing, richly varied landscape with organic terrain boundaries, natural relief and coherent lighting. Transform the marks into real geography; never merely texture or trace the strokes."
       : "PRECISE PAINTING: follow the painted material footprints closely while transforming the swatches into natural terrain.",
     natural && satellite &&

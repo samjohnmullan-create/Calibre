@@ -36,6 +36,7 @@ import { DEFAULT_GROUND, renderTerrain, useTerrainTextures } from "@/lib/ek/atla
 type DrawProps = {
   coastOnly?:boolean;
   startPainting?: boolean;
+  spanKm?: number | null;
   relief?: ReactNode;
   map: MapRow;
   features: Feature[];
@@ -73,6 +74,7 @@ function shorelineForLand(
 export function DrawWorld({
   coastOnly,
   startPainting,
+  spanKm,
   relief,
   map,
   features,
@@ -314,6 +316,7 @@ export function DrawWorld({
         ) : (
           <DrawCanvas
             coastOnly={coastOnly} startPainting={startPainting}
+            spanKm={spanKm ?? map.span_km}
             relief={sameCoast ? relief : null}
             lands={lands}
             onChange={setLands}

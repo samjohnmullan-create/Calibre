@@ -32,6 +32,8 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { pointInPolygon, type Pt } from "@/lib/ek/geometry";
+import { paintDistance, paintGrid } from "@/lib/ek/atlas-paint-scale";
+import { PaintGridLines } from "./PaintGridLines";
 import {
   cleanRing,
   naturalise,
@@ -66,6 +68,7 @@ import {
 type Props = {
   coastOnly?:boolean;
   startPainting?: boolean;
+  spanKm?: number | null;
   lands: DrawLand[];
   onChange: (lands: DrawLand[]) => void;
   selected: string | null;
@@ -153,6 +156,28 @@ const limit = (p: Pt): Pt => [clamp(p[0]), clamp(p[1])];
 const onMap = (p: Pt) => p.every((n) => n >= 0 && n <= 1);
 const path = (pts: Pt[]) => pts.map((p) => p[0] * 2000 + "," + p[1] * 1000).join(" ");
 
+// Blank worlds are 2:1. Both brush diameters are stored as fractions of height.
+function brushLabel(spanKm: number | null | undefined, size: number, irregular: boolean) {
+  if (!spanKm || spanKm <= 0 || !Number.isFinite(spanKm)) return size + "%";
+  return (irregular ? "≈" : "") + paintDistance((spanKm * size) / 200);
+}
+
+// Show the bounding size on the flat map. Brush extents are approximate because
+// a stroke can be feathered, scattered or clipped at the coast.
+function drawingExtent(points: Pt[], spanKm: number, diameter = 0) {
+  if (!points.length) return "";
+  let left = 1, top = 1, right = 0, bottom = 0;
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  const w = clamp(right + diameter / 4) - clamp(left - diameter / 4);
+  const h = clamp(bottom + diameter / 2) - clamp(top - diameter / 2);
+  return paintDistance(w * spanKm) + " × " + paintDistance((h * spanKm) / 2);
+}
+
 // Handles are picked by screen distance. Use the closest point on the section
 // between two handles when inserting a new one, including the closing edge.
 function nearest(ring: Pt[], p: Pt, height: number) {
@@ -185,6 +210,7 @@ function nearest(ring: Pt[], p: Pt, height: number) {
 export function DrawCanvas({
   coastOnly,
   startPainting,
+  spanKm,
   lands,
   onChange,
   selected,
@@ -254,7 +280,7 @@ export function DrawCanvas({
       return [...needed];
     }, [lands, activeTexture, previewWater]),
   );
-  const [grid, setGrid] = useState(false),
+  const [grid, setGrid] = useState(true),
     [message, setMessage] = useState("");
   const [polygon, setPolygon] = useState<Pt[]>([]),
     [undone, setUndone] = useState<Pt[]>([]);
@@ -666,6 +692,19 @@ export function DrawCanvas({
   const tip = paintingLand ? paintingLand.points.at(-1) : hover;
   const brushCursor = tool === "land" && tip ? brushStamp(landBrush, tip, landSize / 100) : null;
   const water = landBrush === "water";
+  // An uncalibrated canvas can only measure in percentages of map width.
+  const calibrated = !!spanKm && spanKm > 0 && Number.isFinite(spanKm);
+  const scale = grid ? paintGrid(calibrated ? spanKm : 100, w) : null;
+  const sizeLabel = brushLabel(spanKm, landSize, landBrush === "coast" || landBrush === "rugged");
+  const widthLabel = brushLabel(spanKm, width, brushTip === "scatter" && !erasing);
+  const stroke = paintingLand ?? painting?.stroke ?? (tool === "paint" ? land?.strokes.at(-1) : null);
+  const outline = gesture?.kind === "vertex" ? gesture.ring : draftRing ?? land?.ring;
+  const extent = scale && calibrated && (
+    stroke ? "Stroke ≈ " + drawingExtent(stroke.points, spanKm, stroke.width)
+    : sketch.length > 1 ? "Outline " + drawingExtent(sketch, spanKm)
+    : outline && tool !== "points" ? "Land " + drawingExtent(outline, spanKm)
+    : ""
+  );
   const pointHistory = tool === "points" && !!(polygon.length || undone.length);
   const canUndo =
     amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(previous.before));
@@ -971,30 +1010,7 @@ export function DrawCanvas({
           )}
           {relief}
           <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
-            {grid && (
-              <g stroke="#fff" strokeOpacity=".36">
-                {Array.from({ length: 19 }, (_, i) => (
-                  <line
-                    key={i}
-                    x1={(i + 1) * 100}
-                    x2={(i + 1) * 100}
-                    y1={0}
-                    y2={1000}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
-                {Array.from({ length: 9 }, (_, i) => (
-                  <line
-                    key={i}
-                    x1={0}
-                    x2={2000}
-                    y1={(i + 1) * 100}
-                    y2={(i + 1) * 100}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
-              </g>
-            )}
+            {scale && <PaintGridLines width={2000} height={1000} grid={scale} />}
             {lands.map((item) => {
               const focus = item.id === selected;
               const ring = focus
@@ -1094,6 +1110,12 @@ export function DrawCanvas({
             )}
           </svg>
         </div>
+        {scale && (
+          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-popover/90 px-2 py-1 text-[11px] tabular-nums shadow">
+            <p>{calibrated ? "Square " + scale.label + " · equator" : "Square side · " + scale.sideKm + "% of map width"}</p>
+            {extent && <p className="font-medium">{extent}</p>}
+          </div>
+        )}
       </div>
       <div
         className={cn(
@@ -1111,11 +1133,12 @@ export function DrawCanvas({
               max={36}
               step={1}
               aria-label="Land brush size"
+              aria-valuetext={sizeLabel}
               disabled={disabled || shaping}
               value={landSize}
               onChange={(e) => setLandSize(+e.target.value)}
             />
-            <span className="w-10 text-end tabular-nums">{landSize}%</span>
+            <span className="shrink-0 text-end tabular-nums">{sizeLabel}</span>
           </label>
         )}
         {(tool === "paint" || tool === "edit" || !!polygon.length) && (
@@ -1123,9 +1146,9 @@ export function DrawCanvas({
             {tool === "paint" && (
               <div className="grid w-full max-w-4xl min-w-0 grid-cols-2 gap-4 text-xs sm:gap-6">
                 <label className="min-w-0">
-                  <span className="flex items-center justify-between font-medium">
+                  <span className="flex flex-wrap items-center justify-between gap-x-1 font-medium">
                     {erasing ? "Eraser size" : "Brush width"}
-                    <span className="tabular-nums text-muted-foreground">{width}%</span>
+                    <span className="tabular-nums text-muted-foreground">{widthLabel}</span>
                   </span>
                   <input
                     type="range"
@@ -1134,7 +1157,7 @@ export function DrawCanvas({
                     max={25}
                     step={0.5}
                     aria-label="Brush width"
-                    aria-valuetext={width + "%"}
+                    aria-valuetext={widthLabel}
                     disabled={disabled || shaping}
                     value={width}
                     onChange={(e) => setWidth(+e.target.value)}

@@ -13,7 +13,7 @@ export function maskInFrame(m:WorldMask,crop:Rect,w:number,h:number){
 }
 
 export type PaintExtent={at:Pt;bounds:[number,number,number,number];pixels:number;contained:boolean};
-type Options={selection?:Pt[];panels?:boolean};
+type Options={selection?:Pt[];panels?:boolean;parchment?:boolean};
 const fraction=(n:number)=>Number(n.toFixed(4));
 
 /** Resolve last-paint ownership per channel before combining them into one
@@ -88,10 +88,16 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
  const rgba=new Uint8ClampedArray(width*height*4);
  const stats=ordered.map(()=>({left:w,top:h,right:0,bottom:0,sx:0,sy:0,n:0,dist:Infinity,point:0}));
  const painted=new Uint8Array(w*h);
+ // Optional presentation data. Neither this nor the soft guide participates
+ // in the ownership, crop checks or signature of the registered paint.
+ const paper=options.parchment&&!options.panels&&land
+  ?{dry:new Uint8Array(w*h),feather:new Uint8Array(w*h),strength:new Uint8Array(w*h),fine:new Uint8Array(w*h)}
+  :null;
  for(let j=0;j<width*height;j++){
   const i=j*4;rgba[i+3]=255;
   if(options.panels)continue;
   const dry=land?.[j]&&(!selected||selected[j]);
+  if(paper&&dry)paper.dry[j]=1;
   rgba[i]=dry?188:35;rgba[i+1]=dry?182:85;rgba[i+2]=dry?150:117;
  }
  for(const [group,owners] of [...channels].sort(([a],[b])=>a-b)){
@@ -105,12 +111,19 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
    const alpha=options.panels||!painted[j]?1:group===4 ? .85 : .58;
    for(let k=0;k<3;k++)rgba[i+k]=rgba[i+k]*(1-alpha)+colors[owner][k]*alpha;
    painted[j]=1;
+   if(paper){
+    const meta=ordered[owner].meta;
+    if(group===4||worldMaskSurface(meta.type)!=="land")paper.dry[j]=0;
+    paper.feather[j]=meta.feather;
+    paper.strength[j]=meta.strength;
+   }
   }
   // Use an owned pixel nearest the visible centroid, even for concave areas.
   for(let j=0;j<owners.length;j++){
    const owner=owners[j]-1;if(owner<0)continue;
    const s=stats[owner],d=(j%w-s.sx/s.n)**2+(Math.floor(j/w)-s.sy/s.n)**2;
    if(d<s.dist){s.dist=d;s.point=j;}
+   if(paper&&s.n<=4*Math.max(s.right-s.left+1,s.bottom-s.top+1))paper.fine[j]=1;
   }
  }
  const extents=new Map<string,PaintExtent>(),anchors=new Map<string,Pt>();
@@ -126,5 +139,5 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
   for(const char of JSON.stringify([m.id,m.meta,info,m.loreId]))digest=Math.imul(digest^char.charCodeAt(0),16777619);
  }
  if(extents.size)for(let j=0;j<painted.length;j++)if(painted[j])digest=Math.imul(digest^(rgba[4*j]<<16|rgba[4*j+1]<<8|rgba[4*j+2]),16777619);
- return {width,height,rgba,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
+ return {width,height,rgba,paper,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
 }

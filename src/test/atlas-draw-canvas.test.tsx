@@ -58,6 +58,7 @@ function setup(
   disabled = false,
   startPainting = false,
   finished = false,
+  spanKm?: number,
 ) {
   const update = vi.fn(),
     draft = vi.fn();
@@ -67,6 +68,7 @@ function setup(
     return (
       <DrawCanvas
         startPainting={startPainting}
+        spanKm={spanKm}
         lands={lands}
         onChange={(next) => {
           setLands(next);
@@ -102,6 +104,38 @@ function setup(
   const latest = (): DrawLand[] => update.mock.calls.at(-1)![0];
   return { ...ui, update, draft, send, tap, click, latest };
 }
+
+it("measures the 2:1 canvas and terrain brush in map units independently of zoom", () => {
+  const { click, getByLabelText, getByText, queryByText, send, update, latest } =
+    setup([continent], false, false, false, false, 1000);
+  expect(getByLabelText("Grid")).toHaveAttribute("aria-pressed", "true");
+  expect(getByText("Land 400 km × 300 km")).toBeInTheDocument();
+  click("Round");
+  expect(getByLabelText("Land brush size")).toHaveAttribute("aria-valuetext", "70 km");
+  const first = getByText(/^Square .*equator$/).textContent;
+  for (let i = 0; i < 4; i++) click("Zoom in");
+  expect(getByText(/^Square .*equator$/).textContent).not.toBe(first);
+  expect(getByLabelText("Land brush size")).toHaveAttribute("aria-valuetext", "70 km");
+  click("Fit world");
+  click("Terrain");
+  expect(getByLabelText("Brush width")).toHaveAttribute("aria-valuetext", "20 km");
+  send("down", 200, 200);
+  send("move", 300, 300);
+  expect(getByText("Stroke ≈ 120 km × 120 km")).toBeInTheDocument();
+  expect(update).not.toHaveBeenCalled();
+  send("up", 300, 300);
+  click("Grid");
+  expect(queryByText(/^Square /)).toBeNull();
+  expect(queryByText(/^Stroke ≈/)).toBeNull();
+  expect(update).toHaveBeenCalledOnce();
+  expect(latest()[0].strokes[0].width).toBe(0.04);
+});
+
+it("shows a relative grid without inventing a width for an unscaled map", () => {
+  const { getByText, getByLabelText } = setup();
+  expect(getByText(/% of map width$/)).toBeInTheDocument();
+  expect(getByLabelText("Land brush size")).toHaveAttribute("aria-valuetext", "14%");
+});
 
 it("starts with Coast and stamps an island on a single touch, with redo preserving identity", () => {
   const { tap, update, latest, click, getByRole } = setup();

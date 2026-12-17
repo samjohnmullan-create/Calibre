@@ -1,5 +1,6 @@
 import type { Brush, DrawLand } from "../atlas-drawing";
 import { paintBrush } from "../atlas-brush";
+import { paintScatter, scatterDabs } from "../atlas-scatter";
 
 export const TERRAIN_LABELS: Record<Exclude<Brush, "erase">, string> = {
   grassland: "Grassland",
@@ -97,6 +98,7 @@ export function paintLandGuide(
   width = ctx.canvas.width,
   height = ctx.canvas.height,
   ground: string | CanvasPattern = DRAW_LAND_FILL,
+  parchmentWash = false,
 ) {
   ctx.save();
   landPath(ctx, land, width, height);
@@ -105,7 +107,23 @@ export function paintLandGuide(
   ctx.fillRect(0, 0, width, height);
   for (const stroke of land.strokes) {
     const colour = stroke.brush === "erase" ? ground : DRAW_BRUSH_COLOURS[stroke.brush];
-    paintBrush(ctx, stroke, colour, width, height);
+    // On the artist's guide only, break up broad ribbons with a faint,
+    // irregular wash under the core. The seeded dabs fit inside the
+    // original brush, so islands, adjacent land and erase order stay exact.
+    if (
+      parchmentWash && !stroke.tip && stroke.feather !== 0 && stroke.width * height >= 16 &&
+      !["erase", "river", "lake", "beach"].includes(stroke.brush)
+    ) {
+      const patches = scatterDabs(stroke);
+      ctx.save();
+      ctx.fillStyle = colour;
+      ctx.globalAlpha = 0.07;
+      for (const fraction of [1, 0.8, 0.6, 0.4]) {
+        paintScatter(ctx, patches, width, height, fraction);
+      }
+      ctx.restore();
+      paintBrush(ctx, { ...stroke, feather: Math.max(78, stroke.feather ?? 0) }, colour, width, height);
+    } else paintBrush(ctx, stroke, colour, width, height);
   }
   ctx.restore();
 }

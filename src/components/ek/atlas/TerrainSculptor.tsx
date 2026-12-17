@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { dryLand, paintLakeStroke } from "@/lib/ek/sculpt-lake";
 import type { Pt } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
-import { fmtDist } from "@/lib/ek/distance";
+import { paintDistance } from "@/lib/ek/atlas-paint-scale";
 import type { ElevationModel } from "@/lib/ek/elevation";
 import type { Hydrology } from "@/lib/ek/hydrology";
 import { paintedRelief } from "@/lib/ek/sculpt-painted";
@@ -108,6 +108,7 @@ function Range({
       </span>
       <input
         aria-label={label}
+        aria-valuetext={display}
         className="h-9 w-full min-w-0 cursor-pointer accent-primary"
         type="range"
         min={min}
@@ -272,12 +273,11 @@ function Studio({
     () => (channel ? profileRiver(field, dry, width, height, channel.pts, spanKm) : null),
     [field, dry, width, height, channel, spanKm],
   );
-  const radius = spanKm ? (spanKm * brush.radius) / width : null;
-  const radiusText = radius
-    ? radius >= 1
-      ? fmtDist(radius)
-      : Math.round(radius * 1000) + " m"
-    : brush.radius + " cells";
+  // Elevation uses raster cells. Water diameters are fractions of the
+  // original map height, which may differ slightly from the rounded raster.
+  const radiusText = spanKm ? paintDistance((spanKm * brush.radius) / width) : brush.radius + " cells";
+  const mapHeightKm = spanKm && spanKm * (surface ? surface.H / surface.W : height / width);
+  const waterWidth = paintingLake ? lakeSize / 100 : editingRiver ? sketch.width : null;
   const lift = !!suggested && suggested.some((n, i) => n > field[i]);
   function close() {
     if (lock.current || drawing) return;
@@ -422,6 +422,7 @@ function Studio({
       <div className="atlas-sculpt-surface">
         <SculptCanvas
           surface={surface}
+          spanKm={spanKm}
           lakes={lakes}
           land={dry}
           field={field}
@@ -484,6 +485,9 @@ function Studio({
                 : panel === "review"
                   ? "River profile"
                   : "Elevation brush"}
+            {!tilt && !!mapHeightKm && waterWidth != null && (
+              <span className="tabular-nums"> · {paintDistance(mapHeightKm * waterWidth)} wide</span>
+            )}
           </span>
           {panel === "brush" && channels.length > 0 && (
             <Button

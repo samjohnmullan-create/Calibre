@@ -60,7 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh",stale=false) {
+async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural") {
   reserve.mockClear();
   generate.mockReset().mockResolvedValue(new Response("mock artwork"));
   const region = kind === "region";
@@ -70,7 +70,8 @@ async function render(kind: "region" | "refresh",stale=false) {
   body.set("map_id", parent.id);
   body.set("world_masks", "1");
   if(stale)body.set("paint_signature","old-paint");
-  body.set("style_ref", "builtin:satellite");
+  body.set("style_ref", style);
+  body.set("interpretation", interpretation);
   body.set("size", region ? "1024x1024" : "2048x1024");
   if (region) {
     body.set("crop", JSON.stringify(crop));
@@ -132,4 +133,30 @@ it("uses the saved crop scale without towns and excludes outside masks and ambie
 it("blocks changed paint before reserving coins or requesting an image",async()=>{
   await render("region",true);
   await render("refresh",true);
+});
+
+it.each(["refresh", "region"] as const)("softens the parchment %s guide without losing placement or paint intent", async kind => {
+  const { prompt, guideBytes } = await render(kind, false, "builtin:parchment");
+  expect(prompt).toContain("translucent earth pigments");
+  expect(prompt).toContain("Keep registered coasts");
+  expect(prompt).toContain('"strength":100,"feather":40');
+  expect(prompt).not.toContain('"bounds"');
+  const satellite = await render(kind);
+  expect(satellite.prompt).not.toContain("translucent earth pigments");
+  expect(Buffer.from(guideBytes).equals(satellite.guideBytes)).toBe(false);
+  if (kind === "region") {
+    expect(prompt).not.toMatch(/crystal|Excluded(Project|Parent|Lore|Place|Summary)/i);
+    strokes = [paint("forest", 0.375)];
+    const isolated = await render(kind, false, "builtin:parchment");
+    expect(isolated.prompt).toBe(prompt);
+    expect(Buffer.from(isolated.guideBytes).equals(guideBytes)).toBe(true);
+  }
+});
+
+it("keeps the original placement guide for a precise parchment request", async () => {
+  const precise = await render("region", false, "builtin:parchment", "precise");
+  const satellite = await render("region");
+  expect(precise.prompt).not.toContain("translucent earth pigments");
+  expect(precise.prompt).toContain('"bounds"');
+  expect(Buffer.from(precise.guideBytes).equals(satellite.guideBytes)).toBe(true);
 });
