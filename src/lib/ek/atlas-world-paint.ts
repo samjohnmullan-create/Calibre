@@ -1,3 +1,4 @@
+import {satelliteTerrainSwatch} from "./atlas-satellite-palette";
 import {satelliteWeights} from "./atlas-satellite-guide";
 import {clipDetailGeometry,clipDetailOutline} from "./atlas-detail-context";
 import {pointInPolygon,rectToAffine,type Pt,type Rect} from "./geometry";
@@ -14,7 +15,7 @@ export function maskInFrame(m:WorldMask,crop:Rect,w:number,h:number){
 }
 
 export type PaintExtent={at:Pt;bounds:[number,number,number,number];pixels:number;contained:boolean};
-type Options={selection?:Pt[];panels?:boolean;parchment?:boolean;satellite?:boolean};
+type Options={selection?:Pt[];panels?:boolean;parchment?:boolean;satellite?:boolean;naturalReference?:boolean};
 const fraction=(n:number)=>Number(n.toFixed(4));
 
 /** Resolve last-paint ownership per channel before combining them into one
@@ -55,6 +56,7 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
  if(ordered.length>1600)throw Error("Too many world mask areas in this crop. Render a smaller area.");
  const channels=new Map<number,Uint16Array>();
  const colors=ordered.map(m=>rgb(worldMaskType(m.meta.type)![3]));
+ const naturalColors=options.naturalReference?ordered.map(m=>rgb(satelliteTerrainSwatch(m.meta.type))):null;
  for(let order=0;order<ordered.length;order++){
   const m=ordered[order],type=worldMaskType(m.meta.type)!;
   const group=WORLD_MASK_GROUPS.findIndex(g=>g.id===type[1]);
@@ -106,6 +108,7 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
  const satellite=options.satellite&&!options.panels&&continental&&ordered.some(m=>m.meta.type==="coastal-sand"||worldMaskSurface(m.meta.type)!=="land")
   ? {rgba:rgba.slice(),sand:new Map<string,Pt>()}:null;
  const applied=satellite?new Uint8Array(w*h):null;
+ const naturalRgba=naturalColors&&!options.panels?rgba.slice():null;
  const nearest=new Map<string,number>();
  for(const [group,owners] of [...channels].sort(([a],[b])=>a-b)){
   const weights=satellite&&continental?satelliteWeights(owners,ordered,continental,w,h):null;
@@ -118,6 +121,10 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
    const i=4*(options.panels?(Math.floor(group/2)*h+y)*width+group%2*w+x:j);
    const alpha=options.panels||!painted[j]?1:group===4 ? .85 : .58;
    for(let k=0;k<3;k++)rgba[i+k]=rgba[i+k]*(1-alpha)+colors[owner][k]*alpha;
+   if(naturalRgba&&naturalColors&&(!weights||weights[j])){
+    const opacity=satellite&&applied?(!applied[j]?1:group===4?.85:.58)*(weights?weights[j]/255:1):alpha;
+    for(let k=0;k<3;k++)naturalRgba[i+k]=naturalRgba[i+k]*(1-opacity)+naturalColors[owner][k]*opacity;
+   }
    painted[j]=1;
    if(satellite&&applied&&(!weights||weights[j])){
     const opacity=(!applied[j]?1:group===4 ? .85 : .58)*(weights?weights[j]/255:1);
@@ -159,7 +166,7 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
   for(const char of JSON.stringify([m.id,m.meta,info,m.loreId]))digest=Math.imul(digest^char.charCodeAt(0),16777619);
  }
  if(extents.size)for(let j=0;j<painted.length;j++)if(painted[j])digest=Math.imul(digest^(rgba[4*j]<<16|rgba[4*j+1]<<8|rgba[4*j+2]),16777619);
- return {width,height,rgba,paper,satellite,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
+ return {width,height,rgba,paper,satellite,naturalRgba,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
 }
 
 /** An inland-only mark still participates in edit invalidation but has

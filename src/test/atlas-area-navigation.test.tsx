@@ -68,6 +68,10 @@ describe("map-first area navigation",()=>{
   expect(availableZoneKinds("settlement",2)).toContain("trees");
   const save=vi.fn(),change=vi.fn();
   render(<AtlasZoneComposer draft={newZoneDraft()} scale="region" span={10} towns={[]} valid={true} busy={false} error="" onChange={change} onReset={vi.fn()} onClose={vi.fn()} onSave={save}/>);
+  expect(screen.queryByLabelText("Zone-specific render instructions")).toBeNull();
+  expect(screen.getByLabelText("Drawing tool")).toBeTruthy();
+  expect(screen.getByLabelText("Zone brush size")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Instructions & settings"}));
   fireEvent.change(screen.getByLabelText("Zone-specific render instructions"),{target:{value:"Ancient grove"}});
   expect(change).toHaveBeenCalledWith({brief:"Ancient grove"});
   fireEvent.click(screen.getByRole("button",{name:"Save & render"}));expect(save).toHaveBeenCalledWith(true);

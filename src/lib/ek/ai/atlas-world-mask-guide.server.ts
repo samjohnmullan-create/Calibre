@@ -3,6 +3,7 @@ import {readAllPages} from "../pagination";
 import {encodeAtlasPng} from "./atlas-geography-png.server";
 import {islandGuide} from "./atlas-island-guide.server";
 import {registeredPaint,maskInFrame,FULL_FRAME,guideMasks} from "../atlas-world-paint";
+import {satelliteTerrainSwatch} from "../atlas-satellite-palette";
 import {parchmentGuide} from "../atlas-parchment";
 import {worldMaskType,worldMasks,worldMaskCoast,worldMaskSurface,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "../atlas-world-masks";
 import {loadAtlasPhysical} from "./atlas-physical-context.server";
@@ -20,10 +21,10 @@ export function semanticMaskSheet(masks:WorldMask[],crop:Rect,mapW:number,mapH:n
 // Exact placement applies to geography. Let terrain washes interleave.
 export const PARCHMENT_WASH = "Keep registered coasts, waterways, relief and sites fixed. Preserve the location, direction and relative extent of each terrain zone. Reinterpret even old brush bands as translucent earth pigments over continuous parchment grain. Let washes mingle unevenly along slopes and valleys. Taper ridges into foothills and vary tree spacing into scattered woodland margins. Keep sepia hatching crisp. Avoid traced strokes, round end caps, parallel colour stripes and repeated stamps.";
 
-export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts:Map<string,unknown>,inset=false,parchment=false){
+export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts:Map<string,unknown>,inset=false,parchment=false,artworkFirst=false){
  const visible=guideMasks(paint);
  const types=[...new Set(visible.map(m=>m.meta.type))];
- const legend=types.map(t=>{const type=worldMaskType(t)!;return type[3]+" "+type[2];});
+ const legend=types.map(t=>{const type=worldMaskType(t)!;return (artworkFirst?satelliteTerrainSwatch(t):type[3])+" "+type[2];});
  const seen=new Set<string>();
  const distinct:WorldMask[]=[],rest:WorldMask[]=[];
  for(const m of [...visible].reverse()){
@@ -49,11 +50,13 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
  }
  return [
   inset?"Reference 3 is current terrain paint inside the white stencil. It supersedes old materials in reference 1.":
+   artworkFirst?"Reference 1 is aligned prior satellite artwork: match its photographic surface, fine detail and geographic frame. Reference 2 is current terrain paint, a placement diagram only. Use its positions and extents to update the real terrain, never its flat surfaces or literal swatches. The current paint determines terrain type, not the output colours.":
    parchment?"Reference 1 is the CURRENT PAINT for this exact frame. Reference 2 is the aligned prior artwork with registered physical guides. Current paint takes priority over old terrain and colour bands.":
    "Reference 1 is the CURRENT PAINT for this exact frame. Reference 2 is prior artwork with registered physical guides. They are aligned. The new paint wins over old mountains, vegetation, climate and textures wherever marked. Preserve existing terrain elsewhere.",
   parchment
     ? "Paint shows terrain distribution. Retain every marked material and combine overlapping layers. Strength controls prominence and feather controls transition width. Tan #bcb696 and blue #235575 are unpainted land and water. Stay inside the frame. Never reproduce guide colours, labels or mask boundaries."
     : "Render every marked material at its painted location. Combine overlapping colours as independent layers. Tan #bcb696 and blue #235575 are unpainted land and water. Respect registered coasts, rivers and lakes. Do not extend any mask outside the frame. Translate paint to natural terrain at ground scale. Never print colours, guides, names or outlines.",
+  artworkFirst?"FINAL SURFACE: fully textured realistic satellite imagery across the entire crop. Translate marked terrain types into actual geological or biological materials defined by lore; never flat purple or pink paint, categorical green patches, hard biome boundaries, round brush caps or an illustrated colour-block map. Only use unusual material colours when expressly required by lore, and render real texture, relief and natural transitions.":"",
   types.includes("coastal-sand")?(paint.satellite
     ? "Sand selects stretches of the existing sea edge. Use a thin, broken tan glint on dry ground, tapering into vegetation or rock. Carry inland terrain to the shore. Remove old wide yellow bands, geometric rims and brush ends."
     : "Show the sandy shore as a fine pale coastal trace, never a broad white stripe."):"",
@@ -64,7 +67,7 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
  ].filter(Boolean).join("\n");
 }
 
-export async function worldMaskGuide(db:Db,projectId:string,mapId:string,area?:Rect,selection?:Pt[],parchment=false,satellite=false){
+export async function worldMaskGuide(db:Db,projectId:string,mapId:string,area?:Rect,selection?:Pt[],parchment=false,satellite=false,artworkFirst=false){
  const crop=area??FULL_FRAME;
  const detail=!!area&&!selection;
  const {data:map,error}=await db.from("maps").select("id,name,project_id,scale,width,height,realm_id,image_path,parent_map_id,lore_entry_id,span_km,transform,calibration_status").eq("project_id",projectId).eq("id",mapId).maybeSingle();
@@ -94,12 +97,12 @@ export async function worldMaskGuide(db:Db,projectId:string,mapId:string,area?:R
  const physical=await loadAtlasPhysical(db,map);
  const coast=worldMaskCoast(map,rows,layerResult.data,physical?.plan,physical?.water);
  if(!coast&&masks.some(m=>worldMaskSurface(m.meta.type)!=="both"))throw Error("Register the world coastline before rendering surface-restricted terrain masks.");
- const paint=masks.length?registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment,satellite}):null;
+ const paint=masks.length?registeredPaint(masks,crop,map.width,map.height,coast,{selection,parchment,satellite,naturalReference:artworkFirst}):null;
  const painted=!!paint&&guideMasks(paint).length>0;
  const islands=detail&&coast?.landmasses?.length
    ?islandGuide(coast,crop,(crop.x1-crop.x0)*map.width/((crop.y1-crop.y0)*map.height),painted):null;
  if(!paint||!painted)return {world:true,prompt:"",image:islands?.stencil??null,signature:paint?.signature??"empty",islands:islands?.instructions};
- const rgba=parchment?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba;
+ const rgba=artworkFirst&&paint.naturalRgba?paint.naturalRgba:parchment?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba;
  const image=new Blob([new Uint8Array(encodeAtlasPng(paint.width,paint.height,rgba))],{type:"image/png"});
- return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment),islands:islands?.instructions};
+ return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment,artworkFirst),artworkFirst,islands:islands?.instructions};
 }

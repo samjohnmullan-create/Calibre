@@ -1,4 +1,5 @@
 import {AtlasZoneComposer,newZoneDraft,type ZoneDraft} from "@/components/ek/atlas/AtlasZoneComposer";
+import {zoneBrushRings} from "@/lib/ek/atlas-zone-brush";
 import {AtlasAreaCard,AtlasAreaList} from "@/components/ek/atlas/AtlasAreaNavigator";
 import {atlasAreas,areasAt,doubleTapArea,preferredAreaMap,type AtlasArea} from "@/lib/ek/atlas-area-navigation";
 import {useLiveGlobeArtwork} from "@/lib/ek/atlas-live-artwork";
@@ -222,7 +223,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [inheritReviewOpen,setInheritReviewOpen]=useState(false),[inheritChosen,setInheritChosen]=useState<string[]>([]),[inheritBusy,setInheritBusy]=useState(false);
   const [artworkReviewOpen,setArtworkReviewOpen]=useState(!!refreshArt);
   const [zoneTool,setZoneTool]=useState<ZoneDraft|null>(null),[zoneBusy,setZoneBusy]=useState(false),[zoneError,setZoneError]=useState("");
-  const zoneDrag=useRef<{start:Pt;points:Pt[]}|null>(null);
+  const zoneDrag=useRef<{start:Pt;points:Pt[];overflow?:boolean}|null>(null);
   const [areaBrowserOpen,setAreaBrowserOpen]=useState(false),[areaSelection,setAreaSelection]=useState<{id:string;choices:string[];point?:Pt;objects:string[]}|null>(null),[blendChildId,setBlendChildId]=useState<string|null>(null),[areaFocus,setAreaFocus]=useState<{id:string;point:Pt}|null>(null);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
   const [surveyOpen,setSurveyOpen]=useState(false),[surveyTab,setSurveyTab]=useState<SurveyTab>("places"),[setupOpen,setSetupOpen]=useState(false),[habitatOpen,setHabitatOpen]=useState(false),[globePanel,setGlobePanel]=useState<GlobePanel>(null);
@@ -1309,48 +1310,63 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const zoneTown=zoneTool?.loreId?zoneTowns.find(e=>e.id===zoneTool.loreId):undefined;
   const zoneTownPins=zoneTown?zoneFeatures.filter(f=>f.kind==="marker"&&f.lore_entry_id===zoneTown.id&&f.geometry.length===1):[];
   const zoneTownBox=zoneTown&&zoneTownPins.length===1?settlementZone(zoneTown.properties,zoneTownPins[0].geometry[0],spanKm,W,H):null;
+  const paintingZone=zoneTool?.shape==="brush"&&zoneTool.kind!=="settlement";
+  const brushRings=useMemo(()=>{try{return {rings:zoneBrushRings(zoneTool?.strokes??[],W,H),error:""};}catch(e){return {rings:[],error:(e as Error).message};}},[zoneTool?.strokes,W,H]);
   const quickZonePoints=zoneTool?.kind==="settlement"?zoneTownBox?.inside?zoneTownBox.geometry:[]:zoneTool?.points??[];
-  const quickZone=zoneTool?{id:"00000000-0000-4000-8000-000000000001",kind:zoneTool.kind,geometry:quickZonePoints,brief:zoneTool.brief,density:zoneTool.density,feather:zoneTool.feather,locked:zoneTool.locked||zoneTool.kind==="protected",promote:zoneTool.promote,...(zoneTool.kind==="settlement"?{loreId:zoneTool.loreId}:{})}:null;
-  const quickZoneValid=!!quickZone&&renderZoneSchema.safeParse(quickZone).success&&!!blueprint.data&&!blueprint.isError&&blueprint.data.zones.length<40&&(!quickZone.loreId||!blueprint.data.zones.some(z=>z.loreId===quickZone.loreId));
+  const quickZones=zoneTool?(paintingZone?brushRings.rings:[quickZonePoints]).map(geometry=>({id:"00000000-0000-4000-8000-000000000001",kind:zoneTool.kind,geometry,brief:zoneTool.brief,density:zoneTool.density,feather:zoneTool.feather,locked:zoneTool.locked||zoneTool.kind==="protected",promote:zoneTool.promote,...(zoneTool.kind==="settlement"?{loreId:zoneTool.loreId}:{})})):[];
+  const zoneLimit=!!blueprint.data&&blueprint.data.zones.length+quickZones.length>40;
+  const quickZoneValid=quickZones.length>0&&quickZones.every(z=>renderZoneSchema.safeParse(z).success)&&!!blueprint.data&&!blueprint.isError&&!zoneLimit&&!brushRings.error&&quickZones.every(z=>!z.loreId||!blueprint.data!.zones.some(existing=>existing.loreId===z.loreId));
   function startZone(){
     if(!canDesign||designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError)return;
     switchAtlasView("all");setCommandsOpen(false);setAreaSelection(null);setZoneError("");setZoneTool(newZoneDraft());
   }
   function updateZone(patch:Partial<ZoneDraft>){if(zoneBusy)return;setZoneError("");setZoneTool(z=>z?{...z,...patch}:z);}
-  function closeZone(){if(zoneBusy)return;if(zoneTool&&(zoneTool.points.length||zoneTool.loreId||zoneTool.brief.trim())&&!window.confirm("Discard the unsaved instruction zone?"))return;zoneDrag.current=null;setZoneError("");setZoneTool(null);}
+  function closeZone(){if(zoneBusy)return;if(zoneTool&&(zoneTool.points.length||zoneTool.strokes.length||zoneTool.loreId||zoneTool.brief.trim())&&!window.confirm("Discard the unsaved instruction zone?"))return;zoneDrag.current=null;setZoneError("");setZoneTool(null);}
   const clampZone=(p:Pt):Pt=>[Math.max(0,Math.min(1,p[0])),Math.max(0,Math.min(1,p[1]))];
   function zoneTap(p:Pt){
     if(!zoneTool||zoneBusy||!p.every(n=>n>=0&&n<=1))return;
     if(zoneTool.kind==="settlement"){
       const hit=hitTestAll(visible,p,W,H,api.current?.getView().k??1).find(f=>f.kind==="marker"&&zoneTowns.some(t=>t.id===f.lore_entry_id));
       if(hit?.lore_entry_id)updateZone({loreId:hit.lore_entry_id,points:[]});else setZoneError("Tap a saved settlement pin or choose a town from lore.");
+    }else if(zoneTool.shape==="brush"){
+      if(zoneTool.strokes.length>=32){setZoneError("Save these strokes before painting more.");return;}
+      updateZone({points:[],strokes:[...zoneTool.strokes,{points:[p],width:zoneTool.brushWidth}]});
     }else if(zoneTool.shape==="polygon"){if(zoneTool.points.length<128)updateZone({points:[...zoneTool.points,p]});}
     else if(zoneTool.shape!=="freehand")updateZone({points:zoneTool.points.length===1?shapeRing(zoneTool.shape,zoneTool.points[0],p):[p]});
   }
   function zoneStart(p:Pt,held:boolean){
     if(!zoneTool||zoneBusy||held||zoneTool.kind==="settlement"||zoneTool.shape==="polygon"||!p.every(n=>n>=0&&n<=1))return false;
+    if(zoneTool.shape==="brush"&&zoneTool.strokes.length>=32){setZoneError("Save these strokes before painting more.");return false;}
     zoneDrag.current={start:p,points:[p]};return true;
   }
   function zoneMove(p:Pt){
     const g=zoneDrag.current;if(!g||!zoneTool)return;
     const point=clampZone(p);
-    if(zoneTool.shape==="freehand"){const last=g.points.at(-1)!;if(g.points.length<128&&Math.hypot(point[0]-last[0],point[1]-last[1])>.001)g.points=[...g.points,point];}
+    if(zoneTool.shape==="brush"){
+      const last=g.points.at(-1)!;
+      if(Math.hypot((point[0]-last[0])*W,(point[1]-last[1])*H)>Math.max(.5,zoneTool.brushWidth*Math.min(W,H)*.04)){
+        if(g.points.length>=256){g.overflow=true;setZoneError("Stroke is too long. Release and use shorter strokes.");return;}
+        g.points=[...g.points,point];
+      }
+    }else if(zoneTool.shape==="freehand"){const last=g.points.at(-1)!;if(g.points.length<128&&Math.hypot(point[0]-last[0],point[1]-last[1])>.001)g.points=[...g.points,point];}
     else if(zoneTool.shape==="rectangle"||zoneTool.shape==="ellipse")g.points=shapeRing(zoneTool.shape,g.start,point);
     updateZone({points:g.points});
   }
-  function zoneEnd(p:Pt){if(!zoneDrag.current)return;zoneMove(p);zoneDrag.current=null;}
+  function zoneEnd(p:Pt){const g=zoneDrag.current;if(!g)return;zoneMove(p);zoneDrag.current=null;
+    if(paintingZone&&zoneTool){if(g.overflow){updateZone({points:[]});setZoneError("That stroke was too long and was not saved. Paint shorter strokes; earlier strokes are kept.");return;}updateZone({points:[],strokes:[...zoneTool.strokes,{points:g.points,width:zoneTool.brushWidth}]});}
+  }
   async function saveQuickZone(render:boolean){
-    if(!quickZoneValid||!quickZone||!blueprint.data||zoneBusy||!canDesign||fogOn)return;
-    const zone={...quickZone,id:crypto.randomUUID()};
-    const rect=render?wholeAreaFrame(zone.geometry,W,H):null;
-    if(render&&(!rect||zone.locked)){setZoneError("Choose an unlocked zone with a valid render frame.");return;}
+    if(!quickZoneValid||!blueprint.data||zoneBusy||!canDesign||fogOn)return;
+    const zones=quickZones.map(zone=>({...zone,id:crypto.randomUUID()}));
+    const rect=render?wholeAreaFrame(zones.flatMap(z=>z.geometry),W,H):null;
+    if(render&&(!rect||zones.some(z=>z.locked))){setZoneError("Choose an unlocked zone with a valid render frame.");return;}
     setZoneBusy(true);setZoneError("");
     try{
       const prior=blueprint.data;
-      const saved=await saveBlueprint(map,{...prior,zones:[...prior.zones,zone]},prior);
+      const saved=await saveBlueprint(map,{...prior,zones:[...prior.zones,...zones]},prior);
       qc.setQueryData(blueprintKey(map),saved);setZoneTool(null);setShowBlueprint(true);zoneDrag.current=null;
-      if(render&&rect){setDetail({rect,entryId:null,repaint:true,zoneId:zone.id});setCommandsOpen(false);}
-      else toast.success("Instruction zone saved.");
+      if(render&&rect){setDetail({rect,entryId:null,repaint:true,zoneId:zones.length===1?zones[0].id:undefined});setCommandsOpen(false);}
+      else toast.success(zones.length===1?"Instruction zone saved.":`${zones.length} painted instruction areas saved.`);
     }catch(e){setZoneError((e as Error).message);}finally{setZoneBusy(false);}
   }
   function openRender(){
@@ -1508,10 +1524,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <div className="relative size-full min-h-0 min-w-0 atlas-live-map" inert={sculpting?true:undefined}>
           <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive||!!zoneTool||tool==="detail"} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
-            onObjectStart={zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;}:cancelMarkerEdit}
+            onObjectStart={zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;if(paintingZone)updateZone({points:[]});}:cancelMarkerEdit}
             cursor={zoneTool||elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<>{artworkKids.filter(c=>!incorporatedChildren.has(c.id)).sort((a,b)=>{const A=transformOf(a)!,B=transformOf(b)!;return Math.abs(B[0]*B[4]-B[1]*B[3])-Math.abs(A[0]*A[4]-A[1]*A[3]);}).map(c=><ChildInset key={c.id} map={c} m={transformOf(c)!} W={W} H={H} opacity={childOpacity}/>)}{canDesign&&(showBlueprint||!!zoneTool)&&!fogOn&&!sculpting&&<BlueprintOutlines zones={renderZones} W={W} H={H}/>}
-            {zoneTool&&quickZonePoints.length>0&&<g pointerEvents="none">{quickZonePoints.length===1?<circle cx={quickZonePoints[0][0]*W} cy={quickZonePoints[0][1]*H} r={4/Math.max(view?.k??1,.01)} fill="#f0abfc"/>:<polygon points={quickZonePoints.map(([x,y])=>x*W+","+y*H).join(" ")} fill="#f0abfc" fillOpacity=".23" stroke="#f0abfc" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}</g>}
+            {zoneTool&&paintingZone&&<g pointerEvents="none" opacity={.48}>{[...zoneTool.strokes,...(quickZonePoints.length?[{points:quickZonePoints,width:zoneTool.brushWidth}]:[])].map((stroke,i)=>stroke.points.length===1?<circle key={i} cx={stroke.points[0][0]*W} cy={stroke.points[0][1]*H} r={stroke.width*Math.min(W,H)/2} fill="#f0abfc"/>:<polyline key={i} points={stroke.points.map(([x,y])=>x*W+","+y*H).join(" ")} fill="none" stroke="#f0abfc" strokeWidth={stroke.width*Math.min(W,H)} strokeLinecap="round" strokeLinejoin="round"/>)}</g>}
+            {zoneTool&&!paintingZone&&quickZonePoints.length>0&&<g pointerEvents="none">{quickZonePoints.length===1?<circle cx={quickZonePoints[0][0]*W} cy={quickZonePoints[0][1]*H} r={4/Math.max(view?.k??1,.01)} fill="#f0abfc"/>:<polygon points={quickZonePoints.map(([x,y])=>x*W+","+y*H).join(" ")} fill="#f0abfc" fillOpacity=".23" stroke="#f0abfc" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}</g>}
             {activeArea&&areaNavigationReady&&activeArea.scale==="settlement"&&activeArea.frame&&<rect x={activeArea.frame.x0*W} y={activeArea.frame.y0*H} width={(activeArea.frame.x1-activeArea.frame.x0)*W} height={(activeArea.frame.y1-activeArea.frame.y0)*H} stroke="#f8d99a" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" fill="#f8d99a" fillOpacity=".07" pointerEvents="none"/>}
             {activeArea&&areaNavigationReady&&activeArea.rings.map((ring,i)=><polygon key={i} points={ring.map(([x,y])=>x*W+","+y*H).join(" ")} fill="#f8d99a" fillOpacity=".10" stroke="#f8d99a" strokeWidth="2.5" vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
             {placementFootprint?.inside&&<polygon fill="#f5d0fe" fillOpacity=".18" stroke="#f0abfc" strokeWidth="2" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" points={placementFootprint.geometry.map(([x,y])=>x*W+","+y*H).join(" ")}/> }
@@ -1526,7 +1543,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         {globeOpen&&<div className="atlas-map-frame atlas-globe-frame">{globeBlock?<div className="grid size-full place-items-center p-6 text-center"><div className="space-y-3"><p role="status" className="text-sm text-muted-foreground">{globeBlock}</p><Button variant="outline" onClick={()=>switchAtlasView("all")}>Open flat map</Button></div></div>:<GlobePreview key={(displayUrl===visualUrl?visual?.path:map.image_path)+(liveGlobe.data&&globeImage===liveGlobe.data?":children:"+liveKids.map(c=>childArtworkFingerprint(c)).join("|")+":"+childOpacity:"")} embedded onAreaTap={globeAreaTap} focusArea={areaFocus} selectedAreaRings={activeArea?.rings} displayHost={globeDisplayHost} controlledPanel={globePanel} onPanelChange={chooseGlobePanel} imageUrl={globeImage} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions} terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError} spanKm={spanKm} staleTerrain={elev.staleTerrain} onOpenTerrain={()=>switchAtlasView("elevation")}/>}</div>}
-        {zoneTool&&canDesign&&!globeOpen&&<div className="atlas-zone-panel"><AtlasZoneComposer draft={zoneTool} scale={map.scale} span={spanKm} towns={zoneTowns} valid={quickZoneValid} busy={zoneBusy} error={zoneError||(zoneTool.kind==="settlement"&&zoneTool.loreId&&!zoneTownBox?.inside?"Set the physical size in lore and verify the town's location.":blueprint.data&&blueprint.data.zones.length>=40?"This map has 40 zones. Open Render instructions to remove one or render a child.":"")} onChange={updateZone} onReset={()=>updateZone({points:[],loreId:""})} onClose={closeZone} onSave={saveQuickZone}/></div>}
+        {zoneTool&&canDesign&&!globeOpen&&<div className="atlas-zone-panel"><AtlasZoneComposer draft={zoneTool} scale={map.scale} span={spanKm} towns={zoneTowns} valid={quickZoneValid} busy={zoneBusy} error={zoneError||brushRings.error||(zoneLimit?"This map’s 40-zone limit would be exceeded. Use fewer strokes or remove old zones.":"")||(zoneTool.kind==="settlement"&&zoneTool.loreId&&!zoneTownBox?.inside?"Set the physical size in lore and verify the town's location.":blueprint.data&&blueprint.data.zones.length>=40?"This map has 40 zones. Open Render instructions to remove one or render a child.":"")} onChange={updateZone} onReset={()=>updateZone({points:[],strokes:[],loreId:""})} onClose={closeZone} onSave={saveQuickZone}/></div>}
         {activeArea&&areaNavigationReady&&tool==="select"&&!commandsOpen&&!selectedF&&<div className="atlas-area-card"><AtlasAreaCard key={activeArea.id} area={activeArea} parent={map} choices={areaChoices} spanKm={spanKm} canRender={canDesign&&!designBlocked&&!!drawImage}
           onSelect={a=>selectArea(a,areaChoices,areaSelection?.point,visible.filter(f=>areaSelection?.objects.includes(f.id)))} onClose={()=>setAreaSelection(null)}
           onRender={a=>{if(a.target)renderTarget(a.target);}} onOpen={enter} onBlend={c=>{setAreaSelection(null);setBlendChildId(c.id);}}
