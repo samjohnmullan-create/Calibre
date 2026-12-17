@@ -270,7 +270,13 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,styleRef==="builtin:satellite"&&str("interpretation")!=="precise"):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
         return new Response("The visible terrain paint changed. Reopen the area and check its guide before rendering.",{status:409});
-      if(guide?.world){editContext.guide=guide.prompt;maskGuide=guide.image;if(guide.prompt)parts.unshift(guide.prompt);}
+      if(guide?.world){
+        editContext.guide=guide.prompt;
+        editContext.islands=guide.islands;
+        maskGuide=guide.image;
+        if(guide.islands)parts.unshift(guide.islands);
+        if(guide.prompt)parts.unshift(guide.prompt);
+      }
       const stamps = guide?.world?"":crop
         ? await terrainStampPrompt(supabase, projectId, mapId, crop)
         : await terrainStampPrompt(supabase, projectId, mapId);
@@ -335,7 +341,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
             : {map:true,binary:true,atlasEdit:true});
       return await drawLandResponse(art,stream,renderModel);
     }
-    if(maskGuide)references.unshift({path:"world-paint",label:"Current registered terrain paint",image:maskGuide});
+    if(maskGuide)references.unshift(editContext.islands&&!editContext.guide
+      ? {path:"island-stencil",label:"Registered crop land mask",image:maskGuide}
+      : {path:"world-paint",label:"Current registered terrain paint",image:maskGuide});
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
       renderModel&&renderModel!==TENCENT_IMAGE_MODEL
       ? {map:true,binary:!stream,atlasEdit:true}

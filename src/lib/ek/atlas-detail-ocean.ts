@@ -10,7 +10,8 @@ import { loadDetailPhysical } from "./atlas-detail-files";
 import { validMapTransform } from "./atlas-integrity";
 import { spanOf } from "./distance";
 import { type Rect, rectToAffine, applyAffine, coverageFromAffine, invertAffine, type Affine, type Pt } from "./geometry";
-import { plannedLandMask } from "./world-geography";
+import { coastStrip, plannedLandMask } from "./world-geography";
+export { coastStrip } from "./world-geography";
 import type { WorldPlan } from "./world-plan";
 import { orderWorldMasks, worldMaskSurface, type WorldMask, type WorldMaskType } from "./atlas-world-masks";
 
@@ -85,18 +86,6 @@ export function detailLandPercent(coast:Coast|null):number|null {
   if(!coast?.landmasses?.length)return null;
   const mask=plannedLandMask(coast,96,96);
   return Math.round(100*mask.reduce((a,b)=>a+b,0)/mask.length);
-}
-
-export function coastStrip(coast: Coast, width: number, height: number, top: number, rows: number) {
-  const local = (ring: Pt[]) => ring.map(([x, y]): Pt => [x, (y * height - top) / rows]);
-  return plannedLandMask(
-    {
-      landmasses: coast.landmasses?.map(local),
-      lakes: coast.lakes.map((l) => ({ ...l, pts: local(l.pts) })),
-    },
-    width,
-    rows,
-  );
 }
 
 // Without a registered coast, only repair obvious black/transparent holes

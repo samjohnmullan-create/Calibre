@@ -17,6 +17,7 @@ type RenderBrief = {
   towns?: unknown[];
   detail?: DetailContext;
   guide?: string;
+  islands?: string;
   stamps?: string;
   settlement?: string;
   precise?: boolean;
@@ -69,6 +70,7 @@ export function atlasRenderPrompt(input: RenderBrief): string | null {
       : "Reference 1 is current paint. Reference 2 is aligned prior artwork."),
     guide && "Paint overrides old terrain where marked. Combine overlapping materials. Tan #bcb696 and blue #235575 are unpainted land and water.",
     legend || guide,
+    input.islands,
     precise ? "Keep exact painted footprints and feathering." : "NATURAL INTERPRETATION. Treat strokes as zones. Blend boundaries with relief. No brush shapes or colour blocks.",
     scale + " scale." + (span && sample ? " " + (input.widthKm ? "" : "About ") + Number(span.toPrecision(5)) +
       " km across, " + Number(sample.toPrecision(4)) + " km per pixel." : ""),

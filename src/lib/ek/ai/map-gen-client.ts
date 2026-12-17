@@ -9,6 +9,7 @@ import {clipDetailGeometry,clipDetailOutline,clippedDetailFeatures,detailCoastAg
 import type {WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
+import {detailArtworkMask, reviewRegionLand} from "@/lib/ek/atlas-detail-land";
 import { streamImage,imageResponseError } from "./stream-image";
 
 // Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
@@ -144,7 +145,7 @@ export async function previewRegion(url:string,r:Rect,aspect:number) {
   const g=c.getContext("2d",{willReadFrequently:true});if(!g)throw Error("Could not preview the selected area.");
   try {
     drawRegionCrop(img,r,g,w,h);
-    const mask=artworkLandMask(g.getImageData(0,0,w,h).data,w,h);
+    const mask=detailArtworkMask(g.getImageData(0,0,w,h).data,w,h);
     return {url:c.toDataURL("image/jpeg",.9),artworkLand:Math.round(mask.reduce((a,b)=>a+b,0)*100/mask.length)};
   }finally{c.width=1;}
 }
@@ -237,8 +238,19 @@ export function carryOver(parentFeatures: Feature[], m: Affine, childMapId: stri
  const now=new Date().toISOString();
  return clippedDetailFeatures(parentFeatures,m).map(f=>({...f,id:crypto.randomUUID(),map_id:childMapId,layer_id:f.layer_id??layerFallback,created_at:now,updated_at:now}));
 }
-export async function reviewDetailArtwork(url:string,plan:Pick<WorldPlan,"landmasses"|"lakes">|null,aspect:number,reference?:string){
+export type AreaReview = {
+  aspectMatches: boolean;
+  coastAgreement: number | null;
+  landRetention: number | null;
+  missingPieces?: number;
+  recovery?: { url: string; originalOnly: boolean };
+};
+export async function reviewDetailArtwork(url:string,plan:Pick<WorldPlan,"landmasses"|"lakes">|null,aspect:number,reference?:string,recover=false):Promise<AreaReview>{
  const [img,original]=await Promise.all([loadImage(url),reference?loadImage(reference):Promise.resolve(null)]),w=Math.max(2,Math.round(256*Math.min(1,aspect))),h=Math.max(2,Math.round(256*Math.min(1,1/aspect)));
+ const aspectMatches=Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/aspect))<.04;
+ if(recover && aspectMatches && original && plan?.landmasses?.length) {
+   return {aspectMatches,...await reviewRegionLand(img,original,plan,aspect)};
+ }
  const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d");if(!g)throw Error("Cannot inspect detail artwork.");
  g.drawImage(img,0,0,w,h);
  try {
@@ -248,7 +260,7 @@ export async function reviewDetailArtwork(url:string,plan:Pick<WorldPlan,"landma
   // Colour classification is unreliable for some stylised maps. Only enforce
   // retention when the registered land is recognisable in the source crop.
   if(expected&&original){g.clearRect(0,0,w,h);g.drawImage(original,0,0,w,h);const baseline=detailLandRetention(expected,artworkLandMask(g.getImageData(0,0,w,h).data,w,h));if(baseline==null||baseline<80)landRetention=null;}
-  return {aspectMatches:Math.abs(Math.log((img.naturalWidth/img.naturalHeight)/aspect))<.04,
+  return {aspectMatches,
    coastAgreement:expected&&actual?detailCoastAgreement(expected,actual):null,
    landRetention};
  } finally {c.width=1;}
