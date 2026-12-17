@@ -319,7 +319,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [shapeSaving,setShapeSaving]=useState(false);
   useEffect(()=>{setEditVertex(null);setShowOriginalOutline(false);},[selected,tool]);
   const [initialView] = useState(() => (focus ? null : loadView(map.id)));
-  const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null; repaint?: boolean; quick?: {name:string;scale:string};target?:RenderTarget;zoneId?:string } | null>(null);
+  const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null; repaint?: boolean; quick?: {name:string;scale:string};target?:RenderTarget;zoneId?:string;zoneIds?:string[] } | null>(null);
   const [animating, setAnimating] = useState(false);
   const placeable = ["continent", "settlement", "landmark", "region", "kingdom", "territory", "biome", "fauna", "flora"];
   const geographicRealms=useMemo(()=>resolveGeographicRealms(lore,relationships),[lore,relationships]);
@@ -1365,7 +1365,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       const prior=blueprint.data;
       const saved=await saveBlueprint(map,{...prior,zones:[...prior.zones,...zones]},prior);
       qc.setQueryData(blueprintKey(map),saved);setZoneTool(null);setShowBlueprint(true);zoneDrag.current=null;
-      if(render&&rect){setDetail({rect,entryId:null,repaint:true,zoneId:zones.length===1?zones[0].id:undefined});setCommandsOpen(false);}
+      if(render&&rect){setDetail({rect,entryId:null,repaint:true,zoneIds:zones.map(z=>z.id)});setCommandsOpen(false);}
       else toast.success(zones.length===1?"Instruction zone saved.":`${zones.length} painted instruction areas saved.`);
     }catch(e){setZoneError((e as Error).message);}finally{setZoneBusy(false);}
   }
@@ -1648,7 +1648,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
         ))}
         {detail && url && (
-          <DetailRegionPanel zoneId={detail.zoneId} target={detail.target} initialRepaint={!!detail.repaint} projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} onRectChange={rect=>setDetail(prev=>prev?{...prev,rect}:prev)} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
+          <DetailRegionPanel zoneIds={detail.zoneIds} zoneId={detail.zoneId} target={detail.target} initialRepaint={!!detail.repaint} projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} onRectChange={rect=>setDetail(prev=>prev?{...prev,rect}:prev)} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
         )}
         {sugg.drafts.length > 0 && !detail && (
           <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />

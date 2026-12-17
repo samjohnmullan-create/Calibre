@@ -36,6 +36,20 @@ describe("re-render a region on the current map", () => {
     }
   });
 
+  it("clips a multi-stroke repaint to the union of registered pieces, leaving the gaps outside the patch",async()=>{
+    const base={naturalWidth:800,naturalHeight:400},patch={naturalWidth:1024,naturalHeight:1024};
+    f.load.mockResolvedValueOnce(base).mockResolvedValueOnce(patch);
+    const ctx={drawImage:vi.fn(),beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn()};
+    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype,"toBlob").mockImplementation(callback=>callback(new Blob(["revision"],{type:"image/png"})));
+    await saveRegionArtwork(parent,"active","patch",crop,undefined,[[.15,.3],[.2,.3],[.2,.4],[.15,.4]],[],[[[.25,.3],[.3,.3],[.3,.4],[.25,.4]]]);
+    expect(ctx.moveTo.mock.calls).toEqual([[120,120],[200,120]]);
+    expect(ctx.beginPath).toHaveBeenCalledTimes(2);
+    expect(ctx.closePath).toHaveBeenCalledTimes(2);
+    expect(ctx.clip).toHaveBeenCalledTimes(2);
+    expect(ctx.clip.mock.invocationCallOrder[1]).toBeLessThan(ctx.drawImage.mock.invocationCallOrder[1]);
+  });
+
   it("rejects empty, out-of-frame or corrupt inputs before generation", () => {
     expect(regionArtworkIssue(parent, crop)).toBeNull();
     expect(regionArtworkIssue(parent, { ...crop, x1: crop.x0 + 0.00001 })).toMatch(/larger/);

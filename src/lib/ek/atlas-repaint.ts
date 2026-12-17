@@ -48,6 +48,7 @@ export async function saveRegionArtwork(
   terrain?: Record<string, string>,
   selection?: readonly Pt[],
   protectedRings: readonly Pt[][] = [],
+  additionalSelection: readonly Pt[][] = [],
 ) {
   const issue = regionArtworkIssue(parent, rect);
   if (issue) throw Error(issue);
@@ -74,7 +75,15 @@ export async function saveRegionArtwork(
     ctx.beginPath();
     ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
     ctx.clip();
-    if(selection){traceZone(ctx,selection,w,h);ctx.clip();}
+    if(additionalSelection.length){
+      // One union path clips the patch to each painted piece. Unpainted
+      // gaps and holes must retain their exact previous artwork.
+      ctx.beginPath();
+      for(const ring of [...(selection?[selection]:[]),...additionalSelection]){
+        ring.forEach(([x,y],i)=>i?ctx.lineTo(x*w,y*h):ctx.moveTo(x*w,y*h));ctx.closePath();
+      }
+      ctx.clip();
+    }else if(selection){traceZone(ctx,selection,w,h);ctx.clip();}
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(patch, rect.x0 * w, rect.y0 * h, sw, sh);
     for(const ring of protectedRings){ctx.save();traceZone(ctx,ring,w,h);ctx.clip();ctx.drawImage(base,0,0);ctx.restore();}
