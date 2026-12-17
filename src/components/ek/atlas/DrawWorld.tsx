@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SparkButton } from "../SparkButton";
 import { DrawCanvas } from "./DrawCanvas";
+import { RenderModelPicker } from "./RenderModelPicker";
+import { ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
+import { renderModels } from "@/lib/ek/atlas-render-model";
 import { type Feature, type MapRow, type Layer, type LoreEntry, qk } from "@/lib/ek/api";
 import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
 import { blankDimensions } from "@/lib/ek/atlas-blank";
@@ -49,6 +52,8 @@ type DrawProps = {
   onBorders: (id: string) => void;
   onSculpt?: () => void;
 };
+
+const landModels = renderModels("draw-land", ATLAS_FINAL_GPT_SIZE);
 
 // Only the saved, visible, public masks used by the current drawing may
 // contribute to a local shoreline. Keep other layers for overlap ordering
@@ -109,6 +114,8 @@ export function DrawWorld({
   const [draft, setDraft] = useState(false);
   const [options, setOptions] = useState(false);
   const [interpretation, setInterpretation] = useState<TerrainInterpretation>("natural");
+  const [model, setModel] = useState("");
+  const artist = model ? landModels.find(m => m.id === model) : landModels[0];
   useEffect(() => setOptions(false), [selected]);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState("");
@@ -204,9 +211,10 @@ export function DrawWorld({
         return;
       }
       if (task === "render" && imageUrl) {
-        setBusy("Rendering " + active.name + " · Keep this window open");
-        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline
-          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline}]
+        if (!artist) throw Error("Select an available render model.");
+        setBusy("Rendering " + active.name + " with " + artist.label + " · Keep this window open");
+        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model
+          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined}]
           : [];
         setPreview(
           await renderDrawLand(
@@ -335,7 +343,7 @@ export function DrawWorld({
           {preview ? (
             <>
               <span className="mr-auto">
-                Tap the image for full resolution. Check the coastline and placement.
+                {artist?.label} · Tap the image for full resolution. Check the coastline and placement.
               </span>
               <Button
                 variant="outline"
@@ -423,6 +431,15 @@ export function DrawWorld({
                 </span>
               </div>
               <div className="flex w-full flex-wrap items-center gap-2 border-t pt-2 lg:w-auto lg:border-0 lg:pt-0">
+                <div className="min-w-0 basis-full sm:min-w-44 sm:flex-1">
+                  <RenderModelPicker
+                    kind="draw-land"
+                    size={ATLAS_FINAL_GPT_SIZE}
+                    value={model}
+                    disabled={disabled || invalid}
+                    onChange={(id) => setModel(id === landModels[0].id ? "" : id)}
+                  />
+                </div>
                 <label className="flex flex-1 min-w-36 items-center gap-1">
                   <span className="sr-only">Terrain interpretation</span>
                   <select

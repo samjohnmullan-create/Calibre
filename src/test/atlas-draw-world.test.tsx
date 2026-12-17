@@ -6,6 +6,7 @@ import { DrawWorld } from "@/components/ek/atlas/DrawWorld";
 import type { Feature, MapRow, Layer } from "@/lib/ek/api";
 import { readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { landDigest } from "@/lib/ek/atlas-drawing";
+import { ATLAS_FINAL_GPT, ATLAS_FINAL_SEEDREAM_45, ATLAS_FINAL_TENCENT } from "@/lib/ek/atlas-final-artwork";
 import { pointInPolygon } from "@/lib/ek/geometry";
 
 const db = vi.hoisted(() => ({
@@ -244,6 +245,27 @@ it("lets the author opt into precise painting before starting a paid render", as
   ui.click("Render terrain");
   await ui.findByAltText("Proposed terrain for Aster");
   expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise");
+  expect(db.apply).not.toHaveBeenCalled();
+});
+
+it("keeps the model picker beside Render and only requests the chosen artist on explicit render", async () => {
+  const ui = setup();
+  const picker = ui.getByRole("combobox", { name: "Render model" });
+  expect(picker.closest("#land-options")).toBeNull();
+  expect(picker).toHaveValue(ATLAS_FINAL_GPT);
+  fireEvent.change(picker, { target: { value: ATLAS_FINAL_TENCENT } });
+  expect(picker).toHaveValue(ATLAS_FINAL_TENCENT);
+  fireEvent.change(picker, { target: { value: ATLAS_FINAL_SEEDREAM_45 } });
+  expect(db.render).not.toHaveBeenCalled();
+  ui.click("Render terrain");
+  await ui.findByAltText("Proposed terrain for Aster");
+  expect(db.render).toHaveBeenCalledWith(
+    db.map, expect.any(Object), "paper", [], "natural",
+    expect.objectContaining({ renderModel: ATLAS_FINAL_SEEDREAM_45 }),
+  );
+  ui.click("Discard preview");
+  expect(ui.getByLabelText("Render model")).toHaveValue(ATLAS_FINAL_SEEDREAM_45);
+  expect(db.render).toHaveBeenCalledOnce();
   expect(db.apply).not.toHaveBeenCalled();
 });
 

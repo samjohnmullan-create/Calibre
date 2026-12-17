@@ -142,3 +142,23 @@ it("leaves satellite terrain rendering outside the parchment path",async()=>{
   expect(f.wash).not.toHaveBeenCalled();
  }finally{f.world.style_ref=undefined;}
 });
+
+it("passes the selected rendering model with the registered world and requires a fresh review on change",async()=>{
+ const ui=setup(),button=ui.getByRole("button",{name:"Render world terrain"}) as HTMLButtonElement;
+ await waitFor(()=>expect(button.disabled).toBe(false));
+ const picker=ui.getByRole("combobox",{name:"Render model"}) as HTMLSelectElement;
+ expect(picker.options.length).toBeGreaterThanOrEqual(3);
+ const seedream=Array.from(picker.options).find(o=>o.label.includes("Seedream"))!;
+ fireEvent.change(picker,{target:{value:seedream.value}});
+ expect(f.generate).not.toHaveBeenCalled();
+ fireEvent.click(button);
+ await ui.findByAltText("Candidate artwork");
+ const body=f.generate.mock.calls[0][0] as FormData;
+ expect(body.get("render_model")).toBe(seedream.value);
+ expect(body.get("world_masks")).toBe("1");
+ expect(body.has("paint_signature")).toBe(true);
+ expect(body.has("image")).toBe(true);
+ fireEvent.change(picker,{target:{value:picker.options[0].value}});
+ expect(ui.queryByAltText("Candidate artwork")).toBeNull();
+ expect(f.save).not.toHaveBeenCalled();
+});

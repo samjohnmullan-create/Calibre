@@ -159,7 +159,7 @@ export function WorldMaskStudio({spanKm,coast,coastLoading,coastError,waterUnder
    </div>
    <div className="relative min-h-0 flex-1">
     <MapViewport ref={api} onViewChange={v=>setZoom(v.k)} imageUrl={imageUrl} W={W} H={H} initialCamera={initialCamera} singleTapMode cursor={tool==="pan"?"grab":"crosshair"} onTap={addPoint} onObjectStart={brushStart} onObjectMove={brushMove} onObjectEnd={brushEnd} onObjectCancel={cancelStroke}
-     under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}{previewSand&&coast&&<SandyCoastPreview coast={coast} masks={combined} width={W} height={H} spanKm={map.span_km} onResult={setShoreNote}/>}</>}
+     under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}{previewSand&&coast&&<SandyCoastPreview coast={coast} masks={combined} width={W} height={H} spanKm={spanKm??map.span_km} satellite={map.style_ref==="builtin:satellite"} onResult={setShoreNote}/>}</>}
      overlay={previewSand?null:<><WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>
       <PaintGridLines width={W} height={H} grid={grid}/></>}/>
     <p className="pointer-events-none absolute inset-x-2 top-2 mx-auto w-fit rounded bg-background/90 p-2 text-center text-xs shadow">{instruction}</p>

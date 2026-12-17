@@ -131,6 +131,29 @@ function sample(a:Int8Array,i:number,w:number,u:number,v:number){
   return .01*mix(mix(a[i],a[i+1],u),mix(a[i+w],a[i+w+1],u),v);
 }
 
+// The source reference and the final satellite shader must agree on where
+// masks fade. A current bends the falloff without moving any control point
+// or pulling a neighbouring mark into the frame.
+export function oceanPaint(w:number,h:number,masks:readonly WorldMask[],crop?:Rect) {
+  const zones=oceanZones(w,h,masks,crop,(x,y)=>{
+    const bend=noise(x*32,y*32,32);
+    const stream=noise(x*64+bend,y*128+2*bend,64);
+    return clamp(.5+.68*bend+stream+.52*noise(x*256+stream,y*384+bend));
+  });
+  if(!zones)return null;
+  // Reuse one sample for the three signed channels in the inner pixel loop.
+  const out={depth:0,reef:0,magic:0};
+  return (x:number,y:number)=>{
+    const X=Math.max(0,Math.min(zones.width-1.00001,(x+.5)*zones.width/w-.5));
+    const Y=Math.max(0,Math.min(zones.height-1.00001,(y+.5)*zones.height/h-.5));
+    const ix=Math.floor(X),iy=Math.floor(Y),p=iy*zones.width+ix;
+    out.depth=sample(zones.depth,p,zones.width,X-ix,Y-iy);
+    out.reef=sample(zones.reef,p,zones.width,X-ix,Y-iy);
+    out.magic=sample(zones.magic,p,zones.width,X-ix,Y-iy);
+    return out;
+  };
+}
+
 /** Rebuild water at the final raster resolution after the geography lock.
  * No AI pixels or colour guesses determine where sea is allowed. The caller
  * supplies restored, trusted water and receives only changed ocean pixels. */
@@ -141,7 +164,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
   const W=w/dx,H=h/dy, left=(frame?.x0??0)*W,top=(frame?.y0??0)*H;
   const orbital=view.scale==="world";
   const distance=offshoreDistance(w,h,continents,orbital&&!frame);
-  const zones=oceanZones(w,h,view.masks??[],view.crop);
+  const paint=oceanPaint(w,h,view.masks??[],view.crop);
   const mouths=riverMouths(view.rivers,distance,w,h);
   const pxKm=span/W;
   const shelf=Math.max(1.15,shelfKm/pxKm);
@@ -181,15 +204,8 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         const basin=noise(warp*8,v*8,8)+.34*noise(warp*32,v*32,32);
         const drift=latitude*(basin*13+a*7);
         let red=7+drift*.48,green=33+latitude*8+drift,blue=68+latitude*10+drift*1.36;
-        let depth=0,reef=0,magic=0;
-        if(zones) {
-          const X=Math.max(0,Math.min(zones.width-1.00001,(x+.5)*zones.width/w-.5));
-          const Y=Math.max(0,Math.min(zones.height-1.00001,(y+.5)*zones.height/h-.5));
-          const ix=Math.floor(X),iy=Math.floor(Y),p=iy*zones.width+ix;
-          depth=sample(zones.depth,p,zones.width,X-ix,Y-iy);
-          reef=sample(zones.reef,p,zones.width,X-ix,Y-iy);
-          magic=sample(zones.magic,p,zones.width,X-ix,Y-iy);
-        }
+        const tint=paint?.(x,y);
+        const depth=tint?.depth??0,reef=tint?.reef??0,magic=tint?.magic??0;
         const dist=raw*.125-.5;
         if(dist<shelf*7||depth||reef||magic||surf&&dist<wave*5){
           const swash=noise(warp*64,v*64,64);
@@ -198,8 +214,13 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           const banks=clamp(.51+a*.8+b*.58+swash*.35+fine*.18+detail*.08);
           const extent=shelf*(.17+1.72*banks*banks+near*(1.28-.62*banks));
           const offshore=dist/extent;
-          const shallow=Math.max(0,-reef),coral=Math.max(0,reef);
-          const flat=Math.max(0,depth),abyss=Math.max(0,-depth);
+          // Connect banks and reefs to existing shoal structure. Darker
+          // channels crossing a painted area break up long uniform bands.
+          const bankFlow=depth||reef||magic?smooth(.53+swash*.82+fine*.32+
+            noise(warp*32+b,v*64+a,32)*1.35):1;
+          const shallow=Math.max(0,-reef)*(.38+.62*bankFlow);
+          const coral=Math.max(0,reef)*(.11+.89*bankFlow);
+          const flat=Math.max(0,depth)*(.5+.5*bankFlow),abyss=Math.max(0,-depth);
           const mottling=swash*.55+fine*.52+detail*.2;
           const patch=smooth((.36+mottling)*1.7);
           const falloff=smooth((7-dist/shelf)/3);
@@ -214,6 +235,16 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           green+=shelfTone*(80+near*30)+sand*66+current;
           blue+=shelfTone*65+sand*46+current*.85;
           red-=abyss*3;green-=abyss*13;blue-=abyss*15;
+          // Sediment and the visible bed soften the waterline in sheltered
+          // shallows. Vary the reach along the shore and leave exposed
+          // deep water darker. The effect never crosses the dry stencil.
+          const reach=Math.min(16,1.8+shelf*.095)*(1.15+banks+mottling*.58);
+          const contact=.36*smooth(1-dist/(1.55+.85*banks));
+          const wash=clamp(contact+smooth(1-dist/reach)*(.27+.41*banks)*(.38+.62*clarity))
+            *(1-abyss)*(orbital?latitude:1);
+          red=mix(red,151+15*detail,wash);
+          green=mix(green,191+10*detail,wash);
+          blue=mix(blue,175+6*detail,wash);
           if(coral>0){
             const lace=coral*smooth((Math.abs(fine+detail*.45)-.12)*5);
             red+=lace*38;green+=lace*31;blue+=lace*21;
@@ -250,8 +281,14 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
             red=mix(red,226,foam);green=mix(green,248,foam);blue=mix(blue,247,foam);
           }
           if(magic){
-            const m=Math.abs(magic)*(.7+.24*mottling);
-            red=mix(red,magic>0?65:41,m);green=mix(green,magic>0?98:71,m);blue=mix(blue,magic>0?166:103,m);
+            // Indigo and cyan filaments move with the underlying banks.
+            // Even at full strength preserve depth and the shoal texture.
+            const tendril=noise(warp*128+.6*bankFlow+.16*fine,v*256+1.7*swash+.2*fine,128);
+            const iridescence=smooth(.43+1.25*tendril+.84*mottling);
+            const m=Math.abs(magic)*(.11+.38*iridescence+.13*patch)*(.52+.48*bankFlow);
+            red=mix(red,magic>0?55:46,m);
+            green=mix(green,magic>0?76+iridescence*49:77,m);
+            blue=mix(blue,magic>0?166+iridescence*22:116,m);
           }
         }
         if(orbital&&latitude<.17&&!depth&&!magic&&!reef){
@@ -264,7 +301,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           green=mix(green,data[i+1],source);
           blue=mix(blue,data[i+2],source);
         }
-        if(orbital&&!frame&&x===w-1&&!zones){
+        if(orbital&&!frame&&x===w-1&&!paint){
           // Exact closure for open-water rows, including coastal shelves.
           if(distance[y*w]&&data[row*w*4+3]===255){
             red=data[row*w*4];green=data[row*w*4+1];blue=data[row*w*4+2];

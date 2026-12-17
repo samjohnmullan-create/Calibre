@@ -1,3 +1,4 @@
+import {satelliteWeights} from "./atlas-satellite-guide";
 import {clipDetailGeometry,clipDetailOutline} from "./atlas-detail-context";
 import {pointInPolygon,rectToAffine,type Pt,type Rect} from "./geometry";
 import {plannedLandMask} from "./world-geography";
@@ -13,7 +14,7 @@ export function maskInFrame(m:WorldMask,crop:Rect,w:number,h:number){
 }
 
 export type PaintExtent={at:Pt;bounds:[number,number,number,number];pixels:number;contained:boolean};
-type Options={selection?:Pt[];panels?:boolean;parchment?:boolean};
+type Options={selection?:Pt[];panels?:boolean;parchment?:boolean;satellite?:boolean};
 const fraction=(n:number)=>Number(n.toFixed(4));
 
 /** Resolve last-paint ownership per channel before combining them into one
@@ -100,7 +101,14 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
   if(paper&&dry)paper.dry[j]=1;
   rgba[i]=dry?188:35;rgba[i+1]=dry?182:85;rgba[i+2]=dry?150:117;
  }
+ // Recompose the reference from the same owners as the signed raster.
+ // Sand never obliterates the underlying inland biome in the satellite guide.
+ const satellite=options.satellite&&!options.panels&&continental&&ordered.some(m=>m.meta.type==="coastal-sand"||worldMaskSurface(m.meta.type)!=="land")
+  ? {rgba:rgba.slice(),sand:new Map<string,Pt>()}:null;
+ const applied=satellite?new Uint8Array(w*h):null;
+ const nearest=new Map<string,number>();
  for(const [group,owners] of [...channels].sort(([a],[b])=>a-b)){
+  const weights=satellite&&continental?satelliteWeights(owners,ordered,continental,w,h):null;
   for(let j=0;j<owners.length;j++){
    const owner=owners[j]-1;
    if(owner<0)continue;
@@ -111,6 +119,11 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
    const alpha=options.panels||!painted[j]?1:group===4 ? .85 : .58;
    for(let k=0;k<3;k++)rgba[i+k]=rgba[i+k]*(1-alpha)+colors[owner][k]*alpha;
    painted[j]=1;
+   if(satellite&&applied&&(!weights||weights[j])){
+    const opacity=(!applied[j]?1:group===4 ? .85 : .58)*(weights?weights[j]/255:1);
+    for(let k=0;k<3;k++)satellite.rgba[i+k]=satellite.rgba[i+k]*(1-opacity)+colors[owner][k]*opacity;
+    applied[j]=1;
+   }
    if(paper){
     const meta=ordered[owner].meta;
     if(group===4||worldMaskSurface(meta.type)!=="land")paper.dry[j]=0;
@@ -123,6 +136,13 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
    const owner=owners[j]-1;if(owner<0)continue;
    const s=stats[owner],d=(j%w-s.sx/s.n)**2+(Math.floor(j/w)-s.sy/s.n)**2;
    if(d<s.dist){s.dist=d;s.point=j;}
+   if(satellite&&weights&&weights[j]&&ordered[owner].meta.type==="coastal-sand"){
+    const id=ordered[owner].id;
+    if(d<(nearest.get(id)??Infinity)){
+     nearest.set(id,d);
+     satellite.sand.set(id,[fraction((j%w+.5)/w),fraction((Math.floor(j/w)+.5)/h)]);
+    }
+   }
    if(paper&&s.n<=4*Math.max(s.right-s.left+1,s.bottom-s.top+1))paper.fine[j]=1;
   }
  }
@@ -139,5 +159,12 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
   for(const char of JSON.stringify([m.id,m.meta,info,m.loreId]))digest=Math.imul(digest^char.charCodeAt(0),16777619);
  }
  if(extents.size)for(let j=0;j<painted.length;j++)if(painted[j])digest=Math.imul(digest^(rgba[4*j]<<16|rgba[4*j+1]<<8|rgba[4*j+2]),16777619);
- return {width,height,rgba,paper,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
+ return {width,height,rgba,paper,satellite,extents,anchors,signature:extents.size?digest.toString(36):"empty",visible:ordered.filter(m=>extents.has(m.id))};
+}
+
+/** An inland-only mark still participates in edit invalidation but has
+ * no registered beach to describe in a satellite image. */
+export function guideMasks(paint: ReturnType<typeof registeredPaint>) {
+ const satellite=paint.satellite;
+ return satellite?paint.visible.filter(m=>m.meta.type!=="coastal-sand"||satellite.sand.has(m.id)):paint.visible;
 }

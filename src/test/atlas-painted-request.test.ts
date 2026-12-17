@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ATLAS_FINAL_GPT,ATLAS_FINAL_SEEDREAM_55,ATLAS_FINAL_SEEDREAM_45 } from "@/lib/ek/atlas-final-artwork";
 import { imageSize } from "image-size";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 import { encodeAtlasPng } from "@/lib/ek/ai/atlas-geography-png.server";
 
-const { generate,reserve } = vi.hoisted(() => ({ generate: vi.fn(),reserve:vi.fn(async()=>"ledger") }));
+const { generate,reserve,coast } = vi.hoisted(() => ({ coast: { right: 1 }, generate: vi.fn(),reserve:vi.fn(async()=>"ledger") }));
 vi.mock("@/lib/ek/ai/openrouter-artwork.server", () => ({
   generateOpenRouterArtwork: generate,
   ArtworkProviderError: class extends Error {},
@@ -15,7 +16,7 @@ vi.mock("@/lib/ek/ai/coins.server", () => ({
 }));
 vi.mock("@/lib/ek/ai/atlas-physical-context.server", () => ({
   loadAtlasPhysical: async () => ({
-    plan: { landmasses: [[[0, 0], [1, 0], [1, 1], [0, 1]]], lakes: [], rivers: [] },
+    plan: { landmasses: [[[0, 0], [coast.right, 0], [coast.right, 1], [0, 1]]], lakes: [], rivers: [] },
   }),
 }));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
@@ -56,16 +57,18 @@ function from(table: string) {
 
 beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  coast.right = 1;
   strokes = [paint("forest", 0.375), paint("crystals", 0.85)];
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural") {
+async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false) {
   reserve.mockClear();
   generate.mockReset().mockResolvedValue(new Response("mock artwork"));
   const region = kind === "region";
   const body = new FormData();
   body.set("kind", kind);
+  if(model)body.set("render_model",model);
   body.set("project_id", project.id);
   body.set("map_id", parent.id);
   body.set("world_masks", "1");
@@ -93,6 +96,12 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   const result = await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map", {
     method: "POST", body,
   }));
+  if(invalid){
+    expect(result.status).toBe(400);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    return {prompt:"",guideBytes:new Uint8Array()};
+  }
   if(stale){
     expect(result.status).toBe(409);
     expect(await result.text()).toMatch(/terrain paint changed/);
@@ -159,4 +168,29 @@ it("keeps the original placement guide for a precise parchment request", async (
   expect(precise.prompt).not.toContain("translucent earth pigments");
   expect(precise.prompt).toContain('"bounds"');
   expect(Buffer.from(precise.guideBytes).equals(satellite.guideBytes)).toBe(true);
+});
+
+it.each(["refresh","region"] as const)("sends coastal traces and blended marine guides for natural satellite %s", async kind => {
+  coast.right = .42;
+  strokes = [paint("forest", .375), paint("coastal-sand", .42), paint("shallows", .45)];
+  const natural = await render(kind);
+  expect(natural.prompt).toContain("thin, broken tan glint");
+  expect(natural.prompt).toContain("irregular seabed");
+  const exact = await render(kind, false, "builtin:satellite", "precise");
+  expect(exact.prompt).not.toContain("thin, broken tan glint");
+  expect(Buffer.from(natural.guideBytes).equals(exact.guideBytes)).toBe(false);
+});
+
+it.each(["region","refresh"] as const)("routes %s edits through the selected model with verified geometry and no fallback",async kind=>{
+  for(const model of [ATLAS_FINAL_GPT,ATLAS_FINAL_SEEDREAM_55]){
+    const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
+    expect(generate.mock.calls[0][6]).toBe(model);
+    expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
+    expect(prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
+    expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
+    if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
+    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(model===ATLAS_FINAL_GPT?8000:3500);
+  }
+  for(const model of ["unsupported",ATLAS_FINAL_SEEDREAM_45])
+    await render(kind,false,"builtin:satellite","natural",model,true);
 });

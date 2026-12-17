@@ -44,7 +44,8 @@ function scanStroke(lines: Pt[][], w: number, h: number, reach: number,
 
 /** Signed strengths at cell centres. The renderer samples these planes only
  * over registered ocean, so reducing the paint resolution never moves land. */
-export function oceanZones(width: number, height: number, masks: readonly WorldMask[], crop: Rect = FULL_FRAME) {
+export function oceanZones(width: number, height: number, masks: readonly WorldMask[], crop: Rect = FULL_FRAME,
+  current?: (x: number, y: number) => number) {
   if (!masks.some(m => marine[m.meta.type])) return null;
   const dx = crop.x1 - crop.x0, dy = crop.y1 - crop.y0;
   if (!(dx > 0 && dy > 0 && width > 0 && height > 0 && Number.isFinite(width * height * dx * dy)))
@@ -57,6 +58,22 @@ export function oceanZones(width: number, height: number, masks: readonly WorldM
   const transform = rectToAffine(crop);
   const project = ([x,y]: Pt): Pt => [(x - crop.x0) / dx, (y - crop.y0) / dy];
   const stroke = new Uint16Array(w*h);
+  // The signed mask data remains exact. For presentation only, vary how far
+  // pigment falls away inside a mark. Cache in parent coordinates so a
+  // retraced path, neighbouring crop or second channel sees the same water.
+  const flow = current && new Uint8Array(w*h);
+  const under = current && new Int8Array(w*h);
+  function edge(j: number, t: number) {
+    if (t >= 1) return 1;
+    if (!flow || !current) return smooth(t);
+    if (!flow[j]) {
+      const x = crop.x0 + (j % w + .5) / w * dx;
+      const y = (crop.y0 + (Math.floor(j/w) + .5) / h * dy) * height * dx / (width * dy);
+      flow[j] = 1 + Math.round(254 * current(x,y));
+    }
+    const variation = flow[j] / 256 - .5;
+    return smooth(t + variation * 3.6 * t * (1 - t));
+  }
   for (const [index, mask] of ordered.entries()) {
     const { type, strength, feather, mode } = mask.meta;
     const [channel, sign] = marine[type]!;
@@ -65,13 +82,16 @@ export function oceanZones(width: number, height: number, masks: readonly WorldM
     if (mode === "brush") {
       // Match the parent's brush diameter, even inside an asymmetric crop.
       const radius = mask.meta.width * Math.min(w/dx, h/dy) / 2;
-      const fade = radius * feather / 100;
+      const fade = radius * (current ? .72 + .28 * feather / 100 : feather / 100);
       scanStroke(clipDetailGeometry(mask.geometry, "line", transform), w, h, radius + .5, (j, d) => {
         const coverage = Math.min(1, radius + .5 - d, 2 * radius);
-        const value = weight(coverage * (fade ? smooth((radius - d + .5) / fade) : 1));
+        const alpha = coverage * (fade ? edge(j, Math.min(1,(radius - d + .5) / fade)) : 1);
+        if (under && stroke[j] !== index + 1) under[j] = values[j];
+        const prior = under?.[j] ?? 0;
+        const value = prior ? Math.round(prior + (sign * strength - prior) * alpha) : weight(alpha);
         // A pass over the same stroke must not compound its opacity. Newer
         // strokes still replace older, stronger paint in their own channel.
-        if (stroke[j] !== index + 1 || Math.abs(value) > Math.abs(values[j])) values[j] = value;
+        if (stroke[j] !== index + 1 || Math.abs(value-prior) > Math.abs(values[j]-prior)) values[j] = value;
         stroke[j] = index + 1;
       });
       continue;
@@ -98,15 +118,22 @@ export function oceanZones(width: number, height: number, masks: readonly WorldM
     }
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       const coverage = area[y * cols + x];
-      if (coverage) values[(y + y0) * w + x + x0] = weight(coverage / (sub * sub));
+      if (coverage) {
+        const j = (y + y0) * w + x + x0;
+        if (under) under[j] = values[j];
+        values[j] = weight(coverage / (sub * sub));
+      }
     }
     // Fade inward only from real polygon edges. The crop rectangle must
     // never introduce a new rim through a continuous shelf or lagoon.
-    const fade = span * .35 * feather / 100;
+    const fade = span * (current ? .23 + .21 * feather / 100 : .35 * feather / 100);
     if (fade > 0) scanStroke(clipDetailOutline(mask.geometry, true, transform), w, h, fade, (j, d) => {
       const x = j % w - x0, y = Math.floor(j / w) - y0;
-      if (x >= 0 && x < cols && y >= 0 && y < rows && area[y * cols + x])
-        values[j] = sign * Math.min(Math.abs(values[j]), Math.abs(weight(smooth(d / fade))));
+      if (x >= 0 && x < cols && y >= 0 && y < rows && area[y * cols + x]) {
+        const t = edge(j,d / fade), prior = under?.[j] ?? 0;
+        const value = prior ? Math.round(prior + (sign * strength - prior) * t) : weight(t);
+        if (Math.abs(value-prior) < Math.abs(values[j]-prior)) values[j] = value;
+      }
     });
   }
   return zones;

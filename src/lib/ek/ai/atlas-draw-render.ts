@@ -2,6 +2,7 @@ import type { MapRow } from "../api";
 import { blankDimensions, isBlankWorld } from "../atlas-blank";
 import { landDigest, strokesOnLand, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
 import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
+import { renderModels, validDrawRenderSize } from "../atlas-render-model";
 import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt, Rect } from "../geometry";
 import { paintSandyCoast } from "../atlas-shoreline";
@@ -98,6 +99,10 @@ function compose(
   // Work in strips instead of allocating a second full-size pixel buffer on mobile.
   const strip = context(width, 192, true);
   try {
+    // Fit a native 4K result directly to the selected frame on the exact
+    // 3840 × 1920 grid. Resample once, before applying the pixel-centre mask.
+    strip.imageSmoothingEnabled = true;
+    strip.imageSmoothingQuality = "high";
     for (let top = 0; top < height; top += 192) {
       const mask = landStrip(land, others, width, height, top, 192);
       if (!mask.includes(1)) continue;
@@ -140,11 +145,15 @@ export async function renderDrawLand(
   interpretation: TerrainInterpretation = "natural",
   edit?: {
     previous: Pt[][];
+    renderModel?: string;
     originalUrl?: string | null;
     shoreline?: { masks: WorldMask[]; coast: WorldMaskCoast; frame: Rect };
   },
 ): Promise<string> {
   const { width, height } = blankDimensions;
+  const models = renderModels("draw-land", ATLAS_FINAL_GPT_SIZE);
+  const model = edit?.renderModel || models[0].id;
+  if (!models.some(m => m.id === model)) throw Error("Select an available render model.");
   const issue = validateLand(land, others);
   if (issue) throw Error(issue);
   if (!isBlankWorld(map) || !map.image_path || map.width !== width || map.height !== height)
@@ -198,6 +207,7 @@ export async function renderDrawLand(
     guide.canvas.width = 1;
   }
   form.set("kind", "draw-land");
+  if (model !== models[0].id) form.set("render_model", model);
   form.set("world_masks","1");
   const shoreline = edit?.shoreline;
   let coast: WorldMaskCoast | undefined;
@@ -235,13 +245,16 @@ export async function renderDrawLand(
     });
     if (!src) throw Error("Spark did not return finished terrain.");
     const candidate = await loadImage(src);
-    if (candidate.naturalWidth !== width || candidate.naturalHeight !== height)
+    if (!validDrawRenderSize(model, candidate.naturalWidth, candidate.naturalHeight))
       throw Error("Unexpected terrain image size. The original map is unchanged.");
     compose(base, candidate, land, others, material, authoredWater, textures, interpretation);
     // Use the native full-map canvas after the inset has been composited.
     // The exact selected ring keeps adjacent islands out of this correction.
     if (shoreline && coast)
-      paintSandyCoast(base, shoreline.masks, coast, {selection:land.ring, spanKm:map.span_km});
+      paintSandyCoast(base, shoreline.masks, coast, {
+        selection: land.ring, spanKm: map.span_km,
+        satellite: map.style_ref === "builtin:satellite" && interpretation === "natural",
+      });
     const url = base.canvas.toDataURL("image/png");
     if (!url.startsWith("data:image/png;base64,"))
       throw Error("This device could not export the edited map.");

@@ -1,3 +1,4 @@
+import {validDrawRenderSize} from "../atlas-render-model";
 import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
@@ -183,7 +184,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     water = get("water_guide") === "1";
   let stampGuide = "", maskGuide:Blob|null=null;
   try {
-    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring,parchment):null;
+    const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring,parchment,natural&&satellite):null;
     if(get("paint_signature") && guide?.signature !== get("paint_signature"))
       return new Response("Shoreline paint changed. Reopen the drawing and check its terrain before rendering.", {status:409});
     if(guide?.world){stampGuide=guide.prompt;maskGuide=guide.image;}
@@ -258,7 +259,11 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   ]
     .filter(Boolean)
     .join("\n");
-  return { prompt, mask: stencil(land), interpretation, maskGuide };
+  return { prompt, mask: stencil(land), interpretation, maskGuide,
+    renderContext: { scale:"world", widthKm:insetWidth,
+      guide:maskGuide?stampGuide:"", stamps:maskGuide?"":stampGuide,
+      draw:{legend,facts,precise:!natural,relief,water} },
+  };
 }
 
 /** Built-in satellite colours are reference families, not pixel-exact
@@ -278,7 +283,7 @@ export function drawLandStylePrompt(
 }
 
 // Read and validate the native response inside the charge/refund boundary.
-export async function drawLandResponse(result: Response, stream: boolean) {
+export async function drawLandResponse(result: Response, stream: boolean, model = "") {
   if (!result.ok) throw Error("Terrain provider failed.");
   const bytes = new Uint8Array(await result.arrayBuffer());
   if (!bytes.length || bytes.length > ATLAS_FINAL_MAX_BYTES)
@@ -287,8 +292,7 @@ export async function drawLandResponse(result: Response, stream: boolean) {
   if (
     !type ||
     !["png", "webp", "jpg"].includes(type) ||
-    width !== blankDimensions.width ||
-    height !== blankDimensions.height
+    !width || !height || !validDrawRenderSize(model,width,height)
   )
     throw Error("Invalid native terrain dimensions.");
   const data = { b64_json: Buffer.from(bytes).toString("base64") };

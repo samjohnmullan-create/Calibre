@@ -18,7 +18,7 @@ import { preserveTerrainBrush, terrainCorrectionOpacity, terrainInterpretation }
 import { builtinStyle } from "@/lib/ek/map-styles";
 import { clientFromRequest } from "@/lib/ek/ai/user-client.server";
 import { ATLAS_TERRAIN_ONLY } from "@/lib/ek/world-artwork-prompt";
-import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
+import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE, ATLAS_FINAL_SEEDREAM_45, ATLAS_FINAL_TENCENT } from "@/lib/ek/atlas-final-artwork";
 
 const { reserve, refund, provider, read, tier } = vi.hoisted(() => ({
   reserve: vi.fn(),
@@ -116,7 +116,7 @@ const record = {
 const jpg = (width: number, height: number) =>
   encode({ width, height, data: new Uint8Array(width * height * 4) }, 70).data;
 const guide = jpg(2048, 1024);
-function request(digest = landDigest(land)) {
+function request(digest = landDigest(land), model?: string) {
   const form = new FormData();
   for (const [key, value] of Object.entries({
     kind: "draw-land",
@@ -131,6 +131,7 @@ function request(digest = landDigest(land)) {
   }))
     form.set(key, value);
   form.set("image", new Blob([new Uint8Array(guide)], { type: "image/jpeg" }), "guide.jpg");
+  if (model) form.set("render_model", model);
   return new Request("https://example.org/api/generate-map", { method: "POST", body: form });
 }
 beforeEach(() => {
@@ -312,6 +313,37 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   expect(sent.input_references[1].image_url.url).toMatch(/^data:image\/png/);
   expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");
   expect(refund).not.toHaveBeenCalled();
+});
+it.each([ATLAS_FINAL_TENCENT, ATLAS_FINAL_SEEDREAM_45])(
+  "sends the terrain guide and stencil together for a 4K %s land render",
+  async model => {
+    provider.mockResolvedValue(
+      Response.json({ data: [{ b64_json: Buffer.from(jpg(4096, 2048)).toString("base64") }] }),
+    );
+    const response = await handleMapArtworkRequest(request(undefined, model));
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("image_generation.completed");
+    expect(provider).toHaveBeenCalledOnce();
+    const sent = JSON.parse(provider.mock.calls[0][1].body);
+    expect(sent).toMatchObject({ model, resolution: "4K", aspect_ratio: "2:1" });
+    expect(sent.input_references).toHaveLength(2);
+    expect(sent.input_references[0].image_url.url).toMatch(/^data:image\/jpeg/);
+    expect(sent.input_references[1].image_url.url).toMatch(/^data:image\/png/);
+    expect(sent.prompt).toContain("NATURAL INTERPRETATION");
+    expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");
+    expect(refund).not.toHaveBeenCalled();
+  },
+);
+it("blocks unknown land models before billing and refunds an invalid 4K frame", async () => {
+  expect((await handleMapArtworkRequest(request(undefined, "unknown"))).status).toBe(400);
+  expect(provider).not.toHaveBeenCalled();
+  expect(reserve).not.toHaveBeenCalled();
+  provider.mockResolvedValue(
+    Response.json({ data: [{ b64_json: Buffer.from(jpg(3840, 1536)).toString("base64") }] }),
+  );
+  const response = await handleMapArtworkRequest(request(undefined, ATLAS_FINAL_TENCENT));
+  expect(response.status).toBe(502);
+  expect(refund).toHaveBeenCalledExactlyOnceWith("ledger");
 });
 it.each([
   [4000, "wide satellite crop spans 2320 km", true],
