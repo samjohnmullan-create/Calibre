@@ -1,0 +1,15 @@
+# Atlas independent geographic renders
+
+The Render button opens Render Manager for the current map. Existing map rows, private assets, original coordinate systems, lore links, and visual history remain authoritative. No database migration is required.
+
+## Workflow
+1. Draw or register the world coastline and link geographic outlines to canonical lore.
+2. Render a whole continent, island or named area in Render Manager. The frame encompasses its outline with coastal/terrain context. Choose a model and style; high resolution is the default. Confirm geographic alignment before saving. The new map gets its own artwork and registered rectangular transform, and inherits cropped physical data and eligible lore.
+3. Open that map and repeat for country, state/province, region or local detail. Permanent located-within links determine the intermediate targets. Existing maps are not automatically reparented; missing hierarchy levels may be skipped. Use Generate custom crop for non-named or partial views.
+4. Open Render Manager → Update parent, or Synchronise/render on a parent. Select calibrated same-style child revisions. Free synchronisation blends them at the recorded coordinates, with edge feathering and restrained tone correction. Full AI refresh is optional and reviewed. Original artwork and child renders are not changed.
+5. For physical changes, use Synchronise physical terrain from child. Review new parent-scale water features or the feathered elevation adjustment; nothing is copied until explicitly approved. Overlapping/partly clipped water courses and coastline edits require manual review. Named feature reconciliation remains available independently of style. After terrain changes, refresh the parent's artwork. Repeat bottom-up if needed.
+
+The active visual revision records the exact child artwork/transform incorporated so later child renders surface as update available. Legacy revisions without fingerprints are conservatively reviewable. Deeper pending updates are signalled; calibrated descendant placements are projected live rather than duplicated. Automatic zoom handoff favours same-style calibrated maps. Alternate styles remain separate maps; they share canonical lore links but do not overwrite a different style's artwork.
+
+## Bounds
+Whole-area AI output uses supported provider aspect ratios and high-resolution settings, not a fixed guaranteed image size. Subpixel world features can still have detailed child artwork, while parent imagery remains limited by its own pixel resolution. Parent blending preserves the current pixel dimensions within the existing browser safety limit (16 megapixels and 8192 px per axis). The registered world oceans/shorelines remain protected. AI geography still requires review; exact natural-feature continuity cannot be guaranteed by an image model. The existing visual history limit and private storage controls apply. Physical terrain updates preserve the stored parent anchors and existing water features, but only sampled parent-scale relief and newly approved nonconflicting waterways are propagated. No paid regeneration occurs automatically.

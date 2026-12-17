@@ -44,7 +44,7 @@ it("picks a centred canonical marker, excluding private, draft and already linke
 it("leaves ambiguous subjects unlinked", () => {
   expect(
     zoomDefaults(parent, view, [pin("s", 0.46), pin("v", 0.54)], [site, village], "E4", new Set()),
-  ).toEqual({ entryId: null, name: "Province · E4", scale: "district" });
+  ).toEqual({ entryId: null, name: "Province · E4", scale: "region" });
 });
 it("ignores a child whose bounding box contains the centre but whose polygon misses it", () => {
   expect(
