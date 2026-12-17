@@ -112,8 +112,8 @@ export function relLabel(key: string, incoming: boolean) {
 
 export const MAP_SCALES = [
   { key: "world", label: "World atlas" }, { key: "continent", label: "Continent" },
-  { key: "kingdom", label: "Kingdom / Country" }, { key: "region", label: "Region" },
-  { key: "province", label: "Province" }, { key: "settlement", label: "Town / City" },
+  { key: "kingdom", label: "Kingdom / Country" }, { key: "province", label: "State / Province" },
+  { key: "region", label: "Region" }, { key: "settlement", label: "Town / City" },
   { key: "district", label: "District" }, { key: "building", label: "Building / Site" },
   { key: "other", label: "Other" },
 ];

@@ -1,6 +1,6 @@
 import {supabase} from "@/integrations/supabase/client";
 import type {MapRow} from "./api";
-import {appendVisual,selectVisual,recordArtworkSites,type ArtworkSites,type VisualRevision,type VisualHistory} from "./atlas-visual-revisions";
+import {appendVisual,selectVisual,recordArtworkSites,activeVisual,childArtworkFingerprint,type ArtworkSites,type VisualRevision,type VisualHistory} from "./atlas-visual-revisions";
 import {dataUrlToFile,loadImage} from "./ai/map-gen-client";
 async function freshMap(expected:MapRow){
  const {data,error}=await supabase.from("maps").select("*").eq("project_id",expected.project_id).eq("id",expected.id).single();
@@ -39,7 +39,7 @@ export async function saveVisualArtwork(parent:MapRow,children:MapRow[],url:stri
  const extension=file.type==="image/webp"?".webp":file.type==="image/png"?".png":null;
  if(!extension||file.size>25*1024*1024)throw Error("Visual revision must be a PNG or WebP under 25 MB.");
  const path=parent.project_id+"/maps/"+parent.id+"/visual-"+id+extension;
- const revision:VisualRevision={id,path,createdAt:new Date().toISOString(),kind,sites,terrain,width:img.naturalWidth,height:img.naturalHeight,children:[...new Set(included)]};
+ const revision:VisualRevision={id,path,createdAt:new Date().toISOString(),kind,sites,terrain,width:img.naturalWidth,height:img.naturalHeight,children:[...new Set(included)],childBasis:Object.fromEntries([...Object.entries(kind==="blend"?activeVisual(current)?.childBasis??{}:{}).filter(([id])=>included.includes(id)),...children.map(c=>[c.id,childArtworkFingerprint(c)])])};
  const next=appendVisual(current,revision);
  const previous=await supabase.from("map_assets").select("version").eq("project_id",parent.project_id).eq("map_id",parent.id).order("version",{ascending:false}).limit(1);
  if(previous.error)throw Error("Could not read artwork versions.");

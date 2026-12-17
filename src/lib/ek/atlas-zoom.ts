@@ -25,9 +25,9 @@ export function zoomCrop(visible: Rect | null, zoom: number, w: number, h: numbe
 export const nextScale: Record<string, string> = {
   world: "continent",
   continent: "kingdom",
-  kingdom: "region",
-  region: "province",
-  province: "settlement",
+  kingdom: "province",
+  province: "region",
+  region: "settlement",
   settlement: "district",
   district: "building",
 };
@@ -87,7 +87,7 @@ export function zoomDefaults(
       : entry?.type === "territory"
         ? "province"
         : (entry?.type ??
-          (parent.scale === "province" ? "district" : (nextScale[parent.scale] ?? "region")));
+          (nextScale[parent.scale] ?? "region"));
   return {
     entryId: entry?.id ?? null,
     scale,
