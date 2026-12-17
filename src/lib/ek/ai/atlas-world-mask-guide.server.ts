@@ -104,5 +104,5 @@ export async function worldMaskGuide(db:Db,projectId:string,mapId:string,area?:R
  if(!paint||!painted)return {world:true,prompt:"",image:islands?.stencil??null,signature:paint?.signature??"empty",islands:islands?.instructions};
  const rgba=artworkFirst&&paint.naturalRgba?paint.naturalRgba:parchment?parchmentGuide(paint):paint.satellite?.rgba??paint.rgba;
  const image=new Blob([new Uint8Array(encodeAtlasPng(paint.width,paint.height,rgba))],{type:"image/png"});
- return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment,artworkFirst),artworkFirst,islands:islands?.instructions};
+ return {world:true,image,signature:paint.signature,prompt:paintInstructions(paint,facts,!!selection,parchment,artworkFirst),artworkFirst,visibleMasks:guideMasks(paint).length,islands:islands?.instructions};
 }

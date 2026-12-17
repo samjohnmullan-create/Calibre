@@ -67,12 +67,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false,stencil=false) {
+async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false,stencil=false,receipt=false) {
   reserve.mockClear();
-  generate.mockReset().mockResolvedValue(new Response("mock artwork"));
+  generate.mockReset().mockResolvedValue(new Response(receipt?'event: image_generation.completed\ndata: {"type":"image_generation.completed","b64_json":"abcd"}\n\n':"mock artwork",{headers:{"Content-Type":receipt?"text/event-stream":"text/plain"}}));
   const region = kind === "region";
   const body = new FormData();
   body.set("kind", kind);
+  if(receipt)body.set("render_receipt","1");
   if(model)body.set("render_model",model);
   body.set("project_id", project.id);
   body.set("map_id", parent.id);
@@ -115,7 +116,8 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
     expect(generate).not.toHaveBeenCalled();
     return {prompt:"",guideBytes:new Uint8Array()};
   }
-  expect(result.status, await result.text()).toBe(200);
+  const responseText=await result.text();
+  expect(result.status,responseText).toBe(200);
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
   expect(refs).toHaveLength(2);
@@ -129,6 +131,7 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   expect(guide.width! / guide.height!).toBe(region ? 1 : 2);
   expect(Buffer.from(await refs[refIndex].image.arrayBuffer())).toEqual(source);
   if(!stencil)expect(prompt).toMatch(/forest/i);
+  if(receipt){const meta=JSON.parse(responseText.split("\n")[1].slice(6));expect(meta.prompt).toBe(prompt);expect(meta.references.map((r:{path:string})=>r.path)).toEqual(refs.map((r:{path:string})=>r.path));expect(meta.visibleMasks).toBeGreaterThan(0);expect(meta.writtenMaskRecords).toBeGreaterThan(0);expect(responseText).toContain("image_generation.completed");}
   return { prompt: prompt as string, guideBytes };
 }
 
@@ -232,7 +235,7 @@ it.each(["region","refresh"] as const)("routes %s edits through the selected mod
 
 it("uses the photographic reference first for Tencent and replaces literal purple mask swatches with natural terrain guidance",async()=>{
   strokes=[paint("forest",.375),paint("corruption",.4)];
-  const {prompt,guideBytes}=await render("region");
+  const {prompt,guideBytes}=await render("region",false,"builtin:satellite","natural",undefined,false,false,true);
   expect(prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
   expect(prompt).toContain("#625952 Corrupted lands");
   expect(prompt).not.toContain("#7b3d9c");

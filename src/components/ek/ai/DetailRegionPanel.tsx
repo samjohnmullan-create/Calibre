@@ -46,6 +46,7 @@ import { carryOver, drawRegionCrop, cropRegion, dataUrlToFile, generateMap, size
 import { StylePicker } from "./StylePicker";
 import {AtlasAreaFrame} from "../atlas/AtlasAreaFrame";
 import {DetailRenderOverlay,type DetailOverlaySnapshot} from "../atlas/DetailRenderOverlay";
+import type {AtlasRenderReceipt} from "@/lib/ek/atlas-render-receipt";
 import {byRenderId,changedRenderInputs,renderBasis} from "@/lib/ek/atlas-render-review";
 import { cleanModel, elevationPath, matchesMapArtwork, resampleElevation } from "@/lib/ek/elevation";
 import { EntryPicker } from "../EntryPicker";
@@ -110,6 +111,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [economy,setEconomy]=useState<SettlementPlanningInput["economy"]>("mixed"),[waterSetting,setWaterSetting]=useState<SettlementPlanningInput["water"]|"auto">("auto"),[defences,setDefences]=useState<SettlementPlanningInput["defences"]>("unknown");
   const [highRes,setHighRes]=useState(!!target),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<AreaReview|null>(null);
   const [expanded,setExpanded]=useState(false);
+  const [receipt,setReceipt]=useState<AtlasRenderReceipt|null>(null);
   const [overlay,setOverlay]=useState<DetailOverlaySnapshot|null>(null),[showMasks,setShowMasks]=useState(false),[maskOpacity,setMaskOpacity]=useState(.85);
   const importRef=useRef<HTMLInputElement>(null);
   const [renderedSettings,setRenderedSettings]=useState<{styleRef:string;brief:string;inheritBrief:boolean;highRes:boolean;renderModel:string;name:string;childScale:string;entryId:string|null;household:number;householdsPerBuilding:number;economy:typeof economy;waterSetting:typeof waterSetting;defences:typeof defences}|null>(null);
@@ -199,7 +201,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   function changeFrame(next:Rect){
     if(busy||target||scopedZones)return;
     if(img&&!window.confirm("Changing the frame clears this preview. Download the draft first if you want to keep it. Change frame?"))return;
-    setOverlay(null);setShowMasks(false);setRenderedSettings(null);
+    setOverlay(null);setShowMasks(false);setRenderedSettings(null);setReceipt(null);
     setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
     onRectChange(next);
   }
@@ -302,6 +304,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     // Keep the preceding render until a replacement completes successfully.
     setBusy(true);setErr(null);setReviewed(false);
     let importedUrl:string|null=null;
+    let renderReceipt:AtlasRenderReceipt|null=null;
     const renderSnapshot:DetailOverlaySnapshot={plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:[...zoneGuideRings(promptZones),...croppedProtected.map((z,i)=>({code:`Lock ${i+1}`,geometry:z.geometry}))],paint:guide.paint};
     const settings={styleRef,brief,inheritBrief,highRes,renderModel,name,childScale,entryId,household,householdsPerBuilding,economy,waterSetting,defences};
     try {
@@ -333,7 +336,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:zoneGuideRings(promptZones)});
       if(!img){setCrop(preview);setGuidePreview(guidePreview);}
       const form = new FormData();
-      form.set("project_id", projectId); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
+      form.set("project_id", projectId);form.set("render_receipt","1"); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
       form.set("brief","");
       if(zoneBrief)form.set("zone_brief",zoneBrief);
@@ -346,7 +349,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         importedUrl=URL.createObjectURL(imported);const bitmap=await loadImage(importedUrl);
         if(Math.max(bitmap.naturalWidth,bitmap.naturalHeight)>8192||bitmap.naturalWidth*bitmap.naturalHeight>16777216||Math.abs(Math.log((bitmap.naturalWidth/bitmap.naturalHeight)/sz.aspect))>=.04)throw Error("The image must match this frame’s aspect ratio and be no larger than 16 megapixels.");
         finalUrl=importedUrl;
-      }else await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
+      }else await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; },value=>{renderReceipt=value;});
       if(!finalUrl)throw Error("No finished map was returned.");
       // A replacement returns to the original map's scale. A child receives
       // its own physical span and detail at the new raster resolution.
@@ -375,7 +378,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       if(result===importedUrl){const reader=new FileReader();resultUrl=await new Promise<string>((res,rej)=>{reader.onload=()=>res(String(reader.result));reader.onerror=()=>rej(Error("Could not preserve the imported image."));reader.readAsDataURL(imported!);});}
       // Commit image, comparison and all frozen inputs together, even if the
       // live editor refetched while Spark was working.
-      setCrop(preview);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
+      setCrop(preview);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setReceipt(renderReceipt);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
       const safeLand=canUseDetailLand(review);
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
@@ -567,6 +570,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             </div>
             {img&&final&&<div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="ghost" aria-pressed={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Fit preview":"Enlarge preview"}</Button><Button type="button" size="sm" variant="outline" onClick={downloadDraft}><Download className="mr-1.5 h-4 w-4"/>Download draft</Button>{overlay&&<Button type="button" size="sm" variant={showMasks?"secondary":"outline"} aria-pressed={showMasks} onClick={()=>{setShowMasks(v=>!v);setShowGuide(false);setFade(1);}}><Layers className="mr-1.5 h-4 w-4"/>{showMasks?"Hide masks":"Show masks"}</Button>}</div>}
             {showMasks&&overlay&&<div className="space-y-2 text-xs"><div className="flex flex-wrap gap-x-3 gap-y-1"><span className="text-cyan-400">● Coast & water</span><span className="text-pink-400">● Anchors</span><span className="text-fuchsia-400">● Instruction / locked zones</span>{overlay.paint&&<span>Coloured areas · terrain paint</span>}</div><div className="flex items-center gap-3"><span>Mask opacity</span><Slider aria-label="Mask opacity" value={[maskOpacity]} min={.1} max={1} step={.05} onValueChange={([v])=>setMaskOpacity(v)}/></div><p className="text-muted-foreground">Inputs used for this draft. The overlay is not saved into the image.</p></div>}
+            {receipt&&<details className="rounded-lg border p-2 text-xs"><summary className="cursor-pointer font-medium">Render inputs sent · {receipt.visibleMasks} terrain masks</summary><div className="space-y-2 pt-2"><p>Model: {receipt.model}</p><p>{receipt.writtenMaskRecords} of {receipt.visibleMasks} visible masks had individual written records. The registered raster guide contains the painted footprint; colours are not output instructions. Child-map instruction zones are listed separately in the prompt.</p><ol className="list-decimal pl-5 space-y-1">{receipt.references.map((ref,i)=><li key={i}>{ref.label}</li>)}</ol><div className="flex items-center justify-between"><span className="font-medium">Exact render prompt ({receipt.prompt.length.toLocaleString()} characters)</span><Button size="sm" variant="ghost" onClick={()=>void navigator.clipboard.writeText(receipt.prompt).then(()=>toast.success("Render prompt copied")).catch(()=>toast.error("Could not copy the prompt."))}>Copy</Button></div><pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 text-[11px]">{receipt.prompt}</pre><p className="text-muted-foreground">These are the inputs sent to the renderer, not a guarantee of how faithfully the model followed them.</p></div></details>}
             {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setShowMasks(false);setFade(showGuide?1:0);}}>{showGuide?"Show result":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>{artReview?.recovery?"Restored":"New"}</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<div className="space-y-2 rounded-md border border-amber-500/50 p-3 text-xs"><p className="font-medium">Draft preserved — {basisChanges.join(', ')} changed.</p><p className="text-muted-foreground">Restore the original render settings to use this draft if its registered geography is unchanged. Otherwise download it, or review the saved image against the current frame without spending coins.</p>{renderedSettings&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={restoreRenderSettings}>Restore render settings</Button>}</div>}{safeReview&&basis===currentBasis&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-4 shrink-0" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{originalOnly?"I reviewed this close-up and want to keep the original terrain.":target?"I confirm the complete outline and anchor alignment match the saved parent geography.":"I reviewed the crop, anchor placement and geographic alignment."}</label>}</>}
           </div>
         )}

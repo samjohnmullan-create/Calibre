@@ -10,6 +10,7 @@ import type {WorldPlan} from "@/lib/ek/world-plan";
 import {plannedLandMask} from "@/lib/ek/world-geography";
 import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
 import {detailArtworkMask, reviewRegionLand} from "@/lib/ek/atlas-detail-land";
+import type {AtlasRenderReceipt} from "../atlas-render-receipt";
 import { streamImage,imageResponseError } from "./stream-image";
 
 // Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
@@ -212,11 +213,11 @@ export async function dataUrlToFile(dataUrl: string, name: string): Promise<File
 }
 
 /** Read a completed map preview from the shared Spark image stream. */
-export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void) {
+export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void,onReceipt?: (receipt:AtlasRenderReceipt)=>void) {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error("Please sign in again.");
-  await streamImage("/api/generate-map", form, onFrame, undefined, { Authorization: `Bearer ${token}` });
+  await streamImage("/api/generate-map", form, onFrame, undefined, { Authorization: `Bearer ${token}` },onReceipt);
 }
 
 /** Queue only the artwork phase; the server has accepted the geography guide. */
