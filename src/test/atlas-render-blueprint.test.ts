@@ -5,7 +5,7 @@ import type {Feature,LoreEntry,MapRow} from "@/lib/ek/api";
 const id="c2ded97e-ae08-44e5-8e17-e1d427040000",lid="c2ded97e-ae08-44e5-8e17-e1d427040001";
 const zone:RenderZone={id,kind:"trees",geometry:shapeRing("rectangle",[.2,.2],[.6,.6]),brief:"Ancient trees",density:80,feather:20,promote:true,locked:false};
 const map={id:"m",image_path:"project/maps/map/v1.webp",width:1000,height:500,scale:"region",realm_id:"r"} as MapRow;
-const entry={id:lid,type:"settlement",properties:[{key:"Settlement width (km)",value:"2"}],is_secret:false,realm_id:"r"} as LoreEntry;
+const entry={id:lid,type:"settlement",properties:[{key:"Settlement width (km)",value:"2"}],is_secret:false,realm_id:"r"} as unknown as LoreEntry;
 const marker={kind:"marker",lore_entry_id:lid,geometry:[[.5,.5]],is_secret:false,valid_from:null,valid_to:null} as Feature;
 describe("persistent map render blueprints",()=>{
  it("validates distinct zones and rejects empty shapes or unlinked settlements",()=>{
