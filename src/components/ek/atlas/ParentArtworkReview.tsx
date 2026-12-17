@@ -1,4 +1,5 @@
 import {useState,useEffect} from "react";
+import {applySandyCoast,hasSandyCoast} from "@/lib/ek/atlas-shoreline";
 import {OceanRepair} from "./OceanRepair";
 import {preserveDetailOcean,refreshOceanReference,worldOceanReference} from "@/lib/ek/atlas-detail-ocean";
 import {AtlasReconciliation} from "./AtlasReconciliation";
@@ -119,6 +120,13 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     if(blank&&current.width&&current.height){const image=await loadImage(updated);if(Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/aspect))>.01)throw Error("The generated map has the wrong proportions.");const canvas=document.createElement("canvas");canvas.width=current.width;canvas.height=current.height;canvas.getContext("2d")!.drawImage(image,0,0,canvas.width,canvas.height);updated=canvas.toDataURL("image/png");}
     p={...p,updated};
    }
+   // The ocean lock restores every offshore pixel. Add a narrow, landward
+   // sandy edge only after the final resample, including for a free repair.
+   if(world&&coast&&hasSandyCoast(masks)){
+     const updated=await applySandyCoast(p.updated,masks,coast,{spanKm:registeredWidth});
+     if(repair&&updated===p.updated)toast.info("No visible sand reaches the coast. Paint across the land and sea edge under Water.");
+     p={...p,updated};
+   }
    const review=await reviewDetailArtwork(p.updated,plan,aspect);
    const candidate=await loadImage(p.updated);setPreview(p);setCheck({...review,aspectMatches:review.aspectMatches&&Math.abs(Math.log((candidate.naturalWidth/candidate.naturalHeight)/aspect))<=.01&&(aspect!==2||candidate.naturalWidth===2*candidate.naturalHeight)});setMix(1);
   }catch(e){setError(e instanceof Error?e.message:"Artwork review failed.");}finally{setBusy(false);}
@@ -128,11 +136,12 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  async function restore(id:string|null){if(busy)return;setBusy(true);try{await restoreVisualArtwork(current,id);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(id?"Visual revision restored":"Original artwork restored");}catch(e){setError(e instanceof Error?e.message:"Restore failed.");}finally{setBusy(false);}}
  return <div className="space-y-3"><p className="text-sm">Refresh {current.name} using calibrated child maps or regenerate its complete visual artwork. The original image remains the physical reference; approved visual revisions can be restored at any time.</p>
  {world&&worldWidth&&requestPixels&&<p className="text-xs text-muted-foreground">Orbital overview · {registeredWidth?"":"approximately "}{Math.round(worldWidth).toLocaleString()} km wide · {kmPerPixel(worldWidth,requestPixels)?.toPrecision(3)} km per pixel at requested resolution. Small features appear only as fine terrain texture; closer detail belongs in child maps.</p>}
+ {world&&maskReady&&coast&&hasSandyCoast(masks)&&<p className="text-xs">Preview the painted beaches and repaired ocean for free. Approve the preview to save it to the artwork.</p>}
  {world&&maskReady&&coast&&<TerrainPaintPreview {...guide}/>}
  {world&&<p className="text-xs text-muted-foreground">{maskReady?`${masks.length} saved terrain masks or compatible older footprints. Review the complete world before applying the result.`:"Reading world terrain masks…"}</p>}
  {!calibrated&&<p className="text-xs text-amber-600">Preview only: every selected child must have calibrated placement before approval or AI regeneration.</p>}
  {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world render is disabled until the coastline is registered; existing artwork is safe.</p>:<p className="text-xs text-muted-foreground">Registered coastline and water guides are locked. Ocean masks change marine tones without adding land.</p>}
- <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!maskReady||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError||world&&!plan} onClick={()=>void render(false)}>Preview blended parent · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!!guide.error||!maskReady||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>{world?"Render world terrain":"Render map artwork"}</SparkButton>}{world&&<Button variant="outline" disabled={busy||!maskReady||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true)}>Repair world coastline · free</Button>}</div>
+ <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!maskReady||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError||world&&!plan} onClick={()=>void render(false)}>Preview blended parent · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!!guide.error||!maskReady||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>{world?"Render world terrain":"Render map artwork"}</SparkButton>}{world&&<Button variant="outline" disabled={busy||!maskReady||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true)}>{hasSandyCoast(masks)?"Preview sandy coastline · free":"Repair world coastline · free"}</Button>}</div>
  <section className="rounded border p-2 space-y-2"><p className="text-sm font-medium">Child maps to include</p>{!children.length&&<p className="text-xs text-muted-foreground">No accessible child maps yet. You can regenerate the current parent artwork alone.</p>}{children.map(c=><label key={c.id} className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" disabled={busy||!selected.includes(c.id)&&selected.length>=8} checked={selected.includes(c.id)} onChange={e=>setSelected(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><span className="min-w-0 flex-1">{c.name}<small className="block text-muted-foreground">{c.calibration_status}{shown?.children.includes(c.id)?" · already incorporated":""}</small></span></label>)}</section>
  {!child&&<OceanRepair map={current} maps={maps} disabled={busy}/>}
  {!size&&<p className="text-xs">AI regeneration is unavailable for this image aspect ratio; blending remains available.</p>}{busy&&<p role="status" className="text-xs">Preparing or saving artwork…</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}

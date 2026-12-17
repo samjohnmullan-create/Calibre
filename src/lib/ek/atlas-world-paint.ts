@@ -1,7 +1,7 @@
-import {clipDetailGeometry} from "./atlas-detail-context";
-import {rectToAffine,type Pt,type Rect} from "./geometry";
+import {clipDetailGeometry,clipDetailOutline} from "./atlas-detail-context";
+import {pointInPolygon,rectToAffine,type Pt,type Rect} from "./geometry";
 import {plannedLandMask} from "./world-geography";
-import {WORLD_MASK_GROUPS,worldMaskType,worldMaskSurface,maskOverlaps,orderWorldMasks,type WorldMaskCoast,type WorldMask} from "./atlas-world-masks";
+import {WORLD_MASK_GROUPS,worldMaskType,worldMaskSurface,maskSurfaceAt,maskOverlaps,orderWorldMasks,type WorldMaskCoast,type WorldMask} from "./atlas-world-masks";
 
 export const FULL_FRAME={x0:0,y0:0,x1:1,y1:1};
 const rgb=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
@@ -29,14 +29,22 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
  const continents=coast?.landmasses.map(r=>r.map(project))??[];
  const land=coast?plannedLandMask({landmasses:continents,lakes:coast.lakes.map(l=>({...l,pts:l.pts.map(project)}))},w,h):null;
  const continental=coast?plannedLandMask({landmasses:continents,lakes:[]},w,h):null;
- const paintStroke=(pts:Pt[],radius:number,set:(x:number,y:number)=>void)=>{
+ const paintStroke=(pts:Pt[],radius:number,set:(x:number,y:number)=>void,partial?:(x:number,y:number,p:Pt)=>void)=>{
+  const reach=partial?radius+Math.SQRT1_2:radius;
   for(let i=1;i<pts.length;i++){
    const a=pts[i-1],b=pts[i],ax=a[0]*w,ay=a[1]*h,bx=b[0]*w,by=b[1]*h,vx=bx-ax,vy=by-ay,den=vx*vx+vy*vy||1;
-   const x0=Math.max(0,Math.floor(Math.min(ax,bx)-radius)),x1=Math.min(w-1,Math.ceil(Math.max(ax,bx)+radius));
-   const y0=Math.max(0,Math.floor(Math.min(ay,by)-radius)),y1=Math.min(h-1,Math.ceil(Math.max(ay,by)+radius));
+   const x0=Math.max(0,Math.floor(Math.min(ax,bx)-reach)),x1=Math.min(w-1,Math.ceil(Math.max(ax,bx)+reach));
+   const y0=Math.max(0,Math.floor(Math.min(ay,by)-reach)),y1=Math.min(h-1,Math.ceil(Math.max(ay,by)+reach));
    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
     const px=x+.5-ax,py=y+.5-ay,t=Math.max(0,Math.min(1,(px*vx+py*vy)/den));
-    if((px-t*vx)**2+(py-t*vy)**2<=radius*radius)set(x,y);
+    const rx=px-t*vx,ry=py-t*vy,d2=rx*rx+ry*ry;
+    if(d2<=radius*radius)set(x,y);
+    else if(partial&&d2<=reach*reach){
+     // Keep a thin brush edge only if it actually enters this pixel.
+     const gap=1-radius/Math.sqrt(d2),u=rx*gap,v=ry*gap;
+     if(Math.abs(u)<.5&&Math.abs(v)<.5)
+      partial(x,y,[crop.x0+dx*(x+.5-u)/w,crop.y0+dy*(y+.5-v)/h]);
+    }
    }
   }
  };
@@ -57,13 +65,23 @@ export function registeredPaint(masks:WorldMask[],crop:Rect,mapW:number,mapH:num
    if(selected&&!selected[j]||surface==="land"&&!land?.[j]||surface==="ocean"&&(!continental||continental[j]))return;
    owners[j]=order+1;
   };
+  // Sand can touch land between the dry pixel centre and the water. Test
+  // both the contact point and destination, including single-tap ellipses.
+  // Deltas share this channel and must be able to overpaint the same pixels.
+  const partial=m.meta.type==="coastal-sand"||m.meta.type==="delta"?(x:number,y:number,p:Pt)=>{
+   const j=y*w+x;
+   if(!land?.[j]||owners[j]===order+1||selected&&!selected[j])return;
+   if(options.selection&&!pointInPolygon(p,options.selection))return;
+   if(maskSurfaceAt(m.meta.type,p,coast,mapW,mapH))set(x,y);
+  }:undefined;
   if(m.meta.mode==="area"){
    const mask=plannedLandMask({landmasses:[m.geometry.map(project)],lakes:[]},w,h);
    for(let j=0;j<mask.length;j++)if(mask[j])set(j%w,Math.floor(j/w));
+   if(partial)for(const line of clipDetailOutline(m.geometry,true,tf))paintStroke(line,0,set,partial);
   }else{
    // Exclude the halo of strokes whose centrelines are outside the frame.
-   const radius=Math.max(Math.SQRT1_2,m.meta.width*Math.min(mapW,mapH)*w/(dx*mapW)/2);
-   for(const line of clipDetailGeometry(m.geometry,"line",tf))paintStroke(line,radius,set);
+   const radius=m.meta.width*Math.min(mapW,mapH)*w/(dx*mapW)/2;
+   for(const line of clipDetailGeometry(m.geometry,"line",tf))paintStroke(line,partial?radius:Math.max(Math.SQRT1_2,radius),set,partial);
   }
  }
  const width=options.panels?w*2:w,height=options.panels?h*3:h;

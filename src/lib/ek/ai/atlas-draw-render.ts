@@ -3,7 +3,10 @@ import { blankDimensions, isBlankWorld } from "../atlas-blank";
 import { landDigest, strokesOnLand, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
 import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
 import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
-import type { Pt } from "../geometry";
+import type { Pt, Rect } from "../geometry";
+import { paintSandyCoast } from "../atlas-shoreline";
+import { registeredPaint } from "../atlas-world-paint";
+import type { WorldMask, WorldMaskCoast } from "../atlas-world-masks";
 import { DEFAULT_STYLE_REF } from "../map-styles";
 import { plannedLandMask } from "../world-geography";
 import { preserveTerrainBrush, terrainCorrectionOpacity, type TerrainInterpretation } from "../atlas-render-style";
@@ -135,7 +138,11 @@ export async function renderDrawLand(
   baseUrl: string,
   others: DrawLand[],
   interpretation: TerrainInterpretation = "natural",
-  edit?: { previous: Pt[][]; originalUrl?: string | null },
+  edit?: {
+    previous: Pt[][];
+    originalUrl?: string | null;
+    shoreline?: { masks: WorldMask[]; coast: WorldMaskCoast; frame: Rect };
+  },
 ): Promise<string> {
   const { width, height } = blankDimensions;
   const issue = validateLand(land, others);
@@ -191,6 +198,17 @@ export async function renderDrawLand(
   }
   form.set("kind", "draw-land");
   form.set("world_masks","1");
+  const shoreline = edit?.shoreline;
+  let coast: WorldMaskCoast | undefined;
+  if (shoreline?.masks.some(m => m.meta.type === "coastal-sand")) {
+    coast = {
+      ...shoreline.coast,
+      lakes: physical.water?.lakes ?? shoreline.coast.lakes,
+      rivers: physical.water?.rivers.filter(r => r.width && r.width > 0),
+    };
+    const paint = registeredPaint(shoreline.masks, shoreline.frame, width, height, coast, {selection:land.ring});
+    form.set("paint_signature",paint.signature);
+  }
   form.set("interpretation", interpretation);
   form.set("size", ATLAS_FINAL_GPT_SIZE);
   form.set("project_id", map.project_id);
@@ -219,6 +237,10 @@ export async function renderDrawLand(
     if (candidate.naturalWidth !== width || candidate.naturalHeight !== height)
       throw Error("Unexpected terrain image size. The original map is unchanged.");
     compose(base, candidate, land, others, material, authoredWater, textures, interpretation);
+    // Use the native full-map canvas after the inset has been composited.
+    // The exact selected ring keeps adjacent islands out of this correction.
+    if (shoreline && coast)
+      paintSandyCoast(base, shoreline.masks, coast, {selection:land.ring, spanKm:map.span_km});
     const url = base.canvas.toDataURL("image/png");
     if (!url.startsWith("data:image/png;base64,"))
       throw Error("This device could not export the edited map.");

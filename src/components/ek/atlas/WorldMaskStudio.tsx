@@ -3,6 +3,7 @@ import {useQueryClient} from "@tanstack/react-query";
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from "@/components/ui/dialog";
 import {Button} from "@/components/ui/button";
 import {MapViewport,type ViewportApi} from "./MapViewport";
+import {SandyCoastPreview} from "./SandyCoastPreview";
 import {WorldMaskOverlay} from "./WorldMaskOverlay";
 import {ChartedLand} from "./DrawWorld";
 import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,MAX_WORLD_MASK_BATCH,orderWorldMasks,worldMaskType,worldMasks,worldMaskLore,maskEllipse,maskHit,maskSurfaceAt,maskSurfaceAnchor,worldMaskSurface,type WorldMaskCoast,type WorldMask,type WorldMaskType,type WorldMaskGroup,type WorldMaskStyle} from "@/lib/ek/atlas-world-masks";
@@ -36,6 +37,8 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
  const make=(geometry:Pt[],mode:WorldMaskStyle["mode"]):WorldMask=>({id:crypto.randomUUID(),geometry,meta:meta(mode),name:label,loreId,sort:Number.MAX_SAFE_INTEGER-100000+(++serial.current),layerId:null});
  const unfinished=points.length>0,dirty=pending.length>0||unfinished,full=pending.length>=MAX_WORLD_MASK_BATCH;
  const surface=worldMaskSurface(type),blocked=coastLoading||coastError||surface!=="both"&&!coast;
+ const [shoreNote,setShoreNote]=useState("");
+ const previewSand=type==="coastal-sand"&&tool==="pan"&&!!coast;
  const surfaceLabel=surface==="land"?"Land only":surface==="ocean"?"Ocean only":"Land & sea";
  useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[dirty]);
  function stage(mask:WorldMask){
@@ -115,7 +118,7 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
   try{await removeWorldMask(qc,map,picked.id);setSelected(null);}catch(e){setError(e instanceof Error?e.message:"Could not remove the mask.");}finally{saving.current=false;setBusy(false);}
  }
  const temporary:WorldMask|null=points.length?{...(live.current??{id:"draft-line",meta:meta(tool==="area"&&points.length>=3?"area":"brush"),name:label,loreId,sort:Number.MAX_SAFE_INTEGER,layerId:null}),geometry:points.length===1?maskEllipse(points[0],width,W,H):points,meta:meta(points.length===1||tool==="area"&&points.length>=3?"area":"brush"),sort:Number.MAX_SAFE_INTEGER}:null;
- const instruction=coastLoading?"Reading registered geography…":coastError?"Could not read registered geography. Reopen to retry.":blocked?"Register the coastline with Land & Ocean.":full?"Save changes to keep painting.":tool==="brush"?"Paint freely · pinch to zoom":tool==="area"?"Tap corners, then Finish area":tool==="select"?"Tap a mask to inspect or edit":"Drag or pinch to navigate";
+ const instruction=coastLoading?"Reading registered geography…":coastError?"Could not read registered geography. Reopen to retry.":blocked?"Register the coastline with Land & Ocean.":full?"Save changes to keep painting.":previewSand?shoreNote||"Preparing shoreline…":tool==="brush"&&type==="coastal-sand"?"Paint across the coast, then tap Preview shore":tool==="brush"?"Paint freely · pinch to zoom":tool==="area"?"Tap corners, then Finish area":tool==="select"?"Tap a mask to inspect or edit":"Drag or pinch to navigate";
  const switchTool=(t:typeof tool)=>{if(!readyToSwitch())return;setTool(t);setSelected(null);setError("");};
  return <Dialog open onOpenChange={v=>{if(!v)void saveBatch(onClose);}}>
   <DialogContent className="flex h-[99dvh] max-h-[100dvh] w-screen max-w-none min-h-0 flex-col gap-0 overflow-hidden p-0" style={{width:"100vw",maxWidth:"100vw"}}>
@@ -124,7 +127,7 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
    <div className="shrink-0 space-y-1.5 border-b p-2">
     <div role="group" aria-label="Terrain paint palette" className="flex gap-1.5 overflow-x-auto pb-1">{WORLD_MASK_TYPES.filter(t=>t[1]===group).map(t=><button key={t[0]} type="button" aria-pressed={type===t[0]} disabled={busy||unfinished} onClick={()=>chooseType(t[0])} className={"flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium "+(type===t[0]?"border-primary bg-accent ring-1 ring-primary":"bg-background")}><span className="size-4 shrink-0 rounded border" style={{background:t[3]}}/>{t[2]}</button>)}</div>
     <div className="flex items-center gap-1 overflow-x-auto text-xs">
-     {(["brush","area","pan","select"] as const).map(t=><Button type="button" key={t} size="sm" variant={tool===t?"secondary":"ghost"} aria-pressed={tool===t} disabled={busy||unfinished||blocked&&(t==="brush"||t==="area")} onClick={()=>switchTool(t)}>{t==="brush"?"Paint":t==="area"?"Polygon":t==="pan"?"Pan":"Select"}</Button>)}
+     {(["brush","area","pan","select"] as const).map(t=><Button type="button" key={t} size="sm" variant={tool===t?"secondary":"ghost"} aria-pressed={tool===t} disabled={busy||unfinished||blocked&&(t==="brush"||t==="area")} onClick={()=>switchTool(t)}>{t==="brush"?"Paint":t==="area"?"Polygon":t==="pan"?(type==="coastal-sand"?"Preview shore":"Pan"):"Select"}</Button>)}
      <Button size="sm" variant={all?"secondary":"outline"} aria-pressed={all} onClick={()=>setAll(v=>!v)} className="shrink-0">{all?"All layers":"This layer"}</Button>
      <Button size="sm" variant="ghost" className="shrink-0" onClick={()=>api.current?.fit()}>Fit</Button>
     </div>
@@ -142,8 +145,8 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
    </div>
    <div className="relative min-h-0 flex-1">
     <MapViewport ref={api} imageUrl={imageUrl} W={W} H={H} initialCamera={initialCamera} singleTapMode cursor={tool==="pan"?"grab":"crosshair"} onTap={addPoint} onObjectStart={brushStart} onObjectMove={brushMove} onObjectEnd={brushEnd} onObjectCancel={cancelStroke}
-     under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}</>}
-     overlay={<WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>}/>
+     under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}{previewSand&&coast&&<SandyCoastPreview coast={coast} masks={combined} width={W} height={H} spanKm={map.span_km} onResult={setShoreNote}/>}</>}
+     overlay={previewSand?null:<WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>}/>
     <p className="pointer-events-none absolute inset-x-2 top-2 mx-auto w-fit rounded bg-background/90 p-2 text-center text-xs shadow">{instruction}</p>
    </div>
    <footer className="shrink-0 border-t bg-background p-2 space-y-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">

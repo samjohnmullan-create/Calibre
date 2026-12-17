@@ -61,6 +61,7 @@ import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
 import { WorldMaskStudio } from "@/components/ek/atlas/WorldMaskStudio";
+import { SandyCoastPreview } from "@/components/ek/atlas/SandyCoastPreview";
 import { WorldMaskOverlay } from "@/components/ek/atlas/WorldMaskOverlay";
 import { WORLD_MASK_GROUPS, worldMasks, isWorldMaskFeature, worldMaskCoast, type WorldMaskGroup } from "@/lib/ek/atlas-world-masks";
 import { AtlasBuildToolbar } from "@/components/ek/atlas/AtlasBuildToolbar";
@@ -394,7 +395,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const heightProbe = useRef<HeightProbe>(null);
   const showGround = mapView.relief && !fogOn && !globeOpen && lensId !== "physical";
   const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,placementRelief:showGround,placementWater:!fogOn&&!globeOpen&&lensId!=="physical",sculptSurface:{api,view,W,H},onEnterSculpt:()=>switchAtlasView("all"),allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
-  const maskCoastEnabled=map.scale==="world"&&(!!worldMaskOpen||showWorldMasks);
+  const savedShore=useMemo(()=>savedFeatures.some(f=>!f.is_secret&&(f.style as {atlas_world_mask?:{type?:string}})?.atlas_world_mask?.type==="coastal-sand"),[savedFeatures]);
+  const showShore=map.scale==="world"&&savedShore&&mode==="edit"&&canReadSecrets&&year===null&&!fogOn&&!globeOpen&&!worldMaskOpen&&!showWorldMasks&&lensId!=="physical";
+  const maskCoastEnabled=map.scale==="world"&&(!!worldMaskOpen||showWorldMasks||showShore);
   const maskPlanPath=worldPlanPath(projectId,map.id),maskWaterPath=hydrologyPath(projectId,map.id);
   const maskPlanRead=useQuery({queryKey:["world-plan",maskPlanPath],queryFn:()=>loadWorldPlan(maskPlanPath),enabled:maskCoastEnabled,staleTime:0});
   const maskWaterRead=useQuery({queryKey:["hydrology",maskWaterPath],queryFn:()=>loadWater(maskWaterPath),enabled:maskCoastEnabled,staleTime:0});
@@ -497,6 +500,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return true;
   });
   const personallyVisible=(f:Feature)=>personalLayerVisible(f.layer_id?layerById.get(f.layer_id):undefined,hiddenLayers);
+  const mapPaint=(showShore||showWorldMasks)&&maskCoast?worldMasks(savedFeatures.filter(f=>!f.is_secret&&personallyVisible(f)&&featureAtDate(f,false)),layers,W,H).filter(m=>!m.loreId||eligibleDraftIds.has(m.loreId)):[];
   const visible=visibleBeforePersonal.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&(map.scale!=="world"||!stampInfo(f.style?.icon)));
   const editable = visible.filter((f) => { const l = f.layer_id ? layerById.get(f.layer_id) : undefined; return !l?.locked; });
   // Read accepted geography, never image colours or draft relief. A
@@ -1322,13 +1326,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
         <div className={cn("atlas-map-frame",sculpting&&"atlas-sculpt-active",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
           <div className="relative size-full min-h-0 min-w-0 atlas-live-map" inert={sculpting?true:undefined}>
-          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
             onObjectStart={startMarkerDrag} onObjectMove={moveMarker} onObjectEnd={endMarkerDrag} onObjectCancel={cancelMarkerEdit}
             cursor={elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<><Overlay incorporatedChildren={incorporatedChildren} placementPreview={libraryPlacing && hoverPoint && hoverPoint.every((n) => n >= 0 && n <= 1) ? { point: hoverPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={worldMasks(savedFeatures.filter(f=>!f.is_secret&&personallyVisible(f)&&featureAtDate(f)),layers,W,H).filter(m=>!m.loreId||eligibleDraftIds.has(m.loreId)).map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={mapPaint.map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
