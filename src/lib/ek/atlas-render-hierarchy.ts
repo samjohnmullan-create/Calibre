@@ -34,18 +34,32 @@ export type RenderTarget={id:string;entryId:string|null;name:string;scale:string
 export function renderTargets(parent:MapRow,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],relationships:readonly LocationEdge[],maps:readonly MapRow[],spanKm?:number|null):RenderTarget[]{
  const entries=new Map(lore.filter(e=>!e.is_secret&&isCanonical(e.properties)&&(!parent.realm_id||!e.realm_id||e.realm_id===parent.realm_id)).map(e=>[e.id,e]));
  const rank=(s:string)=>hierarchyScales.indexOf(s as typeof hierarchyScales[number]);
- const areaLayers=new Set(layers.filter(l=>l.category==="landmass").map(l=>l.id));
- const candidates=new Map<string,{entryId:string|null;name:string;scale:string;points:Pt[];reason?:string}>();
+ const layerCategories=new Map(layers.map(l=>[l.id,l.category]));
+ const candidates=new Map<string,{entryId:string|null;name:string;scale:string;points:Pt[];featureIds:string[];reason?:string}>();
+ const outlines=new Map<string,Feature>();
+ const candidateByFeature=new Map<string,string>();
  for(const f of features){
-  if(f.map_id!==parent.id||f.is_secret||f.valid_from!=null||f.valid_to!=null||f.kind!=="area"||f.geometry.length<3||f.style?.region_proposal||f.lore_entry_id===parent.lore_entry_id&&!!f.lore_entry_id)continue;
+  if(f.map_id!==parent.id||f.is_secret||f.valid_from!=null||f.valid_to!=null||f.kind!=="area"||f.geometry.length<3||f.style?.region_proposal)continue;
   const e=f.lore_entry_id?entries.get(f.lore_entry_id):undefined;
   if(f.lore_entry_id&&!e)continue;
-  const island=!e&&areaLayers.has(f.layer_id??"")&&parent.scale==="world";
-  const scale=e?entryRenderScale(e):island?"continent":null;
+  outlines.set(f.id,f);
+  if(f.lore_entry_id&&f.lore_entry_id===parent.lore_entry_id)continue;
+  const category=layerCategories.get(f.layer_id??"");
+  const loreScale=e?entryRenderScale(e):null;
+  if(e&&!loreScale)continue;
+  // A saved political border has an explicit geographic level even when
+  // no lore entry was attached. Respect the island/landmass footprint too:
+  // an inherited island outline is not a region within its own island map.
+  const border=f.style?.atlas_border;
+  const borderScale=category==="political"
+    ?border==="country"?"kingdom":border==="state"?"province":border==="region"?"region":null:null;
+  const island=category==="landmass"&&(!e||loreScale==="continent"||loreScale==="region"&&(parent.scale==="world"||!!f.style?.inherited_from));
+  const scale=borderScale??(island?"continent":loreScale);
   if(!scale||rank(scale)<=rank(parent.scale)||scale==="settlement"||scale==="building")continue;
   const id=e?.id??f.id, prior=candidates.get(id);
-  if(prior)for(const pt of f.geometry)prior.points.push(pt);
-  else candidates.set(id,{entryId:e?.id??null,name:e?.name??f.label??"Island "+f.id.slice(0,6),scale,points:[...f.geometry]});
+  candidateByFeature.set(f.id,id);
+  if(prior){prior.points.push(...f.geometry);prior.featureIds.push(f.id);}
+  else candidates.set(id,{entryId:e?.id??null,name:e?.name??f.label??(scale==="continent"?"Island ":hierarchyLabel(scale)+" ")+f.id.slice(0,6),scale,points:[...f.geometry],featureIds:[f.id]});
  }
  // A settlement marker is a render target only when its canonical physical
  // footprint can be located. Never invent a diameter or silently shrink it.
@@ -54,7 +68,7 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
   const pins=features.filter(f=>f.map_id===parent.id&&f.lore_entry_id===e.id&&f.kind==="marker"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&f.geometry.length===1);
   if(!pins.length)continue;
   const box=pins.length===1?settlementZone(e.properties,pins[0].geometry[0],spanKm??parent.span_km,parent.width??0,parent.height??0):null;
-  candidates.set(e.id,{entryId:e.id,name:e.name,scale:"settlement",points:box?.inside?box.geometry:[],reason:pins.length!==1?"Resolve duplicate town placements.":!box?"Set a real map width and settlement size in lore.":!box.inside?"The settlement extends outside this map.":undefined});
+  candidates.set(e.id,{entryId:e.id,name:e.name,scale:"settlement",points:box?.inside?box.geometry:[],featureIds:[],reason:pins.length!==1?"Resolve duplicate town placements.":!box?"Set a real map width and settlement size in lore.":!box.inside?"The settlement extends outside this map.":undefined});
  }
  // Skip intermediate levels only when no mapped canonical intermediate exists.
  // Never infer a country from a region's name or rewrite an existing parent.
@@ -67,14 +81,49 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
  return [...candidates].flatMap(([id,t])=>{
   const chain=t.entryId?ancestors(t.entryId):new Set<string>();
   const intermediate=[...chain].filter(a=>a!==parent.lore_entry_id&&candidates.has(a)&&rank(candidates.get(a)!.scale)<rank(t.scale));
-  if(intermediate.length)return [];
+  // Drawn states/countries also have explicit feature-to-feature parents.
+  // Follow only public, permanent outlines on this map, never infer by
+  // overlap or suppress the children of the map's own footprint.
+  const hasBorderAncestor=t.featureIds.some(fid=>{
+   const seen=new Set([fid]);let next=outlines.get(fid)?.style?.atlas_parent;
+   while(next&&!seen.has(next)){
+    seen.add(next);
+    const ancestor=candidateByFeature.get(next);
+    if(ancestor&&ancestor!==id&&rank(candidates.get(ancestor)!.scale)<rank(t.scale))return true;
+    next=outlines.get(next)?.style?.atlas_parent;
+   }
+   return false;
+  });
+  if(intermediate.length||hasBorderAncestor)return [];
   // Explicit conflicting geographic homes must be resolved in lore first.
   const explicitParents=[...chain].filter(a=>entries.get(a)?.type!=="world");
   const reason=t.reason??(parent.lore_entry_id&&parent.scale!=="world"&&explicitParents.length&&!chain.has(parent.lore_entry_id)?"Review this area's geographic parent in lore.":undefined);
   const rect=wholeAreaFrame(t.points,parent.width??0,parent.height??0);
-  const related=children.filter(m=>t.entryId?m.lore_entry_id===t.entryId:!m.lore_entry_id&&m.name===t.name);
+  const related=children.filter(m=>t.entryId?m.lore_entry_id===t.entryId:!m.lore_entry_id&&m.name===t.name&&m.scale===t.scale);
   return [{id,entryId:t.entryId,name:t.name,scale:t.scale,rect,maps:related,reason}];
  }).sort((a,b)=>rank(a.scale)-rank(b.scale)||a.name.localeCompare(b.name));
+}
+
+/** The frame may contain adjacent territories. Preserve physical geography
+ * and unclassified features, but do not turn an explicitly unrelated border
+ * into a child of the selected territory just because the crop overlaps it. */
+export function childTargetFeatures(features:readonly Feature[],target:RenderTarget|undefined):Feature[]{
+ if(!target||!["continent","kingdom","province","region"].includes(target.scale))return [...features];
+ const selected=new Set(features.filter(f=>f.kind==="area"&&(target.entryId?f.lore_entry_id===target.entryId:f.id===target.id)).map(f=>f.id));
+ if(!selected.size)return [...features];
+ const byId=new Map(features.map(f=>[f.id,f]));
+ return features.filter(f=>{
+  if(selected.has(f.id)||!f.style?.atlas_border||!f.style.atlas_parent)return true;
+  const seen=new Set([f.id]);let next:string|undefined=f.style.atlas_parent;
+  while(next&&!seen.has(next)){
+   if(selected.has(next))return true;
+   seen.add(next);
+   const ancestor=byId.get(next);
+   if(!ancestor)return true; // no evidence of a conflicting parent
+   next=ancestor.style?.atlas_parent;
+  }
+  return false;
+ });
 }
 export function childSyncStatus(parent:MapRow,child:MapRow):"Not rendered"|"Different style"|"Calibrate first"|"Up to date"|"Update available"{
  if(!child.image_path)return "Not rendered";
