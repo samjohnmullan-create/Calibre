@@ -9,6 +9,7 @@ export async function imageResponseError(response: Response): Promise<string> {
   const contentType = response.headers.get("Content-Type") ?? "";
   if (/html/i.test(contentType)) return fallback + " The server returned an error page.";
   const raw = (await response.text().catch(() => "")).trim();
+  if(response.status===413&&raw.includes("FUNCTION_PAYLOAD_TOO_LARGE"))return "The server rejected the oversized image request. Refresh the workspace and try again.";
   if (!raw || /<\s*(?:!doctype|html|head|body|script|style)\b/i.test(raw)) return fallback;
   if (/json/i.test(contentType)) {
     try { const parsed = JSON.parse(raw); const message = parsed?.error?.message ?? parsed?.message ?? parsed?.error; return typeof message === "string" && message.length <= 500 && !/<[^>]*>/.test(message) ? message : fallback; } catch { return fallback; }
@@ -62,7 +63,7 @@ async function runStream(
   }
 
   if (/html/i.test(res.headers.get("Content-Type") ?? "")) throw new Error("Spark returned a web page instead of an image. Please try again.");
-  const noReplay = endpoint === "/api/generate-figure" || endpoint === "/api/generate-clothing";
+  const noReplay = endpoint === "/api/generate-figure" || endpoint === "/api/generate-clothing" || endpoint === "/api/generate-map";
   let sawCompleted = false;
   const format = res.headers.get("X-Image-Format");
   const imageType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";

@@ -12,6 +12,7 @@ import {artworkLandMask} from "@/lib/ek/map-artwork-mask";
 import {detailArtworkMask, reviewRegionLand} from "@/lib/ek/atlas-detail-land";
 import type {AtlasRenderReceipt} from "../atlas-render-receipt";
 import { streamImage,imageResponseError } from "./stream-image";
+import {ATLAS_REFERENCE_BUCKET,atlasReferencePath,prepareAtlasRequest} from "../atlas-map-transport";
 
 // Standard sizes first: sizeForAspect picks the nearest aspect, so auto-sized
 // region maps stay at standard resolution unless the user picks high res.
@@ -212,23 +213,71 @@ export async function dataUrlToFile(dataUrl: string, name: string): Promise<File
   return new File([original], name.replace(/\.\w+$/, "") + "." + extension, { type: original.type });
 }
 
+/** Preserve all guide pixels. Only an input larger than the provider's
+ * established reference limit needs re-encoding; the render size never changes. */
+async function fitAtlasReference(file:File,limit:number):Promise<File>{
+ const url=URL.createObjectURL(file),canvas=document.createElement("canvas");
+ try{
+  const img=await loadImage(url);
+  if(!img.naturalWidth||!img.naturalHeight||Math.max(img.naturalWidth,img.naturalHeight)>8192)throw Error("The map guide dimensions are unsupported.");
+  canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+  const g=canvas.getContext("2d");if(!g)throw Error("Could not prepare the map reference.");
+  g.drawImage(img,0,0);
+  for(const mime of ["image/webp","image/jpeg"])for(const quality of [.98,.95,.9,.85]){
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,mime,quality));
+   if(blob?.type===mime&&blob.size>0&&blob.size<=limit)return new File([blob],mime==="image/webp"?"atlas-guide.webp":"atlas-guide.jpg",{type:mime});
+   if(blob?.type!==mime)break;
+  }
+  throw Error("The map guide is over the supported reference size. No generation was started.");
+ }finally{canvas.width=1;URL.revokeObjectURL(url);}
+}
+
+async function atlasTransport(form:FormData){
+ const {data}=await supabase.auth.getSession(),session=data.session;
+ if(!session?.access_token)throw Error("Please sign in again.");
+ const prepared=await prepareAtlasRequest(form,session.user?.id??"",{
+  newId:()=>crypto.randomUUID(),fitReference:fitAtlasReference,
+  upload:async(path,file)=>{
+   const {error}=await supabase.storage.from(ATLAS_REFERENCE_BUCKET).upload(path,file,{contentType:file.type,cacheControl:"0",upsert:false});
+   if(error)throw Error("Reference upload failed.");
+  },
+  remove:async path=>{
+   const bucket=supabase.storage.from(ATLAS_REFERENCE_BUCKET);
+   await bucket.remove([path]);
+   // Recover a bounded number of orphaned uploads on the next render. Only
+   // this project's caller-scoped temporary folder is eligible, never artwork.
+   const folder=path.slice(0,path.lastIndexOf("/"));
+   const projectId=String(form.get("project_id")??""),userId=session.user?.id??"";
+   const {data:old,error}=await bucket.list(folder,{limit:50,sortBy:{column:"created_at",order:"asc"}});
+   if(error)return;
+   const cutoff=Date.now()-24*60*60*1000;
+   const stale=(old??[]).flatMap(row=>{
+    const candidate=atlasReferencePath(projectId,userId,row.name);
+    return row.id&&candidate?.startsWith(folder+"/")&&row.created_at&&Date.parse(row.created_at)<cutoff?[candidate]:[];
+   });
+   if(stale.length)await bucket.remove(stale);
+  },
+ });
+ return {...prepared,token:session.access_token};
+}
+
 /** Read a completed map preview from the shared Spark image stream. */
 export async function generateMap(form: FormData, onFrame: (src: string, final: boolean) => void,onReceipt?: (receipt:AtlasRenderReceipt)=>void) {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) throw new Error("Please sign in again.");
-  await streamImage("/api/generate-map", form, onFrame, undefined, { Authorization: `Bearer ${token}` },onReceipt);
+ const prepared=await atlasTransport(form);
+ try{await streamImage("/api/generate-map",prepared.form,onFrame,undefined,{Authorization:"Bearer "+prepared.token},onReceipt);}
+ finally{await prepared.cleanup();}
 }
 
 /** Queue only the artwork phase; the server has accepted the geography guide. */
 export async function queueAtlasMap(form:FormData){
- const {data}=await supabase.auth.getSession(),token=data.session?.access_token;
- if(!token)throw Error("Please sign in again.");
- const res=await fetch("/api/generate-map",{method:"POST",body:form,headers:{Authorization:"Bearer "+token}});
- if(res.status!==202)throw Error(await imageResponseError(res));
- const result=await res.json() as {id?:string;status?:string};
- if(!result.id)throw Error("Submission unconfirmed. Check Spark Activity before starting another job.");
- return result;
+ const prepared=await atlasTransport(form);
+ try{
+  const res=await fetch("/api/generate-map",{method:"POST",body:prepared.form,headers:{Authorization:"Bearer "+prepared.token}});
+  if(res.status!==202)throw Error(await imageResponseError(res));
+  const result=await res.json() as {id?:string;status?:string};
+  if(!result.id)throw Error("Submission unconfirmed. Check Spark Activity before starting another job.");
+  return result;
+ }finally{await prepared.cleanup();}
 }
 export async function loadQueuedMapImage(url:string,maxBytes:number,mime:string):Promise<string>{
  const response=await fetch(url,{credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store"});

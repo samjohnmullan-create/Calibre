@@ -2,16 +2,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 
-const { access, reserve, refund } = vi.hoisted(() => ({
+const { access, reserve, refund, download, remove, identity } = vi.hoisted(() => ({
   access: vi.fn(),
   reserve: vi.fn(),
   refund: vi.fn(),
+  download:vi.fn(),remove:vi.fn(),identity:{userId:"owner"},
 }));
 vi.mock("@/lib/ek/ai/user-client.server", () => ({
   clientFromRequest: async () => ({
-    userId: "owner",
+    userId: identity.userId,
     supabase: {
       rpc: access,
+      storage:{from:()=>({download,remove})},
       from: () => {
         const query = { select: () => query, eq: () => query,
           maybeSingle: async () => ({ data: { name: "Tidefall", description: "A world of island kingdoms" } }) };
@@ -44,6 +46,8 @@ const reference = () => new File([new Uint8Array(Buffer.from(png, "base64"))], "
 
 beforeEach(() => {
   vi.clearAllMocks();
+  identity.userId="owner";
+  remove.mockResolvedValue({error:null});
   vi.stubEnv("LOVABLE_API_KEY", "");
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
   access.mockResolvedValue({ data: true });
@@ -178,4 +182,38 @@ it("retires unconstrained AI silhouette generation before charging or calling a 
   expect(reserve).not.toHaveBeenCalled();
   expect(refund).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
+});
+
+it("reads and deletes a caller-scoped high-resolution upload before billing without changing the image or output dimensions",async()=>{
+ const {ATLAS_REFERENCE_FIELD,atlasReferencePath}=await import("@/lib/ek/atlas-map-transport");
+ const user="00000000-0000-4000-8000-000000000002",id="00000000-0000-4000-8000-000000000003";
+ identity.userId=user;
+ const uploadPath=atlasReferencePath(project,user,id)!;
+ const body=await request("region","2048x3072").formData();body.set(ATLAS_REFERENCE_FIELD,id);
+ download.mockReturnValue({asStream:async()=>({data:reference().stream(),error:null})});
+ const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));vi.stubGlobal("fetch",provider);
+ const res=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+ expect(res.status).toBe(200);await res.text();
+ expect(download.mock.calls[0][0]).toBe(uploadPath);
+ expect(remove).toHaveBeenCalledExactlyOnceWith([uploadPath]);
+ expect(remove.mock.invocationCallOrder[0]).toBeLessThan(reserve.mock.invocationCallOrder[0]);
+ const payload=JSON.parse(provider.mock.calls[0][1].body);
+ expect(payload).toMatchObject({aspect_ratio:"2:3",resolution:"4K",input_references:[{type:"image_url",image_url:{url:"data:image/png;base64,"+png}}]});
+ expect(reserve).toHaveBeenCalledExactlyOnceWith(user,"map_hd","lite");
+});
+
+it("rejects missing, ambiguous, unscoped and excessive private uploads without billing",async()=>{
+ const {ATLAS_REFERENCE_FIELD,ATLAS_REFERENCE_LIMIT}=await import("@/lib/ek/atlas-map-transport");
+ identity.userId="00000000-0000-4000-8000-000000000002";const id="00000000-0000-4000-8000-000000000003";
+ const provider=vi.fn();vi.stubGlobal("fetch",provider);
+ const send=async(value:string,image?:File)=>{const body=await request("region","2048x3072",image).formData();body.set(ATLAS_REFERENCE_FIELD,value);return handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));};
+ expect((await send("../../other-world")).status).toBe(400);
+ expect((await send(id,reference())).status).toBe(400);
+ access.mockResolvedValueOnce({data:false});expect((await send(id)).status).toBe(403);
+ expect(download).not.toHaveBeenCalled();
+ download.mockReturnValueOnce({asStream:async()=>({data:null,error:{message:"missing"}})});
+ expect((await send(id)).status).toBe(400);
+ const cancel=vi.fn();download.mockReturnValueOnce({asStream:async()=>({data:new ReadableStream({start(c){c.enqueue(new Uint8Array(ATLAS_REFERENCE_LIMIT+1));},cancel}),error:null})});
+ expect((await send(id)).status).toBe(400);expect(cancel).toHaveBeenCalledOnce();
+ expect(reserve).not.toHaveBeenCalled();expect(provider).not.toHaveBeenCalled();
 });
