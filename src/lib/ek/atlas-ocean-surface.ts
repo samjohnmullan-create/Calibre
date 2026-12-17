@@ -1,4 +1,5 @@
 import {clipDetailGeometry} from "./atlas-detail-context";
+import {polarIceAt, type PolarSettings} from "./polar-settings";
 import type {Pt, Rect} from "./geometry";
 import type {WorldMask} from "./atlas-world-masks";
 import {mapDetailLevel, scaleWidthKm} from "./atlas-map-scale";
@@ -11,6 +12,10 @@ export type OceanView = {
   spanKm?: number | null;
   crop?: Rect;
   repaintWidth?: number;
+  /** Preserve registered floating polar ice in the parent frame. */
+  polarSettings?: PolarSettings;
+  /** Mix with the surveyed depth layer only, never with generated AI sea. */
+  bathymetry?: "normal" | "vivid";
   masks?: readonly WorldMask[];
   /** River paths in this output frame, not the original map. */
   rivers?: readonly {pts: Pt[]}[];
@@ -162,10 +167,13 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
       const y=y0+row;
       const sy=(top+y)/Math.max(1,H-1),t=sy*H/W;
       const latitude=orbital?Math.sin(Math.PI*sy):1;
+      const worldY=view.crop?mix(view.crop.y0,view.crop.y1,(y+.5)/h):(y+.5)/h;
+      const frozen=view.polarSettings&&(worldY<.11||worldY>.89);
       const localMouths=mouths.filter(p=>Math.abs(y-p.y)<plume);
       for(let x=0;x<w;x++){
         const raw=distance[y*w+x],i=(row*w+x)*4;
         if(!raw||data[i+3]<250)continue;
+        if(frozen&&polarIceAt(view.polarSettings,view.crop?mix(view.crop.x0,view.crop.x1,(x+.5)/w):(x+.5)/w,worldY))continue;
         const s=(x+left)/Math.max(1,W-1);
         const a=noise(s*deepFreq,t*deepFreq+13,deepFreq);
         const b=noise(s*16+a,t*16+28,16);
@@ -250,9 +258,15 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           const polar=smooth(latitude/.17);
           red=mix(7,red,polar);green=mix(33,green,polar);blue=mix(68,blue,polar);
         }
-        if(orbital&&!frame&&(x===0||x===w-1)&&!zones){
+        if(view.bathymetry){
+          const source=view.bathymetry==="normal" ? .58 : .35;
+          red=mix(red,data[i],source);
+          green=mix(green,data[i+1],source);
+          blue=mix(blue,data[i+2],source);
+        }
+        if(orbital&&!frame&&x===w-1&&!zones){
           // Exact closure for open-water rows, including coastal shelves.
-          if(x===w-1&&distance[y*w]&&data[row*w*4+3]===255){
+          if(distance[y*w]&&data[row*w*4+3]===255){
             red=data[row*w*4];green=data[row*w*4+1];blue=data[row*w*4+2];
           }
         }

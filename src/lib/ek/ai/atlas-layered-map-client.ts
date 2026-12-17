@@ -1,4 +1,5 @@
 import type {WorldPlan} from "../world-plan";
+import {oceanSurface} from "../atlas-ocean-surface";
 import type {Pt} from "../geometry";
 import type {AtlasEnvironmentStyle} from "../atlas-environment-style";
 import {layeredStyleRef,type LayeredRaster} from "../atlas-layered-render";
@@ -25,6 +26,21 @@ export async function renderLayeredMap(plan:WorldPlan,width:number,height:number
  const path=(pts:Pt[],close:boolean)=>{ctx.beginPath();append(pts,close);};
  const style=layeredStyleRef(styleRef),paper=style==="builtin:parchment"||style==="builtin:sketch",water=paper?"#9bb8b8":"#376d90";
  ctx.imageSmoothingEnabled=true;ctx.drawImage(image(raster.water),0,0,width,height);
+ // The survey worker renders its physical depth grid at up to 1024 px.
+ // Resolve the final shelf at native size while retaining that bathymetry.
+ if(style==="builtin:satellite"&&environment?.coastalWater!=="off"){
+  const shade=oceanSurface(width,height,plan.landmasses,{
+   scale:"world",spanKm:plan.spanKm,rivers:plan.rivers,polarSettings:plan.polarSettings,
+   bathymetry:environment?.coastalWater??"normal",
+  });
+  let tick=performance.now();
+  for(let y=0;y<height;y+=128){
+   const strip=ctx.getImageData(0,y,width,Math.min(128,height-y));
+   shade(strip.data,y);
+   ctx.putImageData(strip,0,y);
+   if(performance.now()-tick>55){await new Promise(resolve=>setTimeout(resolve,0));tick=performance.now();}
+  }
+ }
  ctx.save();ctx.beginPath();for(const ring of plan.landmasses)append(ring,true);ctx.clip("evenodd");
  ctx.fillStyle=paper?"#d5c398":"#98a875";ctx.fillRect(0,0,width,height);ctx.drawImage(image(raster.land),0,0,width,height);
  ctx.fillStyle=water;ctx.strokeStyle=water;ctx.lineCap="round";ctx.lineJoin="round";

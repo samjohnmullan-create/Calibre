@@ -74,7 +74,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  const plan=world?(coast?.landmasses?.length?{...coast,rivers:physical.data?.water?.rivers??physical.data?.plan?.rivers??[]}:null):physical.data?.plan?{...physical.data.plan,lakes:physical.data.water?.lakes??physical.data.plan.lakes,rivers:physical.data.water?.rivers??physical.data.plan.rivers}:null;
  const aspect=current.width&&current.height?current.width/current.height:0,size=supported.find(s=>Math.abs(Math.log(aspect/s[1]))<.01)?.[0];
  const guide=useTerrainPaint(masks,coast,FULL_FRAME,current.width??1,current.height??1);
- const registeredWidth=spanOf(current.id,maps)??current.span_km;
+ const registeredWidth=spanOf(current.id,maps)??current.span_km??physical.data?.plan?.spanKm;
  const satellite=current.style_ref==="builtin:satellite";
 
  const worldWidth=world?scaleWidthKm("world",registeredWidth):null,requestPixels=size?Number(size.split("x")[0]):null;
@@ -97,7 +97,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
   return {original:before,updated,width,height};
  }
  async function render(regenerate:boolean,repair=false,previewSatellite=false){
-  const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
+  const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks,polarSettings:physical.data?.plan?.polarSettings,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
   if(busy||!maskReady||physical.isPending||physical.isError||(!repair&&chosen.length!==selected.length)||!active.data||!original.data||world&&!plan)return;
   if(regenerate&&(!size||!calibrated||guide.error)||repair&&!world)return;
   setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);

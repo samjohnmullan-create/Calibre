@@ -80,3 +80,19 @@ it("keeps orbital open water seamless at the meridian and uniform at both poles"
   for(let y=0;y<160;y++)expect(rgb(0,y)).toEqual(rgb(319,y));
   for(const y of [0,159])expect(rgb(11,y)).toEqual(rgb(301,y));
 });
+
+it("preserves registered floating ice, including within a polar crop",()=>{
+  const polarSettings={north:"ice",south:"ocean"} as const;
+  const planet=render({...world,polarSettings});
+  expect(planet.rgb(248,1)).toEqual([255,255,255]);
+  expect(planet.rgb(248,158)).toEqual([7,33,68]);
+  const crop={x0:.51,y0:0,x1:.69,y1:.03};
+  expect(render({...regional,crop,polarSettings}).count).toBe(0);
+});
+
+it("retains physical depth colour on a surveyed satellite layer",()=>{
+  const base=render(world).rgb(178,81);
+  const mixed=render({...world,bathymetry:"normal"}).rgb(178,81);
+  expect(mixed[2]).toBeGreaterThan(base[2]);
+  expect(255).toBeGreaterThan(mixed[2]);
+});

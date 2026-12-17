@@ -250,7 +250,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // its own physical span and detail at the new raster resolution.
       const protectedArt=styleRef==="builtin:satellite"&&coast
         ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,{
-          scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,
+          scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
           repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
           rivers:registeredCoast.guide?.rivers,
         })
