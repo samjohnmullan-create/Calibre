@@ -3,6 +3,9 @@ import { type Feature, type MapRow, signedUrl } from "./api";
 import {clipDetailGeometry} from "./atlas-detail-context";
 import {drawRegionCrop,loadImage} from "./ai/map-gen-client";
 import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
+import { oceanSurface, type OceanView } from "./atlas-ocean-surface";
+import { inheritedCoast } from "./atlas-ancestor-coast";
+import { previousDrawingRing } from "./atlas-drawing-store";
 import { isBlankWorld } from "./atlas-blank";
 import { loadDetailPhysical } from "./atlas-detail-files";
 import { validMapTransform } from "./atlas-integrity";
@@ -138,6 +141,7 @@ export async function preserveDetailOcean(
   coast: Coast | null,
   transform: Affine = identity,
   repair = false,
+  surface?: OceanView,
 ) {
   const inverse = invertAffine(transform);
   if (!inverse) throw Error("Check this map’s alignment.");
@@ -157,6 +161,8 @@ export async function preserveDetailOcean(
   let count = 0;
   try {
     g.drawImage(img, 0, 0);
+    const shade=surface&&coast?.landmasses?.length?oceanSurface(w,h,coast.landmasses,surface):null;
+    let lastYield=performance.now();
     s.imageSmoothingQuality = "high";
     for (let y = 0; y < h;) {
       // Avoid a final one-pixel strip, which the physical rasterizer disallows.
@@ -176,7 +182,12 @@ export async function preserveDetailOcean(
         s.drawImage(original, 0, 0, 1, 1);
         const pixels = g.getImageData(0, y, w, rows);
         count += restoreWaterPixels(pixels.data, s.getImageData(0, 0, w, rows).data, land);
+        if(shade)count+=shade(pixels.data,y);
         g.putImageData(pixels, 0, y);
+        if(shade&&performance.now()-lastYield>55){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          lastYield=performance.now();
+        }
       }
       y += rows;
     }
@@ -296,25 +307,42 @@ async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow
   if (isBlankWorld(parent)) {
     const { data, error } = await supabase
       .from("map_features")
-      .select("id,project_id,map_id,kind,is_secret,geometry")
+      .select("id,project_id,map_id,kind,is_secret,geometry,style")
       .eq("project_id", parent.project_id)
       .eq("map_id", parent.id)
       .eq("kind", "area")
       .eq("is_secret", false);
     if (error) throw Error("Could not read the parent coastline.");
-    features = data as unknown as Feature[];
+    const rendered=activeVisual(parent)?.terrain;
+    features = (data as unknown as Feature[]).map(f=>{
+      const previous=previousDrawingRing(f,rendered?.[f.id]);
+      return previous?{...f,geometry:previous}:f;
+    });
   }
   const physical = await loadDetailPhysical(parent, spanOf(parent.id, maps));
   const plan = physical?.plan
     ? { ...physical.plan, lakes: physical.water?.lakes ?? physical.plan.lakes }
     : null;
   const coast = detailCoast(parent, features, plan, tf, physical.water);
-  return { coast, tf, image, base };
+  return { coast, tf, image, base, parentLakes:physical.water?.lakes };
 }
+// A generated close-up can have a perfectly good registration without an
+// elevation or biome survey. Walk only its verified, same-project lineage.
+export async function ancestorOcean(map:MapRow,maps:MapRow[]) {
+  return inheritedCoast(map,maps,registeredParentOcean);
+}
+
 export async function previewRestoredOcean(child: MapRow, parent: MapRow, maps: MapRow[]) {
   const { coast, tf, image, base } = await registeredParentOcean(child, parent, maps);
   const [current, original] = await Promise.all([signedUrl(image), signedUrl(base)]);
-  return preserveDetailOcean(current, original, coast, tf, true);
+  if(child.style_ref!=="builtin:satellite")return preserveDetailOcean(current,original,coast,tf,true);
+  const spanKm=spanOf(child.id,maps)??child.span_km;
+  const local=await loadDetailPhysical(child,spanKm);
+  const known=local.plan?.landmasses?.length?local.plan:coast??await ancestorOcean(child,maps);
+  if(!known)return preserveDetailOcean(current,original,null,tf,true);
+  return preserveDetailOcean(current,original,{...known,lakes:local.water?.lakes??known.lakes},tf,true,{
+    scale:child.scale,spanKm,rivers:local.water?.rivers??local.plan?.rivers,
+  });
 }
 
 // A generated continent can have no local plan because its coast lives on
@@ -326,6 +354,17 @@ export async function refreshOceanReference(
   plan: Coast | null,
 ) {
   const parent = maps.find((m) => m.id === map.parent_map_id);
+  if(map.generated&&parent&&map.style_ref==="builtin:satellite"){
+    if(plan?.landmasses?.length)return {art,coast:plan};
+    const registered=await ancestorOcean(map,maps);
+    if(registered){
+      const physical=await loadDetailPhysical(map,spanOf(map.id,maps));
+      const coast={...registered,lakes:physical.water?.lakes??registered.lakes};
+      const base=displayArtworkPath(parent),tf=validMapTransform(map.transform);
+      if(!base||!tf)throw Error("Check the parent map and its alignment.");
+      return {art:await preserveDetailOcean(art,await signedUrl(base),coast,tf),coast};
+    }
+  }
   if (
     !map.generated ||
     !parent ||

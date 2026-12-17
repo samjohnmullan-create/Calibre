@@ -127,7 +127,9 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
     <section aria-label="Restore water" className="space-y-2 rounded border p-3">
       <h3 className="text-sm font-medium">Restore water</h3>
       <p className="break-words text-xs text-muted-foreground">
-        Use the coastline of {parent.name} to restore water on {map.name}. You can undo this free
+        Use the coastline of {parent.name} to restore water on {map.name}.{" "}
+        {map.style_ref==="builtin:satellite"&&"Atlas rebuilds registered ocean detail at this map’s scale. "}
+        You can undo this free
         repair in artwork history.
       </p>
       {full ? (

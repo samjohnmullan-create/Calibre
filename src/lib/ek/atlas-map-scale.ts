@@ -45,6 +45,18 @@ export function mapDetailLevel(scale: string, widthKm?: number | null) {
 
 const rounded = (n: number) => Number(n.toPrecision(4));
 
+// A small crop destined for the parent map still has to read from orbit.
+// Reserve individual breakers for local images sampling at most 5 m per pixel.
+function waterDetailPrompt(level: ReturnType<typeof mapDetailLevel>, sample: number | null) {
+  const detail = level === "wide"
+    ? "Grade deep navy basins into muted blue and uneven teal shelves. Keep steep coasts dark. No surf, ripples or bright coast outlines."
+    : level === "local" && sample !== null && sample <= 0.005
+      ? "Resolve sandy bottoms through clear shallows, darker lagoon channels and narrow wet sand on mapped beaches. Break surf into fine irregular crests on exposed shores only. Keep sheltered bays calm."
+      : "Vary shelf width with relief. Show submerged banks through clear shallows and feather sediment from mapped river mouths into deeper water. No individual waves or foam.";
+  return "For satellite views only, follow the selected palette and masks within mapped waters. " +
+    detail + " No baked clouds or sun glints.";
+}
+
 /** A geographic mask is an extent, not the silhouette of an oversized
  * object. Use the registered ground resolution even when a renderer returns
  * a higher-resolution image. Numeric examples are scale cues, not new lore. */
@@ -64,13 +76,18 @@ export function orbitalTerrainPrompt(
         ? "whole planet at once, as seen from high orbit, with every geographic feature at its true planetary footprint."
         : "distant continental terrain, with only detail visible at the actual ground resolution."),
     width ? (known ? "Registered" : "Approximate") + " map width " + rounded(width) + " km." : "",
-    sample ? "At the requested raster width, " + rounded(sample) + " km per pixel; a 1 km feature spans " + rounded(1 / sample) + " px, 10 km spans " + rounded(10 / sample) + " px, 100 km spans " + rounded(100 / sample) + " px." : "",
+    sample && (options.compact
+      ? rounded(sample) + " km per pixel."
+      : "At the requested raster width, " + rounded(sample) + " km per pixel means a 1 km feature spans " + rounded(1 / sample) + " px, 10 km spans " + rounded(10 / sample) + " px, 100 km spans " + rounded(100 / sample) + " px."),
     options.compact
       ? "Masks are broad zones, not giant objects: many tiny mountain ridges, mottled forests, narrow coastal and water traces. No individual trees, rocks, buildings, wave crests, oversized peaks or fantasy props."
       : "A painted mask is a broad terrain zone, never one giant object. Render mountain belts as many fine ridges, forests as mottled canopy colour, beaches and rivers as narrow traces only where physically visible. No individual trees, rocks, buildings, wave crests, oversized peaks, volcano cones, or giant fantasy props. Magical regions read as natural-scale changes of colour, terrain or atmosphere.",
     options.compact
-      ? "Higher resolution is finer sampling, never a closer camera. Omit subpixel objects; preserve the coastline and registered water."
-      : "Higher resolution means finer sampling, never a closer camera. Omit subpixel objects; preserve registered coastlines and waterways. Save recognisable close-up details for the deeper map layers.",
+      ? "Satellite only, within the palette, shade existing seas from deep navy to uneven teal shelves. No surf, clouds or glints."
+      : waterDetailPrompt("wide", sample),
+    options.compact
+      ? "Finer sampling, never a closer camera. Omit subpixel objects. Preserve coasts and registered water."
+      : "Higher resolution means finer sampling, never a closer camera. Omit subpixel objects and preserve registered coastlines and waterways.",
   ].filter(Boolean).join(" ");
 }
 
@@ -92,6 +109,7 @@ export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: 
       : level === "regional"
         ? "Regional view. Show eligible settlements as subtle compact patches at their recorded diameters. No individual buildings, roofs or street grids."
         : "Local view. Only resolve features large enough to be visible at this ground resolution. Clip at the frame instead of shrinking a larger site to fit.",
+    level !== "wide" && waterDetailPrompt(level, sample),
   ]
     .filter(Boolean)
     .join(" ");

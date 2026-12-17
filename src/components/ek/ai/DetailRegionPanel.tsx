@@ -26,7 +26,7 @@ import {TerrainPaintPreview,useTerrainPaint} from "../atlas/TerrainPaintPreview"
 import {bbox} from "@/lib/ek/geometry";
 import {featuresQuery,layersQuery} from "@/lib/ek/api";
 import {mapDetailLevel,kmPerPixel,cropSpanKm} from "@/lib/ek/atlas-map-scale";
-import {detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean,worldOceanReference,projectRegisteredCoast} from "@/lib/ek/atlas-detail-ocean";
+import {ancestorOcean,detailCoast,detailGeometryGuide,detailLandPercent,preserveDetailOcean,worldOceanReference,projectRegisteredCoast} from "@/lib/ek/atlas-detail-ocean";
 import {fmtDist,spanOf} from "@/lib/ek/distance";
 import {worldPlanPath} from "@/lib/ek/world-plan";
 import {hydrologyPath} from "@/lib/ek/hydrology";
@@ -63,7 +63,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const { data: styles = [] } = useStyles(projectId);
   const {data:maps=[]}=useMaps(projectId);
   const spanKm=spanOf(parent.id,maps);
-  const physical=useQuery({queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm],queryFn:()=>loadDetailPhysical(parent,spanKm),staleTime:0,retry:1});
+
   const [entryId, setEntryId] = useState<string | null>(presetEntryId ?? null);
   const [repaint,setRepaint]=useState(initialRepaint);
   const entry = repaint?undefined:lore.find((e) => e.id === entryId);
@@ -73,6 +73,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const scale=repaint?parent.scale:childScale;
   const [styleRef, setStyleRef] = useState(parent.style_ref ?? DEFAULT_STYLE_REF);
   const [brief, setBrief] = useState("");
+  const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
+  const physical=useQuery({
+    queryKey:["detail-physical",projectId,parent.id,parent.image_path,spanKm,inheritOcean?maps.map(m=>[m.id,m.updated_at]):null],
+    queryFn:async()=>{
+      const data=await loadDetailPhysical(parent,spanKm);
+      const inherited=inheritOcean&&!data.plan?.landmasses?.length?await ancestorOcean(parent,maps):null;
+      return {...data,inherited};
+    },staleTime:0,retry:1,
+  });
   const widthKm=cropSpanKm(spanKm??parent.span_km,rect.x1-rect.x0);
   const level=mapDetailLevel(scale,widthKm);
   const isTown = entry?.type==="settlement"&&level==="local";
@@ -153,10 +162,10 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const data=physical.data;
       if(isWorld&&coastPending)return {source:null,coast:null,guide:null,error:null};
       if(coastReadError)throw Error("Could not read the registered world coastline. Reopen this area.");
-      const source=isWorld?worldMaskCoast(parent,allWorldFeatures,layers,data.plan,data.water):detailCoast(parent,features,data.plan,undefined,data.water);
+      const source=isWorld?worldMaskCoast(parent,allWorldFeatures,layers,data.plan,data.water):detailCoast(parent,features,data.inherited??data.plan,undefined,data.water);
       if(isWorld&&!source?.landmasses?.length)throw Error("Register the world coastline before generating detail.");
       const tf=rectToAffine(rect);
-      const coast=isWorld&&source?projectRegisteredCoast(source,tf):detailCoast(parent,features,data.plan,tf,data.water);
+      const coast=source?projectRegisteredCoast(source,tf):null;
       return {source,coast,guide:detailGeometryGuide(coast,data.water??data.plan,tf),error:null};
     }catch(e){return {source:null,coast:null,guide:null,error:e instanceof Error?e.message:"Could not register coastline."};}
   },[physical.data,parent,features,rect,isWorld,coastPending,coastReadError,allWorldFeatures,layers]);
@@ -237,7 +246,15 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       let finalUrl:string|null=null;
       await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
       if(!finalUrl)throw Error("No finished map was returned.");
-      const protectedArt=await preserveDetailOcean(finalUrl,preview,coast);
+      // A replacement returns to the original map's scale. A child receives
+      // its own physical span and detail at the new raster resolution.
+      const protectedArt=styleRef==="builtin:satellite"&&coast
+        ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,{
+          scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
+          repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
+          rivers:registeredCoast.guide?.rivers,
+        })
+        :await preserveDetailOcean(finalUrl,preview,coast);
       const updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
         crop:rect,spanKm:spanKm??parent.span_km,
         destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,

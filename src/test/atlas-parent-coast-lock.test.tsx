@@ -78,3 +78,16 @@ it.each([false,true])("adds painted beaches after water restoration and before a
   await waitFor(()=>expect(f.save.mock.calls[0]?.[2]).toBe("with-beaches"));
  }finally{row.style=original;}
 });
+
+it("offers satellite water for existing worlds without billing, saving or changing style",async()=>{
+ const ui=setup();
+ const button=await ui.findByRole("button",{name:"Preview satellite water · free"});
+ await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(button);
+ await waitFor(()=>expect(f.protect).toHaveBeenCalledWith("data:image/png;base64,AA==","trusted-ocean",
+   expect.objectContaining({landmasses:[f.ring]}),undefined,false,
+   expect.objectContaining({scale:"world",masks:expect.arrayContaining([expect.objectContaining({meta:expect.objectContaining({type:"shallows"})})])})));
+ await ui.findByAltText("Candidate artwork");
+ expect(f.generate).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
+});

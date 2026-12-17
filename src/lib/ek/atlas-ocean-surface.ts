@@ -1,0 +1,279 @@
+import {clipDetailGeometry} from "./atlas-detail-context";
+import {polarIceAt, type PolarSettings} from "./polar-settings";
+import type {Pt, Rect} from "./geometry";
+import type {WorldMask} from "./atlas-world-masks";
+import {mapDetailLevel, scaleWidthKm} from "./atlas-map-scale";
+import {plannedLandMask} from "./world-geography";
+import {oceanZones} from "./atlas-ocean-zones";
+
+export type OceanView = {
+  scale: string;
+  /** Width of the destination map, before cropping for an in-place edit. */
+  spanKm?: number | null;
+  crop?: Rect;
+  repaintWidth?: number;
+  /** Preserve registered floating polar ice in the parent frame. */
+  polarSettings?: PolarSettings;
+  /** Mix with the surveyed depth layer only, never with generated AI sea. */
+  bathymetry?: "normal" | "vivid";
+  masks?: readonly WorldMask[];
+  /** River paths in this output frame, not the original map. */
+  rivers?: readonly {pts: Pt[]}[];
+};
+
+const clamp = (t:number) => Math.max(0,Math.min(t,1));
+function smooth(t:number) { t=clamp(t); return t*t*(3-2*t); }
+const mix = (a:number,b:number,t:number) => a+(b-a)*t;
+
+export function oceanProfile(view:OceanView,pixels:number) {
+  const span=scaleWidthKm(view.scale,view.spanKm)??150;
+  const kmPerPixel=span/(view.repaintWidth??pixels);
+  const level=mapDetailLevel(view.scale,span);
+  const surf=level==="local"&&kmPerPixel<=.005;
+  // Draw a smaller part of the depth range as the field of view narrows.
+  // The shore is the only measured depth contour. Everything else is visual.
+  const shelfKm=Math.min(70,Math.max(.16,.093*span**.83));
+  return {span,kmPerPixel,level,surf,shelfKm};
+}
+
+// Exact Euclidean distance to the continental union. Horizontal sweeps
+// followed by the lower envelope of squared-distance parabolas down each
+// column avoid the octagonal halos of a chamfer filter around small islands.
+// Land (including lake basins) is zero. Positive values are eighths of a pixel.
+export function offshoreDistance(w:number,h:number,continents:Pt[][],wrap=false) {
+  if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<2||
+    Math.max(w,h)>8192||w*h>16777216)throw Error("This map exceeds the ocean preview limit.");
+  const d=new Uint16Array(w*h);
+  for(let top=0;top<h;top+=128) {
+    const rows=Math.max(2,Math.min(128,h-top));
+    const rings=continents.map(ring=>ring.map(([x,y]):Pt=>[x,(y*h-top)/rows]));
+    const land=plannedLandMask({landmasses:rings,lakes:[]},w,rows);
+    for(let y=0;y<Math.min(h-top,rows);y++){
+      const row=(top+y)*w;
+      let last=-32768, first=w;
+      for(let x=0;x<w;x++) {
+        if(land[y*w+x]){last=x;first=Math.min(first,x);}
+        d[row+x]=x-last;
+      }
+      let next=wrap&&first<w?w+first:32768;
+      for(let x=w-1;x>=0;x--){
+        if(!d[row+x])next=x;
+        d[row+x]=Math.min(d[row+x],next-x,wrap&&last>=0?x+w-last:32768);
+      }
+    }
+  }
+  const sites=new Int32Array(h),cut=new Float64Array(h),f=new Float64Array(h);
+  for(let x=0;x<w;x++){
+    let k=0;
+    cut[0]=-Infinity;sites[0]=0;f[0]=d[x]*d[x];
+    for(let y=1;y<h;y++){
+      const a=d[y*w+x];
+      f[y]=a*a+y*y;
+      let s;
+      for(;;){
+        const p=sites[k];
+        s=(f[y]-f[p])/(2*(y-p));
+        if(s>cut[k])break;
+        k--;
+      }
+      sites[++k]=y;cut[k]=s;
+    }
+    cut[k+1]=Infinity;k=0;
+    for(let y=0;y<h;y++) {
+      while(cut[k+1]<y)k++;
+      const p=sites[k];
+      d[y*w+x]=Math.min(65535,Math.round(8*Math.sqrt(Math.max(0,f[p]+y*(y-2*p)))));
+    }
+  }
+  return d;
+}
+
+// A fixed, periodic noise table keeps the map stable across repeat renders
+// and the antimeridian. Sample in map coordinates, never screen coordinates.
+const field=(()=>{
+  let seed=187;
+  return Float32Array.from({length:65536},()=>{
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    return seed/4294967296-.5;
+  });
+})();
+function noise(x:number,y:number,period=256){
+  const i=Math.floor(x),j=Math.floor(y),u=smooth(x-i),v=smooth(y-j);
+  const a=i&(period-1)&255,b=(i+1)&(period-1)&255,c=(j&255)<<8,e=((j+1)&255)<<8;
+  return mix(mix(field[c+a],field[c+b],u),mix(field[e+a],field[e+b],u),v);
+}
+
+// Only mapped river courses reaching real seawater seed a plume. Clip at
+// the current frame so a river outside a selection cannot affect the image.
+function riverMouths(paths:OceanView["rivers"],d:Uint16Array,w:number,h:number) {
+  const out:{x:number;y:number}[]=[];
+  for(const path of paths??[])for(const pts of clipDetailGeometry(path.pts,"line",[1,0,0,0,1,0])){
+    let dry=false;
+    const initial=out.length;
+    for(let i=1;i<pts.length;i++){
+      const [a,b]=pts[i-1],[u,v]=pts[i];
+      const steps=Math.max(1,Math.ceil(Math.max(Math.abs(u-a)*w,Math.abs(v-b)*h)));
+
+      for(let j=0;j<=steps;j++){
+        const x=Math.floor(mix(a,u,j/steps)*w),y=Math.floor(mix(b,v,j/steps)*h);
+        if(x<0||x>=w||y<0||y>=h){dry=false;continue;}
+        const dist=d[y*w+x];
+        if(dry&&dist){out.push({x,y});break;}
+        dry=!dist;
+      }
+      if(out.length!==initial)break;
+    }
+  }
+  return out;
+}
+
+function sample(a:Int8Array,i:number,w:number,u:number,v:number){
+  return .01*mix(mix(a[i],a[i+1],u),mix(a[i+w],a[i+w+1],u),v);
+}
+
+/** Rebuild water at the final raster resolution after the geography lock.
+ * No AI pixels or colour guesses determine where sea is allowed. The caller
+ * supplies restored, trusted water and receives only changed ocean pixels. */
+export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView) {
+  const {span,level,surf,shelfKm}=oceanProfile(view,w);
+  const frame=view.repaintWidth?view.crop:undefined;
+  const dx=frame?frame.x1-frame.x0:1,dy=frame?frame.y1-frame.y0:1;
+  const W=w/dx,H=h/dy, left=(frame?.x0??0)*W,top=(frame?.y0??0)*H;
+  const orbital=view.scale==="world";
+  const distance=offshoreDistance(w,h,continents,orbital&&!frame);
+  const zones=oceanZones(w,h,view.masks??[],view.crop);
+  const mouths=riverMouths(view.rivers,distance,w,h);
+  const pxKm=span/W;
+  const shelf=Math.max(1.15,shelfKm/pxKm);
+  const plume=Math.max(2,Math.min(.16*W,14/pxKm,shelf*1.8));
+  const near=level==="wide"?0:1-smooth((Math.log10(span)-.5)/2.3);
+  const wave=.056/pxKm;
+  const resolved=surf?smooth((.006-pxKm)/.004):0;
+  const deepFreq=level==="wide"?8:4;
+  // The distance gradient points out to sea. Sample the fetch on that
+  // bearing to avoid multiple bright breakers inside sheltered narrows.
+  const at=(x:number,y:number)=>distance[Math.max(0,Math.min(h-1,Math.round(y)))*w+Math.max(0,Math.min(w-1,Math.round(x)))]*.125;
+  const probe=Math.min(Math.max(2,wave*.42),w*.065);
+  function fetchAt(x:number,y:number) {
+    const u=(at(x+probe,y)-at(x-probe,y))/(2*probe);
+    const v=(at(x,y+probe)-at(x,y-probe))/(2*probe);
+    const near=at(x+u*probe*2,y+v*probe*2),far=at(x+u*probe*5,y+v*probe*5);
+    return smooth((near*.7+far*.3)/probe-.45);
+  }
+  return function shade(data:Uint8ClampedArray,y0:number){
+    const rows=data.length/(4*w);
+    let count=0;
+    for(let row=0;row<rows;row++){
+      const y=y0+row;
+      const sy=(top+y)/Math.max(1,H-1),t=sy*H/W;
+      const latitude=orbital?Math.sin(Math.PI*sy):1;
+      const worldY=view.crop?mix(view.crop.y0,view.crop.y1,(y+.5)/h):(y+.5)/h;
+      const frozen=view.polarSettings&&(worldY<.11||worldY>.89);
+      const localMouths=mouths.filter(p=>Math.abs(y-p.y)<plume);
+      for(let x=0;x<w;x++){
+        const raw=distance[y*w+x],i=(row*w+x)*4;
+        if(!raw||data[i+3]<250)continue;
+        if(frozen&&polarIceAt(view.polarSettings,view.crop?mix(view.crop.x0,view.crop.x1,(x+.5)/w):(x+.5)/w,worldY))continue;
+        const s=(x+left)/Math.max(1,W-1);
+        const a=noise(s*deepFreq,t*deepFreq+13,deepFreq);
+        const b=noise(s*16+a,t*16+28,16);
+        const warp=s+(.032*a+.014*b),v=t+.032*b;
+        const basin=noise(warp*8,v*8,8)+.34*noise(warp*32,v*32,32);
+        const drift=latitude*(basin*13+a*7);
+        let red=7+drift*.48,green=33+latitude*8+drift,blue=68+latitude*10+drift*1.36;
+        let depth=0,reef=0,magic=0;
+        if(zones) {
+          const X=Math.max(0,Math.min(zones.width-1.00001,(x+.5)*zones.width/w-.5));
+          const Y=Math.max(0,Math.min(zones.height-1.00001,(y+.5)*zones.height/h-.5));
+          const ix=Math.floor(X),iy=Math.floor(Y),p=iy*zones.width+ix;
+          depth=sample(zones.depth,p,zones.width,X-ix,Y-iy);
+          reef=sample(zones.reef,p,zones.width,X-ix,Y-iy);
+          magic=sample(zones.magic,p,zones.width,X-ix,Y-iy);
+        }
+        const dist=raw*.125-.5;
+        if(dist<shelf*7||depth||reef||magic||surf&&dist<wave*5){
+          const swash=noise(warp*64,v*64,64);
+          const fine=noise(warp*256+swash,v*256+b);
+          const detail=noise(s*1024+fine,t*1024+swash);
+          const banks=clamp(.51+a*.8+b*.58+swash*.35+fine*.18+detail*.08);
+          const extent=shelf*(.17+1.72*banks*banks+near*(1.28-.62*banks));
+          const offshore=dist/extent;
+          const shallow=Math.max(0,-reef),coral=Math.max(0,reef);
+          const flat=Math.max(0,depth),abyss=Math.max(0,-depth);
+          const mottling=swash*.55+fine*.52+detail*.2;
+          const patch=smooth((.36+mottling)*1.7);
+          const falloff=smooth((7-dist/shelf)/3);
+          const transition=falloff/(1+offshore*offshore*1.1);
+          const edge=falloff/(1+offshore*4.8);
+          const bank=clamp((transition*.95+edge*.08)*(1-abyss*.93)+flat*(.57+patch*.25)+shallow*.9+coral*(.48+.5*patch));
+          const clarity=(orbital ? .18+.82*latitude : 1)*clamp(.16+banks*.92+.4*near);
+          const shelfTone=bank*(.5+clarity*.56);
+          const sand=clamp((edge*(.22+near*.81)+shallow*.68+coral*patch*.84)*(1-abyss))*clarity;
+          const current=(mottling+detail*.14)*(10+near*16)*bank;
+          red+=shelfTone*6+sand*73+current*.7;
+          green+=shelfTone*(80+near*30)+sand*66+current;
+          blue+=shelfTone*65+sand*46+current*.85;
+          red-=abyss*3;green-=abyss*13;blue-=abyss*15;
+          if(coral>0){
+            const lace=coral*smooth((Math.abs(fine+detail*.45)-.12)*5);
+            red+=lace*38;green+=lace*31;blue+=lace*21;
+          }
+          for(const mouth of localMouths){
+            const u=(x-mouth.x)/plume,vv=(y-mouth.y)/plume;
+            const reach=Math.sqrt(u*u+vv*vv);
+            const sediment=smooth((1-reach)*(.95+mottling*.8))*.79;
+            red=mix(red,153,sediment);green=mix(green,176,sediment);blue=mix(blue,150,sediment);
+          }
+          if(surf&&dist<wave*5) {
+            // A swell bends towards the coast. Break it into discontinuous
+            // crests and a trailing lace of foam, fading in sheltered inlets.
+            const X=(left+x)/wave,Y=(top+y)/wave;
+            const r=dist/wave;
+            const rough=noise(X*13,Y*13)+.6*noise(X*27,Y*27)+.36*noise(X*56,Y*56);
+            const swell=noise(X*.46+3,Y*.46+1);
+            const rolling=(at(x+probe,y)+at(x-probe,y)+at(x,y+probe)+at(x,y-probe))*.25;
+            const swellDist=mix(dist,rolling,.84*smooth(r));
+            const phase=swellDist/wave*(1.05+.15*swell)+.36*swell+.13*noise(X*1.3,Y*1.3)+.051*rough;
+            const exposure=fetchAt(x,y);
+            const crest=phase+.06-Math.floor(phase+.06);
+            const reach=Math.min(1,smooth((3.5-r)*.55)+.18)*smooth(5-r)*exposure;
+            const breaking=smooth((.3+swell*.58+noise(X*1.8,Y*1.8)*.56+rough*.58)*2);
+            const head=smooth(1-Math.abs(crest-.11)/.105);
+            const wash=smooth(1-crest/.52)*smooth(crest/.08)*smooth((rough+.16)*2.3);
+            const trail=smooth((rough+.2)*1.45)*smooth((.84-crest)*2)*smooth(crest/.3);
+            const foam=resolved*clamp((head*.77+wash*.82+trail*.45)*breaking*reach+smooth(1-r/.19)*(.45+rough*.56));
+            const caustics=(noise(X*40+rough,Y*37)+rough*.83)*13;
+            const shadow=24*smooth(1-Math.abs(crest-.025)/.064)*breaking*reach;
+            const light=resolved*(caustics-shadow)*smooth(5-r);
+            red+=light;green+=light;blue+=light;
+
+            red=mix(red,226,foam);green=mix(green,248,foam);blue=mix(blue,247,foam);
+          }
+          if(magic){
+            const m=Math.abs(magic)*(.7+.24*mottling);
+            red=mix(red,magic>0?65:41,m);green=mix(green,magic>0?98:71,m);blue=mix(blue,magic>0?166:103,m);
+          }
+        }
+        if(orbital&&latitude<.17&&!depth&&!magic&&!reef){
+          const polar=smooth(latitude/.17);
+          red=mix(7,red,polar);green=mix(33,green,polar);blue=mix(68,blue,polar);
+        }
+        if(view.bathymetry){
+          const source=view.bathymetry==="normal" ? .58 : .35;
+          red=mix(red,data[i],source);
+          green=mix(green,data[i+1],source);
+          blue=mix(blue,data[i+2],source);
+        }
+        if(orbital&&!frame&&x===w-1&&!zones){
+          // Exact closure for open-water rows, including coastal shelves.
+          if(distance[y*w]&&data[row*w*4+3]===255){
+            red=data[row*w*4];green=data[row*w*4+1];blue=data[row*w*4+2];
+          }
+        }
+        data[i]=red;data[i+1]=green;data[i+2]=blue;data[i+3]=255;
+        count++;
+      }
+    }
+    return count;
+  };
+}
