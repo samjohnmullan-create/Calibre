@@ -59,4 +59,11 @@ describe("Seedream cover trial and fill prices", () => {
     const frame = vi.fn(); await streamImage("/api/generate-artwork", {}, frame);
     expect(frame).toHaveBeenCalledWith("data:image/jpeg;base64,YWJj", true);
   });
+  it("receives the exact Atlas render receipt without replacing the image event",async()=>{
+    const receipt={model:"tencent/test",prompt:"Registered mask guidance",references:[{path:"world-paint",label:"placement diagram"}],visibleMasks:3,writtenMaskRecords:2};
+    const events='event: atlas.render_receipt\ndata: '+JSON.stringify(receipt)+'\n\nevent: image_generation.completed\ndata: {"b64_json":"YWJj"}\n\n';
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(events,{headers:{"X-Image-Replay":"disabled"}})));
+    const frame=vi.fn(),received=vi.fn();await streamImage("/api/generate-map",{},frame,undefined,undefined,received);
+    expect(received).toHaveBeenCalledWith(receipt);expect(frame).toHaveBeenCalledWith("data:image/png;base64,YWJj",true);
+  });
 });

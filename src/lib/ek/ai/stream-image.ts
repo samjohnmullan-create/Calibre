@@ -1,3 +1,4 @@
+import {atlasRenderReceiptSchema,type AtlasRenderReceipt} from "@/lib/ek/atlas-render-receipt";
 import { createParser } from "eventsource-parser";
 import { flushSync } from "react-dom";
 import {toast} from "sonner";
@@ -23,8 +24,9 @@ export function streamImage(
   onFrame: (dataUrl: string, isFinal: boolean) => void,
   signal?: AbortSignal,
   headers?: HeadersInit,
+  onReceipt?: (receipt:AtlasRenderReceipt)=>void,
 ): Promise<void> {
-  return withWakeLock(() => runStream(endpoint, input, onFrame, signal, headers));
+  return withWakeLock(() => runStream(endpoint, input, onFrame, signal, headers, onReceipt));
 }
 
 async function runStream(
@@ -33,6 +35,7 @@ async function runStream(
   onFrame: (dataUrl: string, isFinal: boolean) => void,
   signal?: AbortSignal,
   headers?: HeadersInit,
+  onReceipt?: (receipt:AtlasRenderReceipt)=>void,
 ): Promise<void> {
   const send = (stream: boolean) => {
     signal?.throwIfAborted();
@@ -67,6 +70,10 @@ async function runStream(
   let streamError: string | undefined;
   const parser = createParser({
     onEvent(event) {
+      if(event.event==="atlas.render_receipt"&&onReceipt&&endpoint==="/api/generate-map"){
+        try{const checked=atlasRenderReceiptSchema.safeParse(JSON.parse(event.data));if(checked.success)onReceipt(checked.data);}catch{/* A diagnostic event must never block the image. */}
+        return;
+      }
       let payload: ImagePayload | undefined;
       try {
         payload = JSON.parse(event.data) as ImagePayload;

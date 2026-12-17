@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { ATLAS_FINAL_GPT,ATLAS_FINAL_SEEDREAM_55,ATLAS_FINAL_SEEDREAM_45 } from "@/lib/ek/atlas-final-artwork";
 import { imageSize } from "image-size";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
@@ -66,12 +67,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false,stencil=false) {
+async function render(kind: "region" | "refresh",stale=false,style="builtin:satellite",interpretation="natural",model?:string,invalid=false,stencil=false,receipt=false) {
   reserve.mockClear();
-  generate.mockReset().mockResolvedValue(new Response("mock artwork"));
+  generate.mockReset().mockResolvedValue(new Response(receipt?'event: image_generation.completed\ndata: {"type":"image_generation.completed","b64_json":"abcd"}\n\n':"mock artwork",{headers:{"Content-Type":receipt?"text/event-stream":"text/plain"}}));
   const region = kind === "region";
   const body = new FormData();
   body.set("kind", kind);
+  if(receipt)body.set("render_receipt","1");
   if(model)body.set("render_model",model);
   body.set("project_id", project.id);
   body.set("map_id", parent.id);
@@ -114,18 +116,22 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
     expect(generate).not.toHaveBeenCalled();
     return {prompt:"",guideBytes:new Uint8Array()};
   }
-  expect(result.status, await result.text()).toBe(200);
+  const responseText=await result.text();
+  expect(result.status,responseText).toBe(200);
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
   expect(refs).toHaveLength(2);
-  expect(refs[0].path).toBe(stencil?"island-stencil":"world-paint");
-  expect(refs[1].path).toBe("map-reference");
-  const guideBytes = new Uint8Array(await refs[0].image.arrayBuffer());
+  const artFirst=region&&style==="builtin:satellite"&&interpretation!=="precise"&&(!model||model===TENCENT_IMAGE_MODEL)&&!stencil;
+  const refIndex=artFirst?0:1,guideIndex=1-refIndex;
+  expect(refs[guideIndex].path).toBe(stencil?"island-stencil":"world-paint");
+  expect(refs[refIndex].path).toBe("map-reference");
+  const guideBytes = new Uint8Array(await refs[guideIndex].image.arrayBuffer());
   const guide = imageSize(guideBytes);
   expect(guide.type).toBe("png");
   expect(guide.width! / guide.height!).toBe(region ? 1 : 2);
-  expect(Buffer.from(await refs[1].image.arrayBuffer())).toEqual(source);
+  expect(Buffer.from(await refs[refIndex].image.arrayBuffer())).toEqual(source);
   if(!stencil)expect(prompt).toMatch(/forest/i);
+  if(receipt){const meta=JSON.parse(responseText.split("\n")[1].slice(6));expect(meta.prompt).toBe(prompt);expect(meta.references.map((r:{path:string})=>r.path)).toEqual(refs.map((r:{path:string})=>r.path));expect(meta.visibleMasks).toBeGreaterThan(0);expect(meta.writtenMaskRecords).toBeGreaterThan(0);expect(responseText).toContain("image_generation.completed");}
   return { prompt: prompt as string, guideBytes };
 }
 
@@ -166,10 +172,10 @@ it.each([undefined, ATLAS_FINAL_SEEDREAM_55])("protects a small unpainted island
   expect(Buffer.from(guideBytes).equals(encodeAtlasPng(1024,1024,pixels))).toBe(true);
 });
 
-it.each([undefined, ATLAS_FINAL_SEEDREAM_55])("keeps paint first and supplies the same island position for %s",async model=>{
+it.each([undefined, ATLAS_FINAL_SEEDREAM_55])("prioritizes photographic reference for Tencent and supplies the same island position for %s",async model=>{
   coast.island=true;
   const {prompt}=await render("region",false,"builtin:satellite","natural",model);
-  expect(prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
+  expect(prompt).toMatch(model?/Reference 1 is (?:the )?current paint/i:/Reference 1 is aligned prior satellite artwork/i);
   expect(prompt).toContain("6.25% of this crop");
   expect(prompt).toContain("[[0.4995,0.4995]]");
   expect(prompt).not.toMatch(/crystal|stencil|Excluded/i);
@@ -196,7 +202,7 @@ it.each(["refresh", "region"] as const)("softens the parchment %s guide without 
 
 it("keeps the original placement guide for a precise parchment request", async () => {
   const precise = await render("region", false, "builtin:parchment", "precise");
-  const satellite = await render("region");
+  const satellite = await render("region",false,"builtin:satellite","precise");
   expect(precise.prompt).not.toContain("translucent earth pigments");
   expect(precise.prompt).toContain('"bounds"');
   expect(Buffer.from(precise.guideBytes).equals(satellite.guideBytes)).toBe(true);
@@ -218,11 +224,23 @@ it.each(["region","refresh"] as const)("routes %s edits through the selected mod
     const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
     expect(generate.mock.calls[0][6]).toBe(model);
     expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
-    expect(prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
+    expect(prompt).toMatch(model?/Reference 1 is (?:the )?current paint/i:/Reference 1 is aligned prior satellite artwork/i);
     expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
     if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
     expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(model===ATLAS_FINAL_GPT?8000:3500);
   }
   for(const model of ["unsupported",ATLAS_FINAL_SEEDREAM_45])
     await render(kind,false,"builtin:satellite","natural",model,true);
+});
+
+it("uses the photographic reference first for Tencent and replaces literal purple mask swatches with natural terrain guidance",async()=>{
+  strokes=[paint("forest",.375),paint("corruption",.4)];
+  const {prompt,guideBytes}=await render("region",false,"builtin:satellite","natural",undefined,false,false,true);
+  expect(prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
+  expect(prompt).toContain("#625952 Corrupted lands");
+  expect(prompt).not.toContain("#7b3d9c");
+  expect(prompt).toContain("never flat purple or pink paint");
+  const precise=await render("region",false,"builtin:satellite","precise");
+  expect(precise.prompt).toContain("#7b3d9c Corrupted lands");
+  expect(Buffer.from(guideBytes).equals(precise.guideBytes)).toBe(false);
 });

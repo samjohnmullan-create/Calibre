@@ -1,3 +1,4 @@
+import {withAtlasRenderReceipt,writtenMaskRecords} from "../atlas-render-receipt";
 import { renderModels } from "../atlas-render-model";
 import { atlasRenderPrompt } from "./atlas-render-prompt";
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
@@ -81,6 +82,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if(requested.length&&(requested.length!==1||!selected||benchmarkModel||backgroundJob||artworkModel))
     return new Response("Choose a valid map renderer for this size.",{status:400});
   const renderModel=selected?.id;
+  let referenceArtworkFirst=false,visibleMaskCount=0;
   const editContext:Partial<Parameters<typeof atlasRenderPrompt>[0]>={};
   const { supabase } = caller;
   const { data: allowed, error: roleError } = await supabase.rpc("can_edit_project", { _project: projectId });
@@ -269,13 +271,17 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (terrainSource) {
     try {
       const { mapId, crop } = terrainSource;
-      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,styleRef==="builtin:satellite"&&str("interpretation")!=="precise"):null;
+      const naturalSatellite=styleRef==="builtin:satellite"&&str("interpretation")!=="precise";
+      const artworkFirst=naturalSatellite&&(kind==="region"||kind==="settlement")&&(!renderModel||renderModel===TENCENT_IMAGE_MODEL);
+      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,naturalSatellite,artworkFirst):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
         return new Response("The visible terrain paint changed. Reopen the area and check its guide before rendering.",{status:409});
       if(guide?.world){
         editContext.guide=guide.prompt;
         editContext.islands=guide.islands;
         maskGuide=guide.image;
+        referenceArtworkFirst=!!("artworkFirst" in guide&&guide.artworkFirst);
+        visibleMaskCount="visibleMasks" in guide?guide.visibleMasks??0:0;
         if(guide.islands)parts.unshift(guide.islands);
         if(guide.prompt)parts.unshift(guide.prompt);
       }
@@ -343,16 +349,19 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
             : {map:true,binary:true,atlasEdit:true});
       return await drawLandResponse(art,stream,renderModel);
     }
-    if(maskGuide)references.unshift(editContext.islands&&!editContext.guide
+    if(maskGuide){const maskRef=editContext.islands&&!editContext.guide
       ? {path:"island-stencil",label:"Registered crop land mask",image:maskGuide}
-      : {path:"world-paint",label:"Current registered terrain paint",image:maskGuide});
+      : {path:"world-paint",label:referenceArtworkFirst?"Terrain placement diagram only — do not copy its colours":"Current registered terrain paint",image:maskGuide};
+      if(referenceArtworkFirst)references.push(maskRef);else references.unshift(maskRef);
+    }
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
       renderModel&&renderModel!==TENCENT_IMAGE_MODEL
       ? {map:true,binary:!stream,atlasEdit:true}
       : (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});
-    if (stream) return result;
+    if (stream) return str("render_receipt")==="1"&&(kind==="region"||kind==="settlement")
+      ? withAtlasRenderReceipt(result,{model:renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,prompt,references:references.map(({path,label})=>({path,label})),visibleMasks:visibleMaskCount,writtenMaskRecords:writtenMaskRecords(prompt)}) : result;
     return Response.json({ data: [{ b64_json: Buffer.from(await result.arrayBuffer()).toString("base64") }] },
       { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
