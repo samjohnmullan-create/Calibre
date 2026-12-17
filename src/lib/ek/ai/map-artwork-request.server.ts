@@ -21,7 +21,7 @@ const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048
 const MAX_IMAGE = 12 * 1024 * 1024;
 
 import {activeVisual} from "../atlas-visual-revisions";
-import { worldMaskGuide } from "./atlas-world-mask-guide.server";
+import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, verifiedDetailSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-scale";
@@ -56,6 +56,11 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if(kind==="coastline-study")return new Response("AI silhouette generation has been retired because it could reproduce Earth. Refresh Atlas and choose the free original coastline generator.",{status:410});
   const refresh=kind==="refresh";
   const drawing=kind==="draw-land";
+  const parchment = styleRef === "builtin:parchment" && str("interpretation") !== "precise" &&
+    (refresh || kind === "region" || kind === "settlement");
+  const terrainEdges = parchment
+    ? PARCHMENT_WASH + " Retain unrelated terrain beyond the transitions."
+    : refresh ? "Preserve unpainted areas." : "Preserve unpainted terrain.";
   const worldMap = kind === "world" || kind === "sketch" || refresh;
   const globeMap = worldMap && isGlobeMapSize(size);
   if (drawing ? (size !== ATLAS_FINAL_GPT_SIZE || benchmarkModel || artworkModel || backgroundJob)
@@ -176,7 +181,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (patch.crop) terrainSource = { mapId: map.id, crop: patch.crop };
   } else if(refresh){
     image=await mapReference(form.get("image"));if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
-    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. Preserve unpainted areas. Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
+    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. " +
+      terrainEdges + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await mapReference(form.get("image"));
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
@@ -220,7 +226,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       catch{return new Response("A settlement pin, its lore or the map scale changed. Reopen this area before generating.",{status:409});}
     }
     parts.push(
-      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. Preserve unpainted terrain. Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
+      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. " +
+      terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,terrainSource?.crop?mapScalePrompt("region",verifiedSpan,pixels):""].join(" "),
       !terrainSource?.crop && placeName && "Area name for context only: "+placeName,
@@ -242,7 +249,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if (terrainSource) {
     try {
       const { mapId, crop } = terrainSource;
-      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop):null;
+      const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
         return new Response("The visible terrain paint changed. Reopen the area and check its guide before rendering.",{status:409});
       if(guide?.world){maskGuide=guide.image;if(guide.prompt)parts.unshift(guide.prompt);}

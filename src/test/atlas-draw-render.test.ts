@@ -294,6 +294,8 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   const sent = JSON.parse(provider.mock.calls[0][1].body);
   expect(sent).toMatchObject({ model: ATLAS_FINAL_GPT, size: "3840x1920", quality: "max" });
   expect(sent.prompt).toContain("NATURAL INTERPRETATION");
+  expect(sent.prompt).toContain("translucent earth pigments");
+  expect(Buffer.byteLength(sent.prompt, "utf8")).toBeLessThanOrEqual(8000);
   expect(sent.prompt).not.toContain("Keep each feature inside its exact brush footprint");
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.mountain);
   expect(sent.prompt).toContain(DRAW_BRUSH_COLOURS.redsand + " = wind-rippled red sand");
@@ -375,11 +377,11 @@ it("keeps natural mountain and forest artwork intact while preserving beach and 
   ]);
 });
 
-it("offers precise footprint rendering but uses an expressive satellite palette by default", async () => {
+it.each(["builtin:satellite", "builtin:parchment"])("keeps exact footprints for precise %s drawing", async styleRef => {
   const req = request();
   const db = (await clientFromRequest(req))!.supabase;
   const form = await req.formData();
-  form.set("style_ref", "builtin:satellite");
+  form.set("style_ref", styleRef);
   form.set("interpretation", "precise");
   const prepared = await prepareDrawLand(db, projectId, (key) => String(form.get(key) ?? ""));
   if (prepared instanceof Response) throw Error(await prepared.text());
@@ -387,6 +389,10 @@ it("offers precise footprint rendering but uses an expressive satellite palette 
   expect(prepared.prompt).toContain("PRECISE PAINTING");
   expect(prepared.prompt).toContain("Keep each feature inside its exact brush footprint");
   expect(prepared.prompt).not.toContain("NATURAL INTERPRETATION");
+  expect(prepared.prompt).not.toContain("translucent earth pigments");
+});
+
+it("uses an expressive satellite palette by default", () => {
   const rules = builtinStyle("builtin:satellite")!.rules;
   expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).toContain("not literal paint swatches");
   expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).not.toContain("MUST use this palette");

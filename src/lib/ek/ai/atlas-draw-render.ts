@@ -184,7 +184,8 @@ export async function renderDrawLand(
     // land.ring. Never provide surrounding islands as style or terrain cues.
     guide.fillStyle = "#235e7c";
     guide.fillRect(0, 0, 2048, 1024);
-    paintPhysicalGuide(guide, renderLand, physical, map.span_km);
+    const parchmentWash = interpretation === "natural" && (map.style_ref || DEFAULT_STYLE_REF) === "builtin:parchment";
+    paintPhysicalGuide(guide, renderLand, physical, map.span_km, parchmentWash);
     if (physical.elevation) form.set("relief_guide", "1");
     if (physical.water) form.set("water_guide", "1");
     const blob = await new Promise<Blob | null>((resolve) =>

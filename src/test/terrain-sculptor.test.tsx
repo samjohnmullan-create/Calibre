@@ -91,6 +91,33 @@ function setup(overrides: Partial<SculptSource> = {}) {
   return { canvas, elevation, pointer, tap, source, refresh, onSave, onClose };
 }
 
+it("changes grid intervals with zoom while keeping the brush size independent of the camera", () => {
+  const { canvas } = setup();
+  const grid = button("Scale grid");
+  const radius = screen.getByRole("slider", { name: "Radius" });
+  expect(grid).toHaveAttribute("aria-pressed", "true");
+  expect(grid).toHaveTextContent("1 km × 1 km");
+  expect(radius).toHaveAttribute("aria-valuetext", "1.25 km");
+  click("Zoom in");
+  expect(grid).toHaveTextContent("500 m × 500 m");
+  expect(radius).toHaveAttribute("aria-valuetext", "1.25 km");
+  expect(canvas.querySelector("[data-paint-grid]")).not.toBeNull();
+  click("Scale grid");
+  expect(canvas.querySelector("[data-paint-grid]")).toBeNull();
+  expect(button(save)).toBeDisabled();
+  click("Water");
+  expect(screen.getByText(/250 m wide/)).toBeVisible();
+  click("River");
+  expect(screen.getByText(/40 m wide/)).toBeVisible();
+  expect(button("Scale grid")).toHaveAttribute("aria-pressed", "false");
+});
+
+it("does not invent a physical scale for uncalibrated terrain", () => {
+  const { canvas } = setup({ spanKm: null });
+  expect(canvas.querySelector("[data-paint-grid]")).toBeNull();
+  expect(screen.getByRole("slider", { name: "Radius" })).toHaveAttribute("aria-valuetext", "10 cells");
+});
+
 it("previews a drag live, undoes the entire stroke in one step and saves its restored height profile", async () => {
   const { elevation, pointer, source, onSave, onClose } = setup();
   pointer("move", 15);
@@ -201,6 +228,7 @@ it("keeps the 3D preview read-only for touch and keyboard input", () => {
   const { canvas, elevation, pointer } = setup();
   click("3D");
   expect(elevation).toHaveTextContent("3D preview");
+  expect(canvas.querySelector("[data-paint-grid]")).toBeNull();
   pointer("down", 39);
   pointer("move", 45);
   pointer("up", 45);
@@ -208,6 +236,7 @@ it("keeps the 3D preview read-only for touch and keyboard input", () => {
   expect(button(undo)).toBeDisabled();
   expect(button(save)).toBeDisabled();
   click("Return to editing");
+  expect(canvas.querySelector("[data-paint-grid]")).not.toBeNull();
   fireEvent.keyDown(canvas, { key: " " });
   expect(button(undo)).toBeEnabled();
 });
@@ -312,6 +341,7 @@ it("sizes each painted river, extends with taps, and undoes a slider drag in one
   click("River");
   const size = screen.getByRole("slider", { name: "River size" });
   fireEvent.change(size, { target: { value: "1.2" } });
+  expect(screen.getByText(/60 m wide/)).toBeVisible();
   pointer("down", 10);
   pointer("up", 22);
   pointer("down", 22);

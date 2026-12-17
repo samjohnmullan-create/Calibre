@@ -129,6 +129,7 @@ export function paintPhysicalGuide(
   land: DrawLand,
   physical: Physical,
   spanKm: number | null,
+  parchmentWash = false,
 ) {
   const { x, y, span } = drawFrame(land);
   const width = guide.canvas.width / span,
@@ -139,7 +140,7 @@ export function paintPhysicalGuide(
     guide.translate(-x * width, -y * height);
     const { elevation, water } = physical;
     if (!elevation && !water) {
-      paintLandGuide(guide, land, width, height);
+      paintLandGuide(guide, land, width, height, DRAW_LAND_FILL, parchmentWash);
       return;
     }
     base = surface(1024, 512);
@@ -168,7 +169,7 @@ export function paintPhysicalGuide(
       e: x * width,
       f: y * height,
     });
-    paintLandGuide(guide, land, width, height, texture);
+    paintLandGuide(guide, land, width, height, texture, parchmentWash);
     // Hydrology is an independent authoritative layer, not an underpainting.
     // A later land-cover brush (including erase) must not hide a saved river.
     if (water) {

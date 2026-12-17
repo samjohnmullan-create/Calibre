@@ -4,6 +4,9 @@ import {Dialog,DialogContent,DialogTitle,DialogDescription} from "@/components/u
 import {Button} from "@/components/ui/button";
 import {MapViewport,type ViewportApi} from "./MapViewport";
 import {SandyCoastPreview} from "./SandyCoastPreview";
+import {paintDistance,paintGrid} from "@/lib/ek/atlas-paint-scale";
+import {MaskFootprint} from "./MaskFootprint";
+import {PaintGridLines} from "./PaintGridLines";
 import {WorldMaskOverlay} from "./WorldMaskOverlay";
 import {ChartedLand} from "./DrawWorld";
 import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,MAX_WORLD_MASK_BATCH,orderWorldMasks,worldMaskType,worldMasks,worldMaskLore,maskEllipse,maskHit,maskSurfaceAt,maskSurfaceAnchor,worldMaskSurface,type WorldMaskCoast,type WorldMask,type WorldMaskType,type WorldMaskGroup,type WorldMaskStyle} from "@/lib/ek/atlas-world-masks";
@@ -16,12 +19,16 @@ import type {Feature,MapRow,Layer,LoreEntry} from "@/lib/ek/api";
 import type {Pt} from "@/lib/ek/geometry";
 import type {CameraCentre} from "@/lib/ek/atlas-camera";
 
-type Props={coast:WorldMaskCoast|null;coastLoading:boolean;coastError?:boolean;waterUnder?:ReactNode;map:MapRow;imageUrl:string;originalUrl?:string|null;features:Feature[];layers:Layer[];lore:LoreEntry[];initialGroup:WorldMaskGroup;initialCamera?:CameraCentre|null;onClose:()=>void;onLand:()=>void;onSculpt:()=>void;onRiver:()=>void;onLake:()=>void;onRender:()=>void};
+type Props={spanKm?:number|null;coast:WorldMaskCoast|null;coastLoading:boolean;coastError?:boolean;waterUnder?:ReactNode;map:MapRow;imageUrl:string;originalUrl?:string|null;features:Feature[];layers:Layer[];lore:LoreEntry[];initialGroup:WorldMaskGroup;initialCamera?:CameraCentre|null;onClose:()=>void;onLand:()=>void;onSculpt:()=>void;onRiver:()=>void;onLake:()=>void;onRender:()=>void};
 const limit=(p:Pt):Pt=>[Math.max(0,Math.min(1,p[0])),Math.max(0,Math.min(1,p[1]))];
 const inside=(p:Pt)=>p.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
 
-export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,imageUrl,originalUrl,features,layers,lore,initialGroup,initialCamera,onClose,onLand,onSculpt,onRiver,onLake,onRender}:Props){
+export function WorldMaskStudio({spanKm,coast,coastLoading,coastError,waterUnder,map,imageUrl,originalUrl,features,layers,lore,initialGroup,initialCamera,onClose,onLand,onSculpt,onRiver,onLake,onRender}:Props){
  const qc=useQueryClient(),api=useRef<ViewportApi>(null),W=map.width??1,H=map.height??1;
+ const [showGrid,setShowGrid]=useState(true),[zoom,setZoom]=useState(0);
+ const span=Number(spanKm??map.span_km),calibrated=Number.isFinite(span)&&span>0;
+ const grid=showGrid?paintGrid(calibrated?span:100,W*zoom):null;
+ const diameter=span*Math.min(W,H)/W;
  const [group,setGroup]=useState(initialGroup),[type,setType]=useState<WorldMaskType>(()=>WORLD_MASK_TYPES.find(t=>t[1]===initialGroup)![0]);
  const [tool,setTool]=useState<"brush"|"area"|"pan"|"select">("brush"),[width,setWidth]=useState(.04),[strength,setStrength]=useState(100),[feather,setFeather]=useState(40);
  const [loreId,setLoreId]=useState<string|null>(null),[name,setName]=useState(""),[all,setAll]=useState(true),[selected,setSelected]=useState<string|null>(null);
@@ -118,11 +125,18 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
   try{await removeWorldMask(qc,map,picked.id);setSelected(null);}catch(e){setError(e instanceof Error?e.message:"Could not remove the mask.");}finally{saving.current=false;setBusy(false);}
  }
  const temporary:WorldMask|null=points.length?{...(live.current??{id:"draft-line",meta:meta(tool==="area"&&points.length>=3?"area":"brush"),name:label,loreId,sort:Number.MAX_SAFE_INTEGER,layerId:null}),geometry:points.length===1?maskEllipse(points[0],width,W,H):points,meta:meta(points.length===1||tool==="area"&&points.length>=3?"area":"brush"),sort:Number.MAX_SAFE_INTEGER}:null;
+ // Only the current mask is measured. A polygon has no footprint until its third corner.
+ const last=pending.at(-1);
+ const measured=temporary
+  ? tool==="area"&&points.length<3?null:temporary
+  : picked??(last?.meta.type===type&&(tool==="brush"||tool==="area")?last:null);
  const instruction=coastLoading?"Reading registered geography…":coastError?"Could not read registered geography. Reopen to retry.":blocked?"Register the coastline with Land & Ocean.":full?"Save changes to keep painting.":previewSand?shoreNote||"Preparing shoreline…":tool==="brush"&&type==="coastal-sand"?"Paint across the coast, then tap Preview shore":tool==="brush"?"Paint freely · pinch to zoom":tool==="area"?"Tap corners, then Finish area":tool==="select"?"Tap a mask to inspect or edit":"Drag or pinch to navigate";
  const switchTool=(t:typeof tool)=>{if(!readyToSwitch())return;setTool(t);setSelected(null);setError("");};
  return <Dialog open onOpenChange={v=>{if(!v)void saveBatch(onClose);}}>
   <DialogContent className="flex h-[99dvh] max-h-[100dvh] w-screen max-w-none min-h-0 flex-col gap-0 overflow-hidden p-0" style={{width:"100vw",maxWidth:"100vw"}}>
-   <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2 pr-12"><DialogTitle className="min-w-0 flex-1 truncate text-base">World terrain · {map.name}</DialogTitle><DialogDescription className="sr-only">Paint continuous terrain masks and link existing world lore.</DialogDescription><Button variant="outline" size="sm" disabled={busy} onClick={()=>void saveBatch(onRender)}>Render</Button></header>
+   <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2 pr-12"><DialogTitle className="min-w-0 flex-1 truncate text-base">World terrain · {map.name}</DialogTitle><DialogDescription className="sr-only">Paint continuous terrain masks and link existing world lore.</DialogDescription>
+    <Button variant={showGrid?"secondary":"outline"} size="sm" aria-pressed={showGrid} aria-label="Scale grid" className="min-h-9 shrink-0" onClick={()=>setShowGrid(v=>!v)}>Grid</Button>
+    <Button variant="outline" size="sm" disabled={busy} onClick={()=>void saveBatch(onRender)}>Render</Button></header>
    <nav aria-label="World terrain categories" className="flex shrink-0 gap-1 overflow-x-auto border-b p-1.5">{WORLD_MASK_GROUPS.map(g=><Button key={g.id} size="sm" variant={group===g.id?"secondary":"ghost"} className="min-h-10 shrink-0" aria-pressed={group===g.id} onClick={()=>changeGroup(g.id)} disabled={busy||unfinished}>{g.label}</Button>)}</nav>
    <div className="shrink-0 space-y-1.5 border-b p-2">
     <div role="group" aria-label="Terrain paint palette" className="flex gap-1.5 overflow-x-auto pb-1">{WORLD_MASK_TYPES.filter(t=>t[1]===group).map(t=><button key={t[0]} type="button" aria-pressed={type===t[0]} disabled={busy||unfinished} onClick={()=>chooseType(t[0])} className={"flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium "+(type===t[0]?"border-primary bg-accent ring-1 ring-primary":"bg-background")}><span className="size-4 shrink-0 rounded border" style={{background:t[3]}}/>{t[2]}</button>)}</div>
@@ -132,7 +146,7 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
      <Button size="sm" variant="ghost" className="shrink-0" onClick={()=>api.current?.fit()}>Fit</Button>
     </div>
     <div className="flex items-center gap-2 text-xs">
-     <label className="flex min-w-0 flex-1 items-center gap-2"><span>Size</span><input aria-label="Brush size" className="min-w-12 flex-1" type="range" min={2} max={250} value={Math.round(width*1000)} disabled={busy||unfinished} onChange={e=>setWidth(Number(e.target.value)/1000)}/><span className="w-10 text-right tabular-nums">{(width*100).toFixed(1)}%</span></label>
+     <label className="flex min-w-0 flex-1 items-center gap-2"><span>Size</span><input aria-label="Brush size" aria-valuetext={calibrated?paintDistance(width*diameter):undefined} className="min-w-12 w-0 flex-1" type="range" min={2} max={250} value={Math.round(width*1000)} disabled={busy||unfinished} onChange={e=>setWidth(Number(e.target.value)/1000)}/><span className="shrink-0 text-right tabular-nums">{calibrated?paintDistance(width*diameter):(width*100).toFixed(1)+"%"}</span></label>
      <span className="shrink-0 text-muted-foreground">{surfaceLabel}</span>
     </div>
     <div className="flex gap-1 overflow-x-auto text-xs">
@@ -144,10 +158,18 @@ export function WorldMaskStudio({coast,coastLoading,coastError,waterUnder,map,im
     </div>
    </div>
    <div className="relative min-h-0 flex-1">
-    <MapViewport ref={api} imageUrl={imageUrl} W={W} H={H} initialCamera={initialCamera} singleTapMode cursor={tool==="pan"?"grab":"crosshair"} onTap={addPoint} onObjectStart={brushStart} onObjectMove={brushMove} onObjectEnd={brushEnd} onObjectCancel={cancelStroke}
+    <MapViewport ref={api} onViewChange={v=>setZoom(v.k)} imageUrl={imageUrl} W={W} H={H} initialCamera={initialCamera} singleTapMode cursor={tool==="pan"?"grab":"crosshair"} onTap={addPoint} onObjectStart={brushStart} onObjectMove={brushMove} onObjectEnd={brushEnd} onObjectCancel={cancelStroke}
      under={<>{isBlankWorld(map)&&<ChartedLand originalUrl={originalUrl} features={features.filter(isDrawn)} rendered={activeVisual(map)?.terrain}/>}{waterUnder}{previewSand&&coast&&<SandyCoastPreview coast={coast} masks={combined} width={W} height={H} spanKm={map.span_km} onResult={setShoreNote}/>}</>}
-     overlay={previewSand?null:<WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>}/>
+     overlay={previewSand?null:<><WorldMaskOverlay coast={coast} masks={[...combined,...(temporary?[temporary]:[])]} active={group} selected={selected} all={all}/>
+      <PaintGridLines width={W} height={H} grid={grid}/></>}/>
     <p className="pointer-events-none absolute inset-x-2 top-2 mx-auto w-fit rounded bg-background/90 p-2 text-center text-xs shadow">{instruction}</p>
+    {!previewSand&&<div className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] rounded-md bg-black/75 text-[11px] leading-4 tabular-nums text-white">
+     {grid&&<div className="px-2 py-1">{calibrated?"Square "+grid.label+" · equator":"Square "+grid.sideKm+"% of map width · Set Map width for km"}</div>}
+     {calibrated&&measured&&<div className="px-2 pb-1 first:pt-1 empty:hidden">
+      <MaskFootprint key={measured.id} mask={measured} coast={coast} width={W} height={H} spanKm={span} drawing={!!temporary}
+       label={temporary?"Drawing":picked?"Selected":"Last"}/>
+     </div>}
+    </div>}
    </div>
    <footer className="shrink-0 border-t bg-background p-2 space-y-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
     {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}

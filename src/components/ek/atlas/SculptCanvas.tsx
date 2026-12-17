@@ -10,11 +10,13 @@ import {
 } from "react";
 import { Box, Hand, Maximize, Minus, Plus, Scan } from "lucide-react";
 import type { Pt } from "@/lib/ek/geometry";
+import { paintGrid } from "@/lib/ek/atlas-paint-scale";
 import { placementShade } from "@/lib/ek/placement-relief";
 import { sculptStroke, type SculptBrush } from "@/lib/ek/sculpt-brush";
 import { sculptRelief } from "@/lib/ek/sculpt-relief";
 import { Button } from "@/components/ui/button";
 import { MAX_PIXEL_ZOOM, type View, type ViewportApi } from "./MapViewport";
+import { PaintGridLines } from "./PaintGridLines";
 import { WaterPattern } from "./PaintedWater";
 import { startsNewRiver } from "./RiverDrawing";
 
@@ -47,6 +49,7 @@ type Gesture = BrushGesture | RiverGesture;
 const tapSlop = 5;
 type Props = {
   surface?: SculptSurface;
+  spanKm?: number | null;
   land: Uint8Array;
   field: Float32Array;
   width: number;
@@ -84,6 +87,7 @@ function navigateMap(api: ViewportApi | null, ratio: number, from: Pt, to: Pt = 
 
 export function SculptCanvas({
   surface,
+  spanKm,
   land,
   field,
   width,
@@ -108,6 +112,7 @@ export function SculptCanvas({
   const [line, setLine] = useState<Pt[]>([]);
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [moveMode, setPan] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
   const pan = (review && !riverInput) || moveMode;
   useEffect(() => {
     setPan(false);
@@ -181,6 +186,7 @@ export function SculptCanvas({
   const left = map?.view?.x ?? frame.w / 2 - camera.cx * w,
     top = map?.view?.y ?? frame.h / 2 - camera.cy * h;
   const ready = !map || !!map.view;
+  const grid = ready && !tilt ? paintGrid(spanKm, w) : null;
   function nav(ratio: number, from: Pt = [frame.w / 2, frame.h / 2], to: Pt = from) {
     if (mapApi) return navigateMap(mapApi.current, ratio, from, to);
     setCamera((last) => {
@@ -421,7 +427,7 @@ export function SculptCanvas({
       className={
         surface
           ? "pointer-events-auto absolute inset-0 z-[15]"
-          : "flex min-h-0 min-w-0 flex-1 flex-col bg-muted/30"
+          : "relative flex min-h-0 min-w-0 flex-1 flex-col bg-muted/30"
       }
     >
       <div
@@ -568,6 +574,7 @@ export function SculptCanvas({
               {lakes.map((body, i) => (
                 <polygon key={i} points={coords(body.pts)} fill={lakePaint} />
               ))}
+              {showGrid && grid && <PaintGridLines width={W} height={H} grid={grid} />}
               {visibleRivers.map((r, i) => (
                 <polyline
                   key={i}
@@ -702,6 +709,21 @@ export function SculptCanvas({
           </p>
         )}
       </div>
+      {grid && !error && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label="Scale grid"
+          aria-pressed={showGrid}
+          aria-description={`Each square measures ${grid.label} at map scale.`}
+          className="absolute bottom-2 left-2 z-10 h-10 gap-1.5 bg-background/95 px-2 text-xs tabular-nums shadow"
+          disabled={disabled || !!gesture.current}
+          onClick={() => setShowGrid((v) => !v)}
+        >
+          Grid{showGrid && <span>· {grid.label}</span>}
+        </Button>
+      )}
     </div>
   );
 }
