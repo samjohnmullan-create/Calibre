@@ -51,7 +51,8 @@ describe("painted sandy shoreline",()=>{
   expect(render([delta,sand]).count).toBe(0);
   expect(render([delta,{...sand,sort:3}]).count).toBeGreaterThan(0);
   const weak=render([{...sand,meta:{...sand.meta,strength:25}}]);
-  expect(weak.alpha(255,128)).toBeCloseTo(render([sand]).alpha(255,128)/4,0);
+  // Round once at the final 8-bit alpha, as the canvas does.
+  expect(weak.alpha(255,128)).toBe(Math.round(255*.95*.25));
   expect(render([{...sand,geometry:[[.25,.2],[.25,.8]]}]).count).toBe(0);
  });
  it("ignores an artificial frame edge and a wide pen just outside a registered crop",()=>{
