@@ -1,3 +1,4 @@
+import {assertNoProtectedZones} from "@/lib/ek/atlas-blueprint-store";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -74,6 +75,7 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
     setBefore(false);
     setLoaded(false);
     try {
+      await assertNoProtectedZones(map);
       setPreview(await previewRestoredOcean(map, parent, maps));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read the parent coastline.");
@@ -104,6 +106,7 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
         await qc.invalidateQueries({ queryKey: qk.maps(map.project_id) });
         return;
       }
+      await assertNoProtectedZones(map);
       const shown = activeVisual(map);
       await saveVisualArtwork(
         map,

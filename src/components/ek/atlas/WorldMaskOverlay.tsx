@@ -5,11 +5,11 @@ import {bbox} from "@/lib/ek/geometry";
 export function WorldMaskOverlay({masks,coast,active,selected,all=true}:{masks:WorldMask[];coast:WorldMaskCoast|null;active?:WorldMaskGroup;selected?:string|null;all?:boolean}){
  const {W,H,k}=useViewport(),prefix=useId().replace(/:/g,""),step=8/Math.max(k,.001);
  const types=[...new Set(masks.map(m=>m.meta.type))];
- const ring=(pts:WorldMaskCoast["landmasses"][number])=>pts.map(p=>p[0]*W+","+p[1]*H).join(" ");
+ const ring=(pts:NonNullable<WorldMaskCoast["landmasses"]>[number])=>pts.map(p=>p[0]*W+","+p[1]*H).join(" ");
  return <g pointerEvents="none">
   <defs>
    <clipPath id={prefix+"clip"}><rect width={W} height={H}/></clipPath>
-   {coast&&<><mask id={prefix+"land"} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="black"/>{coast.landmasses.map((r,i)=><polygon key={i} points={ring(r)} fill="white"/>)}{coast.lakes.map((l,i)=><polygon key={i} points={ring(l.pts)} fill="black"/>)}{coast.rivers?.filter(r=>r.width).map((r,i)=><polyline key={i} points={ring(r.pts)} fill="none" stroke="black" strokeWidth={r.width!*H} strokeLinecap="round" strokeLinejoin="round"/>)}</mask><mask id={prefix+"ocean"} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="white"/>{coast.landmasses.map((r,i)=><polygon key={i} points={ring(r)} fill="black"/>)}</mask></>}
+   {coast&&<><mask id={prefix+"land"} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="black"/>{(coast.landmasses??[]).map((r,i)=><polygon key={i} points={ring(r)} fill="white"/>)}{coast.lakes.map((l,i)=><polygon key={i} points={ring(l.pts)} fill="black"/>)}{coast.rivers?.filter(r=>r.width).map((r,i)=><polyline key={i} points={ring(r.pts)} fill="none" stroke="black" strokeWidth={r.width!*H} strokeLinecap="round" strokeLinejoin="round"/>)}</mask><mask id={prefix+"ocean"} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}><rect width={W} height={H} fill="white"/>{(coast.landmasses??[]).map((r,i)=><polygon key={i} points={ring(r)} fill="black"/>)}</mask></>}
    {types.map(id=>{const c=worldMaskType(id)![3];return <pattern key={id} id={prefix+id} patternUnits="userSpaceOnUse" width={step} height={step} patternTransform="rotate(45)"><rect width={step} height={step} fill={c}/><path d={"M0 0V"+step} stroke="white" strokeOpacity=".46" strokeWidth={1.5/Math.max(k,.001)}/></pattern>})}
   </defs>
   <g clipPath={"url(#"+prefix+"clip)"}>

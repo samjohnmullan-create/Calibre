@@ -1,3 +1,6 @@
+import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
+import {blueprintPrompt,projectZones,resolveZone,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import {PhysicalContributionReview} from "./PhysicalContributionReview";
 import {childSyncStatus,pendingDescendantUpdates,childCoversOutline} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "./RenderModelPicker";
@@ -87,9 +90,20 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  const registeredWidth=spanOf(current.id,maps)??current.span_km??physical.data?.plan?.spanKm;
  const satellite=current.style_ref==="builtin:satellite";
 
+ const blueprint=useBlueprint(current);
+ const zoneFeatures=(features.data??[]).filter(f=>!f.is_secret&&(!f.layer_id||(layers.data??[]).some(l=>l.id===f.layer_id&&l.visible&&l.category!=="fog")));
+ const ownZones=(blueprint.data?.zones??[]).map(z=>resolveZone(z,zoneFeatures,lore,current,registeredWidth)).filter((z):z is RenderZone=>!!z);
+ const childBlueprints=useQuery({queryKey:["atlas-child-blueprints",current.id,chosen.map(c=>[c.id,c.updated_at,c.transform])],enabled:chosen.length>0&&calibrated,queryFn:async()=>Promise.all(chosen.map(async c=>({id:c.id,doc:await readBlueprint(c),features:await qc.fetchQuery({...featuresQuery(c.id),staleTime:0})}))),staleTime:0,retry:1});
+ const offered=calibrated?(childBlueprints.data??[]).flatMap(item=>{const c=chosen.find(c=>c.id===item.id),tf=c&&validMapTransform(c.transform);if(!c||!tf)return [];return projectZones(item.doc.zones.map(z=>resolveZone(z,item.features.filter(f=>!f.is_secret&&(!f.layer_id||(layers.data??[]).some(l=>l.id===f.layer_id&&l.visible&&l.category!=="fog"))),lore,c,spanOf(c.id,maps))).filter((z):z is RenderZone=>!!z&&z.kind!=="settlement"),tf);}):[];
+ const instructions=[...ownZones,...offered];
+ const zoneBrief=blueprintPrompt(blueprint.data?.brief??"",instructions,current.scale,registeredWidth);
+ const blueprintReady=!!blueprint.data&&!blueprint.isPending&&!blueprint.isError;
+ const childBlueprintReady=!chosen.length||!calibrated||!!childBlueprints.data&&!childBlueprints.isError&&!childBlueprints.isPending;
+ const locked=(blueprint.data?.zones??[]).filter(z=>z.locked||z.kind==="protected").map(z=>ownZones.find(r=>r.id===z.id)?.geometry??z.geometry);
+ async function checkBlueprints(checkChildren:boolean){if(JSON.stringify(await readBlueprint(current))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Reopen the preview.");if(checkChildren)for(const c of chosen){const item=(childBlueprints.data??[]).find(b=>b.id===c.id);if(!item||JSON.stringify(await readBlueprint(c))!==JSON.stringify(item.doc))throw Error("Child render instructions changed. Reopen the preview.");}}
  const worldWidth=world?scaleWidthKm("world",registeredWidth):null,requestPixels=size?Number(size.split("x")[0]):null;
  const layerBasis=JSON.stringify((layers.data??[]).map(l=>[l.id,l.category,l.visible]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
- const snapshot=JSON.stringify([current.id,current.image_path,displayArtworkPath(current),current.updated_at,satellite,parchment,renderModel,registeredWidth,featureBasis,layerBasis,plan,physical.data?.elevation,world?masks.map(m=>[m.id,m.meta,m.loreId]):null,chosen.map(c=>[c.id,c.updated_at,c.image_path,c.transform])]);
+ const snapshot=JSON.stringify([current.id,current.image_path,displayArtworkPath(current),current.updated_at,satellite,parchment,renderModel,registeredWidth,featureBasis,layerBasis,blueprint.data,childBlueprints.data?.map(x=>[x.id,x.doc,x.features.map(f=>[f.id,f.updated_at])]),zoneBrief,plan,physical.data?.elevation,world?masks.map(m=>[m.id,m.meta,m.loreId]):null,chosen.map(c=>[c.id,c.updated_at,c.image_path,c.transform])]);
  useEffect(()=>{setPreview(null);setCheck(null);setApproved(false);setError("");},[snapshot]);
  async function compose(includeChildren=true,includeDraftLand=true){
   if(!active.data||!original.data)throw Error("Map images are unavailable.");
@@ -116,24 +130,26 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
   setMix(1);
  }
  async function previewParchment(){
-  if(busy||!parchment||!maskReady||physical.isPending||physical.isError||!plan?.landmasses?.length||!active.data)return;
+  if(busy||!blueprintReady||!parchment||!maskReady||physical.isPending||physical.isError||!plan?.landmasses?.length||!active.data)return;
   setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);setKind("terrain");
   try{
    // Work directly from the displayed revision. Leave unrendered drawings,
    // child selections and water repairs for their own explicit actions.
-   const updated=await blendParchment(active.data,plan);
+   await checkBlueprints(false);
+   const updated=await protectZoneArtwork(await blendParchment(active.data,plan),active.data,locked);
    if(updated===active.data)throw Error("No parchment colour was found on the registered land. Render the terrain first.");
    await reviewCandidate(updated,null);
   }catch(e){setError(e instanceof Error?e.message:"Parchment preview failed.");}finally{setBusy(false);}
  }
  async function render(regenerate:boolean,repair=false,previewSatellite=false){
   const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks,polarSettings:physical.data?.plan?.polarSettings,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
-  if(busy||!maskReady||physical.isPending||physical.isError||(!repair&&chosen.length!==selected.length)||!active.data||!original.data||world&&!plan)return;
-  if(regenerate&&(!size||!compatible||!calibrated||guide.error)||repair&&!world)return;
+  if(busy||!blueprintReady||!maskReady||physical.isPending||physical.isError||(!repair&&chosen.length!==selected.length)||!active.data||!original.data||world&&!plan)return;
+  if(regenerate&&(!childBlueprintReady||zoneBrief.length>12000||!size||!compatible||!calibrated||guide.error)||repair&&!world)return;
   setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);
   try{
    // Only registered land may receive AI or child artwork. Generate the
    // ocean reference from the immutable source before any paid request.
+   await checkBlueprints(regenerate);
    const cleanWater=world?await worldOceanReference(original.data,plan!,masks):null;
    let p=await compose(!repair,!repair);
    setKind(repair?"terrain":regenerate?"regenerated":"blend");
@@ -148,8 +164,8 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
       ?await applySandyCoast(p.updated,masks,coast,{satellite:true,spanKm:registeredWidth})
       :p.updated;
     const reference=await refreshOceanReference(current,maps,artwork,plan);
-    const ref=await cropRegion(reference.art,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[]});
-    const form=new FormData();form.set("project_id",current.project_id);form.set("kind","refresh");if(renderModel)form.set("render_model",renderModel);if(world){form.set("world_masks","1");form.set("paint_signature",guide.paint?.signature??"empty");}form.set("map_id",current.id);form.set("basis_image_path",current.image_path!);form.set("style_ref",current.style_ref??DEFAULT_STYLE_REF);form.set("size",size!);form.set("brief",(parchment?"Unify the map with fine sepia penwork and translucent earth-colour washes at this scale. Let terrain follow the relief, with irregular transitions around the painted zones. Preserve registered geography and landmarks. ":world?"Render a vivid, realistic, coherent orbital map from the author’s world terrain masks. Interpret material boundaries naturally, while preserving exact established geography. ":"Unify the parent artwork and reviewed child details at the parent scale. Preserve all established positions and physical geography. ")+(plan?"Cyan lines are accepted coastline and water guides, not visible artwork.":""));form.append("image",ref.file);
+    const ref=await cropRegion(reference.art,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[],zones:zoneGuideRings(instructions)});
+    const form=new FormData();form.set("project_id",current.project_id);form.set("kind","refresh");if(renderModel)form.set("render_model",renderModel);if(world){form.set("world_masks","1");form.set("paint_signature",guide.paint?.signature??"empty");}form.set("map_id",current.id);form.set("basis_image_path",current.image_path!);form.set("style_ref",current.style_ref??DEFAULT_STYLE_REF);form.set("size",size!);form.set("brief",(parchment?"Unify the map with fine sepia penwork and translucent earth-colour washes at this scale. Let terrain follow the relief, with irregular transitions around the painted zones. Preserve registered geography and landmarks. ":world?"Render a vivid, realistic, coherent orbital map from the author’s world terrain masks. Interpret material boundaries naturally, while preserving exact established geography. ":"Unify the parent artwork and reviewed child details at the parent scale. Preserve all established positions and physical geography. ")+(plan?"Cyan lines are accepted coastline and water guides, not visible artwork.":""));if(zoneBrief)form.set("zone_brief",zoneBrief);form.append("image",ref.file);
     let result:string|undefined;
     await generateMap(form,(src,final)=>{if(final)result=src;});
     if(!result)throw Error("No completed regenerated artwork was returned.");
@@ -169,11 +185,12 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
      if(repair&&updated===p.updated)toast.info("No visible sand reaches the coast. Paint across the land and sea edge under Water.");
      p={...p,updated};
    }
+   p={...p,updated:await protectZoneArtwork(p.updated,active.data,locked)};
    await reviewCandidate(p.updated,p.original);
   }catch(e){setError(e instanceof Error?e.message:"Artwork review failed.");}finally{setBusy(false);}
  }
- const safe=!!preview&&!!check?.aspectMatches&&(check.coastAgreement===null||check.coastAgreement>=80)&&(check.landRetention===null||check.landRetention>=80)&&maskReady&&(kind==="terrain"||calibrated)&&basis===snapshot&&!physical.isError&&!physical.isPending&&(!current.scale.includes("world")||!!plan)&&approved&&(!current.visual_artwork||!!history)&&(history?.revisions.length??0)<MAX_VISUAL_REVISIONS;
- async function save(){if(!safe||!preview||busy)return;setBusy(true);try{const physicalNow=await loadDetailPhysical(current,spanOf(current.id,maps));if(JSON.stringify(physicalNow)!==JSON.stringify(physical.data))throw Error("Physical terrain changed. Review the current terrain before approving artwork.");{const [fresh,freshLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(current.id),staleTime:0}),qc.fetchQuery({...layersQuery(current.project_id),staleTime:0})]);if(JSON.stringify(fresh.map(f=>[f.id,f.updated_at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==featureBasis||JSON.stringify(freshLayers.map(l=>[l.id,l.category,l.visible]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==layerBasis)throw Error("Terrain masks or geography changed. Generate again.");}await saveVisualArtwork(current,kind==="terrain"?[]:chosen,preview.updated,kind,[...new Set([...(shown?.children??[]),...(kind==="terrain"?[]:selected)])],undefined,blank&&kind!=="terrain"?{...shown?.terrain,...Object.fromEntries(drawn.filter(d=>kind==="regenerated"||chosen.some(c=>childCoversOutline(c,d.ring))).map(d=>[d.id,landDigest(d)]))}:undefined);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(preview.original===null?"Parchment blended. Previous artwork retained in history.":kind==="terrain"?"World coastline repaired. Previous artwork retained in history.":"Visual artwork approved. Physical geography retained.");setPreview(null);setApproved(false);}catch(e){setError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}
+ const safe=blueprintReady&&!!preview&&!!check?.aspectMatches&&(check.coastAgreement===null||check.coastAgreement>=80)&&(check.landRetention===null||check.landRetention>=80)&&maskReady&&(kind==="terrain"||calibrated)&&basis===snapshot&&!physical.isError&&!physical.isPending&&(!current.scale.includes("world")||!!plan)&&approved&&(!current.visual_artwork||!!history)&&(history?.revisions.length??0)<MAX_VISUAL_REVISIONS;
+ async function save(){if(!safe||!preview||busy)return;setBusy(true);try{await checkBlueprints(kind==="regenerated");const physicalNow=await loadDetailPhysical(current,spanOf(current.id,maps));if(JSON.stringify(physicalNow)!==JSON.stringify(physical.data))throw Error("Physical terrain changed. Review the current terrain before approving artwork.");{const [fresh,freshLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(current.id),staleTime:0}),qc.fetchQuery({...layersQuery(current.project_id),staleTime:0})]);if(JSON.stringify(fresh.map(f=>[f.id,f.updated_at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==featureBasis||JSON.stringify(freshLayers.map(l=>[l.id,l.category,l.visible]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==layerBasis)throw Error("Terrain masks or geography changed. Generate again.");}await saveVisualArtwork(current,kind==="terrain"?[]:chosen,preview.updated,kind,[...new Set([...(shown?.children??[]),...(kind==="terrain"?[]:selected)])],undefined,blank&&kind!=="terrain"?{...shown?.terrain,...Object.fromEntries(drawn.filter(d=>kind==="regenerated"||chosen.some(c=>childCoversOutline(c,d.ring))).map(d=>[d.id,landDigest(d)]))}:undefined);if(kind==="regenerated"&&blueprint.data?.zones.length){const prior=blueprint.data;try{await saveBlueprint(current,{...prior,zones:prior.zones.map(z=>{const resolved=ownZones.find(r=>r.id===z.id);return resolved&&!z.locked&&z.kind!=="protected"&&z.kind!=="settlement"?{...z,rendered:zoneSignature(resolved)}:z;})},prior);await qc.invalidateQueries({queryKey:blueprintKey(current)});}catch{toast.warning("Artwork saved; render zone status could not be updated.");}}await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(preview.original===null?"Parchment blended. Previous artwork retained in history.":kind==="terrain"?"World coastline repaired. Previous artwork retained in history.":"Visual artwork approved. Physical geography retained.");setPreview(null);setApproved(false);}catch(e){setError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}
  async function restore(id:string|null){if(busy)return;setBusy(true);try{await restoreVisualArtwork(current,id);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(id?"Visual revision restored":"Original artwork restored");}catch(e){setError(e instanceof Error?e.message:"Restore failed.");}finally{setBusy(false);}}
  return <div className="space-y-3"><p className="text-sm">Refresh {current.name} using calibrated child maps or regenerate its complete visual artwork. The original image remains the physical reference; approved visual revisions can be restored at any time.</p>
  {world&&worldWidth&&requestPixels&&<p className="text-xs text-muted-foreground">{parchment?"Parchment overview":"Orbital overview"} · {registeredWidth?"":"approximately "}{Math.round(worldWidth).toLocaleString()} km wide · {kmPerPixel(worldWidth,requestPixels)?.toPrecision(3)} km per pixel at requested resolution. Small features appear only as fine terrain texture; closer detail belongs in child maps.</p>}
@@ -181,7 +198,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  {parchment&&!!plan?.landmasses?.length&&<section className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
    <h3 className="text-sm font-medium">Parchment washes</h3>
    <p className="text-xs text-muted-foreground">Soften colour bands on the current artwork and keep the ink sharp. Render again to redraw peaks and forests with more natural edges.</p>
-   <Button variant="outline" className="min-h-11 w-full" disabled={busy||!maskReady||!active.data||physical.isPending||physical.isError}
+   <Button variant="outline" className="min-h-11 w-full" disabled={busy||!blueprintReady||!maskReady||!active.data||physical.isPending||physical.isError}
      onClick={()=>void previewParchment()}>Blend parchment · free</Button>
  </section>}
  {world&&maskReady&&coast&&<section className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
@@ -192,10 +209,13 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  </section>}
  {world&&maskReady&&coast&&<TerrainPaintPreview {...guide}/>}
  {world&&<p className="text-xs text-muted-foreground">{maskReady?`${masks.length} saved terrain masks or compatible older footprints. Review the complete world before applying the result.`:"Reading world terrain masks…"}</p>}
+ {!blueprintReady&&<p role="status" className="text-xs">{blueprint.isError?"Saved instructions could not be read. Reopen the panel to retry.":"Reading map instructions…"}</p>}
+ {blueprintReady&&<p className="text-xs text-muted-foreground">{ownZones.length} local zones · {locked.length} protected · {offered.length} child instructions offered. Settlement artwork still follows the verified lore whitelist.</p>}
+ {zoneBrief.length>12000&&<p role="alert" className="text-xs text-destructive">Instructions exceed the render limit. Select fewer child maps or shorten their instructions.</p>}
  {!calibrated&&<p className="text-xs text-amber-600">Preview only: every selected child must have calibrated placement before approval or AI regeneration.</p>}
  {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world render is disabled until the coastline is registered; existing artwork is safe.</p>:<p className="text-xs text-muted-foreground">Registered coastline and water guides are locked. Ocean masks change marine tones without adding land.</p>}
  {size&&<RenderModelPicker kind="refresh" size={size} value={renderModel} onChange={setRenderModel} disabled={busy}/>}
- <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!maskReady||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError||world&&!plan} onClick={()=>void render(false)}>Synchronise selected children · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!compatible||!!guide.error||!maskReady||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>{world?"Render world terrain":"Re-render full parent"}</SparkButton>}{world&&(!satellite||hasSandyCoast(masks))&&<Button variant="outline" disabled={busy||!maskReady||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true)}>{hasSandyCoast(masks)?"Preview sandy coastline · free":"Repair world coastline · free"}</Button>}</div>
+ <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!blueprintReady||!maskReady||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError||world&&!plan} onClick={()=>void render(false)}>Synchronise selected children · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!blueprintReady||!childBlueprintReady||zoneBrief.length>12000||!compatible||!!guide.error||!maskReady||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>{world?"Render world terrain":"Re-render full parent"}</SparkButton>}{world&&(!satellite||hasSandyCoast(masks))&&<Button variant="outline" disabled={busy||!blueprintReady||!maskReady||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true)}>{hasSandyCoast(masks)?"Preview sandy coastline · free":"Repair world coastline · free"}</Button>}</div>
  <section className="rounded border p-2 space-y-2"><p className="text-sm font-medium">Child maps to include</p><Button variant="outline" size="sm" disabled={busy} onClick={()=>setSelected(children.filter(c=>childSyncStatus(current,c)==="Update available"&&validChild(c)).slice(0,8).map(c=>c.id))}>Select pending updates (up to 8)</Button>{allChildren.length>children.length&&<p className="text-xs text-muted-foreground">Other map styles remain independent and are not blended into this parent.</p>}{!children.length&&<p className="text-xs text-muted-foreground">No accessible child maps yet. You can regenerate the current parent artwork alone.</p>}{children.map(c=><label key={c.id} className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" disabled={busy||!selected.includes(c.id)&&selected.length>=8} checked={selected.includes(c.id)} onChange={e=>setSelected(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><span className="min-w-0 flex-1">{c.name}<small className="block text-muted-foreground">{childSyncStatus(current,c)}{pendingDescendantUpdates(c,maps)?" · deeper updates pending; update this child first":""}</small></span></label>)}</section>
  {!child&&<OceanRepair map={current} maps={maps} disabled={busy}/>}
  {!size&&<p className="text-xs">AI regeneration is unavailable for this image aspect ratio; blending remains available.</p>}{busy&&<p role="status" className="text-xs">Preparing or saving artwork…</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}

@@ -114,7 +114,7 @@ export function worldMaskCoast(map:CoastMap,features:readonly WorldMaskRow[],lay
  const blank=isBlankWorld(map);
  const landLayers=new Set(layers.filter(l=>l.category==="landmass").map(l=>l.id));
  const outlines=features.filter(f=>f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!isWorldMaskFeature(f)&&!!f.layer_id&&landLayers.has(f.layer_id)&&Array.isArray(f.geometry)&&f.geometry.length>=3&&f.geometry.every(validPoint)).map(f=>f.geometry);
- const landmasses=!blank&&plan?.landmasses.length?plan.landmasses:outlines;
+ const landmasses=!blank&&plan?.landmasses?.length?plan.landmasses:outlines;
  if(!blank&&!landmasses.length)return null;
  const rivers=(water?.rivers??plan?.rivers??[]).filter(r=>typeof r.width==="number"&&Number.isFinite(r.width)&&r.width>0);
  return {landmasses,lakes:water?.lakes??plan?.lakes??[],...(rivers.length?{rivers}:{})};
@@ -123,7 +123,7 @@ export function maskSurfaceAt(type:WorldMaskType,point:Pt,coast:WorldMaskCoast|n
  const surface=worldMaskSurface(type);
  if(!validPoint(point))return false;
  if(surface==="both")return true;
- if(!coast)return false;
+ if(!coast?.landmasses)return false;
  const inland=coast.landmasses.some(r=>pointInPolygon(point,r));
  if(surface==="ocean")return !inland;
  if(!inland||coast.lakes.some(l=>pointInPolygon(point,l.pts)))return false;

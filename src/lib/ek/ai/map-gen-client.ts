@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { BUILTIN_STYLES, isStyleRules, type StyleDef } from "@/lib/ek/map-styles";
-import { rectToAffine, toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
+import { bbox, rectToAffine, toChildCoords, type Affine, type Pt, type Rect } from "@/lib/ek/geometry";
 import type { Feature } from "@/lib/ek/api";
 import type { MapGrid } from "@/lib/ek/map-grid";
 import {clipDetailGeometry,clipDetailOutline,clippedDetailFeatures,detailCoastAgreement,detailLandRetention,type DetailAnchor} from "@/lib/ek/atlas-detail-context";
@@ -151,7 +151,7 @@ export async function previewRegion(url:string,r:Rect,aspect:number) {
 }
 
 /** Crop a parent-map region at native resolution (capped), optionally drawing guide marks for existing features. */
-export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:Pick<WorldPlan,"landmasses"|"lakes"|"rivers">|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
+export async function cropRegion(url: string, r: Rect, outW: number, outH: number, guides: Pt[][] = [], registered?:{plan:Pick<WorldPlan,"landmasses"|"lakes"|"rivers">|null;anchors:{anchor:DetailAnchor;geometry:Pt[]}[];zones?:{code:string;geometry:Pt[]}[]}): Promise<{ file: File; preview: string;guidePreview:string }> {
   const img = await loadImage(url);
   const c = document.createElement("canvas"); c.width = outW; c.height = outH;
   const g = c.getContext("2d")!;
@@ -186,6 +186,12 @@ export async function cropRegion(url: string, r: Rect, outW: number, outH: numbe
       g.font="bold 15px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;
       g.strokeText(anchor.code,x*outW+9,y*outH-5);g.fillStyle="#fff";g.fillText(anchor.code,x*outW+9,y*outH-5);
     }
+  }
+  for(const zone of registered?.zones??[]){
+    path(zone.geometry,true,"#d946ef",2.5);
+    const box=bbox(zone.geometry),x=(box.x0+box.x1)/2*outW,y=(box.y0+box.y1)/2*outH;
+    g.font="bold 16px sans-serif";g.strokeStyle="#171717";g.lineWidth=3;
+    g.strokeText(zone.code,x,y);g.fillStyle="#f5d0fe";g.fillText(zone.code,x,y);
   }
   const guidePreview=c.toDataURL("image/jpeg",.9);
   const blob: Blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Crop failed"))), "image/png"));

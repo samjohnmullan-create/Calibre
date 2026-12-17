@@ -38,7 +38,7 @@ export function kmPerPixel(widthKm: number | null | undefined, pixels: number | 
 
 export function mapDetailLevel(scale: string, widthKm?: number | null) {
   const width = scaleWidthKm(scale, widthKm);
-  if (scale === "world" || scale === "continent" || (width && width >= 1000)) return "wide";
+  if (scale === "world" || (width && width >= 1000)) return "wide";
   if (width && width > 35) return "regional";
   return "local";
 }

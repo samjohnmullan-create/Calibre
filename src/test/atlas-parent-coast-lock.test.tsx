@@ -11,7 +11,7 @@ const f=vi.hoisted(()=>{
  const layers=[{id:"coast",category:"landmass",visible:false},{id:"water",category:"natural",visible:true}];
  return {world,ring,features,layers,maps:[world],lore:[],wash:vi.fn(),sand:vi.fn(),water:vi.fn(),protect:vi.fn(),generate:vi.fn(),save:vi.fn(),crop:vi.fn(),review:vi.fn()};
 });
-vi.mock("@/integrations/supabase/client",()=>({supabase:{}}));
+vi.mock("@/integrations/supabase/client",()=>({supabase:{storage:{from:()=>({list:async()=>({data:[],error:null})})}}}));
 vi.mock("@/lib/ek/api",()=>({useMaps:()=>({data:f.maps}),useLoreIndex:()=>({data:f.lore}),useFeatures:()=>({data:f.features,isPending:false,isError:false}),useLayers:()=>({data:f.layers,isPending:false,isError:false}),useSignedUrl:()=>({data:"immutable-original.webp"}),qk:{maps:()=>["maps"]},featuresQuery:()=>({queryKey:["features"],queryFn:async()=>f.features}),layersQuery:()=>({queryKey:["layers"],queryFn:async()=>f.layers})}));
 vi.mock("@/lib/ek/atlas-parchment-wash",()=>({blendParchment:f.wash}));
 vi.mock("@/lib/ek/atlas-shoreline",()=>({

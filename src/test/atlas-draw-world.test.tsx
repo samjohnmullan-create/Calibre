@@ -47,6 +47,7 @@ vi.mock("@/lib/ek/api", () => ({
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    storage:{from:()=>({list:async()=>({data:[],error:null})})},
     from: (table: string) => {
       if (table === "maps")
         return {

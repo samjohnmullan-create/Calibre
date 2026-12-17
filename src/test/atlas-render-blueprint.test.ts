@@ -1,0 +1,52 @@
+import {describe,it,expect} from "vitest";
+import {blueprintSchema,emptyBlueprint,shapeRing,polygonArea,settlementZone,resolveZone,cropZones,projectZones,blueprintPrompt,zoneGuideRings,changedZone,zoneSignature,zoneRole,blueprintIssues,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
+import type {Feature,LoreEntry,MapRow} from "@/lib/ek/api";
+const id="c2ded97e-ae08-44e5-8e17-e1d427040000",lid="c2ded97e-ae08-44e5-8e17-e1d427040001";
+const zone:RenderZone={id,kind:"trees",geometry:shapeRing("rectangle",[.2,.2],[.6,.6]),brief:"Ancient trees",density:80,feather:20,promote:true,locked:false};
+const map={id:"m",image_path:"project/maps/map/v1.webp",width:1000,height:500,scale:"region",realm_id:"r"} as MapRow;
+const entry={id:lid,type:"settlement",properties:[{key:"Settlement width (km)",value:"2"}],is_secret:false,realm_id:"r"} as LoreEntry;
+const marker={kind:"marker",lore_entry_id:lid,geometry:[[.5,.5]],is_secret:false,valid_from:null,valid_to:null} as Feature;
+describe("persistent map render blueprints",()=>{
+ it("validates distinct zones and rejects empty shapes or unlinked settlements",()=>{
+  const b={...emptyBlueprint(map.image_path!),zones:[zone]};
+  expect(blueprintSchema.safeParse(b).success).toBe(true);
+  expect(blueprintSchema.safeParse({...b,zones:[zone,zone]}).success).toBe(false);
+  expect(blueprintSchema.safeParse({...b,zones:[{...zone,kind:"settlement"}]}).success).toBe(false);
+  expect(blueprintSchema.safeParse({...b,zones:[{...zone,geometry:[[0,0],[1,0],[.3,0]]}]}).success).toBe(false);
+ });
+ it("provides the same real footprint on both axes, refuses unknown scale or out-of-map fit",()=>{
+  const x=settlementZone(entry.properties,[.5,.5],10,1000,500)!;
+  expect(x.diameterKm).toBe(2);expect(x.geometry[0][0]).toBeCloseTo(.4);expect(x.geometry[0][1]).toBeCloseTo(.3);
+  expect(settlementZone(entry.properties,[.5,.5],null,1000,500)).toBeNull();
+  expect(settlementZone(entry.properties,[.02,.02],10,1000,500)?.inside).toBe(false);
+ });
+ it("tracks current lore and pin, excludes draft, secret, missing and duplicate markers",()=>{
+  const town={...zone,kind:"settlement" as const,loreId:lid};
+  expect(resolveZone(town,[marker],[entry],map,10)?.geometry[0][0]).toBeCloseTo(.4);
+  expect(resolveZone(town,[{...marker,geometry:[[.6,.5]]}],[entry],map,10)?.geometry[0][0]).toBeCloseTo(.5);
+  expect(resolveZone(town,[marker,marker],[entry],map,10)).toBeNull();
+  expect(resolveZone(town,[marker],[{...entry,is_secret:true}],map,10)).toBeNull();
+  expect(resolveZone(town,[{...marker,valid_from:3}],[entry],map,10)).toBeNull();
+ });
+ it("clips inherited geometry accurately and projects only explicitly offered zones",()=>{
+  const clipped=cropZones([zone],{x0:.4,y0:.4,x1:.8,y1:.8});
+  expect(polygonArea(clipped[0].geometry)).toBeCloseTo(.25);
+  const projected=projectZones([zone,{...zone,locked:true},{...zone,promote:false}],[.5,0,.2,0,.5,.3]);
+  expect(projected).toHaveLength(1);expect(projected[0].geometry[0]).toEqual([.30000000000000004,.4]);
+ });
+ it("numbers actual guides, respects protection, and uses physical map width for tree detail",()=>{
+  const zones=[zone,{...zone,kind:"protected" as const,locked:true}];
+  expect(zoneGuideRings(zones)).toHaveLength(1);
+  expect(blueprintPrompt("Author brief",zones,"continent",2000)).toContain("Vegetation coverage, not individual trees");
+  expect(blueprintPrompt("",zones,"continent",2)).toContain("individual trees");
+  expect(mapDetailLevel("continent",2)).toBe("local");
+  expect(zoneRole("farmland","world",40000)).toBe("Agricultural coverage");
+ });
+ it("flags changed settings and unplaced linked lore without editing them",()=>{
+  expect(changedZone(zone)).toBe(true);
+  expect(changedZone({...zone,rendered:zoneSignature(zone)})).toBe(false);
+  expect(changedZone({...zone,brief:"new",rendered:zoneSignature(zone)})).toBe(true);
+  expect(blueprintIssues({...emptyBlueprint(map.image_path!),zones:[{...zone,kind:"settlement",loreId:lid}]},[],[entry],map,10)).toHaveLength(1);
+ });
+});

@@ -66,6 +66,19 @@ describe("re-render a region on the current map", () => {
     });
   });
 
+  it("restores protected artwork from the original after drawing the selected patch", async () => {
+    const base={naturalWidth:800,naturalHeight:400},patch={naturalWidth:1024,naturalHeight:1024};
+    f.load.mockResolvedValueOnce(base).mockResolvedValueOnce(patch);
+    const ctx={drawImage:vi.fn(),beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),save:vi.fn(),restore:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),closePath:vi.fn()};
+    vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype,"toBlob").mockImplementation(cb=>cb(new Blob(["revision"],{type:"image/png"})));
+    await saveRegionArtwork(parent,"active","patch",crop,undefined,[[.15,.3],[.35,.3],[.35,.7],[.15,.7]],[[[.2,.4],[.25,.4],[.25,.5],[.2,.5]]]);
+    expect(ctx.drawImage.mock.calls).toEqual([[base,0,0],[patch,100,100,200,200],[base,0,0]]);
+    expect(ctx.clip).toHaveBeenCalledTimes(3);
+    expect(ctx.save).toHaveBeenCalledTimes(1);
+    expect(ctx.restore).toHaveBeenCalledTimes(1);
+  });
+
   it("never saves if active dimensions changed or the patch has the wrong aspect", async () => {
     f.load.mockResolvedValueOnce({ naturalWidth: 400, naturalHeight: 200 })
       .mockResolvedValueOnce({ naturalWidth: 1024, naturalHeight: 1024 });

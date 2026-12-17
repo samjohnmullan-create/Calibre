@@ -120,9 +120,13 @@ it("offers close-ups of rendered coastline, including narrow inlets, and skips u
 });
 
 
-it("keeps generated close-up artwork separate from its parent until an explicit reconciliation",()=>{
- expect(showChildArtworkOnParent({generated:true})).toBe(false);
- expect(showChildArtworkOnParent({generated:false})).toBe(true);
+it("previews only calibrated same-style child artwork without changing its parent",()=>{
+ const parent={style_ref:"builtin:satellite"};
+ const child={image_path:"private/child.webp",transform:[.2,0,.1,0,.2,.3],calibration_status:"calibrated",style_ref:"builtin:satellite"};
+ expect(showChildArtworkOnParent(child,parent)).toBe(true);
+ expect(showChildArtworkOnParent({...child,calibration_status:"approximate"},parent)).toBe(false);
+ expect(showChildArtworkOnParent({...child,style_ref:"builtin:parchment"},parent)).toBe(false);
+ expect(showChildArtworkOnParent({...child,transform:[.2,0,.9,0,.2,.3]},parent)).toBe(false);
 });
 
 it("captures the current mobile camera and fits the actual landmass rather than the edge sliver",()=>{
