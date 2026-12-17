@@ -1,4 +1,5 @@
 import type { Affine, Pt } from "./geometry";
+import { TREE_CROWN_SAMPLE_KM } from "./atlas-map-scale";
 
 export type StampPlacement = { point: Pt; icon: string; scale: number; rotation?: number };
 
@@ -516,4 +517,28 @@ export function nextStampVariant(previous?: number): number {
   if (previous == null || !Number.isInteger(previous) || previous < 0 || previous > 3)
     return Math.floor(Math.random() * 4);
   return (previous + 1 + Math.floor(Math.random() * 3)) % 4;
+}
+
+
+/** Keep vegetation cover as placed, but never stretch recognisable crowns
+ * across kilometres. The existing satellite textures contain canopy
+ * variation instead of isolated close-up specimen silhouettes. */
+const canopyTextures: Readonly<Record<string, string>> = {
+  forest: "forest", grove: "forest", rainforest: "jungle", savanna: "savanna",
+  taiga: "taiga", mangrove: "mangrove",
+};
+export function stampCanopyTexture(icon: string, scale: number, width: number, height: number, spanKm?: number | null, projection?: StampProjection) {
+  const stamp = stampInfo(icon), texture = stamp && canopyTextures[stamp.kind];
+  if (!texture || !spanKm || !Number.isFinite(spanKm) || spanKm <= 0 || width <= 0 || height <= 0) return null;
+  const sample = spanKm / width;
+  let footprint = stampSize(width, height, scale) * sample;
+  if (projection?.width && projection.height) {
+    const { width: w, height: h, matrix: [a,b,,d,e] } = projection;
+    footprint = stampSize(w,h,scale) * sample *
+      Math.max(Math.hypot(a*width/w,d*height/w),Math.hypot(b*width/h,e*height/h));
+  }
+  // Close-up artwork contains a handful of trees, not a forest measured
+  // in hundreds of metres. Even on a high-res child use canopy for a large
+  // projected parent footprint, without shrinking or moving it.
+  return sample > TREE_CROWN_SAMPLE_KM || footprint > 0.12 ? "/atlas-textures/" + texture + ".webp" : null;
 }

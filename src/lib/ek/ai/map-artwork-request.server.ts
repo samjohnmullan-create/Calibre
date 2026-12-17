@@ -284,7 +284,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. " +
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
-      detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,terrainSource?.crop?mapScalePrompt("region",verifiedSpan,pixels):""].join(" "),
+      detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,mapScalePrompt("region",verifiedSpan,pixels)].join(" "),
       !terrainSource?.crop && placeName ? "Area name for context only: "+placeName : "",
       !terrainSource?.crop && placeSummary ? "About this place: "+placeSummary : "", !terrainSource?.crop && context ? "Nearby lore: "+context : "", brief && "Terrain direction: "+brief,
     );

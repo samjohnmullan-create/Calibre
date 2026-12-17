@@ -134,7 +134,7 @@ export async function terrainStampPrompt(
       "Built landmarks are separate map overlays. Prepare suitable terrain at their listed sites only. Do not paint the structures themselves or infer nearby development.",
     ruins &&
       "Limit registered ruins to weathered stone traces embedded in the ground. Leave them uninhabited.",
-    "Use real dimensions at map scale. Omit subpixel details on world and continental maps. Never enlarge small features to icon size or print these labels. Stamps never authorize buildings, settlements or roads.",
+    "Use real dimensions at map scale. Relative prominence describes coverage, not the size of individual crowns: forest and palm stamps represent many naturally sized trees within a grove. Omit subpixel tree crowns on every map layer. Omit subpixel details on world and continental maps. Never enlarge small features to icon size or print these labels. Stamps never authorize buildings, settlements or roads.",
     JSON.stringify(Object.fromEntries(entries)),
   ]
     .filter(Boolean)

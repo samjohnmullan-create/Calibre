@@ -45,6 +45,18 @@ export function mapDetailLevel(scale: string, widthKm?: number | null) {
 
 const rounded = (n: number) => Number(n.toPrecision(4));
 
+// A generic 10 m crown must span several raster pixels before it can
+// read as a recognisable individual tree. Display zoom does not add pixels.
+export const TREE_CROWN_SAMPLE_KM = 0.003;
+export function vegetationScalePrompt(scale: string, widthKm?: number | null, pixels?: number) {
+  const sample = kmPerPixel(scaleWidthKm(scale, widthKm), pixels);
+  if (mapDetailLevel(scale, widthKm) === "wide" || sample === null || sample > TREE_CROWN_SAMPLE_KM) {
+    return "VEGETATION SCALE: Render forests, palms and groves only as fine mottled canopy coverage, never individual trees, palm fronds or giant leaf shapes. Replace oversized tree stamp silhouettes in the reference with natural canopy texture in the same planted footprint; preserve location, species character and coverage. Do not copy the size of reference icons.";
+  }
+  return "VEGETATION SCALE: Individual trees only where the ground sampling resolves their real crowns; for example a 10 m crown occupies " + rounded(0.01 / sample) + " pixels. Do not enlarge trees or copy oversized reference stamps. Preserve the registered grove footprint and depict many naturally sized crowns rather than a few giant trees.";
+}
+
+
 // A small crop destined for the parent map still has to read from orbit.
 // Reserve individual breakers for local images sampling at most 5 m per pixel.
 function waterDetailPrompt(level: ReturnType<typeof mapDetailLevel>, sample: number | null) {
@@ -83,6 +95,9 @@ export function orbitalTerrainPrompt(
       ? "Masks are broad zones, not giant objects: many tiny mountain ridges, mottled forests, narrow coastal and water traces. No individual trees, rocks, buildings, wave crests, oversized peaks or fantasy props."
       : "A painted mask is a broad terrain zone, never one giant object. Render mountain belts as many fine ridges, forests as mottled canopy colour, beaches and rivers as narrow traces only where physically visible. No individual trees, rocks, buildings, wave crests, oversized peaks, volcano cones, or giant fantasy props. Magical regions read as natural-scale changes of colour, terrain or atmosphere.",
     options.compact
+      ? "Replace giant tree stamps with fine canopy texture in their original footprint."
+      : vegetationScalePrompt("world", widthKm, pixels),
+    options.compact
       ? "Satellite only, within the palette, shade existing seas from deep navy to uneven teal shelves. No surf, clouds or glints."
       : waterDetailPrompt("wide", sample),
     options.compact
@@ -109,6 +124,7 @@ export function mapScalePrompt(scale: string, widthKm?: number | null, pixels?: 
       : level === "regional"
         ? "Regional view. Show eligible settlements as subtle compact patches at their recorded diameters. No individual buildings, roofs or street grids."
         : "Local view. Only resolve features large enough to be visible at this ground resolution. Clip at the frame instead of shrinking a larger site to fit.",
+    level !== "wide" && vegetationScalePrompt(scale, widthKm, pixels),
     level !== "wide" && waterDetailPrompt(level, sample),
   ]
     .filter(Boolean)
