@@ -4,7 +4,8 @@ import {drawRegionCrop,loadImage} from "./ai/map-gen-client";
 import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
 import { oceanPaint, oceanSurface, type OceanView } from "./atlas-ocean-surface";
 import { inheritedCoast } from "./atlas-ancestor-coast";
-import { previousDrawingRing } from "./atlas-drawing-store";
+import { previousDrawingRing, isDrawn } from "./atlas-drawing-store";
+import { readAllPages } from "./pagination";
 import { isBlankWorld } from "./atlas-blank";
 import { loadDetailPhysical } from "./atlas-detail-files";
 import { validMapTransform } from "./atlas-integrity";
@@ -24,6 +25,29 @@ export function projectRegisteredCoast(coast:Coast,transform:Affine=identity):Co
   if(!inverse)throw Error("Check the position of this map before restoring water.");
   const project=(points:Pt[])=>points.map(p=>applyAffine(inverse,p));
   return {landmasses:coast.landmasses?.map(project)??[],lakes:coast.lakes.map(l=>({...l,pts:project(l.pts)}))};
+}
+
+/** An independently accepted continent can already have a registered coastal
+ * snapshot even while its blank world has never been rendered. Use only the
+ * child’s saved inherited land outlines, not current unrendered world art,
+ * political boundaries, or an inferred coastline from artwork colours. */
+export function independentIslandCoast(
+  child:MapRow,parent:MapRow,parentFeatures:readonly Feature[],childFeatures:readonly Feature[],
+):Coast|null {
+  const tf=validMapTransform(child.transform);
+  if(!isBlankWorld(parent)||!child.generated||child.scale!=="continent"||
+    child.calibration_status!=="calibrated"||child.parent_map_id!==parent.id||
+    child.project_id!==parent.project_id||child.realm_id!==parent.realm_id||
+    !child.image_path||!tf||!coverageFromAffine(tf).every(p=>p.every(n=>n>=-1e-7&&n<=1+1e-7)))return null;
+  const permanent=(f:Feature,m:MapRow)=>f.map_id===m.id&&f.project_id===m.project_id&&
+    f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!f.style?.region_proposal;
+  const originals=new Map(parentFeatures.filter(f=>permanent(f,parent)&&isDrawn(f)&&!!f.layer_id).map(f=>[f.id,f]));
+  const landmasses=childFeatures.filter(f=>{
+    const source=f.style?.inherited_from&&originals.get(f.style.inherited_from);
+    return permanent(f,child)&&!!source&&f.layer_id===source.layer_id&&!f.style.atlas_border&&
+      f.geometry.length>=3&&f.geometry.every(p=>p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+  }).map(f=>f.geometry);
+  return landmasses.length?{landmasses,lakes:[]}:null;
 }
 
 // Transform entire rings, including vertices outside this view. The scanline
@@ -269,7 +293,17 @@ export async function worldOceanReference(original:string,coast:Coast,masks:read
 
 // Shared by the manual repair and the refresh preview. Build this reference
 // before a paid request so an unavailable parent is never discovered after billing.
-async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow[]) {
+async function readPublicCoastalAreas(map:MapRow):Promise<Feature[]>{
+  return readAllPages(async (offset,size)=>{
+    const {data,error}=await supabase.from("map_features").select("*")
+      .eq("project_id",map.project_id).eq("map_id",map.id).eq("kind","area")
+      .eq("is_secret",false).order("id").range(offset,offset+size-1);
+    if(error)throw Error("Could not read the registered coastline. Retry the map data.");
+    return (data??[]) as unknown as Feature[];
+  });
+}
+
+async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow[], allowIndependent=false) {
   const tf = validMapTransform(child.transform),
     base = displayArtworkPath(parent),
     image = displayArtworkPath(child);
@@ -286,16 +320,17 @@ async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow
     throw Error("Check this map’s parent and crop first.");
   let features: Feature[] = [];
   if (isBlankWorld(parent)) {
-    const { data, error } = await supabase
-      .from("map_features")
-      .select("id,project_id,map_id,kind,is_secret,geometry,style")
-      .eq("project_id", parent.project_id)
-      .eq("map_id", parent.id)
-      .eq("kind", "area")
-      .eq("is_secret", false);
-    if (error) throw Error("Could not read the parent coastline.");
+    const originals=await readPublicCoastalAreas(parent);
+    if(allowIndependent&&child.scale==="continent"&&child.calibration_status==="calibrated"){
+      const snapshot=independentIslandCoast(child,parent,originals,await readPublicCoastalAreas(child));
+      if(snapshot){
+        const physical=await loadDetailPhysical(parent,spanOf(parent.id,maps));
+        const coast={...snapshot,lakes:projectRegisteredCoast({landmasses:[],lakes:physical.water?.lakes??physical.plan?.lakes??[]},tf).lakes};
+        return {coast,tf,image,base,parentLakes:physical.water?.lakes};
+      }
+    }
     const rendered=activeVisual(parent)?.terrain;
-    features = (data as unknown as Feature[]).map(f=>{
+    features = originals.map(f=>{
       const previous=previousDrawingRing(f,rendered?.[f.id]);
       return previous?{...f,geometry:previous}:f;
     });
@@ -310,7 +345,7 @@ async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow
 // A generated close-up can have a perfectly good registration without an
 // elevation or biome survey. Walk only its verified, same-project lineage.
 export async function ancestorOcean(map:MapRow,maps:MapRow[]) {
-  return inheritedCoast(map,maps,registeredParentOcean);
+  return inheritedCoast(map,maps,(child,parent,rows)=>registeredParentOcean(child,parent,rows,true));
 }
 
 export async function previewRestoredOcean(child: MapRow, parent: MapRow, maps: MapRow[]) {
@@ -341,6 +376,9 @@ export async function refreshOceanReference(
     if(registered){
       const physical=await loadDetailPhysical(map,spanOf(map.id,maps));
       const coast={...registered,lakes:physical.water?.lakes??registered.lakes};
+      // The accepted island artwork is the reference when its world has
+      // never been rendered. Do not copy flat canvas water into that image.
+      if(isBlankWorld(parent)&&!Object.keys(activeVisual(parent)?.terrain??{}).length)return {art,coast};
       const base=displayArtworkPath(parent),tf=validMapTransform(map.transform);
       if(!base||!tf)throw Error("Check the parent map and its alignment.");
       return {art:await preserveDetailOcean(art,await signedUrl(base),coast,tf),coast};

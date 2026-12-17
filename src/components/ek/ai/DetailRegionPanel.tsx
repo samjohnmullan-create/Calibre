@@ -278,8 +278,41 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const originalBlocked=originalOnly&&(repaint||!!plan||!!target);
   const safeReview=!!artReview?.aspectMatches&&canUseDetailLand(artReview)&&!originalBlocked;
   const duplicateTarget=!!target&&maps.some(m=>m.parent_map_id===parent.id&&!!m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name&&m.scale===target.scale)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef);
-  const inputsReady=!loreQuery.isPending&&!loreQuery.isError&&!mapQuery.isPending&&!mapQuery.isError&&!authoritativeFeatures.isPending&&!authoritativeFeatures.isError&&!layerQuery.isPending&&!layerQuery.isError;
-  const readyToGenerate=inputsReady&&zoneReady&&!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
+  const inputQueries=[loreQuery,mapQuery,authoritativeFeatures,layerQuery];
+  const inputsReady=inputQueries.every(q=>!q.isPending&&!q.isError);
+  // The same checks that lock Generate supply the visible reason. Never
+  // leave a disabled action unexplained (especially above a mobile footer).
+  const inputError=inputQueries.some(q=>q.isError);
+  const townReady=!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore";
+  const generationBlockers=[
+    !inputsReady&&(inputError?"Could not read map data. Retry the map inputs.":"Loading map and lore data…"),
+    physical.isError&&(physical.error instanceof Error?physical.error.message:"Could not read physical layers."),
+    !physical.isError&&physical.isPending&&"Loading registered coastline and physical layers…",
+    coastReadError&&"Could not read the world coastline.",
+    coastPending&&"Loading world coastline…",
+    registeredCoast.error,
+    clipped.error,
+    !zoneReady&&(blueprint.isError?"Could not read saved render instructions.":blueprint.isPending?"Loading render instructions…":zoneClipError?"An instruction zone cannot fit this crop.":zoneBrief.length>12000?"Shorten the render instructions.":"Review the instruction zones for this crop (size, geometry or locked zones)."),
+    duplicateTarget&&"This area already has a map in this style. Open its saved map to refresh it.",
+    !compatible&&"Choose a render model compatible with the output size.",
+    townProblem,
+    guide.error,
+    !parentUrl&&"Waiting for parent artwork…",
+    !sourcePreview.data&&(sourcePreview.isError||source.isError?"Could not load the source crop.":"Preparing the source crop…"),
+    !waterConfirmed&&"Confirm the water-heavy crop above to continue.",
+    !(repaint||(!entryId||!!entry)&&!!name.trim())&&"Choose a valid area name or lore entry.",
+    !townReady&&"Review the town population and water access.",
+    !!entry&&(entry.is_secret||!isCanonical(entry.properties))&&"Choose a public canonical lore entry.",
+  ].filter((value):value is string=>typeof value==="string"&&!!value);
+  const readyToGenerate=!busy&&generationBlockers.length===0;
+  const canRetryInputs=inputError||physical.isError||blueprint.isError||sourcePreview.isError||source.isError;
+  function retryRenderInputs(){
+    inputQueries.filter(q=>q.isError).forEach(q=>void q.refetch());
+    if(physical.isError)void physical.refetch();
+    if(blueprint.isError)void blueprint.refetch();
+    if(source.isError)void source.refetch();
+    else if(sourcePreview.isError)void sourcePreview.refetch();
+  }
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
 
   async function verifyParentArtwork() {
@@ -580,11 +613,19 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           {img&&final&&!originalBlocked&&canRecheckDraft&&basis!==currentBasis&&<Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={async()=>{if(!window.confirm("Recheck this draft against the current map inputs? Coast and protected artwork may be restored to match the registered map. No AI generation will be charged."))return;try{const blob=await(await fetch(img)).blob();await generate(new File([blob],"atlas-draft",{type:blob.type}));}catch(e){toast.error((e as Error).message);}}}>Recheck this draft</Button>}
         </div>
         <p className="text-xs text-muted-foreground">Review an existing image for this exact frame without another AI render. Atlas checks alignment and retains protected areas; confirm the masks and placements before saving.</p>
-        <div className="sticky bottom-0 z-10 flex gap-2 bg-popover py-2">
+        <div className="sticky bottom-0 z-10 space-y-2 bg-popover py-2">
+          {!busy&&generationBlockers.length>0&&<div role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs space-y-1">
+            <p className="font-medium">Cannot generate yet</p>
+            <p>{generationBlockers[0]}</p>
+            {generationBlockers.length>1&&<details><summary className="cursor-pointer">{generationBlockers.length-1} more {generationBlockers.length===2?"check":"checks"}</summary><ul className="list-disc pl-4">{generationBlockers.slice(1).map((reason,i)=><li key={i}>{reason}</li>)}</ul></details>}
+            {canRetryInputs&&<Button type="button" size="sm" variant="outline" onClick={retryRenderInputs}>Retry map data</Button>}
+          </div>}
+          <div className="flex gap-2">
           {img && final ? <>
             <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={()=>void generate()}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
             <Button className="h-11 flex-1" disabled={busy||!inputsReady||!name.trim()&&!repaint||!reviewed||basis!==currentBasis||!safeReview} onClick={accept}><Check className="mr-1.5 h-4 w-4" />{repaint?"Apply to map":originalOnly&&!originalBlocked?"Use close-up":"Use this map"}</Button>
           </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">{repaint?"Only pixels inside the selected frame or painted zones change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
       </div>
