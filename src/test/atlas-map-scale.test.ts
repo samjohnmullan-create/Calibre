@@ -160,6 +160,35 @@ describe("Map scale from saved lore", () => {
 });
 
 describe("High-orbit world artwork scale",()=>{
+  it("keeps world insets and continental waters at orbital scale, including in compact prompts", () => {
+    for (const prompt of [
+      mapScalePrompt("world", 4, 2048, true),
+      mapScalePrompt("continent", 4000, 2048),
+      orbitalTerrainPrompt("world", 40000, 2048, {compact:true}),
+    ]) {
+      expect(prompt).toMatch(/satellite.*only.*palette/i);
+      expect(prompt).toContain("deep navy");
+      expect(prompt).toContain("No surf");
+      expect(prompt).toMatch(/clouds.*glints/);
+      expect(prompt).not.toContain("wet sand");
+    }
+  });
+  it("resolves breaking waves only where both the physical view and pixel sampling allow it", () => {
+    for (const prompt of [
+      mapScalePrompt("region", 150, 2048),
+      mapScalePrompt("region", 40, 8192),
+      mapScalePrompt("district", 10, 1999),
+      mapScalePrompt("settlement", 3),
+    ]) {
+      expect(prompt).toContain("mapped river mouths");
+      expect(prompt).toContain("No individual waves");
+      expect(prompt).not.toContain("wet sand");
+    }
+    const beach = mapScalePrompt("region", 10, 2000);
+    expect(beach).toContain("wet sand on mapped beaches");
+    expect(beach).toContain("exposed shores only");
+    expect(beach).toContain("Keep sheltered bays calm");
+  });
   it("preserves the scale bar's physical span across display zoom and output resolution", () => {
     const span = 40030;
     const selected = cropSpanKm(span, 0.2);
