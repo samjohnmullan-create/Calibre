@@ -186,7 +186,7 @@ it.each(["region","refresh"] as const)("routes %s edits through the selected mod
     const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
     expect(generate.mock.calls[0][6]).toBe(model);
     expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
-    expect(prompt).toMatch(/Reference 1 is (?:CURRENT|current) paint/i);
+    expect(prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
     expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
     if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
     expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(model===ATLAS_FINAL_GPT?8000:3500);
