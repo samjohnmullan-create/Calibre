@@ -246,3 +246,36 @@ it("lets the author opt into precise painting before starting a paid render", as
   expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise");
   expect(db.apply).not.toHaveBeenCalled();
 });
+
+it("keeps sandy masks scoped to public saved paint and rechecks them at approval", async () => {
+  const create = setup();
+  create.click("Save & close");
+  await waitFor(() => expect(create.close).toHaveBeenCalledOnce());
+  create.unmount();
+  const sand = {
+    id: "shore",
+    kind: "line",
+    layer_id: null,
+    geometry: [[.1,.3],[.1,.7]],
+    style: { atlas_world_mask: {version:1,type:"coastal-sand",mode:"brush",width:.08,strength:85,feather:30} },
+    is_secret: false,
+  } as unknown as Feature;
+  db.features.push(
+    sand,
+    {...sand,id:"hidden",layer_id:"hidden"},
+    {...sand,id:"secret",is_secret:true},
+    {...sand,id:"private-link",lore_entry_id:"missing"},
+    {...sand,id:"outside",geometry:[[.95,.5],[.95,.75]]},
+  );
+  const ui = setup(false);
+  ui.click("Render terrain");
+  await ui.findByAltText("Proposed terrain for Aster");
+  const {shoreline} = db.render.mock.calls[0][5];
+  expect(shoreline.masks.map((m:{id:string})=>m.id)).toEqual(["shore"]);
+  expect(shoreline.coast.landmasses).toEqual([db.features[0].geometry]);
+
+  sand.geometry = [[.15,.3],[.15,.7]];
+  ui.click("Apply terrain");
+  expect(await ui.findByRole("alert")).toHaveTextContent("Shoreline paint changed");
+  expect(db.apply).not.toHaveBeenCalled();
+});

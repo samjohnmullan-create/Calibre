@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect} from "vitest";
-import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,worldMaskType,worldMaskSurface,worldMaskDisplayGroups,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
+import {WORLD_MASK_GROUPS,WORLD_MASK_TYPES,worldMasks,readWorldMask,maskHit,maskOverlaps,maskEllipse,worldMaskType,worldMaskSurface,worldMaskDisplayGroups,worldMaskCoast,maskSurfaceAt,maskSurfaceAnchor,type WorldMaskCoast,type WorldMask,type WorldMaskRow} from "@/lib/ek/atlas-world-masks";
 import {registeredPaint} from "@/lib/ek/atlas-world-paint";
 import {paintInstructions,semanticMaskSheet} from "@/lib/ek/ai/atlas-world-mask-guide.server";
 import type {Pt} from "@/lib/ek/geometry";
@@ -97,6 +97,40 @@ describe("world terrain masks",()=>{
 });
 
 describe("registered paint supplied to the image model",()=>{
+ const fineSand=(x:number):WorldMask=>({
+  ...mask("coastal-sand"),geometry:[[x,.1],[x,.8]],
+  meta:{...mask("coastal-sand").meta,mode:"brush",width:.002}
+ });
+ it("keeps the dry fraction of a minimum brush that straddles the coast between pixel centres",()=>{
+  const sand=fineSand(.5+.3/1024);
+  expect(maskSurfaceAnchor(sand,3840,1920,coast)).not.toBeNull();
+  const guide=registeredPaint([sand],rect,3840,1920,coast);
+  const extent=guide.extents.get(sand.id)!;
+  expect(extent.pixels).toBeGreaterThan(350);
+  expect(extent.bounds[2]).toBe(.5);
+  const edge=(256*guide.width+511)*4;
+  expect(Array.from(guide.rgba.slice(edge,edge+8))).toEqual([234,212,152,255,35,85,117,255]);
+  expect(paintInstructions(guide,new Map())).toContain("Sandy coastline");
+  const delta={...sand,id:"delta",sort:1,meta:{...sand.meta,type:"delta" as const}};
+  expect(registeredPaint([sand,delta],rect,3840,1920,coast).visible.map(m=>m.id)).toEqual(["delta"]);
+ });
+ it("retains a minimum beach tap centred on a shoreline at a raster corner",()=>{
+  const tap:WorldMask={...mask("coastal-sand"),geometry:maskEllipse([.5,.5],.002,3840,1920)};
+  expect(maskSurfaceAnchor(tap,3840,1920,coast)).not.toBeNull();
+  const extent=registeredPaint([tap],rect,3840,1920,coast).extents.get(tap.id)!;
+  expect(extent.pixels).toBe(2);
+  expect(extent.bounds[2]).toBe(.5);
+ });
+ it("does not rescue offshore paint, clipped halos, hidden land or inland water",()=>{
+  const sand=fineSand(.5+.3/1024);
+  const noCoast:Pt[]=[[0,0],[.4,0],[.4,1],[0,1]];
+  expect(registeredPaint([fineSand(.5+.55/1024)],rect,3840,1920,coast).signature).toBe("empty");
+  expect(registeredPaint([sand],{...rect,x1:.5},3840,1920,coast).signature).toBe("empty");
+  expect(registeredPaint([sand],rect,3840,1920,coast,{selection:noCoast}).signature).toBe("empty");
+  const river={name:"Estuary",pts:[[.1,0],[.1,1]] as Pt[],width:.01};
+  const lakeTap={...mask("coastal-sand"),geometry:maskEllipse([.2,.5],.002,3840,1920)};
+  expect(registeredPaint([fineSand(.1),lakeTap],rect,3840,1920,{...coast,rivers:[river]}).signature).toBe("empty");
+ });
  it("keeps minimum-width horizontal strokes at world scale and resolves coincident terrain layers",()=>{
   const small:WorldMask={...mask("coastal-sand"),geometry:[[.1,.5],[.9,.5]],meta:{...mask("coastal-sand").meta,mode:"brush",width:.002}};
   const guide=registeredPaint([small,mask("mountains"),mask("forest")],rect,4000,2000,allLand);

@@ -183,6 +183,8 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   let stampGuide = "", maskGuide:Blob|null=null;
   try {
     const guide=get("world_masks")==="1"?await worldMaskGuide(db,projectId,mapId,{x0:frame.x,y0:frame.y,x1:frame.x+frame.span,y1:frame.y+frame.span},land.ring):null;
+    if(get("paint_signature") && guide?.signature !== get("paint_signature"))
+      return new Response("Shoreline paint changed. Reopen the drawing and check its terrain before rendering.", {status:409});
     if(guide?.world){stampGuide=guide.prompt;maskGuide=guide.image;}
     else stampGuide = await terrainStampPrompt(
       db,

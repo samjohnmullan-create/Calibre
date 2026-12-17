@@ -8,6 +8,11 @@ import { SparkButton } from "../SparkButton";
 import { DrawCanvas } from "./DrawCanvas";
 import { type Feature, type MapRow, type Layer, type LoreEntry, qk } from "@/lib/ek/api";
 import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
+import { blankDimensions } from "@/lib/ek/atlas-blank";
+import { isCanonical } from "@/lib/ek/canon-status";
+import { worldMasks, worldMaskCoast } from "@/lib/ek/atlas-world-masks";
+import { maskInFrame } from "@/lib/ek/atlas-world-paint";
+import { drawFrame } from "@/lib/ek/ai/atlas-draw-palette";
 import { layerRevision } from "@/lib/ek/atlas-layer-model";
 import { activeVisual, visualHistory, MAX_VISUAL_REVISIONS } from "@/lib/ek/atlas-visual-revisions";
 import { saveVisualArtwork } from "@/lib/ek/atlas-visual-storage";
@@ -43,6 +48,28 @@ type DrawProps = {
   onBorders: (id: string) => void;
   onSculpt?: () => void;
 };
+
+// Only the saved, visible, public masks used by the current drawing may
+// contribute to a local shoreline. Keep other layers for overlap ordering
+// and agreement with the server's registered paint signature.
+function shorelineForLand(
+  map: MapRow,
+  land: DrawLand,
+  {features, layers, lore}: Awaited<ReturnType<typeof loadDrawingState>>,
+) {
+  const { x, y, span } = drawFrame(land);
+  const frame = { x0: x, y0: y, x1: x + span, y1: y + span };
+  const { width, height } = blankDimensions;
+  const masks = worldMasks(features, layers, width, height).filter(m =>
+    maskInFrame(m, frame, width, height) &&
+    (!m.loreId || lore.some(e => e.id === m.loreId && e.project_id === map.project_id &&
+      !e.is_secret && isCanonical(e.properties) && (!map.realm_id || !e.realm_id || e.realm_id === map.realm_id))));
+  if (!masks.some(m => m.meta.type === "coastal-sand")) return;
+  const coast = worldMaskCoast(map, features, layers, null, null);
+  if (!coast?.landmasses.length) throw Error("Register the coastline before rendering sand.");
+  return { masks, coast, frame };
+}
+
 export function DrawWorld({
   coastOnly,
   startPainting,
@@ -86,6 +113,7 @@ export function DrawWorld({
   const [preview, setPreview] = useState<string | null>(null),
     [zoomed, setZoomed] = useState(false);
   const running = useRef(false);
+  const shorelineBasis = useRef<string | null>(null);
   const active = lands.find((l) => l.id === selected);
   const digest = useMemo(() => layerRevision(lands), [lands]);
   const dirty = digest !== saved;
@@ -131,9 +159,11 @@ export function DrawWorld({
     setError("");
     setBusy("Checking drawing…");
     try {
+      let checkedBasis = basis;
       if (dirty) {
         setBusy("Saving outlines and terrain…");
         const current = await saveDrawings(qc, start, basis, lands);
+        checkedBasis = current;
         setBasis(current);
         setSaved(digest);
         void qc.invalidateQueries({
@@ -142,11 +172,20 @@ export function DrawWorld({
               String(q.queryKey[0]),
             ),
         });
-      } else {
+      }
+      let shoreline: ReturnType<typeof shorelineForLand>;
+      if (!dirty || task === "render" || task === "apply") {
         const fresh = await loadDrawingState(qc, start);
-        if (drawingBasis(fresh.features) !== basis)
+        if (drawingBasis(fresh.features) !== checkedBasis)
           throw Error("Outlines changed. Reopen the drawing.");
         checkDrawings(start, fresh.features, fresh.layers, fresh.lore, lands);
+        if (active && (task === "render" || task === "apply")) {
+          shoreline = shorelineForLand(start, active, fresh);
+          const revision = shoreline ? layerRevision(shoreline.masks) : null;
+          if (task === "render") shorelineBasis.current = revision;
+          else if (revision !== shorelineBasis.current)
+            throw Error("Shoreline paint changed. Review the saved masks and re-render this land.");
+        }
       }
       if (task === "save") {
         toast.success("Drawing saved");
@@ -164,6 +203,9 @@ export function DrawWorld({
       }
       if (task === "render" && imageUrl) {
         setBusy("Rendering " + active.name + " · Keep this window open");
+        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline
+          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline}]
+          : [];
         setPreview(
           await renderDrawLand(
             start,
@@ -171,7 +213,7 @@ export function DrawWorld({
             imageUrl,
             lands.filter((l) => l.id !== active.id),
             interpretation,
-            ...(previous.length ? [{ previous, originalUrl }] as const : [] as const),
+            ...extra,
           ),
         );
         return;

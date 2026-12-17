@@ -9,10 +9,14 @@ const f=vi.hoisted(()=>{
  const ring=[[.2,.2],[.8,.2],[.8,.8],[.2,.8]];
  const features=[{id:"continent",kind:"area",geometry:ring,layer_id:"coast",sort:0,style:{},label:"Continent",lore_entry_id:null,is_secret:false},{id:"shallows",kind:"area",geometry:[[0,0],[1,0],[1,1],[0,1]],layer_id:"water",sort:1,style:{atlas_world_mask:{version:1,type:"shallows",mode:"area",width:.05,strength:100,feather:20}},label:"Shallows",lore_entry_id:null,is_secret:false}];
  const layers=[{id:"coast",category:"landmass",visible:false},{id:"water",category:"natural",visible:true}];
- return {world,ring,features,layers,maps:[world],lore:[],water:vi.fn(),protect:vi.fn(),generate:vi.fn(),save:vi.fn(),crop:vi.fn(),review:vi.fn()};
+ return {world,ring,features,layers,maps:[world],lore:[],sand:vi.fn(),water:vi.fn(),protect:vi.fn(),generate:vi.fn(),save:vi.fn(),crop:vi.fn(),review:vi.fn()};
 });
 vi.mock("@/integrations/supabase/client",()=>({supabase:{}}));
 vi.mock("@/lib/ek/api",()=>({useMaps:()=>({data:f.maps}),useLoreIndex:()=>({data:f.lore}),useFeatures:()=>({data:f.features,isPending:false,isError:false}),useLayers:()=>({data:f.layers,isPending:false,isError:false}),useSignedUrl:()=>({data:"immutable-original.webp"}),qk:{maps:()=>["maps"]},featuresQuery:()=>({queryKey:["features"],queryFn:async()=>f.features}),layersQuery:()=>({queryKey:["layers"],queryFn:async()=>f.layers})}));
+vi.mock("@/lib/ek/atlas-shoreline",()=>({
+ applySandyCoast:f.sand,
+ hasSandyCoast:(masks:{meta:{type:string}}[])=>masks.some(m=>m.meta.type==="coastal-sand"),
+}));
 vi.mock("@/lib/ek/atlas-detail-files",()=>({loadDetailPhysical:async()=>({plan:null,water:null})}));
 vi.mock("@/lib/ek/atlas-drawing-store",()=>({readDrawing:()=>null}));
 vi.mock("@/lib/ek/atlas-detail-ocean",()=>({worldOceanReference:f.water,preserveDetailOcean:f.protect,refreshOceanReference:async(_m:unknown,_maps:unknown,art:string,coast:unknown)=>({art,coast})}));
@@ -51,4 +55,26 @@ it("previews a free repair without calling the image generator or saving automat
  await waitFor(()=>expect(ui.getByAltText("Candidate artwork").getAttribute("src")).toBe("coast-locked-reference"));
  expect(f.generate).not.toHaveBeenCalled();expect(f.save).not.toHaveBeenCalled();
  expect(f.protect).toHaveBeenCalledWith("data:image/png;base64,AA==","trusted-ocean",expect.objectContaining({landmasses:[f.ring]}));
+});
+
+it.each([false,true])("adds painted beaches after water restoration and before approval (AI %s)",async(ai)=>{
+ const row=f.features[1];
+ const original=row.style;
+ row.style={atlas_world_mask:{...original.atlas_world_mask!,type:"coastal-sand"}};
+ try{
+  f.sand.mockResolvedValue("with-beaches");
+  const ui=setup();
+  const button=ui.getByRole("button",{name:ai?"Render world terrain":"Preview sandy coastline · free"}) as HTMLButtonElement;
+  await waitFor(()=>expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  await waitFor(()=>expect(f.sand).toHaveBeenCalledTimes(1));
+  expect(f.sand.mock.invocationCallOrder[0]).toBeGreaterThan(f.protect.mock.invocationCallOrder.at(-1)!);
+  expect(f.sand.mock.calls[0][1][0].meta.type).toBe("coastal-sand");
+  expect(f.generate).toHaveBeenCalledTimes(ai?1:0);
+  await waitFor(()=>expect(ui.getByAltText("Candidate artwork").getAttribute("src")).toBe("with-beaches"));
+  expect(f.save).not.toHaveBeenCalled();
+  fireEvent.click(ui.getByRole("checkbox"));
+  fireEvent.click(ui.getByRole("button",{name:"Approve & use artwork"}));
+  await waitFor(()=>expect(f.save.mock.calls[0]?.[2]).toBe("with-beaches"));
+ }finally{row.style=original;}
 });

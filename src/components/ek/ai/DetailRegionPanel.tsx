@@ -20,6 +20,7 @@ import {readDrawing,previousDrawingRing} from "@/lib/ek/atlas-drawing-store";
 import {landDigest} from "@/lib/ek/atlas-drawing";
 import {DRAW_LAND_FILL} from "@/lib/ek/ai/atlas-draw-palette";
 import {isWorldMaskFeature,worldMasks,worldMaskCoast} from "@/lib/ek/atlas-world-masks";
+import {applySandyCoast} from "@/lib/ek/atlas-shoreline";
 import {regionArtworkIssue,saveRegionArtwork} from "@/lib/ek/atlas-repaint";
 import {TerrainPaintPreview,useTerrainPaint} from "../atlas/TerrainPaintPreview";
 import {bbox} from "@/lib/ek/geometry";
@@ -236,7 +237,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       let finalUrl:string|null=null;
       await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; });
       if(!finalUrl)throw Error("No finished map was returned.");
-      const updated=await preserveDetailOcean(finalUrl,preview,coast);
+      const protectedArt=await preserveDetailOcean(finalUrl,preview,coast);
+      const updated=isWorld&&registeredCoast.source?await applySandyCoast(protectedArt,masks,registeredCoast.source,{
+        crop:rect,spanKm:spanKm??parent.span_km,
+        destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,
+      }):protectedArt;
       const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview);
       setArtReview(review);
       // If Spark has turned the continent into ocean, keep the original crop
