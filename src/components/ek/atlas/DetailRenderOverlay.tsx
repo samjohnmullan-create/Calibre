@@ -23,7 +23,7 @@ export function DetailRenderOverlay({snapshot,opacity}:{snapshot:DetailOverlaySn
  return <div aria-label="Registered input mask overlay" className="pointer-events-none absolute inset-0" style={{opacity}}>
   {paint&&<canvas ref={ref} width={paint.width} height={paint.height} className="absolute inset-0 h-full w-full" aria-label="Registered terrain paint" style={{opacity:.48}}/>}
   <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-hidden" aria-label="Registered coast, water, anchors and zones">
-   {snapshot.plan?.landmasses.map((ring,i)=>lines(ring,true,'#22e5fa','land'+i))}
+   {snapshot.plan?.landmasses?.map((ring,i)=>lines(ring,true,'#22e5fa','land'+i))}
    {snapshot.plan?.lakes.map((lake,i)=>lines(lake.pts,true,'#22e5fa','lake'+i))}
    {snapshot.plan?.rivers.map((river,i)=>lines(river.pts,false,'#22e5fa','river'+i))}
    {snapshot.anchors.map(({anchor,geometry})=><g key={anchor.code}>{anchor.kind!=='marker'&&lines(geometry,anchor.kind==='area','#ff66af',anchor.code)}<circle cx={anchor.point[0]*1000} cy={anchor.point[1]*1000} r="7" fill="#ff66af" stroke="#222" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/><text x={anchor.point[0]*1000+12} y={anchor.point[1]*1000-8} fill="white" stroke="#222" strokeWidth="3" paintOrder="stroke" fontSize="24" fontWeight="bold">{anchor.code}</text></g>)}
