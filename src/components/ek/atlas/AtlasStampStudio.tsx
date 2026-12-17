@@ -27,6 +27,7 @@ import {
   nextStampVariant,
   searchStamps,
   stampSize,
+  stampCanopyTexture,
   stampGroundKm,
   stampGroups,
   stampInfo,
@@ -133,21 +134,23 @@ function StampLayer({
   stamps,
   linked,
   preview,
+  spanKm,
 }: {
   stamps: GroundStamp[];
   linked?: LinkedStamps;
   preview: StampPlacement | null;
+  spanKm?: number | null;
 }) {
   const { W, H } = useViewport();
   const artwork = useMemo(
-    () => stamps.map((item, key) => <StampArtwork key={key} {...item} W={W} H={H} />),
-    [stamps, W, H],
+    () => stamps.map((item, key) => <StampArtwork key={key} {...item} W={W} H={H} spanKm={spanKm} />),
+    [stamps, W, H, spanKm],
   );
   return (
     <svg width={W} height={H} overflow="hidden" pointerEvents="none" aria-hidden>
-      {linked && <LinkedStampArtwork links={linked} W={W} H={H} />}
+      {linked && <LinkedStampArtwork links={linked} W={W} H={H} spanKm={spanKm} />}
       {artwork}
-      {preview && <StampArtwork {...preview} W={W} H={H} opacity={0.7} />}
+      {preview && <StampArtwork {...preview} W={W} H={H} spanKm={spanKm} opacity={0.7} />}
     </svg>
   );
 }
@@ -446,6 +449,7 @@ export function AtlasStampStudio({
                   <StampLayer
                     stamps={stamps}
                     linked={linked}
+                    spanKm={spanKm}
                     preview={!blocked && !full && cursor ? { point: cursor, ...brush } : null}
                   />
                 }
@@ -618,6 +622,7 @@ export function AtlasStampStudio({
                     </span>
                   </label>
                   <p className="text-xs text-muted-foreground">{groundKm===null?"Set map width for physical stamp dimensions.":groundKm>=1?groundKm.toPrecision(3)+" km ground width":(groundKm*1000).toPrecision(3)+" m ground width"}. Zoom does not change ground size. For narrower detail, use a child map.</p>
+                  {stampCanopyTexture(icon,scale,map.width??1,map.height??1,spanKm)&&<p className="text-xs text-muted-foreground">Canopy texture at this scale. Individual crowns require a close-up map.</p>}
                   <div className="flex shrink-0 items-center gap-1 text-xs">
                     <label className="flex min-w-0 flex-1 items-center gap-2">
                       Rotate

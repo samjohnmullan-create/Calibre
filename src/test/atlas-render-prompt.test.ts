@@ -58,3 +58,11 @@ it("distinguishes draw-land stencils from globe refreshes with existing towns", 
   expect(refresh).toContain('"diameterKm":20');
   expect(refresh).not.toContain("No eligible settlements");
 });
+
+it("retains the scale-aware palm correction even in compact regional prompts",()=>{
+  const prompt=atlasRenderPrompt({...input,scale:"province",widthKm:126,size:"2048x3072"})!;
+  expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(3500);
+  expect(prompt).toContain("0.06152 km per pixel");
+  expect(prompt).toContain("fine mottled canopy coverage");
+  expect(prompt).toContain("same planted footprint");
+});

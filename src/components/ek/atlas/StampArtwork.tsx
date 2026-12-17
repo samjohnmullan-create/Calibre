@@ -1,6 +1,7 @@
-import { memo } from "react";
+import { memo, useId } from "react";
 import {
   stampBounds,
+  stampCanopyTexture,
   stampInfo,
   type StampPlacement,
   type StampProjection,
@@ -33,7 +34,9 @@ export const StampArtwork = memo(function StampArtwork({
   W,
   H,
   clipPath,
-}: GroundStamp & { W: number; H: number; clipPath?: string }) {
+  spanKm,
+}: GroundStamp & { W: number; H: number; clipPath?: string; spanKm?: number | null }) {
+  const maskId = "canopy-" + useId();
   const stamp = stampInfo(icon);
   if (!stamp || !point) return null;
   const bounds = stampBounds(point, scale, W, H, projection);
@@ -42,7 +45,18 @@ export const StampArtwork = memo(function StampArtwork({
     ? `rotate(${rotation} ${bounds.x + bounds.width / 2} ${bounds.y + bounds.height / 2})`
     : "";
   const transform = [bounds.transform, turn].filter(Boolean).join(" ") || undefined;
-  const artwork = (
+  const canopy = stampCanopyTexture(icon, scale, W, H, spanKm, projection);
+  const artwork = canopy ? (
+    <g transform={transform} opacity={opacity} aria-label={stamp.label} data-canopy-texture>
+      <defs>
+        <radialGradient id={maskId + "-feather"}><stop offset="0%" stopColor="white"/><stop offset="64%" stopColor="white" stopOpacity={0.94}/><stop offset="100%" stopColor="white" stopOpacity={0}/></radialGradient>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x={bounds.x} y={bounds.y} width={bounds.width} height={bounds.height}>
+          <rect x={bounds.x} y={bounds.y} width={bounds.width} height={bounds.height} fill={"url(#"+maskId+"-feather)"}/>
+        </mask>
+      </defs>
+      <image href={canopy} x={bounds.x} y={bounds.y} width={bounds.width} height={bounds.height} mask={"url(#"+maskId+")"}/>
+    </g>
+  ) : (
     <image
       href={stamp.image}
       {...bounds}
@@ -55,7 +69,7 @@ export const StampArtwork = memo(function StampArtwork({
     </image>
   );
   // Keep the map edge stationary when a stamp crosses it.
-  return rotation && clipPath ? <g clipPath={clipPath}>{artwork}</g> : artwork;
+  return (canopy || rotation) && clipPath ? <g clipPath={clipPath}>{artwork}</g> : artwork;
 });
 
 export function LinkedStampArtwork({
@@ -63,11 +77,13 @@ export function LinkedStampArtwork({
   W,
   H,
   clipPath,
+  spanKm,
 }: {
   links: LinkedStamps;
   W: number;
   H: number;
   clipPath?: string;
+  spanKm?: number | null;
 }) {
   function render(f: Projected, point: Pt, opacity: number) {
     const icon = f.style?.icon;
@@ -81,6 +97,7 @@ export function LinkedStampArtwork({
         rotation={stampRotation(f.style)}
         W={W}
         H={H}
+        spanKm={spanKm}
         projection={f.stampProjection}
         opacity={opacity * (links.layers.get(f.layer_id ?? "")?.opacity ?? 1)}
       />

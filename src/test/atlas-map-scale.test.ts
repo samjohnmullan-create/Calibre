@@ -255,3 +255,19 @@ describe("High-orbit world artwork scale",()=>{
   expect(prompt).toContain("Dramatic terrain");
  });
 });
+
+describe("Vegetation uses physical raster sampling",()=>{
+  it("corrects oversize palms in the 126 km state render and other coarse maps",()=>{
+    for(const [km,px] of [[126,2048],[126,3072],[10,2048],[4000,4096]]){
+      const prompt=mapScalePrompt("region",km,px);
+      expect(prompt).toContain("fine mottled canopy coverage");
+      expect(prompt).toContain("palm fronds");
+      expect(prompt).toContain("same planted footprint");
+      expect(prompt).toContain("Do not copy the size of reference icons");
+    }
+  });
+  it("only resolves a typical crown when several pixels represent it",()=>{
+    expect(mapScalePrompt("district",2,2048)).toContain("a 10 m crown occupies 10.24 pixels");
+    expect(mapScalePrompt("district",2)).toContain("fine mottled canopy coverage");
+  });
+});
