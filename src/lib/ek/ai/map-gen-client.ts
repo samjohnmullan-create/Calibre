@@ -243,7 +243,17 @@ export async function loadQueuedMapImage(url:string,maxBytes:number,mime:string)
 /** Parent features inside a child's region, re-expressed as placements of the same lore on the child map. */
 export function carryOver(parentFeatures: Feature[], m: Affine, childMapId: string, layerFallback: string | null): Feature[] {
  const now=new Date().toISOString();
- return clippedDetailFeatures(parentFeatures,m).map(f=>({...f,id:crypto.randomUUID(),map_id:childMapId,layer_id:f.layer_id??layerFallback,created_at:now,updated_at:now}));
+ const bySource=new Map(parentFeatures.map(f=>[f.id,f]));
+ const clipped=clippedDetailFeatures(parentFeatures,m).map(f=>({sourceId:f.id.slice(0,f.id.lastIndexOf(":")),feature:{...f,id:crypto.randomUUID(),map_id:childMapId,layer_id:f.layer_id??layerFallback,created_at:now,updated_at:now}}));
+ const localIds=new Map<string,string[]>();
+ for(const {sourceId,feature} of clipped)localIds.set(sourceId,[...(localIds.get(sourceId)??[]),feature.id]);
+ return clipped.map(({sourceId,feature})=>{
+  const sourceParent=bySource.get(sourceId)?.style?.atlas_parent;
+  const localParent=sourceParent?localIds.get(sourceParent):undefined;
+  // Never carry a dangling parent ID into a different map. A split parent
+  // has no single unambiguous local ID; its canonical lore link still works.
+  return localParent?.length===1?{...feature,style:{...feature.style,atlas_parent:localParent[0]}}:feature;
+ });
 }
 export type AreaReview = {
   aspectMatches: boolean;

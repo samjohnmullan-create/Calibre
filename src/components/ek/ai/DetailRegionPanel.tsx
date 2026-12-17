@@ -2,7 +2,7 @@ import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/at
 import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
-import {entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
+import {childTargetFeatures,entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
 import {renderModels} from "@/lib/ek/atlas-render-model";
 import { mapCoinActions } from "@/lib/ek/coins";
@@ -277,7 +277,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   // a town render or mark a pending land edit as newly rendered.
   const originalBlocked=originalOnly&&(repaint||!!plan||!!target);
   const safeReview=!!artReview?.aspectMatches&&canUseDetailLand(artReview)&&!originalBlocked;
-  const duplicateTarget=!!target&&maps.some(m=>m.parent_map_id===parent.id&&!!m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef);
+  const duplicateTarget=!!target&&maps.some(m=>m.parent_map_id===parent.id&&!!m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name&&m.scale===target.scale)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef);
   const inputsReady=!loreQuery.isPending&&!loreQuery.isError&&!mapQuery.isPending&&!mapQuery.isError&&!authoritativeFeatures.isPending&&!authoritativeFeatures.isError&&!layerQuery.isPending&&!layerQuery.isError;
   const readyToGenerate=inputsReady&&zoneReady&&!duplicateTarget&&compatible&&!townProblem&&!guide.error&&!!sourcePreview.data&&waterConfirmed&&!!parentUrl&&!busy&&!physical.isPending&&!physical.isError&&!coastPending&&!coastReadError&&!clipped.error&&!registeredCoast.error&&(repaint||(!entryId||!!entry)&&!!name.trim())&&(!isTown||!!plan&&plan.assumptions.water!=="offshore"||!population&&entry?.type==="settlement"&&geography.setting!=="offshore")&&(!entry||!entry.is_secret&&isCanonical(entry.properties));
   const nameOf = (f: Feature) => lore.find((e) => e.id === f.lore_entry_id)?.name ?? f.label ?? "";
@@ -396,8 +396,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const [fresh,visibleLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(parent.id),staleTime:0}),qc.fetchQuery({...layersQuery(projectId),staleTime:0})]);
       if(featuresBasis(fresh)!==featuresBasis(allWorldFeatures)||layersBasis(visibleLayers)!==layersBasis(layers))throw Error("The area’s geometry or layers changed. Your draft is preserved; inspect the updated inputs before saving.");
       if(target){
-        const existing=await supabase.from("maps").select("id,lore_entry_id,name,style_ref,image_path").eq("project_id",projectId).eq("parent_map_id",parent.id);
-        if(existing.error||existing.data?.some(m=>m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef))throw Error("An independent render already exists for this area and style. Open it to refresh.");
+        const existing=await supabase.from("maps").select("id,lore_entry_id,name,scale,style_ref,image_path").eq("project_id",projectId).eq("parent_map_id",parent.id);
+        if(existing.error||existing.data?.some(m=>m.image_path&&(target.entryId?m.lore_entry_id===target.entryId:!m.lore_entry_id&&m.name===target.name&&m.scale===target.scale)&&(m.style_ref??DEFAULT_STYLE_REF)===styleRef))throw Error("An independent render already exists for this area and style. Open it to refresh.");
       }
       if(repaint){
         if(!parentUrl||repaintIssue)throw Error(repaintIssue??"Reopen the active map.");
@@ -408,7 +408,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         onClose();
         return;
       }
-      const carriedPreview = carryOver(safeFeatures.filter((f) => !entryId || f.lore_entry_id !== entryId || entry?.type==="settlement"&&f.kind==="marker").map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
+      const carriedPreview = carryOver(childTargetFeatures(safeFeatures,target).filter((f) => !entryId || f.lore_entry_id !== entryId || entry?.type==="settlement"&&f.kind==="marker").map(f => ({...f,style:{...f.style,inherited_from:f.id}})), m, "preview", null).map((f) => {
         const linked = lore.find((e) => e.id === f.lore_entry_id);
         return f.kind === "marker" && linked ? { ...f, ...markerLink(f, linked, layers) } : f;
       });

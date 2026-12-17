@@ -1,5 +1,7 @@
 import {describe,expect,it} from "vitest";
-import {renderTargets,wholeAreaFrame,childSyncStatus,pendingDescendantUpdates,entryRenderScale,descendantFrames,childCoversOutline} from "@/lib/ek/atlas-render-hierarchy";
+import {renderTargets,childTargetFeatures,wholeAreaFrame,childSyncStatus,pendingDescendantUpdates,entryRenderScale,descendantFrames,childCoversOutline} from "@/lib/ek/atlas-render-hierarchy";
+import {atlasAreas,areasAt,preferredAreaMap} from "@/lib/ek/atlas-area-navigation";
+import {carryOver} from "@/lib/ek/ai/map-gen-client";
 import {appendVisual,childArtworkFingerprint} from "@/lib/ek/atlas-visual-revisions";
 import type {Feature,MapRow,Layer,LoreEntry} from "@/lib/ek/api";
 import type {Pt} from "@/lib/ek/geometry";
@@ -7,11 +9,11 @@ const p="00000000-0000-4000-8000-000000000001",id="00000000-0000-4000-8000-00000
 const map={id,project_id:p,realm_id:"realm",lore_entry_id:"world",scale:"world",width:4000,height:2000,image_path:p+"/maps/"+id+"/v1.webp",style_ref:"builtin:satellite",visual_artwork:null} as MapRow;
 const child={...map,id:cid,lore_entry_id:"continent",scale:"continent",parent_map_id:id,transform:[.4,0,.1,0,.8,.1],image_path:p+"/maps/"+cid+"/v1.webp",calibration_status:"calibrated"} as MapRow;
 const outline:Pt[]=[[.2,.2],[.21,.2],[.21,.24],[.2,.24]];
-const area=(id:string,entry:string|null,geometry=outline)=>({id,map_id:map.id,lore_entry_id:entry,layer_id:"land",kind:"area",style:{},geometry,is_secret:false,valid_from:null,valid_to:null}) as Feature;
+const area=(id:string,entry:string|null,geometry=outline)=>({id,map_id:map.id,lore_entry_id:entry,layer_id:entry==="region"||entry==="state"||entry==="country"?"political":"land",kind:"area",style:{},geometry,is_secret:false,valid_from:null,valid_to:null}) as Feature;
 const lore=(id:string,type:string,properties:unknown[]=[])=>({id,name:id,type,realm_id:"realm",properties,is_secret:false}) as LoreEntry;
 const entries=[lore("world","world"),lore("continent","continent"),lore("country","kingdom"),lore("state","region",[{key:"Atlas layer",value:"administrative"}]),lore("region","region")];
 const edges=[["continent","world"],["country","continent"],["state","country"],["region","state"]].map(([source_id,target_id])=>({source_id,target_id,rel_type:"located_within"}));
-const layers=[{id:"land",category:"landmass"} as Layer];
+const layers=[{id:"land",category:"landmass"} as Layer,{id:"political",category:"political"} as Layer];
 describe("independent area renders",()=>{
  it("fits a tiny island without a minimum crop pixel threshold",()=>{
   const land:Pt[]=[[.923,.7],[.9232,.7],[.9232,.7003],[.923,.7003]];
@@ -61,4 +63,51 @@ it("projects a calibrated grandchild to its ancestor and stops at an uncalibrate
  expect(frames.find(f=>f.map.id==="grand")?.transform[0]).toBeCloseTo(.2);
  expect(descendantFrames(map,[map,{...child,calibration_status:"approximate"},grand])).toHaveLength(1);
  expect(childCoversOutline(child,outline)).toBe(true);
+});
+
+describe("drawn political borders without lore",()=>{
+ const islandEntry=lore("listing-isle","region");
+ const island={...child,lore_entry_id:null,name:"Continent 6",scale:"continent",width:1024,height:1024} as MapRow;
+ const box=(x:number,y:number,w:number,h:number):Pt[]=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+ const footprint={...area("island-outline",islandEntry.id,box(.1,.1,.8,.8)),map_id:island.id,layer_id:"land",style:{inherited_from:"world-island"}} as Feature;
+ const border=(name:string,level:"country"|"state"|"region",geo:Pt[],parent:string|null=footprint.id):Feature=>({...area(name,null,geo),map_id:island.id,label:name,layer_id:"political",style:{atlas_border:level,...(parent?{atlas_parent:parent}:{})}});
+ const jurfir=border("Jurfir","state",box(.15,.2,.2,.3));
+ const linus=border("Linus","state",box(.36,.2,.2,.3));
+ const millwood=border("Millwood","state",box(.57,.2,.2,.3));
+ const all=[footprint,jurfir,linus,millwood];
+ it("recognises Listing Isle's existing state boundaries as independently renderable, not the island itself",()=>{
+  const targets=renderTargets(island,all,layers,[islandEntry],[],[map,island]);
+  expect(targets.map(t=>t.name)).toEqual(["Jurfir","Linus","Millwood"]);
+  expect(targets.every(t=>t.scale==="province"&&t.entryId===null&&t.rect&&!t.reason)).toBe(true);
+  const areas=atlasAreas(island,targets,all,[],true);
+  const selected=areasAt(areas,[.4,.3],new Set());
+  expect(selected.map(a=>a.name)).toEqual(["Linus"]);
+  const childMap={...island,id:"linus-map",parent_map_id:island.id,scale:"province",name:"Linus",image_path:"linus.webp"} as MapRow;
+  const updated=renderTargets(island,all,layers,[islandEntry],[],[map,island,childMap]);
+  expect(updated.find(t=>t.name==="Linus")?.maps).toEqual([childMap]);
+  expect(preferredAreaMap(atlasAreas(island,updated,all,[childMap],true).find(a=>a.name==="Linus")!,island)?.id).toBe(childMap.id);
+ });
+ it("selects the direct country first, then keeps its states and remaps nested border links on the child",()=>{
+  const country=border("Country","country",box(.12,.15,.65,.65));
+  const state={...jurfir,style:{...jurfir.style,atlas_parent:country.id}};
+  const region=border("Region","region",box(.2,.25,.1,.1),state.id);
+  const features=[footprint,country,state,region,linus];
+  const targets=renderTargets(island,features,layers,[islandEntry],[],[island]);
+  expect(targets.map(t=>t.name)).toEqual(["Country","Linus"]);
+  const target=targets[0];
+  const carried=carryOver(childTargetFeatures(features,target),[1,0,0,0,1,0],"country-map",null);
+  expect(carried.some(f=>f.label==="Linus")).toBe(false);
+  const copiedState=carried.find(f=>f.label==="Jurfir")!,copiedRegion=carried.find(f=>f.label==="Region")!;
+  expect(copiedRegion.style.atlas_parent).toBe(copiedState.id);
+  expect(copiedState.style.atlas_parent).toBe(carried.find(f=>f.label==="Country")?.id);
+  const countryMap={...island,id:"country-map",scale:"kingdom"} as MapRow;
+  expect(renderTargets(countryMap,carried,layers,[islandEntry],[],[countryMap]).map(t=>t.name)).toEqual(["Jurfir"]);
+  const stateTarget=renderTargets(countryMap,carried,layers,[islandEntry],[],[countryMap])[0];
+  const deeper=carryOver(childTargetFeatures(carried,stateTarget),[1,0,0,0,1,0],"state-map",null);
+  expect(renderTargets({...countryMap,id:"state-map",scale:"province"},deeper,layers,[islandEntry],[],[]).map(t=>t.name)).toEqual(["Region"]);
+ });
+ it("does not turn generic political overlays, proposals, secret or historical borders into render targets",()=>{
+  const excluded=[{...jurfir,id:"generic",style:{}},{...jurfir,id:"secret",is_secret:true},{...jurfir,id:"historic",valid_to:12},{...jurfir,id:"proposal",style:{...jurfir.style,region_proposal:true}},{...jurfir,id:"wrong-layer",layer_id:"land"}];
+  expect(renderTargets(island,[footprint,...excluded],layers,[islandEntry],[],[island])).toEqual([]);
+ });
 });
