@@ -4,6 +4,8 @@ import {Button} from "@/components/ui/button";
 import type {MapRow} from "@/lib/ek/api";
 import {hierarchyLabel,childSyncStatus} from "@/lib/ek/atlas-render-hierarchy";
 import {preferredAreaMap,type AtlasArea} from "@/lib/ek/atlas-area-navigation";
+import {footprint} from "@/lib/ek/distance";
+import {measureLength,measureArea} from "@/lib/ek/atlas-measure";
 import {activeVisual} from "@/lib/ek/atlas-visual-revisions";
 
 export function AtlasAreaList({areas,parent,onSelect,onCustom,onManager,onCurrent,onDivide}:{areas:AtlasArea[];parent:MapRow;onSelect:(a:AtlasArea)=>void;onCustom?:()=>void;onManager?:()=>void;onCurrent?:()=>void;onDivide?:()=>void}){
@@ -21,10 +23,13 @@ export function AtlasAreaCard({area,parent,choices,spanKm,canRender,onSelect,onC
  const status=map?childSyncStatus(parent,map):null;
  const active=map&&activeVisual(map),frame=area.frame;
  const width=frame&&spanKm?(frame.x1-frame.x0)*spanKm:0,height=frame&&spanKm&&parent.width&&parent.height?(frame.y1-frame.y0)*spanKm*parent.height/parent.width:0;
- const fmt=(n:number)=>n>=1?n.toLocaleString(undefined,{maximumFractionDigits:1})+" km":Math.round(n*1000)+" m";
+ const outlines=area.features.filter(f=>f.kind==="area"&&f.geometry.length>=3);
+ const outline=outlines.length===1&&spanKm&&parent.width&&parent.height?footprint(outlines[0].geometry,spanKm,parent.height/parent.width):null;
+ const fmt=measureLength;
  return <section aria-label="Selected map area" className="space-y-2 rounded-xl border bg-popover/95 p-3 shadow-panel backdrop-blur-sm">
   <div className="flex items-start gap-2"><div className="flex-1 min-w-0"><p className="text-xs text-muted-foreground">{hierarchyLabel(area.scale)} · {map?"Rendered":"Not rendered"}</p><h3 className="text-base font-semibold break-words">{area.name}</h3></div><Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Close selected area" onClick={onClose}><X className="size-4"/></Button></div>
   {choices.length>1&&<label className="block text-xs">Overlapping areas<select className="mt-1 block min-h-10 w-full rounded border bg-background px-2 text-sm" value={area.id} onChange={e=>{const a=choices.find(a=>a.id===e.target.value);if(a)onSelect(a);}}>{choices.map(a=><option key={a.id} value={a.id}>{a.name} · {hierarchyLabel(a.scale)}</option>)}</select></label>}
+  {outline&&<p className="text-xs text-muted-foreground">{measureLength(outline.widthKm)} × {measureLength(outline.heightKm)} outline · {measureArea(outline.areaKm2)} {parent.scale==="world"?"projected":""}</p>}
   <p className="text-xs text-muted-foreground">{width>0&&height>0?fmt(width)+" × "+fmt(height)+" render frame": "Map scale not set"}{map?.width&&map.height?" · "+(active?.width??map.width)+" × "+(active?.height??map.height)+" px":""}</p>
   {area.maps.filter(m=>m.image_path).length>1&&<label className="block text-xs">Artwork version<select aria-label="Artwork version" className="mt-1 block min-h-10 w-full rounded border bg-background px-2 text-sm" value={map?.id??""} onChange={e=>setChosen(e.target.value)}>{area.maps.filter(m=>m.image_path).map(m=><option key={m.id} value={m.id}>{m.name} · {m.style_ref??"Default style"}</option>)}</select></label>}
   {!map&&area.target?.reason&&<p className="text-xs text-amber-600">{area.target.reason}</p>}

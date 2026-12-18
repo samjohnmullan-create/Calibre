@@ -43,6 +43,16 @@ describe("persistent map render blueprints",()=>{
   expect(mapDetailLevel("continent",2)).toBe("local");
   expect(zoneRole("farmland","world",40000)).toBe("Agricultural coverage");
  });
+ it("sends linked physical lore, actual zone dimensions and explicit terrain changes to the model",()=>{
+  const dunes={...entry,type:"biome",name:"Sandy dunes",summary:"Wind-sculpted golden dune fields",properties:[{key:"Appearance",value:"Fine curved ridges"}]} as unknown as LoreEntry;
+  const linked={...zone,kind:"natural" as const,loreId:lid,brief:"Blend into surrounding land"};
+  expect(resolveZone(linked,[],[dunes],map,10)).toEqual(linked);
+  expect(resolveZone(linked,[],[{...dunes,is_secret:true}],map,10)).toBeNull();
+  expect(resolveZone(linked,[],[entry],map,10)).toBeNull();
+  const prompt=blueprintPrompt("",[linked],"region",10,[dunes],.5);
+  expect(prompt).toContain("Sandy dunes");expect(prompt).toContain("Fine curved ridges");expect(prompt).toContain("4 km wide × 2 km tall");expect(prompt).toContain("visibly replace");
+  expect(blueprintPrompt("",[linked],"region",10,[{...dunes,is_secret:true}],.5)).not.toContain("Sandy dunes");
+ });
  it("flags changed settings and unplaced linked lore without editing them",()=>{
   expect(changedZone(zone)).toBe(true);
   expect(changedZone({...zone,rendered:zoneSignature(zone)})).toBe(false);

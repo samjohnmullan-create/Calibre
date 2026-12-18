@@ -5,7 +5,7 @@ import {atlasAreas,areasAt,doubleTapArea,preferredAreaMap,type AtlasArea} from "
 import {useLiveGlobeArtwork} from "@/lib/ek/atlas-live-artwork";
 import {RenderBlueprintEditor,BlueprintOutlines} from "@/components/ek/atlas/RenderBlueprintEditor";
 import {useBlueprint,blueprintPath,blueprintKey,saveBlueprint} from "@/lib/ek/atlas-blueprint-store";
-import {settlementZone,resolveZone,shapeRing,renderZoneSchema,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {settlementZone,resolveZone,shapeRing,renderZoneSchema,zoneLoreCompatible,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {childArtworkFingerprint} from "@/lib/ek/atlas-visual-revisions";
 import {AtlasLayerReadiness} from "@/components/ek/atlas/AtlasLayerReadiness";
 import {useProjectChronology} from "@/lib/ek/use-project-chronology";
@@ -87,6 +87,8 @@ import {missingAcceptedOutlines} from "@/lib/ek/atlas-workspace-tools";
 import {reviewInheritedFeatures,copyInheritedFeature} from "@/lib/ek/atlas-inheritance";
 import { cellRef, liftPoint, mapGrid, parentGridOnChild, refRange, type MapGrid } from "@/lib/ek/map-grid";
 import { GridOverlay, ParentGridOverlay } from "@/components/ek/atlas/GridOverlay";
+import { MapMeasureTools, MeasureReadout, MeasureOverlay, MetricGridOverlay } from "@/components/ek/atlas/MapMeasure";
+import { gridStepKm, measureLength, metricGridPlan, nextMeasurePoints, validMeasurePoint, type MeasureMode } from "@/lib/ek/atlas-measure";
 import { GlobePreview, type GlobePlace, type GlobeRegion,type GlobePanel } from "@/components/ek/atlas/GlobePreview";
 import type {PlannedRoute} from "@/lib/ek/geography-planning";
 import {editableOutline,insertOutlinePoint,removeOutlinePoint,outlineError} from "@/lib/ek/atlas-outline-edit";
@@ -140,7 +142,7 @@ export const Route = createFileRoute("/_authenticated/p/$projectId/atlas/$mapId"
   component: MapPage,
 });
 
-type Tool = "select" | "marker" | "area" | "region" | "line" | "label" | "edit" | "slice" | "ai" | "detail";
+type Tool = "select" | "marker" | "area" | "region" | "line" | "label" | "edit" | "slice" | "ai" | "detail" | "measure";
 const borderDash = (b?: string) => (b === "dashed" ? "7 5" : b === "dotted" ? "0.5 5" : undefined);
 const polyArea = (g: Pt[]) => Math.abs(g.reduce((a, p, i) => { const q = g[(i + 1) % g.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
 const isDraw = (t: Tool): t is DrawTool => t === "marker" || t === "area" || t === "line" || t === "label";
@@ -148,7 +150,7 @@ const isDraw = (t: Tool): t is DrawTool => t === "marker" || t === "area" || t =
 type Group = "select" | "place" | "territory" | "route" | "terrain" | "spark";
 /** Tool groups: pick what you're doing, then only that task's smaller tools appear. */
 const GROUPS: { key: Group; label: string; icon: React.ComponentType<{ className?: string }>; tools: Tool[] }[] = [
-  { key: "select", label: "Explore", icon: MousePointer2, tools: ["select", "edit"] },
+  { key: "select", label: "Explore", icon: MousePointer2, tools: ["select", "edit", "measure"] },
   { key: "place", label: "Lore", icon: MapPin, tools: ["marker", "label"] },
   { key: "territory", label: "Borders", icon: Hexagon, tools: ["area", "region", "edit", "slice"] },
   { key: "route", label: "Roads & Routes", icon: RouteIcon, tools: ["line"] },
@@ -224,6 +226,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [inheritReviewOpen,setInheritReviewOpen]=useState(false),[inheritChosen,setInheritChosen]=useState<string[]>([]),[inheritBusy,setInheritBusy]=useState(false);
   const [artworkReviewOpen,setArtworkReviewOpen]=useState(!!refreshArt);
   const [zoneTool,setZoneTool]=useState<ZoneDraft|null>(null),[zoneBusy,setZoneBusy]=useState(false),[zoneError,setZoneError]=useState("");
+  const resumeTownZone=useRef<ZoneDraft|null>(null);
   const zoneDrag=useRef<{start:Pt;points:Pt[];overflow?:boolean}|null>(null);
   const [areaBrowserOpen,setAreaBrowserOpen]=useState(false),[areaSelection,setAreaSelection]=useState<{id:string;choices:string[];point?:Pt;objects:string[]}|null>(null),[blendChildId,setBlendChildId]=useState<string|null>(null),[areaFocus,setAreaFocus]=useState<{id:string;point:Pt}|null>(null);
   const [displayOpen,setDisplayOpen]=useState(false),[displayTab,setDisplayTab]=useState<"layers"|"personal"|"legend">("layers");
@@ -239,6 +242,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const W = map.width ?? 1, H = map.height ?? 1;
 
   const [tool, setToolRaw] = useState<Tool>("select");
+  const [measureMode,setMeasureMode]=useState<MeasureMode>("ruler");
+  const [measurePoints,setMeasurePoints]=useState<Pt[]>([]);
+  const [measureHover,setMeasureHover]=useState<Pt|null>(null);
+  const [fixedGridKm,setFixedGridKm]=useState<number|null>(null);
+  useEffect(()=>{if(tool!=="measure"){setMeasurePoints([]);setMeasureHover(null);}},[tool]);
   const [repaintSelection, setRepaintSelection] = useState(false);
   const [regionParentId, setRegionParentId] = useState<string | null>(null);
   const [newLoreType, setNewLoreType] = useState<string | null>(null);
@@ -705,7 +713,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       if(e.key==="Escape"&&areaSelection&&!e.defaultPrevented&&!(e.target as HTMLElement)?.closest('input,textarea,[contenteditable],[role="dialog"]')){setAreaSelection(null);return;}
       if (globeOpen || sculpting || e.defaultPrevented || (e.target as HTMLElement)?.closest('input,textarea,[contenteditable],[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
-      if (e.key === "Escape") { setLibraryId(null); setHoverPoint(null); setDraft([]); setEditGeom(null); setTool("select"); setCommandsOpen(false); setSelected(null); setPicker(null); }
+      if (e.key === "Escape") { resumeTownZone.current=null;setLibraryId(null); setHoverPoint(null); setDraft([]); setEditGeom(null); setTool("select"); setCommandsOpen(false); setSelected(null); setPicker(null); }
       if (e.key === "Enter" && draft.length) finishDraft();
     };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
@@ -886,6 +894,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:map.id},search:prev=>({...prev,placeLore:undefined}),replace:true});
   },[placeLore,myRole,loreLoading,layersLoading,featsLoading,chronologyReady,mode,permittedLore]); // eslint-disable-line react-hooks/exhaustive-deps
   function endLibraryPlacement(openBrowser: boolean) {
+    resumeTownZone.current=null;
     setLibraryId(null); setHoverPoint(null); setTownCandidate(null); setToolRaw("select"); setGroup("place"); setCommandsOpen(openBrowser);
   }
   async function placeLibraryEntry(point: Pt, drop?: { entry: NavigationEntry; layerId: string }) {
@@ -905,7 +914,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
       }
       await run({ t: "create", f: feature });
       setPlacedCount((n) => n + 1); toast.success(`${entry.name} placed${year!==null?" in "+formatYear(year,mapCal):""}`);
-      if(!drop && singleLocationType(entry.type)){endLibraryPlacement(false);setSelected(feature.id);setInspectorCollapsed(false);}
+      if(!drop && singleLocationType(entry.type)){
+        const resume=resumeTownZone.current;
+        endLibraryPlacement(false);
+        if(resume?.loreId===entry.id){setSelected(null);setNewId(null);setZoneError("");setZoneTool(resume);}
+        else {setSelected(feature.id);setInspectorCollapsed(false);}
+      }
     } catch (error) { toast.error(`Marker was not saved: ${(error as Error).message}`); }
     finally { placementBusy.current = false; setPlacing(false); }
   }
@@ -990,6 +1004,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
   function onTap(p: Pt) {
     if(zoneTool){zoneTap(p);return;}
+    if(tool==="measure"){if(!workspaceBlocked&&!elev.editActive&&spanKm&&validMeasurePoint(p)){setMeasurePoints(points=>nextMeasurePoints(points,p));setMeasureHover(null);}return;}
     if (markerPreview || markerSaving.current || elev.editTap(p) || elev.surveyTap(p)) return;
     heightProbe.current?.read(p,true);
     if (mapView.grid) readCell(p);
@@ -1143,6 +1158,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   // The sky rests while drawing, measuring terrain or reviewing drafts, so it never hides what is being placed.
   const skyOn = skyWanted && !globeOpen && tool === "select" && draft.length === 0 && !editGeom && lensId !== "physical" && sugg.drafts.length === 0;
   const zoom = view && fitK > 0 ? view.k / fitK : 0;
+  const measuredGridStep=gridStepKm(spanKm,W,view?.k??fitK,fixedGridKm);
+  const metricPlan=mapView.metricGrid&&measuredGridStep&&spanKm?metricGridPlan(spanKm,W,H,view?.k??fitK,measuredGridStep,visibleRect):null;
   const browsingZoom = !detail && !globeOpen && !animating && !fogOn && !workspaceBlocked && !selectedF && !picker && !areaSelection && !areaBrowserOpen && !zoneTool && !blendChildId && !blueprintOpen &&
     !commandsOpen && !displayOpen && !surveyOpen && !setupOpen && !habitatOpen && !elev.editActive &&
     !worldMaskOpen && !renderManagerOpen && !artworkReviewOpen && !parentReviewOpen && !inheritReviewOpen && !commitOpen && !borderOpen && !drawOpen && tool==="select";
@@ -1217,6 +1234,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const placementPoint=libraryEntry?.type==="settlement"?townCandidate??hoverPoint:hoverPoint;
   const placementFootprint=libraryPlacing&&libraryEntry?.type==="settlement"&&placementPoint?settlementZone(libraryEntry.properties,placementPoint,spanKm,W,H):null;
   const designBlocked=!!workspaceBlocked||!surveyReady||featsError||animating||!!picker;
+  const measurementBlocked=!!workspaceBlocked||sculpting||elev.editActive||animating||!!picker||stampSession||worldMaskOpen||drawOpen||borderOpen||artworkReviewOpen||parentReviewOpen||renderManagerOpen||blueprintOpen||surveyOpen||setupOpen||habitatOpen;
+  function startMeasurement(mode:MeasureMode){
+    if(measurementBlocked||!spanKm||globeOpen)return;
+    setSelected(null);setNewId(null);setPicker(null);setChildHint(null);setCommandsOpen(false);setDisplayOpen(false);
+    setMeasureMode(mode);setMeasurePoints([]);setMeasureHover(null);setTool("measure");
+  }
+  useEffect(()=>{if(tool==="measure"&&(measurementBlocked||globeOpen||!spanKm))setTool("select");},[tool,!!measurementBlocked,globeOpen,spanKm]);
   const visibleParents = showInherited && !(fogOn&&mode==="view") ? inherited.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&!stampInfo(f.style?.icon)) : [];
   const visibleChildren = showChildren && !(fogOn&&mode==="view") ? fromChildren.filter(personallyVisible).filter(f=>!isWorldMaskFeature(f)&&(map.scale!=="world"||!stampInfo(f.style?.icon))) : [];
   const renderMaps=useMemo(()=>maps.filter(m=>sameMapRealm(m)&&(!m.lore_entry_id||eligibleDraftIds.has(m.lore_entry_id)||m.id===map.id)),[maps,map,mapRealm,realmIds,permittedLore,historicalLore,year,chronologyReady,geographicRealms]);
@@ -1291,19 +1315,32 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     setDetail({rect:target.rect,entryId:target.entryId,quick:{name:target.name,scale:target.scale},target});
   }
   const renderBlocked=designBlocked||fogOn||!drawImage||(blank&&!charted.length);
-  const zoneTowns=eligibleDraftLore.filter(e=>e.type==="settlement"&&zoneFeatures.some(f=>f.kind==="marker"&&f.lore_entry_id===e.id));
+  const allZoneTowns=eligibleDraftLore.filter(e=>e.type==="settlement");
+  const zoneTowns=allZoneTowns.filter(e=>zoneFeatures.some(f=>f.kind==="marker"&&f.lore_entry_id===e.id));
+  const zoneLoreChoices=eligibleDraftLore.filter(e=>zoneTool&&zoneLoreCompatible(zoneTool.kind,e.type));
   const zoneTown=zoneTool?.loreId?zoneTowns.find(e=>e.id===zoneTool.loreId):undefined;
   const zoneTownPins=zoneTown?zoneFeatures.filter(f=>f.kind==="marker"&&f.lore_entry_id===zoneTown.id&&f.geometry.length===1):[];
   const zoneTownBox=zoneTown&&zoneTownPins.length===1?settlementZone(zoneTown.properties,zoneTownPins[0].geometry[0],spanKm,W,H):null;
   const paintingZone=zoneTool?.shape==="brush"&&zoneTool.kind!=="settlement";
   const brushRings=useMemo(()=>{try{return {rings:zoneBrushRings(zoneTool?.strokes??[],W,H),error:""};}catch(e){return {rings:[],error:(e as Error).message};}},[zoneTool?.strokes,W,H]);
   const quickZonePoints=zoneTool?.kind==="settlement"?zoneTownBox?.inside?zoneTownBox.geometry:[]:zoneTool?.points??[];
-  const quickZones=zoneTool?(paintingZone?brushRings.rings:[quickZonePoints]).map(geometry=>({id:"00000000-0000-4000-8000-000000000001",kind:zoneTool.kind,geometry,brief:zoneTool.brief,density:zoneTool.density,feather:zoneTool.feather,locked:zoneTool.locked||zoneTool.kind==="protected",promote:zoneTool.promote,...(zoneTool.kind==="settlement"?{loreId:zoneTool.loreId}:{})})):[];
+  const quickZones=zoneTool?(paintingZone?brushRings.rings:[quickZonePoints]).map(geometry=>({id:"00000000-0000-4000-8000-000000000001",kind:zoneTool.kind,geometry,brief:zoneTool.brief,density:zoneTool.density,feather:zoneTool.feather,locked:zoneTool.locked||zoneTool.kind==="protected",promote:zoneTool.promote,...(zoneTool.loreId?{loreId:zoneTool.loreId}:{})})):[];
   const zoneLimit=!!blueprint.data&&blueprint.data.zones.length+quickZones.length>40;
-  const quickZoneValid=quickZones.length>0&&quickZones.every(z=>renderZoneSchema.safeParse(z).success)&&!!blueprint.data&&!blueprint.isError&&!zoneLimit&&!brushRings.error&&quickZones.every(z=>!z.loreId||!blueprint.data!.zones.some(existing=>existing.loreId===z.loreId));
+  const quickZoneValid=quickZones.length>0&&quickZones.every(z=>renderZoneSchema.safeParse(z).success)&&!!blueprint.data&&!blueprint.isError&&!zoneLimit&&!brushRings.error&&quickZones.every(z=>!z.loreId||zoneLoreChoices.some(e=>e.id===z.loreId))&&quickZones.every(z=>z.kind!=="settlement"||!blueprint.data!.zones.some(existing=>existing.kind==="settlement"&&existing.loreId===z.loreId))&&!!zoneTool&&(zoneTool.kind!=="custom"||!!zoneTool.loreId||!!zoneTool.brief.trim());
   function startZone(){
     if(!canDesign||designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError)return;
-    switchAtlasView("all");setCommandsOpen(false);setAreaSelection(null);setZoneError("");setZoneTool(newZoneDraft());
+    switchAtlasView("all");setCommandsOpen(false);setAreaSelection(null);setZoneError("");setZoneTool({...newZoneDraft(),kind:"custom",shape:"rectangle"});
+  }
+  function chooseZoneTown(id:string){
+    if(!zoneTool||zoneBusy)return;
+    if(!id||zoneTowns.some(t=>t.id===id)){updateZone({loreId:id,points:[],strokes:[]});return;}
+    const entry=allZoneTowns.find(t=>t.id===id);
+    if(!entry)return;
+    if(features.some(f=>f.lore_entry_id===id&&f.kind==="marker")){setZoneError("This town already has a placement. Reveal its saved pin first.");return;}
+    if(!libraryLayer(layers,lensOf("all"),entry,layerId)){setZoneError("Show and unlock the Settlement layer before placing.");return;}
+    if(!settlementZone(entry.properties,[.5,.5],spanKm,W,H)){setZoneError("Set a physical size or population in town lore and calibrate the map first.");return;}
+    resumeTownZone.current={...zoneTool,loreId:id,points:[],strokes:[]};
+    zoneDrag.current=null;setZoneTool(null);chooseLibraryEntry(entry);
   }
   function updateZone(patch:Partial<ZoneDraft>){if(zoneBusy)return;setZoneError("");setZoneTool(z=>z?{...z,...patch}:z);}
   function closeZone(){if(zoneBusy)return;if(zoneTool&&(zoneTool.points.length||zoneTool.strokes.length||zoneTool.loreId||zoneTool.brief.trim())&&!window.confirm("Discard the unsaved instruction zone?"))return;zoneDrag.current=null;setZoneError("");setZoneTool(null);}
@@ -1456,11 +1493,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {!sculpting&&!fogOn&&<div className="flex shrink-0 min-w-0 items-center gap-1 border-b bg-card px-2 py-0.5">
           <Button size="sm" variant="outline" className="min-h-9 shrink-0" disabled={!areaNavigationReady||tool!=="select"} onClick={()=>setAreaBrowserOpen(true)}><MapPin className="size-4"/>Areas</Button>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{activeArea?.name??(parent?parent.name+" / "+map.name:"Tap a geographic area to open or render it")}</span>
+          {globeOpen&&<Button variant="ghost" size="sm" className="min-h-9 shrink-0" disabled={workspaceBlocked} onClick={()=>chooseGlobePanel("journey")}>Ruler</Button>}
           {canDesign&&<Button variant="ghost" size="sm" className="min-h-9 shrink-0" disabled={designBlocked||!drawImage||!!zoneTool} onClick={selectCustomArea}>Custom area</Button>}
         </div>}
         {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={()=>{setCommandsOpen(false);renderAreaAction();}} disabled={renderBlocked||!!zoneTool} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
           {(isWorldMap||mapBorderKind(map.scale))&&<Button size="sm" variant="outline" className="min-h-10 shrink-0 px-2 text-xs" aria-label={"Divide map · "+divideMapLabel(map.scale)} disabled={designBlocked||fogOn||!!zoneTool} onClick={()=>openBorders(selected??activeArea?.features.find(f=>f.kind==="area")?.id??null)}>{divideMapLabel(map.scale)}</Button>}
-          <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:startZone}>Draw zones</Button>
+          <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:startZone}>Place &amp; draw</Button>
           <Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{setCommandsOpen(false);setBlueprintOpen(true);}}>Render instructions</Button>
           {renderZones.length>0&&<Button size="sm" variant={showBlueprint?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" onClick={()=>setShowBlueprint(v=>!v)}>{showBlueprint?"Hide zones":"Show zones"}</Button>}
           {!localInterior&&<Button size="sm" variant={tool==="detail"&&repaintSelection?"secondary":"ghost"}
@@ -1485,7 +1523,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={closeStamps}/>}
         {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
-        {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
+        {canDesign&&<BorderPlanner spanKm={spanKm} open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage} parentMap={parent??undefined} parentFeatures={parentFeats}
           rivers={blank?charted.flatMap(f=>{
             const strokes=readDrawing(f)?.strokes??[];
@@ -1504,13 +1542,15 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         
 
 
+        {!sculpting&&!globeOpen&&mapView.metricGrid&&tool!=="measure"&&<div role="status" aria-label="Measured grid dimensions" className="pointer-events-none absolute top-2 left-2 z-20 max-w-[70%] rounded-md bg-popover/90 px-2 py-1 text-xs font-medium shadow-panel">{!measuredGridStep?"Set map scale to measure grid":metricPlan?.status==="dense"?"Zoom in for "+measureLength(measuredGridStep)+" squares":measureLength(measuredGridStep)+" × "+measureLength(measuredGridStep)+" grid"}{isWorldMap?" · projected":""}</div>}
+        {!sculpting&&!globeOpen&&tool==="measure"&&<MeasureReadout mode={measureMode} points={measurePoints} hover={measureHover} spanKm={spanKm} W={W} H={H} projected={isWorldMap} onClear={()=>{setMeasurePoints([]);setMeasureHover(null);}} onClose={()=>setTool("select")}/>}
         {!sculpting&&!globeOpen&&mapView.grid && gridCell && <div role="status" aria-label="Grid square" className="grid-readout pointer-events-none absolute bottom-[7.5rem] left-2 z-20 max-w-[45vw] truncate rounded-md bg-popover/90 px-2.5 py-1.5 text-xs font-semibold tabular-nums shadow-panel md:left-3">{gridCell}</div>}
 
         <div className={cn("atlas-map-frame",sculpting&&"atlas-sculpt-active",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
           <div className="relative size-full min-h-0 min-w-0 atlas-live-map" inert={sculpting?true:undefined}>
           <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
-            placementMode={libraryPlacing} singleTapMode={elev.editActive||!!zoneTool||tool==="detail"} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); } : undefined}
-            onObjectStart={zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;if(paintingZone)updateZone({points:[]});}:cancelMarkerEdit}
+            placementMode={libraryPlacing} singleTapMode={elev.editActive||!!zoneTool||tool==="detail"||tool==="measure"} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder || tool==="measure" ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); if(tool==="measure"&&measurePoints.length===1)setMeasureHover(p&&validMeasurePoint(p)?p:null); } : undefined}
+            onObjectStart={tool==="measure"?undefined:zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;if(paintingZone)updateZone({points:[]});}:cancelMarkerEdit}
             cursor={zoneTool||elev.editActive || tool !== "select" ? "crosshair" : "grab"}
             overlay={<>{artworkKids.filter(c=>!incorporatedChildren.has(c.id)).sort((a,b)=>{const A=transformOf(a)!,B=transformOf(b)!;return Math.abs(B[0]*B[4]-B[1]*B[3])-Math.abs(A[0]*A[4]-A[1]*A[3]);}).map(c=><ChildInset key={c.id} map={c} m={transformOf(c)!} W={W} H={H} opacity={childOpacity}/>)}{canDesign&&(showBlueprint||!!zoneTool)&&!fogOn&&!sculpting&&<BlueprintOutlines zones={renderZones} W={W} H={H}/>}
             {zoneTool&&paintingZone&&<g pointerEvents="none" opacity={.48}>{[...zoneTool.strokes,...(quickZonePoints.length?[{points:quickZonePoints,width:zoneTool.brushWidth}]:[])].map((stroke,i)=>stroke.points.length===1?<circle key={i} cx={stroke.points[0][0]*W} cy={stroke.points[0][1]*H} r={stroke.width*Math.min(W,H)/2} fill="#f0abfc"/>:<polyline key={i} points={stroke.points.map(([x,y])=>x*W+","+y*H).join(" ")} fill="none" stroke="#f0abfc" strokeWidth={stroke.width*Math.min(W,H)} strokeLinecap="round" strokeLinejoin="round"/>)}</g>}
@@ -1520,7 +1560,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             {placementFootprint?.inside&&<polygon fill="#f5d0fe" fillOpacity=".18" stroke="#f0abfc" strokeWidth="2" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" points={placementFootprint.geometry.map(([x,y])=>x*W+","+y*H).join(" ")}/> }
             <Overlay spanKm={spanKm??spanForScale(map.scale)} placementPreview={libraryPlacing && placementPoint && placementPoint.every((n) => n >= 0 && n <= 1) ? { point: placementPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={mapPaint.map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={mapPaint.map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}{!sculpting&&mapView.metricGrid&&spanKm&&measuredGridStep&&<MetricGridOverlay spanKm={spanKm} stepKm={measuredGridStep} visible={visibleRect}/>}
+              {!sculpting&&tool==="measure"&&<MeasureOverlay mode={measureMode} points={measurePoints} hover={measureHover} spanKm={spanKm}/>}</>} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1529,7 +1570,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>
 
         {globeOpen&&<div className="atlas-map-frame atlas-globe-frame">{globeBlock?<div className="grid size-full place-items-center p-6 text-center"><div className="space-y-3"><p role="status" className="text-sm text-muted-foreground">{globeBlock}</p><Button variant="outline" onClick={()=>switchAtlasView("all")}>Open flat map</Button></div></div>:<GlobePreview key={(displayUrl===visualUrl?visual?.path:map.image_path)+(liveGlobe.data&&globeImage===liveGlobe.data?":children:"+liveKids.map(c=>childArtworkFingerprint(c)).join("|")+":"+childOpacity:"")} embedded onAreaTap={globeAreaTap} focusArea={areaFocus} selectedAreaRings={activeArea?.rings} displayHost={globeDisplayHost} controlledPanel={globePanel} onPanelChange={chooseGlobePanel} imageUrl={globeImage} imageError={imageError} reducedMotion={reducedMotion} places={globePlaces} regions={globeRegions} terrain={globeTerrain} terrainLoading={elev.terrainLoading} terrainReadError={elev.terrainReadError} spanKm={spanKm} staleTerrain={elev.staleTerrain} onOpenTerrain={()=>switchAtlasView("elevation")}/>}</div>}
-        {zoneTool&&canDesign&&!globeOpen&&<div className="atlas-zone-panel"><AtlasZoneComposer draft={zoneTool} scale={map.scale} span={spanKm} towns={zoneTowns} valid={quickZoneValid} busy={zoneBusy} error={zoneError||brushRings.error||(zoneLimit?"This map’s 40-zone limit would be exceeded. Use fewer strokes or remove old zones.":"")||(zoneTool.kind==="settlement"&&zoneTool.loreId&&!zoneTownBox?.inside?"Set the physical size in lore and verify the town's location.":blueprint.data&&blueprint.data.zones.length>=40?"This map has 40 zones. Open Render instructions to remove one or render a child.":"")} onChange={updateZone} onReset={()=>updateZone({points:[],strokes:[],loreId:""})} onClose={closeZone} onSave={saveQuickZone}/></div>}
+        {zoneTool&&canDesign&&!globeOpen&&<div className="atlas-zone-panel"><AtlasZoneComposer draft={zoneTool} scale={map.scale} span={spanKm} towns={allZoneTowns.map(t=>({id:t.id,name:t.name,placed:zoneTowns.some(e=>e.id===t.id)}))} loreChoices={zoneLoreChoices} onChooseTown={chooseZoneTown} valid={quickZoneValid} busy={zoneBusy} error={zoneError||brushRings.error||(zoneLimit?"This map’s 40-zone limit would be exceeded. Use fewer strokes or remove old zones.":"")||(zoneTool.kind==="settlement"&&zoneTool.loreId&&!zoneTownBox?.inside?"Set the physical size in lore and verify the town's location.":blueprint.data&&blueprint.data.zones.length>=40?"This map has 40 zones. Open Render instructions to remove one or render a child.":"")} onChange={updateZone} onReset={()=>updateZone({points:[],strokes:[],...(zoneTool.kind==="settlement"?{loreId:""}:{})})} onClose={closeZone} onSave={saveQuickZone}/></div>}
         {activeArea&&areaNavigationReady&&tool==="select"&&!commandsOpen&&!selectedF&&<div className="atlas-area-card"><AtlasAreaCard key={activeArea.id} area={activeArea} parent={map} choices={areaChoices} spanKm={spanKm} canRender={canDesign&&!designBlocked&&!!drawImage}
           onSelect={a=>selectArea(a,areaChoices,areaSelection?.point,visible.filter(f=>areaSelection?.objects.includes(f.id)))} onClose={()=>setAreaSelection(null)}
           onRender={a=>{if(a.target)renderTarget(a.target);}} onOpen={enter} onBlend={c=>{setAreaSelection(null);setBlendChildId(c.id);}}
@@ -1570,6 +1611,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>}
         {!sculpting&&!globeOpen&&<div className="atlas-utility" aria-label="Map camera and history">
           <Button variant="ghost" size="icon" disabled={!canReadSecrets||workspaceBlocked} aria-label={mode === "edit" ? "Switch to view mode" : "Switch to edit mode"} onClick={() => { setMode(mode === "edit" ? "view" : "edit"); setTool("select"); setDraft([]); setEditGeom(null); setCommandsOpen(false); }} className="h-11 w-11">{mode === "edit" ? <PencilRuler /> : <Eye />}</Button>
+          <MapMeasureTools spanKm={spanKm} W={W} H={H} active={tool==="measure"?measureMode:null} disabled={!!measurementBlocked} grid={mapView.metricGrid} fixedKm={fixedGridKm} stepKm={measuredGridStep} projected={isWorldMap} approximate={!!parent&&map.calibration_status!=="calibrated"} onMode={startMeasurement} onGrid={metricGrid=>setMapView({metricGrid})} onFixed={setFixedGridKm} onSetup={()=>openAtlasTask({kind:"setup"})}/>
           <Button variant="ghost" size="icon" aria-label="Zoom in" onClick={() => api.current?.zoomBy(1.5)} className="h-11 w-11"><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => api.current?.zoomBy(1 / 1.5)} className="h-11 w-11"><Minus /></Button>
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
@@ -1622,7 +1664,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={artworkReviewOpen} onOpenChange={setArtworkReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Artwork revisions &amp; refresh</DialogTitle><DialogDescription>Approve or restore a visual rendering independently of the original geography.</DialogDescription><ParentArtworkReview parent={map}/></DialogContent></Dialog>}
         {parent&&canReadSecrets&&mode==="edit"&&!fogOn&&<Dialog open={parentReviewOpen} onOpenChange={setParentReviewOpen}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Parent artwork consistency</DialogTitle><DialogDescription>Review, regenerate or approve a parent visual revision without replacing the physical geography.</DialogDescription><ParentArtworkReview parent={parent} child={map}/></DialogContent></Dialog>}
         {!globeOpen&&parent && <MiniOverview parent={parent} map={map} onClick={toParent} />}
-        {!globeOpen&&tool !== "select" && tool !== "edit" && draft.length === 0 && !libraryPlacing && (
+        {!globeOpen&&tool !== "select" && tool !== "edit" && tool !== "measure" && draft.length === 0 && !libraryPlacing && (
           <div className="atlas-hint pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-2"><span className="max-w-full rounded-md bg-popover/95 px-3 py-1 text-center text-xs shadow-panel">
             {tool === "marker" ? `Tap the map to place ${presetOf(presetId) ? `a ${presetOf(presetId)!.label.toLowerCase()}` : "a marker"}` : tool === "label" ? "Tap to place a label" : tool === "detail" ? (repaintSelection?"Tap two opposite corners to re-render this area":"Tap two opposite corners of the region to detail") : tool === "region" ? (regionParent ? `Adding inside ${nameOf(regionParent) || "this continent"} — draw its outline; the continent stays unchanged` : "Tap a continent to add a state or region inside it") : tool === "slice" ? (selectedF && canSlice(selLayerCat, selectedF.kind) ? `Cutting ${selectedF.label ?? "this shape"} — tap two points either side of it` : "Tap the landmass or territory you want to cut") : tool === "ai" ? "Tap a spot, or tap several points to circle an area" : tool === "area" ? "Tap to add points · tap the first point again to close" : "Tap to add route points"}</span></div>
         )}
