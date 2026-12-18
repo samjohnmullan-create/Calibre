@@ -1,6 +1,6 @@
 import {marineZoneMasks} from "@/lib/ek/atlas-brush-presets";
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
-import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {blueprintPrompt,summarizeRenderZones,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {blendScopedZoneArtwork,captureZoneContext} from "@/lib/ek/atlas-zone-blend";
 import {protectZoneArtwork,compareZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
@@ -268,6 +268,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   let croppedZones:RenderZone[]=[];let croppedProtected:RenderZone[]=[];let zoneClipError=false;try{croppedZones=cropZones([...resolvedZones.filter(z=>!z.locked&&z.kind!=="protected"),...protectedZones],rect);croppedProtected=croppedZones.filter(z=>z.locked||z.kind==="protected");}catch{zoneClipError=true;}
   const promptZones=scopedZones?croppedZones.filter(z=>selectedZoneIds.includes(z.id)):croppedZones;
   const inheritedBrief=(repaint||inheritBrief&&blueprint.data?.inherit)?blueprint.data?.brief??"":"";
+  const zoneSummary=summarizeRenderZones(promptZones,lore);
   const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm,lore,outH/outW,scopedZones&&repaint);
   const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!scopedZones||selectedZones.length===selectedZoneIds.length&&selectedZoneIds.every(id=>promptZones.some(z=>z.id===id))&&selectedZones.every(z=>!z.locked&&z.kind!=="protected"&&z.geometry.every(([x,y])=>x>=rect.x0-1e-9&&x<=rect.x1+1e-9&&y>=rect.y0-1e-9&&y<=rect.y1+1e-9)));
   const currentBasis=renderBasis({
@@ -546,13 +547,13 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
 
   if(minimized)return <div role="status" className="fixed bottom-20 right-4 z-40 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy?"Rendering "+(name||"selected area")+"…":err?"Render needs attention":img?"Map ready for review":"Area render"}</p><p className="text-xs text-muted-foreground">Keep this map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>minimize(false)}>Return to area render</Button></div>;
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-2xl border bg-popover shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
-      <div className="flex items-center gap-2 border-b px-4 py-3">
+    <div className="atlas-detail-sheet fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col overflow-hidden rounded-t-2xl border bg-background shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
+      <div className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
         <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Generate this area</span>
         {rendering&&<Button size="sm" variant="outline" onClick={()=>minimize(true)}>Minimise</Button>}
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
         {!img&&!busy&&<div className="space-y-2">
           <div role="group" aria-label="Generation destination" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
             {[false,true].map(value=><button key={String(value)} type="button" aria-pressed={repaint===value}
@@ -623,10 +624,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         {zoneClipError&&<p role="alert" className="text-xs text-destructive">A zone cannot be represented in this crop. Adjust its boundary before rendering.</p>}
         {blueprint.isError&&<p role="alert" className="text-xs text-destructive">Could not read saved render instructions. Reopen the area to retry.</p>}
         {zoneBrief.length>12000&&<p role="alert" className="text-xs text-destructive">Instructions exceed the render limit. Choose a smaller area or shorten the instructions.</p>}
-        {promptZones.length>0&&<details className="rounded border p-2 text-xs"><summary className="cursor-pointer font-medium">{promptZones.length} instruction zones included</summary>{promptZones.filter(z=>!z.locked&&z.kind!=="protected").map((z,i)=><p key={z.id+":"+i} className="mt-1 break-words">{i+1}. {lore.find(e=>e.id===z.loreId)?.name??z.kind} — {z.brief||"Apply the selected material"} · {z.density}% coverage</p>)}</details>}
+        {zoneSummary.length>0&&<details className="rounded border p-2 text-xs"><summary className="cursor-pointer font-medium">{zoneSummary.reduce((n,z)=>n+z.count,0)} instruction zones · {zoneSummary.length} materials</summary><ul className="mt-2 max-h-[min(12rem,28dvh)] space-y-2 overflow-y-auto overscroll-contain pr-1">{zoneSummary.map((z,i)=><li key={i} className="break-words border-b pb-1.5 last:border-0"><span className="font-medium">{z.label}{z.count>1?" ×"+z.count:""} · {z.density}% coverage</span><p className="text-muted-foreground">{z.brief}</p></li>)}</ul></details>}
         <div className="space-y-1.5"><Label>Render instructions <span className="text-muted-foreground">(saved with new child)</span></Label>{!repaint&&blueprint.data?.inherit&&!!blueprint.data.brief&&<label className="text-xs flex gap-2"><input type="checkbox" checked={inheritBrief} onChange={e=>setInheritBrief(e.target.checked)}/>Inherit parent map instructions</label>}<Textarea rows={3} maxLength={900} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
         {!repaint&&inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
-        {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
         {img&&final&&basis===currentBasis&&zoneChange.some(c=>c.changed!==null&&c.changed<3)&&<div role="status" className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-xs"><b>Little or no visible change in {new Set(zoneChange.filter(c=>c.changed!==null&&c.changed<3).map(c=>c.id)).size} requested zone(s).</b> The model may have kept the old terrain or geography recovery may have restored it. Check the New image and registered guide. Retry with another model if needed. Unchanged zones will remain awaiting render even if you save this image.</div>}
         {artReview?.recovery&&basis===currentBasis&&<div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           <p className="font-medium">{originalOnly?"Original land retained":"Missing land restored"}</p>
@@ -656,8 +656,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           {img&&final&&!originalBlocked&&canRecheckDraft&&basis!==currentBasis&&<Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={async()=>{if(!window.confirm("Recheck this draft against the current map inputs? Coast and protected artwork may be restored to match the registered map. No AI generation will be charged."))return;try{const blob=await(await fetch(unblendedDraft.current??img)).blob();await generate(new File([blob],"atlas-draft",{type:blob.type}));}catch(e){toast.error((e as Error).message);}}}>Recheck this draft</Button>}
         </div>
         <p className="text-xs text-muted-foreground">Review an existing image for this exact frame without another AI render. Atlas checks alignment and retains protected areas; confirm the masks and placements before saving.</p>
-        <div className="sticky bottom-0 z-10 space-y-2 bg-popover py-2">
-          {!busy&&generationBlockers.length>0&&<div role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs space-y-1">
+        <p className="text-xs text-muted-foreground">{repaint?scopedZones?"Preview includes feathered zone edges. Apply to map saves only the selected zones.":"Only pixels inside the selected frame change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
+      </div>
+        <div className="shrink-0 space-y-2 border-t bg-background px-4 pt-2 pb-[calc(.5rem+env(safe-area-inset-bottom))]">
+          {err && <p role="alert" className="max-h-[20dvh] overflow-y-auto rounded-md border border-destructive/40 p-2 text-xs text-destructive break-words">{err}</p>}
+          {!busy&&generationBlockers.length>0&&<div role="status" className="max-h-[24dvh] overflow-y-auto rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs space-y-1">
             <p className="font-medium">Cannot generate yet</p>
             <p>{generationBlockers[0]}</p>
             {generationBlockers.length>1&&<details><summary className="cursor-pointer">{generationBlockers.length-1} more {generationBlockers.length===2?"check":"checks"}</summary><ul className="list-disc pl-4">{generationBlockers.slice(1).map((reason,i)=><li key={i}>{reason}</li>)}</ul></details>}
@@ -670,8 +673,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">{repaint?scopedZones?"Preview includes feathered zone edges. Apply to map saves only the selected zones.":"Only pixels inside the selected frame change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
-      </div>
+
     </div>
   );
 }

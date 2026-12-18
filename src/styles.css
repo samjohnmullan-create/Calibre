@@ -778,7 +778,7 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
 
 /* Atlas 2.0 — one responsive workspace. Geometry uses the same viewport
  * coordinates; chrome is outside the transformed artwork. */
-.atlas-v2 { --atlas-rail: 5.25rem; --atlas-dock: calc(4.1rem + env(safe-area-inset-bottom, 0px)); background: var(--canvas); }
+.atlas-v2 { --popover: var(--background); --atlas-rail: 5.25rem; --atlas-dock: calc(4.1rem + env(safe-area-inset-bottom, 0px)); background: var(--canvas); }
 .atlas-v2-header { background: color-mix(in srgb,var(--card) 97%,transparent); }
 .atlas-v2-header button { box-shadow: none; }
 .atlas-map-frame { position: absolute; inset: 0 0 var(--atlas-dock) 0; overflow: hidden; }
@@ -947,3 +947,6 @@ html.dark[data-theme="hearth"]:has(.material-workspace) body::after {
 @media (max-width:767px) and (orientation:portrait) {
   .atlas-map-frame.atlas-sculpt-active { grid-template-rows:auto minmax(0,1fr) min(10rem,28%); }
 }
+
+/* Atlas working sheets must be opaque even with the Granite & Glass theme. */
+.atlas-detail-sheet { --popover: var(--background); background: var(--background); isolation: isolate; }

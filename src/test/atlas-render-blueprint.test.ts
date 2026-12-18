@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {blueprintSchema,emptyBlueprint,shapeRing,polygonArea,settlementZone,resolveZone,cropZones,projectZones,blueprintPrompt,zoneGuideRings,changedZone,zoneSignature,zoneRole,blueprintIssues,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {blueprintSchema,emptyBlueprint,shapeRing,polygonArea,settlementZone,resolveZone,cropZones,projectZones,blueprintPrompt,summarizeRenderZones,zoneGuideRings,changedZone,zoneSignature,zoneRole,blueprintIssues,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
 import type {Feature,LoreEntry,MapRow} from "@/lib/ek/api";
 const id="c2ded97e-ae08-44e5-8e17-e1d427040000",lid="c2ded97e-ae08-44e5-8e17-e1d427040001";
@@ -71,4 +71,19 @@ describe("persistent map render blueprints",()=>{
   expect(changedZone({...zone,brief:"new",rendered:zoneSignature(zone)})).toBe(true);
   expect(blueprintIssues({...emptyBlueprint(map.image_path!),zones:[{...zone,kind:"settlement",loreId:lid}]},[],[entry],map,10)).toHaveLength(1);
  });
+});
+
+it("groups duplicate review text without losing individual polygons or prompt instructions",()=>{
+ const other={...zone,id:lid,geometry:shapeRing("rectangle",[.65,.2],[.8,.6])};
+ const different={...zone,id:"c2ded97e-ae08-44e5-8e17-e1d427040002",density:75};
+ const zones=[zone,other,different,{...zone,locked:true}];
+ const groups=summarizeRenderZones(zones);
+ expect(groups).toHaveLength(2);
+ expect(groups[0]).toMatchObject({count:2,density:80,brief:"Ancient trees"});
+ expect(groups[1]).toMatchObject({count:1,density:75});
+ expect(zoneGuideRings(zones)).toHaveLength(3);
+ const prompt=blueprintPrompt("",zones,"region",80);
+ expect(prompt).toContain("Z1 Trees / woodland at 20,20,60,60");
+ expect(prompt).toContain("Z2 Trees / woodland at 65,20,80,60");
+ expect(prompt).toContain("Z3 Trees / woodland");
 });

@@ -89,6 +89,21 @@ export function blueprintPrompt(brief:string,zones:readonly RenderZone[],scale:s
  return `Z${i+1} ${zoneLabels[z.kind]} at ${[b.x0,b.y0,b.x1,b.y1].map(n=>Math.round(n*10000)/100).join(",")}% (left,top,right,bottom); density ${z.density}%; feather ${z.feather}%; ${zoneRole(z.kind,scale,span)}.${dimensions} ${z.brief}${description}`;});
  return [brief.trim(),lines.length?"Geographic instruction zones (magenta Z guides, approximate extents, not visible symbols). Preserve registered coastline, water, terrain and the saved settlement whitelist. Do not invent settlements. Within each unlocked guide, visibly replace or add the specified terrain or items rather than retaining the old appearance. Density is the intended coverage within the guide, not image opacity. Preserve registered coasts, rivers, protected features and surrounding geography, but let explicitly requested terrain changes take priority over the old terrain texture. Blend edges naturally; remove guides.":!brief?"":"Preserve registered geography and settlement whitelist.",scoped&&lines.length?scopedZoneContextPrompt:"",...lines].filter(Boolean).join("\n");
 }
+/** Display-only grouping: every actual polygon and its prompt coordinates
+ * remain independent, even when several use identical material instructions. */
+export function summarizeRenderZones(zones:readonly RenderZone[],lore:readonly LoreEntry[]=[]){
+ const groups=new Map<string,{label:string;brief:string;density:number;feather:number;count:number}>();
+ for(const zone of zones){
+  if(zone.locked||zone.kind==="protected")continue;
+  const label=lore.find(e=>e.id===zone.loreId)?.name??zoneLabels[zone.kind];
+  const brief=zone.brief||"Apply the selected material";
+  const key=JSON.stringify([zone.kind,zone.loreId??null,brief,zone.density,zone.feather]);
+  const existing=groups.get(key);
+  if(existing)existing.count++;
+  else groups.set(key,{label,brief,density:zone.density,feather:zone.feather,count:1});
+ }
+ return [...groups.values()];
+}
 export function zoneGuideRings(zones:readonly RenderZone[]){return zones.filter(z=>z.kind!=="protected"&&!z.locked).map((z,i)=>({code:"Z"+(i+1),geometry:z.geometry}));}
 export function blueprintIssues(b:RenderBlueprint,features:readonly Feature[],lore:readonly LoreEntry[],map:MapRow,span?:number|null,land?:readonly Pt[][]){
  const issues:string[]=[];

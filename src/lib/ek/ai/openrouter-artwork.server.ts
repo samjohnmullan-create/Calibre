@@ -73,8 +73,11 @@ async function imageDeclineReason(response: Response, model: string, promptInfo:
     await reader?.cancel().catch(() => {});
   }
   let detail = "";
+  let bodyId:unknown;
   try {
-    const error = JSON.parse(text)?.error;
+    const parsed=JSON.parse(text);
+    bodyId=parsed?.id;
+    const error = parsed?.error;
     detail = [error?.message, typeof error?.metadata?.raw==="object"?JSON.stringify(error.metadata.raw):error?.metadata?.raw, error?.param].filter(x => typeof x === "string").join(" ");
   } catch {}
   const maximum=detail.match(/(?:max(?:imum)?(?:imum)?(?: allowed)?(?: prompt)?(?: length)?(?: is| of)?|limit(?: of)?|at most|not exceed)\s*[:=]?\s*(\d{2,7})\s*(characters?|bytes?|tokens?)/i);
@@ -85,8 +88,15 @@ async function imageDeclineReason(response: Response, model: string, promptInfo:
     /aspect.ratio|resolution|quality parameter/i.test(detail) ? "The provider rejected the requested image settings." :
     /input.reference|reference image|image.format|mime.type|invalid.image/i.test(detail) ? "The provider rejected a reference image or its format." :
     /privacy|data policy|data collection/i.test(detail) ? "OpenRouter reports a provider data-policy restriction." :
+    /no (available |eligible )?(endpoints?|providers?)|no provider|routing requirement/i.test(detail) ? "No eligible provider could serve these settings. Select another renderer or check OpenRouter routing and data policy." :
+    /timeout|timed out|deadline exceeded/i.test(detail) || response.status===408 || response.status===504 ? "The provider timed out. Check OpenRouter Activity before retrying." :
+    response.status===413 ? "The provider rejected the size of the reference request. Try a smaller render frame or lower resolution." :
+    response.status===404 ? "No eligible endpoint was found for this model and request." :
+    response.status===503 ? "The provider is temporarily unavailable or no endpoint meets the routing requirements." :
+    response.status>=500 ? "The provider failed to complete the render. Check OpenRouter Activity before trying again or select another renderer." :
     "OpenRouter declined the request. Check the corresponding entry in OpenRouter Activity.";
-  return (getCloudArtworkModel(model)?.label ?? model) + " (HTTP " + response.status + "). " + reason;
+  const reference=imageGenerationReference(response.headers.get("X-Generation-Id")??(typeof bodyId==="string"?bodyId:null));
+  return (getCloudArtworkModel(model)?.label ?? model) + " (HTTP " + response.status + "). " + reason + reference;
 }
 
 // Restrict downloads to the dedicated OpenRouter generated-media buckets or
@@ -107,7 +117,7 @@ function trustedAtlasImageUrl(url: URL): boolean {
     url.pathname.length > 1;
 }
 
-function tencentGenerationReference(generationId: string | null): string {
+function imageGenerationReference(generationId: string | null): string {
   return generationId && /^[A-Za-z0-9_-]{1,128}$/.test(generationId) ? " Generation reference: "+generationId+"." : "";
 }
 
@@ -121,10 +131,10 @@ async function downloadAtlasImage(value: string, maxBytes: number, signal?: Abor
     return bytes;
   }
   let url: URL;
-  try { url = new URL(value); } catch { throw new ArtworkProviderError("Tencent returned an invalid image download link."+tencentGenerationReference(generationId)); }
+  try { url = new URL(value); } catch { throw new ArtworkProviderError("Tencent returned an invalid image download link."+imageGenerationReference(generationId)); }
   if (!trustedAtlasImageUrl(url)) {
     const host = /^[a-z0-9.-]{1,120}$/.test(url.hostname) ? url.hostname : "unknown";
-    const reference = tencentGenerationReference(generationId);
+    const reference = imageGenerationReference(generationId);
     console.warn("Atlas Tencent image download host rejected", {host,generationId:reference ? generationId : undefined});
     throw new ArtworkProviderError("Tencent returned an unrecognized image download link (host: "+host+")."+reference+" Check OpenRouter Activity before retrying.");
   }
@@ -199,7 +209,10 @@ export async function generateOpenRouterArtwork(
   // Atlas maps can be very large. Prefer OpenRouter's temporary signed output
   // for Tencent only; ZDR/storage fallback still supplies inline base64.
   const tencentMap = options?.map === true && model === TENCENT_IMAGE_MODEL;
-  const response = await fetch("https://openrouter.ai/api/v1/images", {
+  const timeout=AbortSignal.timeout(nativeFinal||edit?300000:highRes?180000:120000);
+  const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
+  let response:Response;
+  try { response=await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
@@ -210,11 +223,23 @@ export async function generateOpenRouterArtwork(
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(nativeFinal||edit?300000:highRes?180000:120000)]) : AbortSignal.timeout(nativeFinal||edit?300000:highRes?180000:120000),
-  });
+    signal: requestSignal,
+  }); } catch(error) {
+    if(signal?.aborted) throw error;
+    const timedOut=timeout.aborted || error instanceof Error && error.name==="TimeoutError";
+    if(options?.map)console.warn("Atlas image request interrupted",{model,reason:timedOut?"timeout":"network",size,promptBytes:prepared.info.sentBytes,referenceCount:refs.length});
+    throw new ArtworkProviderError((getCloudArtworkModel(model)?.label??model)+(timedOut?" did not return an image before the timeout.":" could not be reached or the connection was interrupted.")+" Check OpenRouter Activity before retrying. No automatic retry was sent.",timedOut?504:502);
+  }
   if (!response.ok) {
     const status = response.status;
-    if ([400, 403, 422].includes(status)) throw new ArtworkProviderError(await imageDeclineReason(response, model, prepared.info), status);
+    if(options?.map) {
+      const generationId=response.headers.get("X-Generation-Id");
+      console.warn("Atlas image provider HTTP failure",{model,status,size,promptBytes:prepared.info.sentBytes,referenceCount:refs.length,generationId:imageGenerationReference(generationId)?generationId:undefined});
+    }
+    if ([400,403,404,408,413,422].includes(status)||status>=500) {
+      const detail=await imageDeclineReason(response,model,prepared.info);
+      throw new ArtworkProviderError(detail+" No automatic generation retry was sent.",[400,403,404,408,413,422,503,504].includes(status)?status:502);
+    }
     await response.body?.cancel().catch(() => {});
     throw new ArtworkProviderError(status === 401 ? "OpenRouter authentication failed. Check the server API key." :
       status === 402 ? "OpenRouter credits or API key spending allowance are exhausted." :
@@ -235,6 +260,10 @@ export async function generateOpenRouterArtwork(
       raw += decoder.decode(value, { stream: true });
     }
     raw += decoder.decode();
+  } catch(error) {
+    if(error instanceof ArtworkProviderError || signal?.aborted)throw error;
+    if(options?.map)console.warn("Atlas image response interrupted",{model,size,received,timeout:timeout.aborted});
+    throw new ArtworkProviderError((getCloudArtworkModel(model)?.label??model)+" returned an interrupted image response."+imageGenerationReference(response.headers.get("X-Generation-Id"))+" Check OpenRouter Activity before retrying.",timeout.aborted?504:502);
   } finally { await reader.cancel().catch(() => {}); }
   let body: { data?: { b64_json?: unknown; url?: unknown; error?: unknown }[]; error?: unknown };
   try { body = JSON.parse(raw); } catch { throw new ArtworkProviderError("The image provider returned an invalid response."); }
@@ -249,7 +278,7 @@ export async function generateOpenRouterArtwork(
     b64 = bytes.toString("base64");
   } else if (tencentMap) {
     const generationId=response.headers.get("X-Generation-Id");
-    const reference=tencentGenerationReference(generationId);
+    const reference=imageGenerationReference(generationId);
     const detail=body?.error || item?.error ? "Tencent reported an image generation error." :
       typeof b64 === "string" && b64.length > maxBase64 ? "Tencent returned an image larger than the supported size." :
       "Tencent returned no usable image or download link.";

@@ -320,3 +320,27 @@ describe("Tencent Atlas image delivery",()=>{
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Atlas provider failure diagnostics",()=>{
+ const render=()=>generateOpenRouterArtwork("test-key","Map", "1024x1024",false,[],undefined,TENCENT_IMAGE_MODEL,{map:true});
+ it.each([[502,"HTTP 502","failed to complete"],[503,"HTTP 503","temporarily unavailable"],[504,"HTTP 504","timed out"],[413,"HTTP 413","size of the reference request"]] as const)("identifies HTTP %s without exposing private upstream errors or retrying",async(status,code,reason)=>{
+  const fetcher=vi.fn().mockResolvedValue(Response.json({error:{message:"PRIVATE provider payload"}},{status,headers:{"X-Generation-Id":"gen-test-502"}}));
+  vi.stubGlobal("fetch",fetcher);
+  const error=await render().catch(e=>e);
+  expect(error.message).toContain(code);expect(error.message).toContain(reason);expect(error.message).toContain("gen-test-502");
+  expect(error.message).not.toContain("PRIVATE");expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+ it("recognizes routing restrictions and sanitizes a response-body generation id",async()=>{
+  const fetcher=vi.fn().mockResolvedValue(Response.json({id:"gen-body-id",error:{message:"No eligible providers for request"}},{status:503}));
+  vi.stubGlobal("fetch",fetcher);
+  await expect(render()).rejects.toThrow(/No eligible provider.*gen-body-id/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+ it("reports network failure rather than a generic render error without retrying",async()=>{
+  const fetcher=vi.fn().mockRejectedValue(new Error("PRIVATE url"));
+  vi.stubGlobal("fetch",fetcher);
+  const error=await render().catch(e=>e);
+  expect(error.message).toContain("connection was interrupted");expect(error.message).not.toContain("PRIVATE");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+});
