@@ -56,3 +56,14 @@ it("drops old brush edges beyond an edited coast while retaining through-strokes
   ]};
   expect(strokesOnLand(painted).map(s=>s.brush)).toEqual(["river","forest"]);
 });
+
+it("permits new continents on rendered worlds but protects the registered original coast",()=>{
+ const imported={...map,scale:"world",parent_map_id:null,image_path:"p/maps/m/v1.webp",visual_artwork:null} as MapRow;
+ const original:[[number,number],[number,number],[number,number],[number,number]]=[[.1,.1],[.3,.1],[.3,.3],[.1,.3]];
+ const added:DrawLand={...land,ring:[[.55,.5],[.7,.5],[.7,.7],[.55,.7]]};
+ expect(checkDrawings(imported,[],layers,[],[added],[original])).toBe(layers[0]);
+ expect(()=>checkDrawings(imported,[],layers,[],[land],[original])).toThrow(/overlaps/);
+ expect(()=>checkDrawings(imported,[],layers,[],[added])).toThrow(/Trace the existing continents/);
+ const traced={...feature,id:"original",geometry:original,style:{}};
+ expect(checkDrawings(imported,[traced],layers,[],[added])).toBe(layers[0]);
+});

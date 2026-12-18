@@ -62,17 +62,17 @@ const landModels = renderModels("draw-land", ATLAS_FINAL_GPT_SIZE);
 function shorelineForLand(
   map: MapRow,
   land: DrawLand,
-  {features, layers, lore}: Awaited<ReturnType<typeof loadDrawingState>>,
+  {features, layers, lore, plan}: Awaited<ReturnType<typeof loadDrawingState>>,
 ) {
   const { x, y, span } = drawFrame(land);
   const frame = { x0: x, y0: y, x1: x + span, y1: y + span };
-  const { width, height } = blankDimensions;
+  const { width, height } = {width:map.width??blankDimensions.width,height:map.height??blankDimensions.height};
   const masks = worldMasks(features, layers, width, height).filter(m =>
     maskInFrame(m, frame, width, height) &&
     (!m.loreId || lore.some(e => e.id === m.loreId && e.project_id === map.project_id &&
       !e.is_secret && isCanonical(e.properties) && (!map.realm_id || !e.realm_id || e.realm_id === map.realm_id))));
   if (!masks.some(m => m.meta.type === "coastal-sand")) return;
-  const coast = worldMaskCoast(map, features, layers, null, null);
+  const coast = worldMaskCoast(map, features, layers, plan, null);
   if (!coast?.landmasses?.length) throw Error("Register the coastline before rendering sand.");
   return { masks, coast, frame };
 }
@@ -189,7 +189,7 @@ export function DrawWorld({
         const fresh = await loadDrawingState(qc, start);
         if (drawingBasis(fresh.features) !== checkedBasis)
           throw Error("Outlines changed. Reopen the drawing.");
-        checkDrawings(start, fresh.features, fresh.layers, fresh.lore, lands);
+        checkDrawings(start, fresh.features, fresh.layers, fresh.lore, lands,fresh.plan?.landmasses);
         if (active && (task === "render" || task === "apply")) {
           shoreline = shorelineForLand(start, active, fresh);
           const revision = shoreline ? layerRevision(shoreline.masks) : null;

@@ -1,5 +1,5 @@
 import type { MapRow } from "../api";
-import { blankDimensions, isBlankWorld } from "../atlas-blank";
+import { canDrawContinents } from "../atlas-blank";
 import { landDigest, strokesOnLand, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
 import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
 import { renderModels, validDrawRenderSize } from "../atlas-render-model";
@@ -66,7 +66,7 @@ function restoreRetiredLand(
   previous: Pt[][],
   current: DrawLand[],
 ) {
-  const {width,height} = blankDimensions;
+  const {width,height} = base.canvas;
   const strip = context(width, 192, true);
   try {
     for (let top = 0; top < height; top += 192) {
@@ -94,7 +94,7 @@ function compose(
   textures: TerrainTextures,
   interpretation: TerrainInterpretation,
 ) {
-  const { width, height } = blankDimensions;
+  const { width, height } = base.canvas;
   const { x, y, span } = drawFrame(land);
   // Work in strips instead of allocating a second full-size pixel buffer on mobile.
   const strip = context(width, 192, true);
@@ -150,14 +150,13 @@ export async function renderDrawLand(
     shoreline?: { masks: WorldMask[]; coast: WorldMaskCoast; frame: Rect };
   },
 ): Promise<string> {
-  const { width, height } = blankDimensions;
   const models = renderModels("draw-land", ATLAS_FINAL_GPT_SIZE);
   const model = edit?.renderModel || models[0].id;
   if (!models.some(m => m.id === model)) throw Error("Select an available render model.");
   const issue = validateLand(land, others);
   if (issue) throw Error(issue);
-  if (!isBlankWorld(map) || !map.image_path || map.width !== width || map.height !== height)
-    throw Error("Open a blank Atlas world to render this drawing.");
+  if (!canDrawContinents(map)||!map.image_path)
+    throw Error("Open a 2:1 world map to render this drawing.");
   const history = visualHistory(map);
   if (map.visual_artwork != null && !history)
     throw Error("The artwork history needs review before rendering.");
@@ -168,8 +167,8 @@ export async function renderDrawLand(
   const [active, physical, water] = await Promise.all([
     loadImage(baseUrl), loadDrawGeography(map), edit?.originalUrl ? loadImage(edit.originalUrl) : null,
   ]);
-  if (active.naturalWidth !== width || active.naturalHeight !== height)
-    throw Error("The active artwork no longer fits this world.");
+  const width=active.naturalWidth,height=active.naturalHeight;
+  if(!canDrawContinents({...map,width,height}))throw Error("The active artwork no longer fits this world.");
   // Surveys describe water that was already present in the old illustration.
   // Guide the AI with all accepted water, but only enforce author-painted water.
   const authoredWater = physical.water && {
@@ -217,7 +216,7 @@ export async function renderDrawLand(
       lakes: physical.water?.lakes ?? shoreline.coast.lakes,
       rivers: physical.water?.rivers.filter(r => r.width && r.width > 0),
     };
-    const paint = registeredPaint(shoreline.masks, shoreline.frame, width, height, coast, {selection:land.ring});
+    const paint = registeredPaint(shoreline.masks, shoreline.frame, map.width??width, map.height??height, coast, {selection:land.ring});
     form.set("paint_signature",paint.signature);
   }
   form.set("interpretation", interpretation);

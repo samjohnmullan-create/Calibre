@@ -4,6 +4,7 @@ import type {WorldPlan} from "./world-plan";
 import {isCanonical} from "./canon-status";
 import type {Pt,Rect} from "./geometry";
 import {bbox,pointInPolygon} from "./geometry";
+import {ringsMeet} from "./world-geology";
 import {stampInfo,stampSize} from "./atlas-stamps";
 
 export const WORLD_MASK_GROUPS=[
@@ -113,8 +114,12 @@ type CoastMap=Pick<MapRow,"id"|"project_id"|"scale"|"parent_map_id"|"image_path"
 export function worldMaskCoast(map:CoastMap,features:readonly WorldMaskRow[],layers:readonly Pick<Layer,"id"|"category">[],plan:WorldMaskCoast|null|undefined,water:Pick<WorldMaskCoast,"lakes"|"rivers">|null|undefined):WorldMaskCoast|null{
  const blank=isBlankWorld(map);
  const landLayers=new Set(layers.filter(l=>l.category==="landmass").map(l=>l.id));
- const outlines=features.filter(f=>f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!isWorldMaskFeature(f)&&!!f.layer_id&&landLayers.has(f.layer_id)&&Array.isArray(f.geometry)&&f.geometry.length>=3&&f.geometry.every(validPoint)).map(f=>f.geometry);
- const landmasses=!blank&&plan?.landmasses?.length?plan.landmasses:outlines;
+ const outlines=features.filter(f=>f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!isWorldMaskFeature(f)&&!!f.layer_id&&landLayers.has(f.layer_id)&&Array.isArray(f.geometry)&&f.geometry.length>=3&&f.geometry.every(validPoint));
+ // Accepted physical land remains authoritative. Independently drawn new
+ // continents extend it, without replacing old coasts with traced polygons.
+ const registered=plan?.landmasses??[];
+ const landmasses=!blank&&registered.length?[...registered,...outlines.filter(f=>
+  (f.style as {atlas_draw?:{version?:number}})?.atlas_draw?.version===1&&!registered.some(r=>ringsMeet(r,f.geometry))).map(f=>f.geometry)]:outlines.map(f=>f.geometry);
  if(!blank&&!landmasses.length)return null;
  const rivers=(water?.rivers??plan?.rivers??[]).filter(r=>typeof r.width==="number"&&Number.isFinite(r.width)&&r.width>0);
  return {landmasses,lakes:water?.lakes??plan?.lakes??[],...(rivers.length?{rivers}:{})};

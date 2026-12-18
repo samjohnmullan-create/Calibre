@@ -21,6 +21,14 @@ export function isBlankWorld(
   );
 }
 
+/** Drawing capability is independent of the source artwork. The continent
+ * editor and its physical brush coordinates use a 2:1 world projection. */
+export function canDrawContinents(map:Pick<MapRow,"scale"|"parent_map_id"|"image_path"|"width"|"height">){
+  const w=map.width??0,h=map.height??0;
+  return map.scale==="world"&&!map.parent_map_id&&!!map.image_path&&
+    Number.isInteger(w)&&Number.isInteger(h)&&w>=2&&h>=2&&w<=8192&&h<=8192&&w*h<=16777216&&Math.abs(Math.log(w/h/2))<.01;
+}
+
 const categories = ["landmass", "political", "settlements", "infrastructure", "natural"];
 export function missingDrawingLayers(layers: readonly Pick<Layer, "category">[]) {
   return categories.filter((category) => !layers.some((l) => l.category === category));
