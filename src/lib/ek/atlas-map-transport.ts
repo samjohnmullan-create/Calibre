@@ -2,8 +2,6 @@
  * Leave headroom for the multipart boundary, encoded field names and stream flag. */
 export const ATLAS_REQUEST_BUDGET=4_000_000;
 export const ATLAS_REFERENCE_LIMIT=12*1024*1024;
-export const ATLAS_CONTEXT_FIELD="context_image";
-export const ATLAS_CONTEXT_LIMIT=512*1024;
 export const ATLAS_REFERENCE_FIELD="image_upload_id";
 export const ATLAS_REFERENCE_BUCKET="project-files";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,12 +35,9 @@ export async function prepareAtlasRequest(original:FormData,userId:string,transp
  const images=form.getAll("image");
  if(images.length>1||images.some(v=>typeof v==="string"))throw Error("Choose one valid map reference.");
  let image=images[0] as File|undefined;
- const contexts=form.getAll(ATLAS_CONTEXT_FIELD);
- if(contexts.length>1||contexts.some(v=>typeof v==="string"||!v.size||v.size>ATLAS_CONTEXT_LIMIT)||contexts.length&&!image)throw Error("Choose one valid surrounding map reference.");
- const context=contexts[0] as File|undefined;
  // The server may add a full-size paint stencil (and a separate coast
  // stencil for drawing). Reserve room within the provider's combined cap.
- const limit=(form.get("world_masks")==="1"||form.get("kind")==="draw-land"?7*1024*1024:ATLAS_REFERENCE_LIMIT)-(context?.size??0);
+ const limit=form.get("world_masks")==="1"||form.get("kind")==="draw-land"?7*1024*1024:ATLAS_REFERENCE_LIMIT;
  if(image&&image.size>limit){
   image=await transport.fitReference(image,limit);
   if(!image.size||image.size>limit)throw Error("The map reference is too large. Use a less detailed reference without changing the output size.");

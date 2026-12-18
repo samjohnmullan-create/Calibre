@@ -21,13 +21,12 @@ import {prepareDrawLand, drawLandResponse, drawLandStylePrompt} from "./atlas-dr
 import {commitPatchSchema,commitPatchPrompt} from "./atlas-commit-patch";
 
 const SIZES = new Set(["1536x1024", "1024x1024", "1024x1536", "3072x2048", "2048x2048", "2048x3072"]);
-import { ATLAS_REFERENCE_BUCKET, ATLAS_REFERENCE_FIELD, ATLAS_REFERENCE_LIMIT, ATLAS_CONTEXT_FIELD, ATLAS_CONTEXT_LIMIT, atlasReferencePath } from "../atlas-map-transport";
+import { ATLAS_REFERENCE_BUCKET, ATLAS_REFERENCE_FIELD, ATLAS_REFERENCE_LIMIT, atlasReferencePath } from "../atlas-map-transport";
 import type {clientFromRequest as requestClient} from "./user-client.server";
 type CallerDb=NonNullable<Awaited<ReturnType<typeof requestClient>>>["supabase"];
 
 import {activeVisual} from "../atlas-visual-revisions";
 import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
-import {childOverviewTarget,detailOverviewDirection,TILE_CONTINUITY} from "../atlas-render-context";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, verifiedDetailSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-scale";
@@ -88,7 +87,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const parchment = styleRef === "builtin:parchment" && str("interpretation") !== "precise" &&
     (refresh || kind === "region" || kind === "settlement");
   const terrainEdges = parchment
-    ? PARCHMENT_WASH + " Retain unrelated terrain beyond the transitions."
+    ? PARCHMENT_WASH + " Explicitly requested relief changes may update the old terrain within their specified footprints. Retain unrelated terrain beyond the transitions."
     : styleRef==="builtin:satellite"&&str("interpretation")!=="precise"
       ? "Preserve unpainted terrain. Blend old artificial coastal bands into adjacent land and natural shoals. Follow the registered edge exactly, without adding sandy borders."
       : refresh ? "Preserve unpainted areas." : "Preserve unpainted terrain.";
@@ -119,22 +118,14 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   // The authenticated project/editor check precedes all private file access.
   if(inline.length>1||uploaded.length>1||uploaded.length===1&&(!uploadPath||inline.length||kind==="world"))
     return new Response("Invalid map reference upload. Reopen the render.",{status:400});
-  const contextFiles=form.getAll(ATLAS_CONTEXT_FIELD);
-  if(contextFiles.length>1||contextFiles.some(v=>typeof v==="string"||!v.size||v.size>ATLAS_CONTEXT_LIMIT)||contextFiles.length&&!(refresh||kind==="region"||kind==="settlement"))return new Response("Invalid surrounding map reference.",{status:400});
-  const overviewImage=contextFiles.length?await mapReference(contextFiles[0]):null;
-  if(contextFiles.length&&!overviewImage)return new Response("Could not read surrounding map reference.",{status:400});
-  let overviewDirection:string|null=null;
   let refreshScale="";
   let terrainSource: { mapId: string; crop?: z.infer<typeof detailCropSchema> } | undefined;
   if(refresh){
     const mapId=str("map_id"),basis=str("basis_image_path");
     if(!z.string().uuid().safeParse(mapId).success||!basis||benchmarkModel||backgroundJob||artworkModel)return new Response("Invalid parent refresh request.",{status:400});
-    const {data:parent,error}=await supabase.from("maps").select("id,project_id,realm_id,image_path,width,height,scale,visual_artwork,parent_map_id,span_km,transform,calibration_status").eq("project_id",projectId).eq("id",mapId).maybeSingle();
+    const {data:parent,error}=await supabase.from("maps").select("id,project_id,realm_id,image_path,width,height,scale,visual_artwork,parent_map_id,span_km").eq("project_id",projectId).eq("id",mapId).maybeSingle();
     const [w,h]=size.split("x").map(Number);
     if(error||!parent||parent.image_path!==basis||!parent.width||!parent.height||Math.abs(Math.log((parent.width/parent.height)/(w/h)))>.01)return new Response("Parent map or original proportions changed. Review the current artwork.",{status:409});
-    if(overviewImage){const target=childOverviewTarget(parent);overviewDirection=target?detailOverviewDirection(target):null;
-      if(!overviewDirection)return new Response("The wider map must be registered to this child before using it as context.",{status:400});}
-    editContext.tileContinuity=parent.scale!=="world";
     try{
       const span=await artworkSpan(supabase,projectId,parent);
       const towns=await refreshTowns(supabase,parent,span,w);
@@ -165,7 +156,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   editContext.scopedZones=scopedZones;
   const brief = [str("brief"),typeof zoneBrief==="string"?zoneBrief:""].filter(Boolean).join("\n"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
   const parts = [
-    (kind==="region"||kind==="settlement")&&form.has("crop") ? scopedZones?"Render the exact supplied contextual frame. Use the visible surroundings as the unchanged reference; edit only the specified instruction zones. Do not invent geography beyond the reference.":"Render the exact selected map rectangle as a window into the surrounding landscape. Preserve continuations at the frame edges; the output excludes only pixels outside the registered frame." :
+    (kind==="region"||kind==="settlement") ? "EDIT, DO NOT RECREATE. Enhance the supplied map crop at its exact existing geographic extent. Add the requested features at their specified positions and scales. Keep the same framing, orientation, landmarks and composition. Do not zoom out, move the camera, recenter, or reconstruct the whole region. Features that extend beyond the frame stay cropped at the edges." :
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
     ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
@@ -247,8 +238,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (patch.crop) terrainSource = { mapId: map.id, crop: patch.crop };
   } else if(refresh){
     image=await reference();if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
-    parts.push(refreshScale,"Regenerate the complete existing parent map as a consistent surface illustration. The reference already contains the selected child detail in its registered location. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. " +
-      terrainEdges + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep the full surrounding ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
+    parts.push(refreshScale,"Enhance the supplied existing map artwork in place at its exact geographic extent. The reference already contains selected child details in their registered locations. Add the requested features and improve the existing terrain detail without zooming out, recentering or reconstructing a wider region. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. " +
+      terrainEdges + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep existing visible ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await reference();
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
@@ -272,13 +263,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         if (typeof cropRaw !== "string" || cropRaw.length > 2000) throw Error("Invalid area.");
         const crop = detailCropSchema.parse(JSON.parse(cropRaw));
         terrainSource = { mapId, crop };
-        editContext.tileContinuity=true;
-        if(overviewImage){overviewDirection=detailOverviewDirection(crop);if(!overviewDirection)throw Error("No surrounding context in this frame.");}
       } catch {
         return new Response("Invalid parent map or area bounds.", { status: 400 });
       }
     }
-    if(overviewImage&&!overviewDirection)return new Response("Choose a registered crop for the surrounding map reference.",{status:400});
     let verifiedSpan:number|null|undefined;
     if(terrainSource?.crop){
       try{verifiedSpan=await verifiedDetailSpan(supabase,projectId,terrainSource.mapId,terrainSource.crop);}
@@ -296,7 +284,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     Object.assign(editContext,{detail,scale:detail?.scale??"region",widthKm:verifiedSpan??detail?.widthKm});
     parts.push(
-      (scopedZones?"Edit only the magenta instruction zones within the parent map crop. Retain every feature in the surrounding context, match the adjacent terrain at the same resolution and taper new material into it without seams. Preserve shorelines, islands and registered rivers. The output is the entire unchanged-size contextual frame, not a cutout of the selected zone. ":"Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. ") +
+      (scopedZones?"Enhance only the magenta instruction zones in the supplied crop. Add or visibly replace the requested features at the registered positions. Leave the rest of this crop unchanged. Match the existing surface and taper new materials at the zone edges. ":"Enhance the existing crop with finer terrain detail. Add or visibly replace the features requested by the instructions and masks. Preserve all other terrain. Higher resolution means finer detail, not a different geographic extent. ") +
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,mapScalePrompt("region",verifiedSpan,pixels)].join(" "),
@@ -349,8 +337,6 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       return new Response("Could not verify saved terrain guides. Reopen the map and try again.", { status: 409 });
     }
   }
-  if(editContext.tileContinuity)parts.push(TILE_CONTINUITY);
-  if(overviewDirection){editContext.overviewDirection=overviewDirection;parts.push(overviewDirection);}
   if (globeMap) parts.push(
     "SEAM — the left and right edges meet at the same longitude. Coastlines, islands, water color and terrain must continue from one side to the other at the same height. Prefer to put the seam in open ocean for a new design. For a supplied sketch, keep the authored land and match its continuation at the edges. Make the outermost polar rows consistent around each pole to avoid pinching artifacts.",
     "FINAL CHECK — one continuous rectangular planet texture. Keep clear land and water boundaries and even lighting without baked clouds, weather, glints, cast shadows, vignette or edge fading. Exclude labels, lettering, frames, grids, legends, compass roses and symbols. The rectangular format takes precedence over conflicting style or brief instructions.",
@@ -361,7 +347,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         scale:editContext.scale??"region",globe:globeMap,precise:str("interpretation")==="precise"})
     : full;
   if(!prompt)return new Response("These map details exceed this model’s prompt limit. Choose Tencent or shorten the brief.",{status:400});
-  if([image,stencil,maskGuide,overviewImage].reduce((sum,ref)=>sum+(ref?.size??0),0)>ATLAS_REFERENCE_LIMIT)
+  if([image,stencil,maskGuide].reduce((sum,ref)=>sum+(ref?.size??0),0)>ATLAS_REFERENCE_LIMIT)
     return new Response("The map guide and masks together exceed the renderer's reference limit. Reopen the render or reduce the guide detail.",{status:400});
   const { reserveCoins, refundCoins, userTier, sparkModeOf } = await import("@/lib/ek/ai/coins.server");
   const mode = await sparkModeOf(caller.userId);
@@ -407,7 +393,6 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       : {path:"world-paint",label:referenceArtworkFirst?"Terrain placement diagram only — do not copy its colours":"Current registered terrain paint",image:maskGuide};
       if(referenceArtworkFirst)references.push(maskRef);else references.unshift(maskRef);
     }
-    if(overviewImage)references.push({path:"surrounding-context",label:"Wider parent overview — amber rectangle is the exact output, outside is read-only",image:overviewImage});
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
       renderModel&&renderModel!==TENCENT_IMAGE_MODEL
       ? {map:true,binary:!stream,atlasEdit:true}

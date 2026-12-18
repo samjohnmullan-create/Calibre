@@ -30,11 +30,11 @@ export function wholeAreaFrame(points:readonly Pt[],w:number,h:number,margin=.19
  }
  return null;
 }
-/** Render the selected feature in its surrounding terrain, not as an isolated
- * tile. This is reference context only: the write mask remains the saved zone.
- * At map edges or near a whole-map selection, keep the complete outline first. */
+/** Render only the selected feature's tight bounds, with the minimum
+ * aspect-ratio adjustment required by the renderer. Never add a context
+ * buffer or change the saved write mask. */
 export function zoneContextFrame(points:readonly Pt[],w:number,h:number):Rect|null{
- return wholeAreaFrame(points,w,h,.4)??wholeAreaFrame(points,w,h);
+ return wholeAreaFrame(points,w,h,0);
 }
 export type RenderTarget={id:string;entryId:string|null;name:string;scale:string;rect:Rect|null;maps:MapRow[];reason?:string};
 export function renderTargets(parent:MapRow,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],relationships:readonly LocationEdge[],maps:readonly MapRow[],spanKm?:number|null):RenderTarget[]{

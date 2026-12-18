@@ -1,6 +1,3 @@
-import {captureDetailOverview} from "@/lib/ek/atlas-render-context-client";
-import {childOverviewTarget,detailOverviewFrame} from "@/lib/ek/atlas-render-context";
-import {ATLAS_CONTEXT_FIELD} from "@/lib/ek/atlas-map-transport";
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
 import {blueprintPrompt,projectZones,resolveZone,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
@@ -34,7 +31,7 @@ import {DEFAULT_STYLE_REF} from "@/lib/ek/map-styles";
 import {mapCoinActions} from "@/lib/ek/coins";
 import {SparkButton} from "@/components/ek/SparkButton";
 import {toast} from "sonner";
-import {signedUrl,useSignedUrl,type MapRow} from "@/lib/ek/api";
+import {useSignedUrl,type MapRow} from "@/lib/ek/api";
 import {validMapTransform} from "@/lib/ek/atlas-integrity";
 import {coverageFromAffine,invertAffine,type Affine} from "@/lib/ek/geometry";
 import {loadImage,cropRegion,generateMap,reviewDetailArtwork} from "@/lib/ek/ai/map-gen-client";
@@ -69,8 +66,6 @@ const supported=[["4096x2048",2],["3072x2048",1.5],["2048x2048",1],["2048x3072",
 export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}){
  const qc=useQueryClient(),{data:maps=[]}=useMaps(parent.project_id),{data:lore=[]}=useLoreIndex(parent.project_id);
  const current=maps.find(m=>m.id===parent.id)??parent,original=useSignedUrl(current.image_path),active=useSignedUrl(displayArtworkPath(current));
- const externalTarget=childOverviewTarget(current),ancestor=maps.find(m=>m.id===current.parent_map_id&&m.project_id===current.project_id&&m.realm_id===current.realm_id);
- const externalPath=ancestor&&externalTarget&&detailOverviewFrame(externalTarget)?displayArtworkPath(ancestor):null;
  const history=visualHistory(current),shown=activeVisual(current);
  const features=useFeatures(current.id),layers=useLayers(current.project_id);
  const world=current.scale==="world",blank=isBlankWorld(current),maskReady=!world||(!features.isPending&&!features.isError&&!layers.isPending&&!layers.isError);
@@ -108,7 +103,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  async function checkBlueprints(checkChildren:boolean){if(JSON.stringify(await readBlueprint(current))!==JSON.stringify(blueprint.data))throw Error("Render instructions changed. Reopen the preview.");if(checkChildren)for(const c of chosen){const item=(childBlueprints.data??[]).find(b=>b.id===c.id);if(!item||JSON.stringify(await readBlueprint(c))!==JSON.stringify(item.doc))throw Error("Child render instructions changed. Reopen the preview.");}}
  const worldWidth=world?scaleWidthKm("world",registeredWidth):null,requestPixels=size?Number(size.split("x")[0]):null;
  const layerBasis=JSON.stringify((layers.data??[]).map(l=>[l.id,l.category,l.visible]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
- const snapshot=JSON.stringify([current.id,current.image_path,displayArtworkPath(current),current.updated_at,externalPath,ancestor?.updated_at,satellite,parchment,renderModel,registeredWidth,featureBasis,layerBasis,blueprint.data,childBlueprints.data?.map(x=>[x.id,x.doc,x.features.map(f=>[f.id,f.updated_at])]),zoneBrief,plan,physical.data?.elevation,world?masks.map(m=>[m.id,m.meta,m.loreId]):null,chosen.map(c=>[c.id,c.updated_at,c.image_path,c.transform])]);
+ const snapshot=JSON.stringify([current.id,current.image_path,displayArtworkPath(current),current.updated_at,satellite,parchment,renderModel,registeredWidth,featureBasis,layerBasis,blueprint.data,childBlueprints.data?.map(x=>[x.id,x.doc,x.features.map(f=>[f.id,f.updated_at])]),zoneBrief,plan,physical.data?.elevation,world?masks.map(m=>[m.id,m.meta,m.loreId]):null,chosen.map(c=>[c.id,c.updated_at,c.image_path,c.transform])]);
  useEffect(()=>{setPreview(null);setCheck(null);setApproved(false);setError("");},[snapshot]);
  async function compose(includeChildren=true,includeDraftLand=true){
   if(!active.data||!original.data)throw Error("Map images are unavailable.");
@@ -171,7 +166,6 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     const reference=await refreshOceanReference(current,maps,artwork,plan);
     const ref=await cropRegion(reference.art,{x0:0,y0:0,x1:1,y1:1},Math.min(w,1536),Math.round(Math.min(w,1536)/aspect),[],{plan,anchors:[],zones:zoneGuideRings(instructions)});
     const form=new FormData();form.set("project_id",current.project_id);form.set("kind","refresh");if(renderModel)form.set("render_model",renderModel);if(world){form.set("world_masks","1");form.set("paint_signature",guide.paint?.signature??"empty");}form.set("map_id",current.id);form.set("basis_image_path",current.image_path!);form.set("style_ref",current.style_ref??DEFAULT_STYLE_REF);form.set("size",size!);form.set("brief",(parchment?"Unify the map with fine sepia penwork and translucent earth-colour washes at this scale. Let terrain follow the relief, with irregular transitions around the painted zones. Preserve registered geography and landmarks. ":world?"Render a vivid, realistic, coherent orbital map from the author’s world terrain masks. Interpret material boundaries naturally, while preserving exact established geography. ":"Unify the parent artwork and reviewed child details at the parent scale. Preserve all established positions and physical geography. ")+(plan?"Cyan lines are accepted coastline and water guides, not visible artwork.":""));if(zoneBrief)form.set("zone_brief",zoneBrief);form.append("image",ref.file);
-    if(externalPath&&externalTarget){const context=await captureDetailOverview(await signedUrl(externalPath),externalTarget);if(!context)throw Error("Could not prepare surrounding map context.");form.append(ATLAS_CONTEXT_FIELD,context.file);}
     let result:string|undefined;
     await generateMap(form,(src,final)=>{if(final)result=src;});
     if(!result)throw Error("No completed regenerated artwork was returned.");
@@ -199,7 +193,6 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  async function save(){if(!safe||!preview||busy)return;setBusy(true);try{await checkBlueprints(kind==="regenerated");const physicalNow=await loadDetailPhysical(current,spanOf(current.id,maps));if(JSON.stringify(physicalNow)!==JSON.stringify(physical.data))throw Error("Physical terrain changed. Review the current terrain before approving artwork.");{const [fresh,freshLayers]=await Promise.all([qc.fetchQuery({...featuresQuery(current.id),staleTime:0}),qc.fetchQuery({...layersQuery(current.project_id),staleTime:0})]);if(JSON.stringify(fresh.map(f=>[f.id,f.updated_at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==featureBasis||JSON.stringify(freshLayers.map(l=>[l.id,l.category,l.visible]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))))!==layerBasis)throw Error("Terrain masks or geography changed. Generate again.");}await saveVisualArtwork(current,kind==="terrain"?[]:chosen,preview.updated,kind,[...new Set([...(shown?.children??[]),...(kind==="terrain"?[]:selected)])],undefined,blank&&kind!=="terrain"?{...shown?.terrain,...Object.fromEntries(drawn.filter(d=>kind==="regenerated"||chosen.some(c=>childCoversOutline(c,d.ring))).map(d=>[d.id,landDigest(d)]))}:undefined);if(kind==="regenerated"&&blueprint.data?.zones.length){const prior=blueprint.data;try{await saveBlueprint(current,{...prior,zones:prior.zones.map(z=>{const resolved=ownZones.find(r=>r.id===z.id);return resolved&&!z.locked&&z.kind!=="protected"&&z.kind!=="settlement"?{...z,rendered:zoneSignature(resolved)}:z;})},prior);await qc.invalidateQueries({queryKey:blueprintKey(current)});}catch{toast.warning("Artwork saved; render zone status could not be updated.");}}await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(preview.original===null?"Parchment blended. Previous artwork retained in history.":kind==="terrain"?"World coastline repaired. Previous artwork retained in history.":"Visual artwork approved. Physical geography retained.");setPreview(null);setApproved(false);}catch(e){setError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}
  async function restore(id:string|null){if(busy)return;setBusy(true);try{await restoreVisualArtwork(current,id);await qc.invalidateQueries({queryKey:qk.maps(current.project_id)});toast.success(id?"Visual revision restored":"Original artwork restored");}catch(e){setError(e instanceof Error?e.message:"Restore failed.");}finally{setBusy(false);}}
  return <div className="space-y-3"><p className="text-sm">Refresh {current.name} using calibrated child maps or regenerate its complete visual artwork. The original image remains the physical reference; approved visual revisions can be restored at any time.</p>
- {externalPath&&<p className="text-xs text-muted-foreground">AI regeneration uses a wider parent reference to retain terrain continuity at this map’s edges. Only this map is rendered.</p>}
  {world&&worldWidth&&requestPixels&&<p className="text-xs text-muted-foreground">{parchment?"Parchment overview":"Orbital overview"} · {registeredWidth?"":"approximately "}{Math.round(worldWidth).toLocaleString()} km wide · {kmPerPixel(worldWidth,requestPixels)?.toPrecision(3)} km per pixel at requested resolution. Small features appear only as fine terrain texture; closer detail belongs in child maps.</p>}
 
  {parchment&&!!plan?.landmasses?.length&&<section className="space-y-1.5 rounded-lg border bg-muted/30 p-3">

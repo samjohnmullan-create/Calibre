@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {expect,it,vi} from "vitest";
-import {ATLAS_CONTEXT_FIELD,ATLAS_CONTEXT_LIMIT,ATLAS_REFERENCE_LIMIT,ATLAS_REQUEST_BUDGET,ATLAS_REFERENCE_FIELD,atlasReferencePath,atlasRequestBytes,prepareAtlasRequest} from "@/lib/ek/atlas-map-transport";
+import {ATLAS_REFERENCE_LIMIT,ATLAS_REQUEST_BUDGET,ATLAS_REFERENCE_FIELD,atlasReferencePath,atlasRequestBytes,prepareAtlasRequest} from "@/lib/ek/atlas-map-transport";
 const project="00000000-0000-4000-8000-000000000001",user="00000000-0000-4000-8000-000000000002",id="00000000-0000-4000-8000-000000000003";
 const path=atlasReferencePath(project,user,id)!;
 const request=(size:number)=>{
@@ -58,30 +58,4 @@ it("reserves provider space for server-generated paint and coast masks without r
  const p=await prepareAtlasRequest(form,user,tx);
  expect(tx.fitReference).toHaveBeenCalledExactlyOnceWith(form.get("image"),7*1024*1024);
  expect(p.form.get("size")).toBe("2048x3072");expect(tx.upload).toHaveBeenCalledExactlyOnceWith(path,smaller);
-});
-
-it("keeps the overview separate while staging a large target image",async()=>{
- const {form,file}=request(7_500_000),tx=transport();
- const overview=new File([new Uint8Array(320_000)],"overview.jpg",{type:"image/jpeg"});
- form.set(ATLAS_CONTEXT_FIELD,overview);
- const p=await prepareAtlasRequest(form,user,tx);
- expect(atlasRequestBytes(p.form)).toBeLessThan(ATLAS_REQUEST_BUDGET);
- expect(p.form.get(ATLAS_CONTEXT_FIELD)).toEqual(overview);
- expect(p.form.get("image")).toBeNull();
- expect(tx.upload).toHaveBeenCalledExactlyOnceWith(path,file);
- expect(p.form.get("crop")).toBe(form.get("crop"));
- expect(form.get("image")).toEqual(file);
-});
-it("budgets the separate context and rejects oversized or duplicate references",async()=>{
- const {form}=request(8_000_000),tx=transport();
- form.set("world_masks","1");
- const overview=new File([new Uint8Array(250_000)],"overview.jpg",{type:"image/jpeg"});
- form.set(ATLAS_CONTEXT_FIELD,overview);
- tx.fitReference.mockResolvedValueOnce(new File([new Uint8Array(6_000_000)],"target.webp",{type:"image/webp"}));
- await prepareAtlasRequest(form,user,tx);
- expect(tx.fitReference).toHaveBeenCalledExactlyOnceWith(form.get("image"),7*1024*1024-overview.size);
- form.append(ATLAS_CONTEXT_FIELD,overview);
- await expect(prepareAtlasRequest(form,user,tx)).rejects.toThrow("surrounding map reference");
- form.set(ATLAS_CONTEXT_FIELD,new File([new Uint8Array(ATLAS_CONTEXT_LIMIT+1)],"too-big.jpg"));
- await expect(prepareAtlasRequest(form,user,tx)).rejects.toThrow("surrounding map reference");
 });

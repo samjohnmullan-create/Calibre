@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {ATLAS_CONTEXT_FIELD,ATLAS_CONTEXT_LIMIT} from "@/lib/ek/atlas-map-transport";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 
 const { access, reserve, refund, download, remove, identity } = vi.hoisted(() => ({
@@ -75,7 +74,8 @@ it.each([
   expect(url).toBe("https://openrouter.ai/api/v1/images");
   const payload = JSON.parse(init.body);
   expect(payload).toMatchObject({ model: "tencent/hy-image-v3.5-preview", aspect_ratio: aspect, resolution });
-  expect(payload.prompt).toContain("Tidefall");
+  if(kind==="region"||kind==="settlement")expect(payload.prompt).toContain("Enhance the supplied map crop");
+  else expect(payload.prompt).toContain("Tidefall");
   expect(payload.prompt).not.toContain("VISUAL CONTINUITY");
   if (aspect === "2:1") {
     expect(payload.prompt).toContain("a single seamless 2:1 equirectangular color texture");
@@ -230,29 +230,38 @@ it("rejects a contextual zone render without a registered crop and instructions"
  expect(reserve).not.toHaveBeenCalled();
 });
 
-it("sends the exact registered tile and separate read-only wider map to the provider",async()=>{
- const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));
+it.each(["tencent/hy-image-v3.5-preview","bytedance-seed/seedream-5-5"])("sends only the exact crop and direct enhancement instructions to %s, ignoring stale wider overviews",async(model)=>{
+ const {encodeAtlasPng}=await import("@/lib/ek/ai/atlas-geography-png.server");
+ const output=encodeAtlasPng(1024,1024,new Uint8ClampedArray(1024*1024*4)).toString("base64");
+ const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:output}]}));
  vi.stubGlobal("fetch",provider);
  const body=await request("region","1024x1024",reference()).formData();
  body.set("map_id",project);body.set("crop",JSON.stringify({x0:.2,y0:.2,x1:.4,y1:.4}));
- body.set(ATLAS_CONTEXT_FIELD,reference());
+ body.set("render_model",model);body.set("brief","Add golden sandy dunes");
+ // Stale clients from the last release may still include this field. Never
+ // forward it, even if it contains a perfectly valid image.
+ body.set("context_image",reference());
  const response=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
  expect(response.status).toBe(200);
  const payload=JSON.parse(provider.mock.calls[0][1].body);
- expect(payload.input_references).toHaveLength(2);
- expect(payload.prompt).toContain("cropped window into one connected landscape");
- expect(payload.prompt).toContain("27.27,27.27,72.73,72.73%");
- expect(payload.prompt).toContain("Output ONLY that rectangle");
- expect(payload.prompt).not.toContain("Never infer neighbouring geography");
+ expect(payload.input_references).toEqual([{type:"image_url",image_url:{url:"data:image/png;base64,"+png}}]);
+ expect(payload.prompt).toMatch(/Enhance the (supplied|existing) (map )?crop/i);
+ expect(payload.prompt).toContain("Add golden sandy dunes");
+ expect(payload.prompt).toMatch(/zoom out/i);
+ expect(payload.prompt).not.toContain("LAST REFERENCE");
  expect(payload.prompt).toContain("200 km");
 });
-it("rejects unregistered or excessive surrounding references before billing",async()=>{
- const provider=vi.fn();vi.stubGlobal("fetch",provider);
+it("retains a scoped edit's exact crop, requested content and unchanged outer-zone instructions",async()=>{
+ const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));vi.stubGlobal("fetch",provider);
  const body=await request("region","1024x1024",reference()).formData();
- body.set(ATLAS_CONTEXT_FIELD,reference());
- const send=()=>handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
- expect((await send()).status).toBe(400);
- body.set(ATLAS_CONTEXT_FIELD,new File([new Uint8Array(ATLAS_CONTEXT_LIMIT+1)],"oversized.png"));
- expect((await send()).status).toBe(400);
- expect(provider).not.toHaveBeenCalled();expect(reserve).not.toHaveBeenCalled();
+ body.set("map_id",project);body.set("crop",JSON.stringify({x0:.2,y0:.2,x1:.4,y1:.4}));
+ body.set("scoped_zones","1");body.set("zone_brief","Z1 Add sandy dunes at 10,10,90,90%.");
+ const response=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+ expect(response.status).toBe(200);
+ const payload=JSON.parse(provider.mock.calls[0][1].body);
+ expect(payload.input_references).toHaveLength(1);
+ expect(payload.prompt).toContain("Enhance only the magenta instruction zones");
+ expect(payload.prompt).toContain("Leave the rest of this crop unchanged");
+ expect(payload.prompt).toContain("Add sandy dunes");
+ expect(payload.prompt).not.toContain("entire unchanged-size contextual frame");
 });
