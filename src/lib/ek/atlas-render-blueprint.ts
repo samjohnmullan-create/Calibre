@@ -38,13 +38,26 @@ export function settlementZone(properties:unknown,point:Pt,span:number|null|unde
  const geometry=shapeRing("rectangle",[point[0]-rx,point[1]-ry],[point[0]+rx,point[1]+ry]);
  return {geometry,diameterKm:f.diameterKm,source:f.source,inside:geometry.every(p=>p.every(n=>n>=0&&n<=1))};
 }
+/** Only visually relevant lore can be linked to drawn instruction zones.
+ * Settlements use their registered point and physical footprint separately. */
+export function zoneLoreCompatible(kind:RenderZone["kind"],type:string){
+ if(kind==="settlement")return type==="settlement";
+ if(kind==="protected"||type==="settlement")return false;
+ const kinds:Partial<Record<RenderZone["kind"],string[]>>={
+  trees:["flora","biome"],farmland:["flora","biome","landmark"],mountains:["landmark","biome","region"],
+  water:["landmark","biome","region"],roads:["road","landmark"],natural:["biome","flora","fauna","landmark","region"],
+  structures:["landmark","artefact"],fantasy:["landmark","biome","flora","fauna","magic","artefact"],
+  custom:["landmark","flora","fauna","biome","road","region","artefact","magic"],
+ };
+ return kinds[kind]?.includes(type)??false;
+}
 /** A linked zone is a view of a current canonical placement, not a second
  * position or population record. Disappearing/secret/moved lore fails closed. */
 export function resolveZone(z:RenderZone,features:readonly Feature[],lore:readonly LoreEntry[],map:Pick<MapRow,"width"|"height"|"realm_id">,span?:number|null):RenderZone|null{
  if(!z.loreId)return z.kind==="settlement"?null:z;
  const e=lore.find(e=>e.id===z.loreId&&!e.is_secret&&isCanonical(e.properties)&&(!map.realm_id||!e.realm_id||e.realm_id===map.realm_id));
  if(!e)return null;
- if(z.kind!=="settlement")return z;
+ if(z.kind!=="settlement")return zoneLoreCompatible(z.kind,e.type)?z:null;
  const pins=features.filter(f=>f.lore_entry_id===e.id&&f.kind==="marker"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&f.geometry.length===1);
  if(pins.length!==1||e.type!=="settlement")return null;
  const box=settlementZone(e.properties,pins[0].geometry[0],span,map.width??0,map.height??0);
@@ -62,9 +75,14 @@ export function projectZones(zones:readonly RenderZone[],tf:Affine):RenderZone[]
 }
 /** Keep bounded prompts; do not silently drop a zone. Coordinates are in the
  * current target image, never in the parent's dimensions. Guide polygons use Z codes. */
-export function blueprintPrompt(brief:string,zones:readonly RenderZone[],scale:string,span?:number|null){
- const lines=zones.filter(z=>z.kind!=="protected"&&!z.locked).map((z,i)=>{const b=bbox(z.geometry);return `Z${i+1} ${zoneLabels[z.kind]} at ${[b.x0,b.y0,b.x1,b.y1].map(n=>Math.round(n*10000)/100).join(",")}% (left,top,right,bottom); density ${z.density}%; feather ${z.feather}%; ${zoneRole(z.kind,scale,span)}. ${z.brief}`;});
- return [brief.trim(),lines.length?"Geographic instruction zones (magenta Z guides, approximate extents, not visible symbols). Preserve registered coastline, water, terrain and the saved settlement whitelist. Do not invent settlements. Blend edges naturally; remove guides.":!brief?"":"Preserve registered geography and settlement whitelist.",...lines].filter(Boolean).join("\n");
+export function blueprintPrompt(brief:string,zones:readonly RenderZone[],scale:string,span?:number|null,lore:readonly LoreEntry[]=[],heightOverWidth?:number){
+ const lines=zones.filter(z=>z.kind!=="protected"&&!z.locked).map((z,i)=>{const b=bbox(z.geometry);
+ const linked=z.loreId&&z.kind!=="settlement"?lore.find(e=>e.id===z.loreId&&!e.is_secret&&isCanonical(e.properties)&&zoneLoreCompatible(z.kind,e.type)):undefined;
+ const appearance=linked&&Array.isArray(linked.properties)?linked.properties.flatMap(p=>p&&typeof p==="object"&&!Array.isArray(p)&&typeof p.key==="string"&&typeof p.value==="string"&&["appearance","terrain","habitat","climate","vegetation","architecture","physical description","size","dimensions"].includes(p.key.toLowerCase().trim())?[p.key+": "+p.value]:[]).join("; ").slice(0,250):"";
+ const dimensions=span&&span>0&&heightOverWidth&&heightOverWidth>0?" Physical guide dimensions "+Number(((b.x1-b.x0)*span).toPrecision(4))+" km wide × "+Number(((b.y1-b.y0)*span*heightOverWidth).toPrecision(4))+" km tall.":"";
+ const description=linked?(" Linked lore: "+linked.name.slice(0,120)+" ("+linked.type+"). "+(linked.summary??"").slice(0,300)+" "+appearance):"";
+ return `Z${i+1} ${zoneLabels[z.kind]} at ${[b.x0,b.y0,b.x1,b.y1].map(n=>Math.round(n*10000)/100).join(",")}% (left,top,right,bottom); density ${z.density}%; feather ${z.feather}%; ${zoneRole(z.kind,scale,span)}.${dimensions} ${z.brief}${description}`;});
+ return [brief.trim(),lines.length?"Geographic instruction zones (magenta Z guides, approximate extents, not visible symbols). Preserve registered coastline, water, terrain and the saved settlement whitelist. Do not invent settlements. Within each unlocked guide, visibly replace or add the specified terrain or items rather than retaining the old appearance. Density is the intended coverage within the guide, not image opacity. Preserve registered coasts, rivers, protected features and surrounding geography, but let explicitly requested terrain changes take priority over the old terrain texture. Blend edges naturally; remove guides.":!brief?"":"Preserve registered geography and settlement whitelist.",...lines].filter(Boolean).join("\n");
 }
 export function zoneGuideRings(zones:readonly RenderZone[]){return zones.filter(z=>z.kind!=="protected"&&!z.locked).map((z,i)=>({code:"Z"+(i+1),geometry:z.geometry}));}
 export function blueprintIssues(b:RenderBlueprint,features:readonly Feature[],lore:readonly LoreEntry[],map:MapRow,span?:number|null,land?:readonly Pt[][]){

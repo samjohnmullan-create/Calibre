@@ -41,12 +41,15 @@ import { useBorderSketch } from "./useBorderSketch";
 import { borderSections } from "@/lib/ek/atlas-border-drawing";
 import { bbox, type Pt } from "@/lib/ek/geometry";
 import { withRegionBoundaries } from "@/lib/ek/territories";
+import { footprint } from "@/lib/ek/distance";
+import { measureLength, measureArea } from "@/lib/ek/atlas-measure";
 import { loreBoundary } from "@/lib/ek/lore-drafts";
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   map: MapRow;
+  spanKm?: number | null;
   features: Feature[];
   visible: Feature[];
   lore: LoreEntry[];
@@ -974,9 +977,10 @@ function Review(
             Check numbered assignments before saving. Names without links remain editable map
             labels. You can link lore later.
           </p>
-          {parts.map((_, i) => (
+          {parts.map((part, i) => {
+            const size=props.spanKm&&map.width&&map.height?footprint(part,props.spanKm,map.height/map.width):null;
+            return <div key={i} className="space-y-0.5">
             <div
-              key={i}
               className={
                 "flex items-center gap-2 rounded-md p-1 " + (i === active ? "bg-muted" : "")
               }
@@ -1025,7 +1029,10 @@ function Review(
                 />
               )}
             </div>
-          ))}
+            {size&&<p className="pl-10 text-xs text-muted-foreground">{measureLength(size.widthKm)} × {measureLength(size.heightKm)} · {measureArea(size.areaKm2)} {map.scale==="world"?"projected":""}</p>}
+            </div>;
+          })}
+          {!props.spanKm&&<p className="text-xs text-muted-foreground">Set a physical map scale to measure these divisions.</p>}
           {blocked ? (
             <p role="alert" className="text-sm text-destructive">
               Show and unlock a political layer before saving.

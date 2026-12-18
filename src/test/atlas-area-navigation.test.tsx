@@ -73,6 +73,16 @@ describe("map-first area navigation",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Select custom area"}));
   expect(custom).toHaveBeenCalledOnce();
  });
+ it("links existing physical lore to a drawn outline without resetting the geometry",()=>{
+  const change=vi.fn(),draft={...newZoneDraft(),kind:"custom" as const,shape:"rectangle" as const,points:inner};
+  render(<AtlasZoneComposer draft={draft} scale="region" span={10} towns={[]} loreChoices={[{id:"forest",name:"Ancient forest",type:"biome"},{id:"hero",name:"Hero",type:"character"}]} valid={true} busy={false} error="" onChange={change} onReset={vi.fn()} onClose={vi.fn()} onSave={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Use existing lore"}));
+  expect(screen.queryByRole("button",{name:/Hero/})).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search placement lore"),{target:{value:"forest"}});
+  fireEvent.click(screen.getByRole("button",{name:/Ancient forest/}));expect(change).toHaveBeenCalledWith({loreId:"forest"});
+  fireEvent.change(screen.getByLabelText("Zone-specific render instructions"),{target:{value:"Dense redwoods"}});
+  expect(change).toHaveBeenLastCalledWith({brief:"Dense redwoods"});
+ });
  it("keeps tree zones available at all scales but limits individual structures to local maps",()=>{
   expect(availableZoneKinds("continent",2000)).toContain("trees");
   expect(availableZoneKinds("continent",2000)).not.toContain("structures");
@@ -80,7 +90,7 @@ describe("map-first area navigation",()=>{
   expect(availableZoneKinds("settlement",2)).toContain("trees");
   const save=vi.fn(),change=vi.fn();
   render(<AtlasZoneComposer draft={newZoneDraft()} scale="region" span={10} towns={[]} valid={true} busy={false} error="" onChange={change} onReset={vi.fn()} onClose={vi.fn()} onSave={save}/>);
-  expect(screen.queryByLabelText("Zone-specific render instructions")).toBeNull();
+  expect(screen.getByLabelText("Zone-specific render instructions")).toBeTruthy();
   expect(screen.getByLabelText("Drawing tool")).toBeTruthy();
   expect(screen.getByLabelText("Zone brush size")).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Instructions & settings"}));

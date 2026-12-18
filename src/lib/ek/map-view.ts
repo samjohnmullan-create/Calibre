@@ -5,16 +5,18 @@ export type MapViewPrefs = {
   relief: boolean;
   /** Lettered/numbered reference grid. */
   grid: boolean;
+  /** Physical distance grid, separate from stable alphanumeric references. */
+  metricGrid: boolean;
   /** On a zoomed-in map, also draw the wider map's squares. */
   parentGrid: boolean;
   /** Master switch for the animated sky. */
   sky: boolean;
   clouds: boolean; birds: boolean; weather: boolean;
 };
-export const DEFAULT_MAP_VIEW: MapViewPrefs = { relief: true, grid: false, parentGrid: true, sky: true, clouds: true, birds: true, weather: true };
+export const DEFAULT_MAP_VIEW: MapViewPrefs = { relief: true, grid: false, metricGrid: false, parentGrid: true, sky: true, clouds: true, birds: true, weather: true };
 
 export function parseMapView(raw: unknown): MapViewPrefs {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const pick = (key: keyof MapViewPrefs) => (typeof r[key] === "boolean" ? (r[key] as boolean) : DEFAULT_MAP_VIEW[key]);
-  return { relief: pick("relief"), grid: pick("grid"), parentGrid: pick("parentGrid"), sky: pick("sky"), clouds: pick("clouds"), birds: pick("birds"), weather: pick("weather") };
+  return { relief: pick("relief"), grid: pick("grid"), metricGrid: pick("metricGrid"), parentGrid: pick("parentGrid"), sky: pick("sky"), clouds: pick("clouds"), birds: pick("birds"), weather: pick("weather") };
 }

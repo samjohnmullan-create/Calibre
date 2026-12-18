@@ -1,6 +1,6 @@
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
 import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
-import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
+import {protectZoneArtwork,compareZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {childTargetFeatures,entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
@@ -111,6 +111,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [economy,setEconomy]=useState<SettlementPlanningInput["economy"]>("mixed"),[waterSetting,setWaterSetting]=useState<SettlementPlanningInput["water"]|"auto">("auto"),[defences,setDefences]=useState<SettlementPlanningInput["defences"]>("unknown");
   const [highRes,setHighRes]=useState(!!target),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<AreaReview|null>(null);
   const [expanded,setExpanded]=useState(false);
+  const [zoneChange,setZoneChange]=useState<{id:string;changed:number|null}[]>([]);
   const [receipt,setReceipt]=useState<AtlasRenderReceipt|null>(null);
   const [overlay,setOverlay]=useState<DetailOverlaySnapshot|null>(null),[showMasks,setShowMasks]=useState(false),[maskOpacity,setMaskOpacity]=useState(.85);
   const importRef=useRef<HTMLInputElement>(null);
@@ -202,7 +203,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     if(busy||target||scopedZones)return;
     if(img&&!window.confirm("Changing the frame clears this preview. Download the draft first if you want to keep it. Change frame?"))return;
     setOverlay(null);setShowMasks(false);setRenderedSettings(null);setReceipt(null);
-    setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
+    setImg(null);setCrop(null);setGuidePreview(null);setArtReview(null);setZoneChange([]);setFinal(false);setReviewed(false);setBasis(null);setErr(null);setConfirmedWater(null);setShowGuide(false);
     onRectChange(next);
   }
   const registered=useMemo(()=>{try{return physical.data?cropDetailPhysical(physical.data,rect,registeredCoast.source?.landmasses):{plan:null,warning:"Accepted physical data not available."};}catch(e){return {plan:null,warning:e instanceof Error?e.message:"Could not register physical data."};}},[physical.data,rect,registeredCoast.source]);
@@ -257,8 +258,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   let croppedZones:RenderZone[]=[];let croppedProtected:RenderZone[]=[];let zoneClipError=false;try{croppedZones=cropZones([...resolvedZones.filter(z=>!z.locked&&z.kind!=="protected"),...protectedZones],rect);croppedProtected=croppedZones.filter(z=>z.locked||z.kind==="protected");}catch{zoneClipError=true;}
   const promptZones=scopedZones?croppedZones.filter(z=>selectedZoneIds.includes(z.id)):croppedZones;
   const inheritedBrief=(repaint||inheritBrief&&blueprint.data?.inherit)?blueprint.data?.brief??"":"";
-  const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm);
-  const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!scopedZones||selectedZones.length===selectedZoneIds.length&&selectedZones.every(z=>!z.locked&&z.kind!=="protected"));
+  const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm,lore,outH/outW);
+  const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!scopedZones||selectedZones.length===selectedZoneIds.length&&selectedZoneIds.every(id=>promptZones.some(z=>z.id===id))&&selectedZones.every(z=>!z.locked&&z.kind!=="protected"));
   const currentBasis=renderBasis({
     frame:{repaint,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,width:parent.width,height:parent.height},
     subject:{entryId,scale,styleRef,zoneIds:selectedZoneIds},settings:{size:sz.size},
@@ -409,6 +410,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // before revoking the browser's source object URL.
       let resultUrl=result;
       if(result===importedUrl){const reader=new FileReader();resultUrl=await new Promise<string>((res,rej)=>{reader.onload=()=>res(String(reader.result));reader.onerror=()=>rej(Error("Could not preserve the imported image."));reader.readAsDataURL(imported!);});}
+      // An unchanged candidate can still match the coastline perfectly. Check
+      // the requested polygons separately before review (not semantic proof).
+      let change:{id:string;changed:number|null}[]=[];
+      try{change=await compareZoneArtwork(resultUrl,preview,promptZones.filter(z=>!z.locked&&z.kind!=="protected"));}catch{/* Geometry review is still available. */}
+      setZoneChange(change);
       // Commit image, comparison and all frozen inputs together, even if the
       // live editor refetched while Spark was working.
       setCrop(preview);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setReceipt(renderReceipt);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
@@ -435,7 +441,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       if(repaint){
         if(!parentUrl||repaintIssue)throw Error(repaintIssue??"Reopen the active map.");
         await saveRegionArtwork(parent,parentUrl,img,rect,scopedZones?undefined:covered,selectedZones[0]?.geometry,protectedZones.map(z=>z.geometry),selectedZones.slice(1).map(z=>z.geometry));
-        if(blueprint.data&&scopedZones){const prior=blueprint.data;try{await saveBlueprint(parent,{...prior,zones:prior.zones.map(z=>{const selected=selectedZones.find(v=>v.id===z.id);return selected?{...z,rendered:zoneSignature(selected)}:z;})},prior);await qc.invalidateQueries({queryKey:blueprintKey(parent)});}catch{toast.warning("Artwork saved, but zone status could not be updated. Check the saved instructions.");}}
+        if(blueprint.data&&scopedZones){const prior=blueprint.data;try{await saveBlueprint(parent,{...prior,zones:prior.zones.map(z=>{const selected=selectedZones.find(v=>v.id===z.id);return selected&&!zoneChange.some(c=>c.id===z.id&&c.changed!==null&&c.changed<3)?{...z,rendered:zoneSignature(selected)}:z;})},prior);await qc.invalidateQueries({queryKey:blueprintKey(parent)});}catch{toast.warning("Artwork saved, but zone status could not be updated. Check the saved instructions.");}}
         await qc.invalidateQueries({queryKey:qk.maps(projectId)});
         toast.success("Area updated. The previous map is in artwork history.");
         onClose();
@@ -581,10 +587,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         {zoneClipError&&<p role="alert" className="text-xs text-destructive">A zone cannot be represented in this crop. Adjust its boundary before rendering.</p>}
         {blueprint.isError&&<p role="alert" className="text-xs text-destructive">Could not read saved render instructions. Reopen the area to retry.</p>}
         {zoneBrief.length>12000&&<p role="alert" className="text-xs text-destructive">Instructions exceed the render limit. Choose a smaller area or shorten the instructions.</p>}
-        {promptZones.length>0&&<p className="text-xs text-muted-foreground">{promptZones.length} instruction zones registered in this render.</p>}
+        {promptZones.length>0&&<details className="rounded border p-2 text-xs"><summary className="cursor-pointer font-medium">{promptZones.length} instruction zones included</summary>{promptZones.filter(z=>!z.locked&&z.kind!=="protected").map((z,i)=><p key={z.id+":"+i} className="mt-1 break-words">{i+1}. {lore.find(e=>e.id===z.loreId)?.name??z.kind} — {z.brief||"Apply the selected material"} · {z.density}% coverage</p>)}</details>}
         <div className="space-y-1.5"><Label>Render instructions <span className="text-muted-foreground">(saved with new child)</span></Label>{!repaint&&blueprint.data?.inherit&&!!blueprint.data.brief&&<label className="text-xs flex gap-2"><input type="checkbox" checked={inheritBrief} onChange={e=>setInheritBrief(e.target.checked)}/>Inherit parent map instructions</label>}<Textarea rows={3} maxLength={900} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="e.g. misty river valleys, old watchtowers on the ridges" /></div>
         {!repaint&&inside.some((f) => f.lore_entry_id !== entryId) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-2">Inherited placements</summary>{inside.filter((f) => f.lore_entry_id !== entryId).map(nameOf).filter(Boolean).join(", ")}</details>}
         {err && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{err}</p>}
+        {img&&final&&basis===currentBasis&&zoneChange.some(c=>c.changed!==null&&c.changed<3)&&<div role="status" className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-xs"><b>Little or no visible change in {new Set(zoneChange.filter(c=>c.changed!==null&&c.changed<3).map(c=>c.id)).size} requested zone(s).</b> The model may have kept the old terrain or geography recovery may have restored it. Check the New image and registered guide. Retry with another model if needed. Unchanged zones will remain awaiting render even if you save this image.</div>}
         {artReview?.recovery&&basis===currentBasis&&<div role="status" className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           <p className="font-medium">{originalOnly?"Original land retained":"Missing land restored"}</p>
           <p className="text-xs">{originalOnly

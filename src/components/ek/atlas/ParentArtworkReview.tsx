@@ -96,7 +96,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  const childBlueprints=useQuery({queryKey:["atlas-child-blueprints",current.id,chosen.map(c=>[c.id,c.updated_at,c.transform])],enabled:chosen.length>0&&calibrated,queryFn:async()=>Promise.all(chosen.map(async c=>({id:c.id,doc:await readBlueprint(c),features:await qc.fetchQuery({...featuresQuery(c.id),staleTime:0})}))),staleTime:0,retry:1});
  const offered=calibrated?(childBlueprints.data??[]).flatMap(item=>{const c=chosen.find(c=>c.id===item.id),tf=c&&validMapTransform(c.transform);if(!c||!tf)return [];return projectZones(item.doc.zones.map(z=>resolveZone(z,item.features.filter(f=>!f.is_secret&&(!f.layer_id||(layers.data??[]).some(l=>l.id===f.layer_id&&l.visible&&l.category!=="fog"))),lore,c,spanOf(c.id,maps))).filter((z):z is RenderZone=>!!z&&z.kind!=="settlement"),tf);}):[];
  const instructions=[...ownZones,...offered];
- const zoneBrief=blueprintPrompt(blueprint.data?.brief??"",instructions,current.scale,registeredWidth);
+ const zoneBrief=blueprintPrompt(blueprint.data?.brief??"",instructions,current.scale,registeredWidth,lore,current.width&&current.height?current.height/current.width:undefined);
  const blueprintReady=!!blueprint.data&&!blueprint.isPending&&!blueprint.isError;
  const childBlueprintReady=!chosen.length||!calibrated||!!childBlueprints.data&&!childBlueprints.isError&&!childBlueprints.isPending;
  const locked=(blueprint.data?.zones??[]).filter(z=>z.locked||z.kind==="protected").map(z=>ownZones.find(r=>r.id===z.id)?.geometry??z.geometry);
