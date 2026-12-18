@@ -66,7 +66,7 @@ import {RenderManager} from "@/components/ek/atlas/RenderManager";
 import {divideMapLabel,mapBorderKind} from "@/lib/ek/atlas-border-planner";
 import {renderTargets,descendantFrames,wholeAreaFrame,type RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
-import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
+import { childCoverage, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
 import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
 import { isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
@@ -1136,7 +1136,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     finally{setShapeSaving(false);}
   }
 
-  // zoom-based invitations
+  // Zoom navigates existing maps only; new renders require an explicit area selection.
   const fitK = api.current?.fitK() ?? 1;
   const sz = api.current?.size();
   const visibleRect = viewportMapRect(view,sz,W,H);
@@ -1150,22 +1150,6 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     ? kids.filter(c=>c.image_path&&c.style_ref===map.style_ref&&c.calibration_status==="calibrated").map(child=>({child,score:childCoverage(visibleRect,coverageOf(child)!)}))
         .filter(item=>item.score>=.40).sort((a,b)=>b.score-a.score) : [];
   const hint = (showChildren && childHint && kids.find(c=>c.id===childHint.id && c.image_path)) || matches[0]?.child || null;
-  const zoomCandidate = browsingZoom && !hint && canReadSecrets && mode==="edit" && !!url && (!visual||!!visualUrl) &&
-    !featsLoading && !loreLoading && !loreError && !layersLoading && !layersError && map.scale!=="building"
-    ? zoomCrop(visibleRect,zoom,W,H) : null;
-  const zoomFrame = zoomCandidate && (!blank||overlapsRenderedLand(zoomCandidate,visible,visual?.terrain)) ? zoomCandidate : null;
-  function detailViewport() {
-    if (!zoomFrame) return;
-    const live=api.current, camera=live?.getView();
-    const frame=camera&&live?zoomCrop(viewportMapRect(camera,live.size(),W,H),camera.k/live.fitK(),W,H):null;
-    if(!frame||blank&&!overlapsRenderedLand(frame,visible,visual?.terrain)){toast.info("Pan to rendered land and try again.");return;}
-    const {x0,y0,x1,y1} = frame;
-    const existing = new Set([map.lore_entry_id,...kids.map(child=>child.lore_entry_id)].filter((id):id is string=>!!id));
-    const quick = zoomDefaults(map, frame, visible.filter(f=>featureAtDate(f,false)), lore,
-      cellRef(grid,[(x0+x1)/2,(y0+y1)/2]),existing);
-    setDetail({rect:frame,entryId:quick.entryId,quick});
-    setCommandsOpen(false);
-  }
   const isWorldMap = map.scale === "world";
   const localInterior=map.scale==="building";
   const globeBlock = layersLoading ? "Loading map layers…"
@@ -1536,7 +1520,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             {placementFootprint?.inside&&<polygon fill="#f5d0fe" fillOpacity=".18" stroke="#f0abfc" strokeWidth="2" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" points={placementFootprint.geometry.map(([x,y])=>x*W+","+y*H).join(" ")}/> }
             <Overlay spanKm={spanKm??spanForScale(map.scale)} placementPreview={libraryPlacing && placementPoint && placementPoint.every((n) => n >= 0 && n <= 1) ? { point: placementPoint, path: tokenPath(libraryEntry.properties) ?? bannerPath(libraryEntry.properties), token: !!tokenPath(libraryEntry.properties), type:libraryEntry.type, name: libraryEntry.name } : null} suppressAreaFills={elev.colorsActive||sculpting} kidBannerOf={(c) => bannerPath(lore.find((e) => e.id === c.lore_entry_id)?.properties)} bannerPathOf={(f) => bannerPath(groupOf(f)?.properties ?? lore.find((e) => e.id === f.lore_entry_id)?.properties)} tokenPathOf={(f) => tokenPath(lore.find((e) => e.id === f.lore_entry_id)?.properties)} typeOf={(f) => lore.find((e) => e.id === f.lore_entry_id)?.type} realmColorOf={(f) => { const r = groupOf(f); return r ? realmColor(r) : biomeColorOf(lore.find((e) => e.id === f.lore_entry_id)?.properties as Property[] | undefined); }} resourcesFor={resourcesFor} features={visible.map(f => markerPreview?.id === f.id ? markerPreview : f)} layers={layerById} fog={fogOn ? { reveals, opaque: mode === "view" } : null} nameOf={nameOf} selected={claim?.[0] ?? selected} kids={showChildren&&!(fogOn&&mode==="view") ? kids : []} fitK={fitK}
               grid={mapView.grid ? grid : null} visibleRect={visibleRect} parentGrid={parentGridLines}
-              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? zoomFrame} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={mapPaint.map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
+              draft={draft} tool={tool} ghosts={sugg.drafts} inherited={visibleParents} fromChildren={visibleChildren} parentName={parent?.name ?? ""} detailRect={detail?.rect ?? null} editGeom={tool === "edit" ? editGeom : null} setEditGeom={setEditGeom} editId={selected} editVertex={editVertex} onEditVertex={setEditVertex} originalOutline={showOriginalOutline&&editGeom?selectedF?.geometry:undefined} />{isWorldMap&&showWorldMasks&&!fogOn&&<WorldMaskOverlay coast={maskCoast} masks={mapPaint.map(m=>({...m,name:lore.find(e=>e.id===m.loreId)?.name??m.name}))} all/>}</>} />
           {!sculpting&&elev.placementUnder && <ElevationReadout ref={heightProbe} sample={elev.placementHeight}/>}
           {!sculpting&&!globeOpen&&spanKm&&view&&<ScaleBar spanKm={spanKm} W={W} k={view.k} equatorial={isWorldMap}/>}
           {!sculpting&&skyOn && <SkyLayer api={api} W={W} H={H} spanKm={skySpan} seed={skySeed} regions={weatherRegions} latitudes={latitudes} atmosphere={skyAtmosphere} clouds={mapView.clouds} birds={mapView.birds} weather={mapView.weather} />}
@@ -1555,7 +1539,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {canDesign&&blendChild&&<Dialog open={!!blendChildId} onOpenChange={v=>{if(!v)setBlendChildId(null);}}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Blend {blendChild.name} into {map.name}</DialogTitle><DialogDescription>Review parent artwork with the calibrated child. Neither geography nor the child image is overwritten.</DialogDescription><ParentArtworkReview key={blendChild.id} parent={map} child={blendChild}/></DialogContent></Dialog>}
         {browsingZoom && view && <AtlasZoomActions parent={parent} hint={hint}
           autoChild={matches.length===1 && matches[0].score>=.88 && matches[0].child.id===hint?.id && !childHint}
-          zoom={zoom} x={view.x} y={view.y} generate={zoomFrame?detailViewport:undefined} enter={enter} back={toParent} />}
+          zoom={zoom} x={view.x} y={view.y} enter={enter} back={toParent} />}
 
         {libraryPlacing && <div role="region" aria-label="Marker placement" className="absolute inset-x-2 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-md border bg-popover p-2 shadow-panel md:bottom-20">
           <span role="status" className="min-w-0 flex-1 break-words text-xs"><b>{libraryEntry.name}</b><span className="block text-muted-foreground">{placing ? "Saving…" : `Placement active · ${year===null?"undated":"year "+formatYear(year,mapCal)} · ${placedCount} saved`}</span>{libraryEntry.type==="settlement"&&<span className="block text-xs">Tap to position the town before confirming. {placementFootprint?placementFootprint.diameterKm+" km across · "+placementFootprint.source+(placementFootprint.inside?"":" · footprint extends off map"):"Set map distance and settlement size in lore for a scaled footprint."}</span>}</span>
@@ -1644,7 +1628,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         )}
         {!globeOpen&&tool === "edit" && !editGeom && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center"><span className="rounded-full bg-popover/95 px-3 py-1 text-xs shadow-panel">Tap a feature, then drag its points</span></div>}
 
-        {!globeOpen&&neighbours.filter(n=>n.side!=="bottom" || !(hint || zoomFrame || parent && zoom<.72)).map(({ m: n, side }) => (
+        {!globeOpen&&neighbours.filter(n=>n.side!=="bottom" || !(hint || parent && zoom<.72)).map(({ m: n, side }) => (
           <div key={n.id} className={cn("absolute z-20", side === "left" && "left-16 top-1/2 -translate-y-1/2 md:left-20", side === "right" && "right-3 top-1/2 -translate-y-1/2", side === "top" && "left-1/2 top-16 -translate-x-1/2", side === "bottom" && "bottom-24 left-1/2 -translate-x-1/2 md:bottom-24")}>
             <Button size="sm" variant="secondary" className="shadow-panel" onClick={() => enter(n)}>Continue into {n.name}</Button>
           </div>

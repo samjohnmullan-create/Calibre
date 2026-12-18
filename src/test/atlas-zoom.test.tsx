@@ -63,6 +63,29 @@ it("ignores a child whose bounding box contains the centre but whose polygon mis
     ]),
   ).toEqual(1);
 });
+it("keeps ordinary zooming and panning clear of render invitations", () => {
+  vi.useFakeTimers();
+  const enter = vi.fn(), back = vi.fn();
+  const at = (zoom: number, x = 0, hint: MapRow | null = null) => (
+    <AtlasZoomActions parent={parent} hint={hint} autoChild={false}
+      zoom={zoom} x={x} y={0} enter={enter} back={back} />
+  );
+  const ui = render(at(1));
+  for (const [zoom, x] of [[1.8, 0], [3, 20], [3, 40], [10, 40]]) {
+    ui.rerender(at(zoom, x));
+    act(() => { vi.advanceTimersByTime(550); });
+    expect(ui.container.firstChild).toBeNull();
+  }
+  expect(enter).not.toHaveBeenCalled();
+  expect(back).not.toHaveBeenCalled();
+  ui.rerender(at(3, 20, child));
+  fireEvent.click(ui.getByRole("button", {name: "Open Marsh"}));
+  expect(enter).toHaveBeenCalledWith(child);
+  ui.rerender(at(.65));
+  fireEvent.click(ui.getByRole("button", {name: "Back to Province"}));
+  expect(back).toHaveBeenCalled();
+});
+
 it("hands off once on deliberate zoom, never on a restored view or pan", () => {
   vi.useFakeTimers();
   const enter = vi.fn(),
