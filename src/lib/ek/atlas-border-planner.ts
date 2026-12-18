@@ -532,7 +532,7 @@ export function borderParentsForMap(catalog: ReturnType<typeof borderCatalog>, m
   const parentKind=mapBorderKind(map.scale);
   if(map.scale==="world")return {parents:candidates,own:null as Feature|null};
   if(!parentKind)return {parents:[],own:null as Feature|null};
-  const rank=(k:string|null)=>["continent","country","state","region","area"].indexOf(k??"");
+  const rank=(k:string|null|undefined)=>["continent","country","state","region","area"].indexOf(k??"");
   const ownMatches=candidates.filter(f=>map.lore_entry_id?f.lore_entry_id===map.lore_entry_id:!!map.name&&f.label===map.name);
   const own=ownMatches.length===1?ownMatches[0]:null;
   const insideOwn=(f:Feature)=>{

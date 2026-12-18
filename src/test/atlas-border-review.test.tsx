@@ -346,7 +346,7 @@ it("recovers the registered outline of a linked state instead of dividing the pa
   const source={id:"source",project_id:"project",scale:"continent",realm_id:"realm",name:"Listing Isle"} as MapRow;
   const state={id:"map",project_id:"project",realm_id:"realm",parent_map_id:source.id,scale:"province",name:"Linus",width:2048,height:3072,lore_entry_id:"linus",calibration_status:"calibrated",transform:[.5,0,.2,0,.5,.2]} as MapRow;
   const layers=[{id:"borders",category:"political",visible:true,locked:false}] as Layer[];
-  const lore=[{id:"linus",name:"Linus",type:"region",realm_id:"realm",properties:[]}] as LoreEntry[];
+  const lore=[{id:"linus",name:"Linus",type:"region",realm_id:"realm",properties:[]}] as unknown as LoreEntry[];
   const boundary={id:"outline",project_id:"project",map_id:source.id,layer_id:"borders",lore_entry_id:"linus",kind:"area",style:{atlas_border:"state"},valid_from:null,valid_to:null,geometry:[[.25,.25],[.6,.25],[.6,.6],[.25,.6]]} as Feature;
   const client=new QueryClient();
   vi.spyOn(client,"fetchQuery").mockImplementation(async opts=>{

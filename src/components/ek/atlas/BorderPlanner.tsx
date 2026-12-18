@@ -567,7 +567,7 @@ function Review(
         ]);
         const freshMap=latestMaps.find(m=>m.id===map.id),freshParent=latestMaps.find(m=>m.id===props.parentMap!.id);
         const fresh=freshMap&&registeredDivisionOutline(freshMap,freshParent,source,latestLayers,latestLore,hiddenLayers);
-        if(!fresh||fresh.id!==parent.id||JSON.stringify(fresh.geometry)!==registeredBasis)
+        if(!fresh||freshMap?.scale!==map.scale||freshMap?.lore_entry_id!==map.lore_entry_id||fresh.id!==parent.id||JSON.stringify(fresh.geometry)!==registeredBasis)
           throw Error("The registered parent outline or calibration changed. Reopen the planner.");
       }
       const ids = new Set(rechecked.choices(parent, level).map((e) => e.id));
