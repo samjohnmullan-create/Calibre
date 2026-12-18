@@ -85,6 +85,8 @@ it("keeps the artwork-first world refresh order and photographic direction even 
  const prompt=atlasRenderPrompt({...input,kind:"refresh",scale:"world",globe:true,widthKm:40000,artworkFirst:true})!;
  expect(prompt).toContain("Reference 1 is aligned prior satellite artwork");
  expect(prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
+ expect(prompt).toContain("nadir sensor photography");
+ expect(prompt).toContain("fantasy colours are real materials");
  expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
  expect(prompt).toContain("dark painted blobs");
  expect(prompt).not.toContain("Reference 1 is current paint");

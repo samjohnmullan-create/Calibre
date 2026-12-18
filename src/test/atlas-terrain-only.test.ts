@@ -79,6 +79,9 @@ describe("Atlas terrain without settlement placements", () => {
       expect(prompt).toContain("No black or transparent background");
       expect(prompt).toContain(ATLAS_TERRAIN_ONLY);
     }
+    const photographic=finalAtlasImagePrompt(satellite.rules,brief,plan);
+    expect(photographic).toContain("Output true-colour satellite photography");
+    expect(photographic).not.toContain("polished cartographic illustration");
     const limited = finalAtlasImagePrompt(satellite.rules, "x".repeat(250), plan);
     expect(limited).toContain("No individual trees, leaves, rocks, ripples");
     expect(imagePromptBytes(limited)).toBeLessThanOrEqual(3500);

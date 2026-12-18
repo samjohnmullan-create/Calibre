@@ -1,7 +1,7 @@
-import {validDrawRenderSize} from "../atlas-render-model";
+import {validDrawRenderSize,type RenderQuality} from "../atlas-render-model";
 import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server";
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
-import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
+import { ATLAS_TERRAIN_ONLY, SATELLITE_PHOTO_DIRECTION } from "../world-artwork-prompt";
 import { terrainInterpretation, type TerrainInterpretation } from "../atlas-render-style";
 import { rulesToPrompt, type StyleRules } from "../map-styles";
 import { z } from "zod";
@@ -238,7 +238,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
       ? "NATURAL INTERPRETATION: the coloured painting is a schematic design, not final artwork. Exact geography means the coastline, framing, accepted elevation and registered waterways/landmarks. Biome colours show intended land cover near their marked locations, not literal brush silhouettes. Use artistic judgement to make a convincing, richly varied landscape with organic terrain boundaries, natural relief and coherent lighting. Transform the marks into real geography; never merely texture or trace the strokes."
       : "PRECISE PAINTING: follow the painted material footprints closely while transforming the swatches into natural terrain.",
     natural && satellite &&
-      "Make the result visually striking, like a crisp, exceptionally detailed true-colour satellite image: distinct lush greens, nuanced ochre and red soils, rocky exposed summits, natural ridge lighting, branching valleys and irregular patchy vegetation. Prefer realistic microvariation, rich natural colour and clear relief over a washed-out green blanket, uniform textures, dark brush bands or chalky white blobs. No perspective, exaggerated relief, artificial contrast, or out-of-scale details.",
+      "Photograph the landscape from directly overhead with a remote-sensing camera. Natural exposed rock, branching valleys, canopy mottling and local soil colours follow relief and drainage. Follow unusual authored biomes as physical materials, not pigment. No painted strokes, oversaturation, artificial contrast or out-of-scale relief.",
     "Turn the entire white footprint into natural continuous terrain right up to its edge. Keep the surrounding padding uniform. The stencil is a placement constraint only. Never paint the stencil, guide colours, brush lines, labels, place names, grids, frames, borders or symbols.",
     relief
       ? "The continuous shaded surface records the author’s saved elevation. Green is low, ochre is upland, brown slopes rise to rocky grey and pale summits. Follow the exact ridges, flattened plateaus, depressions and incised valleys. Translate height into natural terrain without copying guide colours."
@@ -296,14 +296,14 @@ export function drawLandStylePrompt(
   if (styleRef !== "builtin:satellite" || interpretation !== "natural")
     return rulesToPrompt(rules).slice(0, 1400);
   return [
-    "SATELLITE ART DIRECTION — physically believable true-colour orbital photography, strictly nadir, no horizon, no drawn lines or labels.",
-    "Use local environmental materials and natural colours from the terrain, existing artwork and author instructions, not literal paint swatches or a predefined global colour scheme. Use crisp relief, coherent daylight and scale-appropriate natural detail. Preserve geographic placement and visually integrate all transitions.",
+    SATELLITE_PHOTO_DIRECTION,
+    "Use local environmental materials and natural colours from the terrain and author instructions, not literal paint swatches, a predefined global colour scheme, or the reference’s painted visual medium. Use crisp relief, coherent daylight and scale-appropriate natural detail. Preserve geographic placement and visually integrate all transitions.",
     "Avoid repetitions, uniform colour blankets, spray-painted strokes, artificial oversaturation, giant rocks or trees at orbital scale, borders, frames, shadows cast beyond the terrain or invented major geographic features.",
   ].join(" ");
 }
 
 // Read and validate the native response inside the charge/refund boundary.
-export async function drawLandResponse(result: Response, stream: boolean, model = "") {
+export async function drawLandResponse(result: Response, stream: boolean, model = "", quality:RenderQuality="ultra") {
   if (!result.ok) throw Error("Terrain provider failed.");
   const bytes = new Uint8Array(await result.arrayBuffer());
   if (!bytes.length || bytes.length > ATLAS_FINAL_MAX_BYTES)
@@ -312,7 +312,7 @@ export async function drawLandResponse(result: Response, stream: boolean, model 
   if (
     !type ||
     !["png", "webp", "jpg"].includes(type) ||
-    !width || !height || !validDrawRenderSize(model,width,height)
+    !width || !height || !validDrawRenderSize(model,width,height,quality)
   )
     throw Error("Invalid native terrain dimensions.");
   const data = { b64_json: Buffer.from(bytes).toString("base64") };

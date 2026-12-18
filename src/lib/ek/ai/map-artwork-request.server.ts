@@ -1,5 +1,5 @@
 import {withAtlasRenderReceipt,writtenMaskRecords} from "../atlas-render-receipt";
-import { renderModels } from "../atlas-render-model";
+import { renderModels, renderRequestSize, isRenderQuality, gptRenderQuality } from "../atlas-render-model";
 import { atlasRenderPrompt } from "./atlas-render-prompt";
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
@@ -30,7 +30,7 @@ import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server"
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, verifiedDetailSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-scale";
-import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt,ORBITAL_PHOTO_DIRECTION} from "../world-artwork-prompt";
+import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt,ORBITAL_PHOTO_DIRECTION,SATELLITE_PHOTO_DIRECTION} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 
 async function mapReference(value: FormDataEntryValue | Blob | null): Promise<Blob | null> {
@@ -77,7 +77,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   try { form = await request.formData(); }
   catch { return new Response("Invalid map request.", { status: 400 }); }
   const str = (k: string) => { const v = form.get(k); return typeof v === "string" ? v.slice(0, 2000) : ""; };
-  const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), size = str("size");
+  const kind = str("kind"), projectId = str("project_id"), styleRef = str("style_ref"), requestedSize = str("size");
   const stream = str("stream") !== "false";
   const benchmarkModel=str("benchmark_model"),backgroundJob=str("background_job"),artworkModel=str("artwork_model");
   // Old clients must not pay for the retired, unconstrained silhouette mode.
@@ -92,9 +92,9 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       ? "Preserve unpainted terrain. Blend old artificial coastal bands into adjacent land and natural shoals. Follow the registered edge exactly, without adding sandy borders."
       : refresh ? "Preserve unpainted areas." : "Preserve unpainted terrain.";
   const worldMap = kind === "world" || kind === "sketch" || refresh;
-  const globeMap = worldMap && isGlobeMapSize(size);
-  if (drawing ? (size !== ATLAS_FINAL_GPT_SIZE || benchmarkModel || artworkModel || backgroundJob)
-      : (!["world", "sketch", "region", "settlement","refresh","lore-commit"].includes(kind) || (!globeMap && !SIZES.has(size)))) {
+  const globeMap = worldMap && isGlobeMapSize(requestedSize);
+  if (drawing ? (requestedSize !== ATLAS_FINAL_GPT_SIZE || benchmarkModel || artworkModel || backgroundJob)
+      : (!["world", "sketch", "region", "settlement","refresh","lore-commit"].includes(kind) || (!globeMap && !SIZES.has(requestedSize)))) {
     return new Response("Invalid request.", { status: 400 });
   }
 
@@ -102,11 +102,21 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   // Reject a stale, unsupported or ambiguous picker value before billing.
   const editing = kind==="draw-land"||kind==="refresh"||kind==="region"||kind==="settlement";
   const requested = form.getAll("render_model");
-  const choices = editing ? renderModels(kind,size) : [];
+  const choices = editing ? renderModels(kind,requestedSize) : [];
   const selected = requested.length ? choices.find(m=>m.id===requested[0]) : choices[0];
   if(requested.length&&(requested.length!==1||!selected||benchmarkModel||backgroundJob||artworkModel))
     return new Response("Choose a valid map renderer for this size.",{status:400});
   const renderModel=selected?.id;
+  const qualities=form.getAll("render_quality");
+  const chosenQuality=qualities[0]??"ultra";
+  if(qualities.length>1||!isRenderQuality(chosenQuality)||qualities.length&&renderModel!==ATLAS_FINAL_GPT)
+    return new Response("Choose a valid GPT render quality.",{status:400});
+  const quality=chosenQuality;
+  const size=renderRequestSize(renderModel,requestedSize,quality);
+  // Close-up guides and whitelisted settlement pixel sizes are prepared for
+  // the requested resolution; do not silently downgrade them on the server.
+  if((kind==="region"||kind==="settlement")&&size!==requestedSize)
+    return new Response("Select the standard-resolution frame for a GPT draft.",{status:400});
   let referenceArtworkFirst=false,visibleMaskCount=0;
   const editContext:Partial<Parameters<typeof atlasRenderPrompt>[0]>={};
   const { supabase } = caller;
@@ -157,7 +167,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const brief = [str("brief"),typeof zoneBrief==="string"?zoneBrief:""].filter(Boolean).join("\n"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
   const parts = [
     (kind==="region"||kind==="settlement") ? "EDIT, DO NOT RECREATE. Enhance the supplied map crop at its exact existing geographic extent. Add the requested features at their specified positions and scales. Keep the same framing, orientation, landmarks and composition. Do not zoom out, move the camera, recenter, or reconstruct the whole region. Features that extend beyond the frame stay cropped at the edges." :
-    `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
+    `${styleRef==="builtin:satellite"?"Create a true-colour remote-sensing photograph of the fictional geography":"You are a fantasy cartographer"} for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
     ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
   if (styleRef==="builtin:satellite"&&(kind==="region"||kind==="settlement"||refresh)) parts.push("Enhance only the ocean already visible within this exact image: natural coastal shallows, submerged sandbanks and appropriate reefs, smoothly transitioning into deeper water at the registered shoreline. Draw variable, natural shoreline contact: wet sediment, submerged terrain and rocky banks blending into water, never a uniform pale rim or sharp cutout. Preserve the land outline and marine masks; no additional land or wider geography. Keep surf and water texture at the map's physical scale.");
@@ -184,7 +194,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   // A new world or a full-world sketch is an orbital rendering, even
   // without a complete physical plan. Planned-world and comparison prompts
   // independently include the same shared rule in their dedicated builders.
-  if(styleRef==="builtin:satellite"&&(kind==="world"||kind==="sketch"||refresh&&editContext.scale==="world")&&str("interpretation")!=="precise")parts.push(ORBITAL_PHOTO_DIRECTION);
+  if(styleRef==="builtin:satellite"&&str("interpretation")!=="precise")parts.push(kind==="world"||kind==="sketch"||refresh&&editContext.scale==="world"?ORBITAL_PHOTO_DIRECTION:SATELLITE_PHOTO_DIRECTION);
   if(kind==="world"||kind==="sketch")parts.push(orbitalTerrainPrompt("world",worldPlan?.spanKm??(Number.isFinite(span)&&span>0?span:null),Number(size.split("x")[0])));
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
@@ -386,13 +396,15 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       references.push({path: "drawing-stencil", label: "Registered land mask", image: stencil});
       if(maskGuide)references.push({path:"world-paint",label:"Selected land paint",image:maskGuide});
       const art = renderModel===ATLAS_FINAL_GPT
-        ? await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,undefined,
-          {map:true,binary:true,legacyModel:ATLAS_FINAL_GPT,nativeAtlasFinal:true})
+        ? quality==="draft"
+          ? await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,renderModel,{map:true,binary:true,atlasEdit:true,quality:gptRenderQuality(quality)})
+          : await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,undefined,
+            {map:true,binary:true,legacyModel:ATLAS_FINAL_GPT,nativeAtlasFinal:true,quality:gptRenderQuality(quality)})
         : await generateOpenRouterArtwork(apiKey,prompt,ATLAS_FINAL_TENCENT_SIZE,false,references,request.signal,renderModel,
           renderModel===TENCENT_IMAGE_MODEL
             ? {map:true,binary:true,cloudResolution:"4K",tencent:{aspectRatio:"2:1"}}
             : {map:true,binary:true,atlasEdit:true});
-      return await drawLandResponse(art,stream,renderModel);
+      return await drawLandResponse(art,stream,renderModel,quality);
     }
     if(maskGuide){const maskRef=editContext.islands&&!editContext.guide
       ? {path:"island-stencil",label:"Registered crop land mask",image:maskGuide}
@@ -401,7 +413,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
       renderModel&&renderModel!==TENCENT_IMAGE_MODEL
-      ? {map:true,binary:!stream,atlasEdit:true}
+      ? {map:true,binary:!stream,atlasEdit:true,...(renderModel===ATLAS_FINAL_GPT?{quality:gptRenderQuality(quality)}:{})}
       : (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});

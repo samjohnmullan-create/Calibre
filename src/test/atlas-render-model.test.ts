@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { encode } from "jpeg-js";
 import { ATLAS_FINAL_GPT, ATLAS_FINAL_TENCENT, ATLAS_FINAL_SEEDREAM_55, ATLAS_FINAL_SEEDREAM_45 } from "@/lib/ek/atlas-final-artwork";
-import { renderModels, renderModelSettings, validDrawRenderSize } from "@/lib/ek/atlas-render-model";
+import { renderModels, renderModelSettings, validDrawRenderSize, renderRequestSize, gptRenderQuality } from "@/lib/ek/atlas-render-model";
 import { generateOpenRouterArtwork } from "@/lib/ek/ai/openrouter-artwork.server";
 
 const [tencent, standard, hd, gpt] = [ATLAS_FINAL_TENCENT,ATLAS_FINAL_SEEDREAM_55,ATLAS_FINAL_SEEDREAM_45,ATLAS_FINAL_GPT];
@@ -57,4 +57,25 @@ it("rejects an invalid model or tier before dispatch and refuses the wrong outpu
   expect(request).not.toHaveBeenCalled();
   await expect(generateOpenRouterArtwork("test","map","1024x1536",false,refs,undefined,standard,{map:true,atlasEdit:true})).rejects.toThrow(/resolution or aspect ratio/);
   expect(request).toHaveBeenCalledOnce();
+});
+
+it("preserves the aspect and native quality for Draft, Balanced and Ultra",()=>{
+  expect(renderRequestSize(gpt,"3840x1920","draft")).toBe("2048x1024");
+  expect(renderRequestSize(gpt,"2048x3072","draft")).toBe("1024x1536");
+  expect(renderRequestSize(gpt,"3072x2048","balanced")).toBe("3072x2048");
+  expect(renderRequestSize(tencent,"4096x2048","draft")).toBe("4096x2048");
+  expect(renderModelSettings(gpt,"2048x1024",gptRenderQuality("draft"))).toMatchObject({quality:"medium",size:"2048x1024"});
+  expect(renderModelSettings(gpt,"3840x1920",gptRenderQuality("balanced"))).toMatchObject({quality:"high"});
+  expect(gptRenderQuality("ultra")).toBe("max");
+  expect(validDrawRenderSize(gpt,2048,1024,"draft")).toBe(true);
+  expect(validDrawRenderSize(gpt,3840,1920,"draft")).toBe(false);
+});
+it("benchmarks GPT with the same input reference and standard crop in Balanced quality",async()=>{
+  const bytes=encode({width:1024,height:1024,data:new Uint8Array(1024*1024*4)},60).data;
+  const request=vi.fn(async (_url:string,_init:RequestInit)=>Response.json({data:[{b64_json:Buffer.from(bytes).toString("base64")}]}));
+  vi.stubGlobal("fetch",request);
+  await generateOpenRouterArtwork("test","common brief","1024x1024",false,refs.slice(0,1),undefined,gpt,{map:true,mapBenchmark:true});
+  const body=JSON.parse(request.mock.calls[0]![1].body as string);
+  expect(body).toMatchObject({model:gpt,size:"1024x1024",quality:"high",prompt:"common brief"});
+  expect(body.input_references).toHaveLength(1);
 });

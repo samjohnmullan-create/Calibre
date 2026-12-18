@@ -6,7 +6,8 @@ import {protectZoneArtwork,compareZoneArtwork} from "@/lib/ek/atlas-zone-artwork
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {childTargetFeatures,entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
-import {renderModels} from "@/lib/ek/atlas-render-model";
+import {renderModels, DEFAULT_RENDER_QUALITY, type RenderQuality} from "@/lib/ek/atlas-render-model";
+import {ATLAS_FINAL_GPT} from "@/lib/ek/atlas-final-artwork";
 import { mapCoinActions } from "@/lib/ek/coins";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -63,11 +64,11 @@ import { cn } from "@/lib/utils";
 
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, initialRepaint=false, target, zoneId, zoneIds }: {
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, onMinimizedChange, initialRepaint=false, target, zoneId, zoneIds }: {
   target?:RenderTarget;
   zoneId?:string;zoneIds?:string[];
   initialRepaint?:boolean;
-  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
+  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void; onMinimizedChange?: (minimized:boolean)=>void;
 }) {
   const selectedZoneIds=zoneIds?.length?zoneIds:zoneId?[zoneId]:[];
   const scopedZones=selectedZoneIds.length>0;
@@ -94,6 +95,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const parchment=styleRef==="builtin:parchment";
   const satellite=styleRef==="builtin:satellite";
   const [renderModel,setRenderModel]=useState("");
+  const [quality,setQuality]=useState<RenderQuality>(DEFAULT_RENDER_QUALITY);
+  const [minimized,setMinimized]=useState(false);
+  const [rendering,setRendering]=useState(false);
+  function minimize(value:boolean){setMinimized(value);onMinimizedChange?.(value);}
+  const gptDraft=renderModel===ATLAS_FINAL_GPT&&quality==="draft";
   const [brief, setBrief] = useState("");
   const blueprint=useBlueprint(parent),[inheritBrief,setInheritBrief]=useState(true);
   const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
@@ -118,7 +124,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [overlay,setOverlay]=useState<DetailOverlaySnapshot|null>(null),[showMasks,setShowMasks]=useState(false),[maskOpacity,setMaskOpacity]=useState(.85);
   const importRef=useRef<HTMLInputElement>(null);
   const unblendedDraft=useRef<string|null>(null);
-  const [renderedSettings,setRenderedSettings]=useState<{styleRef:string;brief:string;inheritBrief:boolean;highRes:boolean;renderModel:string;name:string;childScale:string;entryId:string|null;household:number;householdsPerBuilding:number;economy:typeof economy;waterSetting:typeof waterSetting;defences:typeof defences}|null>(null);
+  const [renderedSettings,setRenderedSettings]=useState<{styleRef:string;brief:string;inheritBrief:boolean;highRes:boolean;renderModel:string;quality:RenderQuality;name:string;childScale:string;entryId:string|null;household:number;householdsPerBuilding:number;economy:typeof economy;waterSetting:typeof waterSetting;defences:typeof defences}|null>(null);
   const [busy, setBusy] = useState(false);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
   const [crop, setCrop] = useState<string | null>(null);
@@ -128,7 +134,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
 
   useEffect(() => { if (entry) { setName(entry.name); if(!target&&entry.type!=="settlement"){const inferred=entryRenderScale(entry);if(inferred)setScale(inferred);} if(entry.type!=="settlement" && scale==="settlement")setScale("district"); if (entry.type === "settlement") {const defaults=settlementLoreDefaults(entry.properties);setScale("settlement");setHousehold(defaults.peoplePerHousehold);setHouseholdsPerBuilding(defaults.householdsPerBuilding);setEconomy(defaults.economy);setDefences(defaults.defences);setWaterSetting("auto");} } }, [entry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const standardSize = sizeForAspect(((rect.x1 - rect.x0) * (parent.width ?? 1)) / ((rect.y1 - rect.y0) * (parent.height ?? 1)));
-  const sz=highRes?(SIZE_OPTIONS.find(s=>s.aspect===standardSize.aspect&&s.label.includes("High res"))??standardSize):standardSize;
+  const sz=highRes&&!gptDraft?(SIZE_OPTIONS.find(s=>s.aspect===standardSize.aspect&&s.label.includes("High res"))??standardSize):standardSize;
   const [outW, outH] = sz.size.split("x").map(Number);
   const unsavedArtLand=isBlankWorld(parent)?allWorldFeatures.filter(f=>!f.is_secret&&f.valid_from==null&&f.valid_to==null).flatMap(f=>readDrawing(f)??[]).filter(d=>activeVisual(parent)?.terrain?.[d.id]!==landDigest(d)):[];
   const resolution=kmPerPixel(widthKm,outW);
@@ -331,7 +337,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
 
   function restoreRenderSettings(){
     if(!renderedSettings||busy)return;
-    const v=renderedSettings;setEntryId(v.entryId);setName(v.name);setScale(v.childScale);setStyleRef(v.styleRef);setBrief(v.brief);setInheritBrief(v.inheritBrief);setHighRes(v.highRes);setRenderModel(v.renderModel);setHousehold(v.household);setHouseholdsPerBuilding(v.householdsPerBuilding);setEconomy(v.economy);setWaterSetting(v.waterSetting);setDefences(v.defences);setReviewed(false);setErr(null);
+    const v=renderedSettings;setEntryId(v.entryId);setName(v.name);setScale(v.childScale);setStyleRef(v.styleRef);setBrief(v.brief);setInheritBrief(v.inheritBrief);setHighRes(v.highRes);setRenderModel(v.renderModel);setQuality(v.quality);setHousehold(v.household);setHouseholdsPerBuilding(v.householdsPerBuilding);setEconomy(v.economy);setWaterSetting(v.waterSetting);setDefences(v.defences);setReviewed(false);setErr(null);
   }
   async function downloadDraft(){
     if(!img)return;
@@ -340,11 +346,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   async function generate(imported?:File) {
     if(!readyToGenerate||!sourceUrl)return;
     // Keep the preceding render until a replacement completes successfully.
-    setBusy(true);setErr(null);setReviewed(false);
+    setBusy(true);setRendering(true);setErr(null);setReviewed(false);
     let importedUrl:string|null=null;
     let renderReceipt:AtlasRenderReceipt|null=null;
     const renderSnapshot:DetailOverlaySnapshot={plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:[...zoneGuideRings(promptZones),...croppedProtected.map((z,i)=>({code:`Lock ${i+1}`,geometry:z.geometry}))],paint:guide.paint};
-    const settings={styleRef,brief,inheritBrief,highRes,renderModel,name,childScale,entryId,household,householdsPerBuilding,economy,waterSetting,defences};
+    const settings={styleRef,brief,inheritBrief,highRes,renderModel,quality,name,childScale,entryId,household,householdsPerBuilding,economy,waterSetting,defences};
     try {
       await verifyParentArtwork();
       if(renderBasis(await readBlueprint(parent))!==renderBasis(blueprint.data))throw Error("Render instructions changed. Reopen this area.");
@@ -378,7 +384,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:zoneGuideRings(promptZones)});
       if(!img){setCrop(preview);setGuidePreview(guidePreview);}
       const form = new FormData();
-      form.set("project_id", projectId);form.set("render_receipt","1"); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel); form.set("style_ref", styleRef); form.set("size", sz.size);
+      form.set("project_id", projectId);form.set("render_receipt","1"); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel);if(renderModel===ATLAS_FINAL_GPT)form.set("render_quality",quality); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
       form.set("brief","");
       if(zoneBrief)form.set("zone_brief",zoneBrief);
@@ -449,7 +455,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
       setImg(resultUrl);setFinal(true);
-    } catch (e) { setErr((e as Error).message); } finally { if(importedUrl)URL.revokeObjectURL(importedUrl);setBusy(false); }
+    } catch (e) { setErr((e as Error).message); } finally { if(importedUrl)URL.revokeObjectURL(importedUrl);setBusy(false);setRendering(false); }
   }
 
   async function accept() {
@@ -538,10 +544,12 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     } catch { /* the parent has no terrain yet; the child can still read its own */ }
   }
 
+  if(minimized)return <div role="status" className="fixed bottom-20 right-4 z-40 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy?"Rendering "+(name||"selected area")+"…":err?"Render needs attention":img?"Map ready for review":"Area render"}</p><p className="text-xs text-muted-foreground">Keep this map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>minimize(false)}>Return to area render</Button></div>;
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-2xl border bg-popover shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
       <div className="flex items-center gap-2 border-b px-4 py-3">
         <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Generate this area</span>
+        {rendering&&<Button size="sm" variant="outline" onClick={()=>minimize(true)}>Minimise</Button>}
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
@@ -578,7 +586,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
           </div>}
         </section>}
-        <RenderModelPicker kind={renderKind} size={sz.size} value={renderModel} onChange={setRenderModel} disabled={busy}/>
+        <RenderModelPicker kind={renderKind} size={sz.size} value={renderModel} onChange={setRenderModel} quality={quality} onQualityChange={setQuality} disabled={busy}/>
         {!repaint&&<div className="space-y-1.5"><Label>Name</Label>
           {target?<p className="rounded border p-2 text-sm">{target.name} · full saved outline</p>:entry ? <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><span>{entry.name} <span className="text-muted-foreground">· linked lore</span></span><button onClick={() => setEntryId(null)} className="text-xs text-muted-foreground hover:text-foreground">Unlink</button></div>
             : <><Input placeholder="e.g. Graymarch" value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
@@ -593,7 +601,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </summary>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5"><Label>Scale</Label><Select value={scale} disabled={repaint||!!target} onValueChange={setScale}><SelectTrigger className="h-11"><SelectValue /></SelectTrigger><SelectContent>{MAP_SCALES.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={highRes} disabled={busy} onChange={e=>setHighRes(e.target.checked)}/>High resolution</label></div>
+          <div className="space-y-1.5"><Label>Output</Label><p className="flex h-11 items-center text-sm text-muted-foreground">{sz.label}</p><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={highRes&&!gptDraft} disabled={busy||gptDraft} onChange={e=>setHighRes(e.target.checked)}/>High resolution{gptDraft?" (unavailable for Draft)":""}</label></div>
         </div>
         <div className="space-y-1.5"><Label>Style</Label><StylePicker projectId={projectId} value={styleRef} onChange={setStyleRef} parent={parent} parentUrl={parentUrl} /></div>
         </details>

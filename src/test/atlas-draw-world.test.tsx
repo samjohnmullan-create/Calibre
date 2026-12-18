@@ -186,6 +186,7 @@ it("saves a land brush loop once and waits for approval before applying a terrai
     "paper",
     [],
     "natural",
+    expect.objectContaining({renderQuality:"balanced"}),
   );
   expect(db.apply).not.toHaveBeenCalled();
   ui.click("Apply terrain");
@@ -246,7 +247,7 @@ it("lets the author opt into precise painting before starting a paid render", as
   expect(db.render).not.toHaveBeenCalled();
   ui.click("Render terrain");
   await ui.findByAltText("Proposed terrain for Aster");
-  expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise");
+  expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise", expect.objectContaining({renderQuality:"balanced"}));
   expect(db.apply).not.toHaveBeenCalled();
 });
 
@@ -321,4 +322,21 @@ it("saves a new continent alongside a pre-existing rendered world outline",async
     expect(db.features.filter(f=>readDrawing(f)!=null)).toHaveLength(1);
     expect(db.render).not.toHaveBeenCalled();
   }finally{db.map.image_path=priorPath;}
+});
+
+it("lets a GPT draft render continue while the terrain dialog is minimised",async()=>{
+ let finish!:(value:string)=>void;
+ db.render.mockImplementationOnce(()=>new Promise<string>(resolve=>{finish=resolve;}));
+ const ui=setup();
+ fireEvent.change(ui.getByLabelText("GPT render quality"),{target:{value:"draft"}});
+ ui.click("Render terrain");
+ await ui.findByRole("button",{name:"Minimise render"});
+ expect(db.render).toHaveBeenCalledWith(db.map,expect.any(Object),"paper",[],"natural",expect.objectContaining({renderQuality:"draft"}));
+ ui.click("Minimise render");
+ expect(await ui.findByRole("button",{name:"Return to terrain render"})).toBeInTheDocument();
+ finish("data:image/png;base64,AA==");
+ await ui.findByText("Terrain ready for review");
+ ui.click("Return to terrain render");
+ expect(await ui.findByAltText("Proposed terrain for Aster")).toBeInTheDocument();
+ expect(db.apply).not.toHaveBeenCalled();
 });

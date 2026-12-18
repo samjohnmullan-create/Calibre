@@ -44,9 +44,9 @@ export const BUILTIN_STYLES: StyleDef[] = [
     forbidden: [...NO_TEXT, "colour fills beyond pale washes", "digital gradients"], notes: "" } },
   { ref: "builtin:satellite", name: "Satellite-like realism", version: 3, builtin: true, rules: {
     linework: "No drawn lines at all; boundaries are natural.",
-    terrain: "Photoreal orbital terrain. At world and continental scales use fine, low-contrast variation. No individual trees, leaves, rocks, ripples or repeating tiles at these scales.",
-    typography: "none", texture: "Ocean fills all open water to the edges, natural gradations from depths to shallows. No black or transparent background. Natural canopies, desert materials, snowy peaks and sediment in river mouths.", view: "Strictly nadir (straight down) orbital view of the supplied fictional planet, no curvature, no frame. Never invent features or substitute real-world geography.",
-    forbidden: [...NO_TEXT, "drawn borders", "icons", "painterly style"], notes: "" } },
+    terrain: "Sensor-captured true-colour nadir imagery, not painting. At world and continental scales use fine, low-contrast variation. No individual trees, leaves, rocks, ripples or repeating tiles at these scales. Natural drainage and coherent daylight.",
+    typography: "none", texture: "Ocean fills all open water to the edges, natural gradations from depths to shallows. No black or transparent background. Natural canopies, soil, weathered rock, snowy peaks and estuary sediment. No brushwork, pigment, illustration or exaggerated saturation.", view: "Strictly nadir (straight down) orbital view of the supplied fictional planet, no curvature, no frame. Never invent features or substitute real-world geography.",
+    forbidden: [...NO_TEXT, "drawn borders", "icons", "painterly style", "digital painting", "watercolor", "impasto", "chalk texture", "posterized colours"], notes: "" } },
 ];
 export const DEFAULT_STYLE_REF = "builtin:parchment";
 

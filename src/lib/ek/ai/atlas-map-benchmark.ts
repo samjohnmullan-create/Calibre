@@ -1,3 +1,4 @@
+import {ATLAS_FINAL_GPT} from "../atlas-final-artwork";
 import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import {TENCENT_IMAGE_MODEL,type TencentAspectRatio,type TencentResolution} from "./cloud-artwork-models";
 import {STYLE_COLOUR_DIRECTION,type StyleRules} from "../map-styles";
@@ -7,6 +8,7 @@ import {polarDirection} from "../polar-settings";
 import {orbitalTerrainPrompt} from "../atlas-map-scale";
 
 export const ATLAS_MAP_TEST_MODELS=[
+ {id:ATLAS_FINAL_GPT,label:"GPT Sunburst · Balanced",maxReferences:1,resolution:undefined},
  {id:TENCENT_IMAGE_MODEL,label:"Tencent HY Image 3.5",maxReferences:1,resolution:"2K"},
  {id:"bytedance-seed/seedream-5-5",label:"Seedream 5.5",maxReferences:1,resolution:"2K"},
  {id:"recraft/recraft-v4.1-utility",label:"Recraft V4.1 Utility",maxReferences:1,resolution:undefined},
@@ -37,6 +39,7 @@ export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean
   "Render only the supplied natural features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
   STYLE_COLOUR_DIRECTION+" Terrain style: "+bounded(rules.terrain,280)+". Linework: "+bounded(rules.linework,100)+". Texture: "+bounded(rules.texture,130)+". Style notes: "+bounded(rules.notes??"",100)+".",
   "Author's world direction (only where compatible with the fixed geography): "+bounded(brief,200),
+  plan?.customBiomes?.length?"Authored biome materials: "+bounded(plan.customBiomes.map(b=>b.name+": "+b.look).join("; "),160):"",
   ATLAS_TERRAIN_ONLY,
  ].join("\n\n");
 }
