@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ATLAS_GPT_FLARE,isGptAtlasRenderer } from "@/lib/ek/atlas-render-model";
 import { TENCENT_IMAGE_MODEL } from "@/lib/ek/ai/cloud-artwork-models";
 import { ATLAS_FINAL_GPT,ATLAS_FINAL_SEEDREAM_55,ATLAS_FINAL_SEEDREAM_45 } from "@/lib/ek/atlas-final-artwork";
 import { imageSize } from "image-size";
@@ -121,7 +122,7 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
   expect(refs).toHaveLength(2);
-  const artFirst=style==="builtin:satellite"&&interpretation!=="precise"&&(!region||!model||model===TENCENT_IMAGE_MODEL||model===ATLAS_FINAL_GPT)&&!stencil;
+  const artFirst=style==="builtin:satellite"&&interpretation!=="precise"&&(!region||!model||model===TENCENT_IMAGE_MODEL||isGptAtlasRenderer(model))&&!stencil;
   const refIndex=artFirst?0:1,guideIndex=1-refIndex;
   expect(refs[guideIndex].path).toBe(stencil?"island-stencil":"world-paint");
   expect(refs[refIndex].path).toBe("map-reference");
@@ -227,16 +228,16 @@ it.each(["refresh","region"] as const)("sends coastal traces and blended marine 
 });
 
 it.each(["region","refresh"] as const)("routes %s edits through the selected model with verified geometry and no fallback",async kind=>{
-  for(const model of [ATLAS_FINAL_GPT,ATLAS_FINAL_SEEDREAM_55]){
+  for(const model of [ATLAS_FINAL_GPT,ATLAS_GPT_FLARE,ATLAS_FINAL_SEEDREAM_55]){
     const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
     expect(generate.mock.calls[0][6]).toBe(model);
     expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
-    expect(prompt).toMatch(kind==="refresh"||model===ATLAS_FINAL_GPT?/Reference 1 is aligned prior satellite artwork/i:/Reference 1 is (?:the )?current paint/i);
-    if(model===ATLAS_FINAL_GPT){expect(prompt).toMatch(/^GPT SATELLITE CAPTURE/);expect(prompt).toContain("terrain types");}
+    expect(prompt).toMatch(kind==="refresh"||isGptAtlasRenderer(model)?/Reference 1 is aligned prior satellite artwork/i:/Reference 1 is (?:the )?current paint/i);
+    if(isGptAtlasRenderer(model)){expect(prompt).toMatch(/^GPT SATELLITE CAPTURE/);expect(prompt).toContain("terrain types");}
     if(kind==="refresh")expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
     expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
     if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
-    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(model===ATLAS_FINAL_GPT?8000:3500);
+    expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(isGptAtlasRenderer(model)?8000:3500);
   }
   for(const model of ["unsupported",ATLAS_FINAL_SEEDREAM_45])
     await render(kind,false,"builtin:satellite","natural",model,true);

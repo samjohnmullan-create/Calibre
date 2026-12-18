@@ -6,8 +6,7 @@ import {protectZoneArtwork,compareZoneArtwork} from "@/lib/ek/atlas-zone-artwork
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {childTargetFeatures,entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
 import {RenderModelPicker} from "@/components/ek/atlas/RenderModelPicker";
-import {renderModels, DEFAULT_RENDER_QUALITY, type RenderQuality} from "@/lib/ek/atlas-render-model";
-import {ATLAS_FINAL_GPT} from "@/lib/ek/atlas-final-artwork";
+import {isGptAtlasRenderer,renderModels, DEFAULT_RENDER_QUALITY, type RenderQuality} from "@/lib/ek/atlas-render-model";
 import { mapCoinActions } from "@/lib/ek/coins";
 import { SparkButton } from "@/components/ek/SparkButton";
 import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
@@ -99,7 +98,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [minimized,setMinimized]=useState(false);
   const [rendering,setRendering]=useState(false);
   function minimize(value:boolean){setMinimized(value);onMinimizedChange?.(value);}
-  const gptDraft=renderModel===ATLAS_FINAL_GPT&&quality==="draft";
+  const gptDraft=isGptAtlasRenderer(renderModel)&&quality==="draft";
   const [brief, setBrief] = useState("");
   const blueprint=useBlueprint(parent),[inheritBrief,setInheritBrief]=useState(true);
   const inheritOcean=styleRef==="builtin:satellite"&&!isWorld&&parent.generated&&!!parent.parent_map_id;
@@ -385,7 +384,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       const {file,preview,guidePreview}=await cropRegion(cleanSource,sourceRect,outW,outH,[],{plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:zoneGuideRings(promptZones)});
       if(!img){setCrop(preview);setGuidePreview(guidePreview);}
       const form = new FormData();
-      form.set("project_id", projectId);form.set("render_receipt","1"); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel);if(renderModel===ATLAS_FINAL_GPT)form.set("render_quality",quality); form.set("style_ref", styleRef); form.set("size", sz.size);
+      form.set("project_id", projectId);form.set("render_receipt","1"); form.set("kind",renderKind); if(renderModel)form.set("render_model",renderModel);if(isGptAtlasRenderer(renderModel))form.set("render_quality",quality); form.set("style_ref", styleRef); form.set("size", sz.size);
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
       form.set("brief","");
       if(zoneBrief)form.set("zone_brief",zoneBrief);

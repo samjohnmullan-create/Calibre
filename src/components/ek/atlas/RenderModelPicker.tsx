@@ -1,6 +1,5 @@
-import { renderModels, renderRequestSize, type RenderQuality } from "@/lib/ek/atlas-render-model";
+import { isGptAtlasRenderer, renderModels, renderRequestSize, type RenderQuality } from "@/lib/ek/atlas-render-model";
 
-import { ATLAS_FINAL_GPT } from "@/lib/ek/atlas-final-artwork";
 
 type Props = {
   kind: Parameters<typeof renderModels>[0];
@@ -33,7 +32,7 @@ export function RenderModelPicker({ kind, size, value, onChange, disabled, quali
           {models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
         </select>
       </label>
-      {active === ATLAS_FINAL_GPT && quality && onQualityChange && <label className="block text-sm font-medium">GPT render quality<select aria-label="GPT render quality" className="mt-1 block h-11 w-full rounded-md border bg-background px-2 text-sm font-normal" value={quality} disabled={disabled} onChange={e=>onQualityChange(e.target.value as RenderQuality)}><option value="draft">Draft · faster preview</option><option value="balanced">Balanced · high quality</option><option value="ultra">Ultra · maximum quality</option></select><span className="block text-xs font-normal text-muted-foreground mt-1">{renderRequestSize(active,size,quality).replace("x"," × ")} · {quality==="draft"?"medium":quality==="balanced"?"high":"maximum"} quality</span></label>}
+      {isGptAtlasRenderer(active) && quality && onQualityChange && <label className="block text-sm font-medium">GPT render quality<select aria-label="GPT render quality" className="mt-1 block h-11 w-full rounded-md border bg-background px-2 text-sm font-normal" value={quality} disabled={disabled} onChange={e=>onQualityChange(e.target.value as RenderQuality)}><option value="draft">Draft · faster preview</option><option value="balanced">Balanced · high quality, moderate planning</option><option value="ultra">Ultra · maximum quality and planning</option></select><span className="block text-xs font-normal text-muted-foreground mt-1">{renderRequestSize(active,size,quality).replace("x"," × ")} · {quality==="draft"?"medium":quality==="balanced"?"high":"maximum"} quality</span></label>}
       {unavailable && <p className="text-xs text-destructive">Select a compatible model or switch back to the previous size.</p>}
     </div>
   );

@@ -8,8 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { SparkButton } from "../SparkButton";
 import { DrawCanvas } from "./DrawCanvas";
 import { RenderModelPicker } from "./RenderModelPicker";
-import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
-import { renderModels, renderRequestSize, DEFAULT_RENDER_QUALITY, type RenderQuality } from "@/lib/ek/atlas-render-model";
+import { ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
+import { isGptAtlasRenderer, renderModels, renderRequestSize, DEFAULT_RENDER_QUALITY, type RenderQuality } from "@/lib/ek/atlas-render-model";
 import { mapCoinActions } from "@/lib/ek/coins";
 import { type Feature, type MapRow, type Layer, type LoreEntry, qk } from "@/lib/ek/api";
 import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
@@ -223,8 +223,8 @@ export function DrawWorld({
       if (task === "render" && imageUrl) {
         if (!artist) throw Error("Select an available render model.");
         setBusy("Rendering " + active.name + " with " + artist.label);
-        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model || artist.id===ATLAS_FINAL_GPT
-          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined, ...(artist.id===ATLAS_FINAL_GPT?{renderQuality:quality}:{})}]
+        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model || isGptAtlasRenderer(artist.id)
+          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined, ...(isGptAtlasRenderer(artist.id)?{renderQuality:quality}:{})}]
           : [];
         setPreview(
           await renderDrawLand(

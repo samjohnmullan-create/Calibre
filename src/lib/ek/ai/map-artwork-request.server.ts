@@ -1,5 +1,5 @@
 import {withAtlasRenderReceipt,writtenMaskRecords} from "../atlas-render-receipt";
-import { renderModels, renderRequestSize, isRenderQuality, gptRenderQuality } from "../atlas-render-model";
+import { renderModels, renderRequestSize, isRenderQuality, gptRenderQuality, isGptAtlasRenderer } from "../atlas-render-model";
 import { atlasRenderPrompt, gptSatelliteDirection } from "./atlas-render-prompt";
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
@@ -107,10 +107,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if(requested.length&&(requested.length!==1||!selected||benchmarkModel||backgroundJob||artworkModel))
     return new Response("Choose a valid map renderer for this size.",{status:400});
   const renderModel=selected?.id;
-  const gptSatellite=renderModel===ATLAS_FINAL_GPT&&styleRef==="builtin:satellite";
+  const gptSatellite=isGptAtlasRenderer(renderModel)&&styleRef==="builtin:satellite";
   const qualities=form.getAll("render_quality");
   const chosenQuality=qualities[0]??"ultra";
-  if(qualities.length>1||!isRenderQuality(chosenQuality)||qualities.length&&renderModel!==ATLAS_FINAL_GPT)
+  if(qualities.length>1||!isRenderQuality(chosenQuality)||qualities.length&&!isGptAtlasRenderer(renderModel))
     return new Response("Choose a valid GPT render quality.",{status:400});
   const quality=chosenQuality;
   const size=renderRequestSize(renderModel,requestedSize,quality);
@@ -324,7 +324,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const naturalSatellite=styleRef==="builtin:satellite"&&str("interpretation")!=="precise";
       // Whole-world refresh must never inherit the semantic mask diagram as
       // its primary visual style (including compact-prompt providers).
-      const artworkFirst=naturalSatellite&&(renderModel===ATLAS_FINAL_GPT&&!scopedZones||refresh&&editContext.scale==="world"||
+      const artworkFirst=naturalSatellite&&(isGptAtlasRenderer(renderModel)&&!scopedZones||refresh&&editContext.scale==="world"||
         (kind==="region"||kind==="settlement")&&(!renderModel||renderModel===TENCENT_IMAGE_MODEL));
       const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,naturalSatellite,artworkFirst):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
@@ -396,8 +396,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     if (drawing && stencil) {
       references.push({path: "drawing-stencil", label: "Registered land mask", image: stencil});
       if(maskGuide)references.push({path:"world-paint",label:"Selected land paint",image:maskGuide});
-      const art = renderModel===ATLAS_FINAL_GPT
-        ? quality==="draft"
+      const art = isGptAtlasRenderer(renderModel)
+        ? quality==="draft"||renderModel!==ATLAS_FINAL_GPT
           ? await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,renderModel,{map:true,binary:true,atlasEdit:true,quality:gptRenderQuality(quality)})
           : await generateOpenRouterArtwork(apiKey,prompt,size,false,references,request.signal,undefined,
             {map:true,binary:true,legacyModel:ATLAS_FINAL_GPT,nativeAtlasFinal:true,quality:gptRenderQuality(quality)})
@@ -414,7 +414,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     const result = await generateOpenRouterArtwork(apiKey, prompt, size, false, references, request.signal, renderModel||benchmarkModel||artworkModel||TENCENT_IMAGE_MODEL,
       renderModel&&renderModel!==TENCENT_IMAGE_MODEL
-      ? {map:true,binary:!stream,atlasEdit:true,...(renderModel===ATLAS_FINAL_GPT?{quality:gptRenderQuality(quality)}:{})}
+      ? {map:true,binary:!stream,atlasEdit:true,...(isGptAtlasRenderer(renderModel)?{quality:gptRenderQuality(quality)}:{})}
       : (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL)
       ? {map:true,binary:!stream,mapBenchmark:true}
       : {map:true,binary:!stream,cloudResolution:isHdSize(size)?"4K":globeMap?"2K":"1.5K",tencent:{aspectRatio}});

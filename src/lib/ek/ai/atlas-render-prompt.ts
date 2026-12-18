@@ -1,7 +1,7 @@
 import type { DetailContext } from "../atlas-detail-context";
 import { mapDetailLevel, scaleWidthKm, vegetationScalePrompt } from "../atlas-map-scale";
 import { STYLE_COLOUR_DIRECTION, type StyleRules } from "../map-styles";
-import { ATLAS_FINAL_GPT } from "../atlas-final-artwork";
+import { isGptAtlasRenderer } from "../atlas-render-model";
 import { imagePromptBudget, imagePromptBytes } from "./image-prompt-budget";
 
 type RenderBrief = {
@@ -31,7 +31,7 @@ type RenderBrief = {
  * "not painting" instruction is present. Rephotograph materials, not geometry.
  * The author still controls the exact edit boundary and biome footprint. */
 export function gptSatelliteDirection(styleRef:string, model:string, scale:string, widthKm?:number|null, scope:"frame"|"zones"|"stencil"="frame") {
-  if(styleRef!=="builtin:satellite" || model!==ATLAS_FINAL_GPT) return "";
+  if(styleRef!=="builtin:satellite" || !isGptAtlasRenderer(model)) return "";
   const level=mapDetailLevel(scale,widthKm);
   const detail=level==="wide"
     ? "Resolve fine dendritic drainage, long eroded ridge networks and mottled subpixel land cover, not sculpted mountain icons. Water has smooth, low-contrast spectral depth variation; no visible wave crests."
