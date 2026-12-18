@@ -1,6 +1,6 @@
 import {withAtlasRenderReceipt,writtenMaskRecords} from "../atlas-render-receipt";
 import { renderModels, renderRequestSize, isRenderQuality, gptRenderQuality } from "../atlas-render-model";
-import { atlasRenderPrompt } from "./atlas-render-prompt";
+import { atlasRenderPrompt, gptSatelliteDirection } from "./atlas-render-prompt";
 import { NOT_ENOUGH_COINS, RATE_LIMITED, isHdSize } from "@/lib/ek/coins";
 import { builtinStyle, isStyleRules, rulesToPrompt, type StyleRules } from "@/lib/ek/map-styles";
 import { cleanLatitudes, planetPrompt } from "@/lib/ek/climate";
@@ -107,6 +107,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   if(requested.length&&(requested.length!==1||!selected||benchmarkModel||backgroundJob||artworkModel))
     return new Response("Choose a valid map renderer for this size.",{status:400});
   const renderModel=selected?.id;
+  const gptSatellite=renderModel===ATLAS_FINAL_GPT&&styleRef==="builtin:satellite";
   const qualities=form.getAll("render_quality");
   const chosenQuality=qualities[0]??"ultra";
   if(qualities.length>1||!isRenderQuality(chosenQuality)||qualities.length&&renderModel!==ATLAS_FINAL_GPT)
@@ -251,12 +252,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   } else if(refresh){
     image=await reference();if(!image)return new Response("Choose a valid parent artwork reference.",{status:400});
     parts.push(refreshScale,"Enhance the supplied existing map artwork in place at its exact geographic extent. The reference already contains selected child details in their registered locations. Add the requested features and improve the existing terrain detail without zooming out, recentering or reconstructing a wider region. Preserve registered coastlines, lakes, rivers and routes at their original coordinates and scale. Apply current terrain paint, including newly painted elevation and biomes, before matching the old artwork. " +
-      terrainEdges + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep existing visible ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
+      (gptSatellite?"Preserve unpainted terrain types and geography, not their illustrated appearance. Blend artificial coastal bands into the adjoining shore and natural shoals without changing the registered land edge. ":terrainEdges) + " Do not rearrange continents, invent new geography, or recenter settlements. Blend the transitions naturally. Keep existing visible ocean blue and continuous, with no black gaps or floating inset panels. Any cyan lines are authoritative physical guide marks, not artwork. No printed labels, tokens, borders, grids or guide marks.",brief&&"Author direction: "+brief);
   } else if (kind === "sketch") {
     image = await reference();
     if (!image) return new Response("Choose a PNG, JPEG or WebP sketch under 12 MB.", { status: 400 });
     parts.push(
-      "The input image is the creator's rough blockout sketch. Render it as a finished, fully painted map in the style above.",
+      "The input image is the creator's rough blockout sketch. Render it as a finished map in the selected medium.",
       ATLAS_TERRAIN_ONLY, SKETCH_LEGEND.replace("red house squares = towns","red house squares are unregistered guides to remove"),
       "MUST follow the sketch exactly: every coastline, island, river course and mountain ridge stays in the same position and shape; keep physical stamps at their exact spots and remove all unregistered town and building stamps. Do not add major landmasses or move anything; only add fine detail and texture. Do not draw the sketch symbols or flat colours themselves.",
       str("sketch_summary") && `Sketch contains: ${str("sketch_summary")}.`, brief && `Creator's brief: ${brief}`, context && `Known world lore: ${context}`,
@@ -296,8 +297,8 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     Object.assign(editContext,{detail,scale:detail?.scale??"region",widthKm:verifiedSpan??detail?.widthKm});
     parts.push(
-      (scopedZones?"Enhance only the magenta instruction zones in the supplied crop. Add or visibly replace the requested features at the registered positions. Leave the rest of this crop unchanged. Match the existing surface and taper new materials at the zone edges. ":"Enhance the existing crop with finer terrain detail. Add or visibly replace the features requested by the instructions and masks. Preserve all other terrain. Higher resolution means finer detail, not a different geographic extent. ") +
-      terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
+      (scopedZones?"Enhance only the magenta instruction zones in the supplied crop. Add or visibly replace the requested features at the registered positions. Leave the rest of this crop unchanged. Match the existing surface and taper new materials at the zone edges. ":"Enhance the existing crop with finer terrain detail. Add or visibly replace the features requested by the instructions and masks. Preserve all other terrain types and geography. Higher resolution means finer detail, not a different geographic extent. ") +
+      (gptSatellite&&!scopedZones?"Retain unpainted terrain types and locations, but rephotograph their surface; blend artificial coastline bands into natural shoals without changing the registered edge. ":terrainEdges) + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in locally appropriate water tones, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,mapScalePrompt("region",verifiedSpan,pixels)].join(" "),
       !terrainSource?.crop && placeName ? "Area name for context only: "+placeName : "",
@@ -323,7 +324,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const naturalSatellite=styleRef==="builtin:satellite"&&str("interpretation")!=="precise";
       // Whole-world refresh must never inherit the semantic mask diagram as
       // its primary visual style (including compact-prompt providers).
-      const artworkFirst=naturalSatellite&&(refresh&&editContext.scale==="world"||
+      const artworkFirst=naturalSatellite&&(renderModel===ATLAS_FINAL_GPT&&!scopedZones||refresh&&editContext.scale==="world"||
         (kind==="region"||kind==="settlement")&&(!renderModel||renderModel===TENCENT_IMAGE_MODEL));
       const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,naturalSatellite,artworkFirst):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
@@ -361,7 +362,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const prompt=renderModel&&renderModel!==TENCENT_IMAGE_MODEL
     ? atlasRenderPrompt({...editContext,full,model:renderModel,kind,size,styleRef,rules,brief:drawing?"":brief,
         scale:editContext.scale??"region",globe:globeMap,precise:str("interpretation")==="precise"})
-    : full;
+    : artworkModel===ATLAS_FINAL_GPT&&!benchmarkModel ? [gptSatelliteDirection(styleRef,artworkModel,"world",worldPlan?.spanKm),full].filter(Boolean).join("\n\n") : full;
   if(!prompt)return new Response("These map details exceed this model’s prompt limit. Choose Tencent or shorten the brief.",{status:400});
   if([image,stencil,maskGuide].reduce((sum,ref)=>sum+(ref?.size??0),0)>ATLAS_REFERENCE_LIMIT)
     return new Response("The map guide and masks together exceed the renderer's reference limit. Reopen the render or reduce the guide detail.",{status:400});

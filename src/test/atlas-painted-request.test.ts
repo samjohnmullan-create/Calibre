@@ -121,7 +121,7 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
   expect(refs).toHaveLength(2);
-  const artFirst=style==="builtin:satellite"&&interpretation!=="precise"&&(!region||!model||model===TENCENT_IMAGE_MODEL)&&!stencil;
+  const artFirst=style==="builtin:satellite"&&interpretation!=="precise"&&(!region||!model||model===TENCENT_IMAGE_MODEL||model===ATLAS_FINAL_GPT)&&!stencil;
   const refIndex=artFirst?0:1,guideIndex=1-refIndex;
   expect(refs[guideIndex].path).toBe(stencil?"island-stencil":"world-paint");
   expect(refs[refIndex].path).toBe("map-reference");
@@ -231,7 +231,8 @@ it.each(["region","refresh"] as const)("routes %s edits through the selected mod
     const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
     expect(generate.mock.calls[0][6]).toBe(model);
     expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
-    expect(prompt).toMatch(kind==="refresh"?/Reference 1 is aligned prior satellite artwork/i:/Reference 1 is (?:the )?current paint/i);
+    expect(prompt).toMatch(kind==="refresh"||model===ATLAS_FINAL_GPT?/Reference 1 is aligned prior satellite artwork/i:/Reference 1 is (?:the )?current paint/i);
+    if(model===ATLAS_FINAL_GPT){expect(prompt).toMatch(/^GPT SATELLITE CAPTURE/);expect(prompt).toContain("terrain types");}
     if(kind==="refresh")expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
     expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
     if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
@@ -251,4 +252,20 @@ it("uses the photographic reference first for Tencent and replaces literal purpl
   const precise=await render("region",false,"builtin:satellite","precise");
   expect(precise.prompt).toContain("#7b3d9c Corrupted lands");
   expect(Buffer.from(guideBytes).equals(precise.guideBytes)).toBe(false);
+});
+
+it("uses a natural placement guide and a photography-first prompt for GPT, without changing parchment",async()=>{
+  strokes=[paint("forest",.375),paint("corruption",.4)];
+  const gpt=await render("region",false,"builtin:satellite","natural",ATLAS_FINAL_GPT);
+  expect(gpt.prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
+  expect(gpt.prompt).toContain("#625952 Corrupted lands");
+  expect(gpt.prompt).not.toContain("#7b3d9c");
+  expect(gpt.prompt).toContain("real material reflectance");
+  const precise=await render("region",false,"builtin:satellite","precise",ATLAS_FINAL_GPT);
+  expect(precise.prompt).toContain("#7b3d9c Corrupted lands");
+  expect(precise.prompt).toMatch(/Reference 1 is (?:the )?current paint/i);
+  expect(precise.prompt).toContain("exact painted footprints");
+  const parchment=await render("region",false,"builtin:parchment","natural",ATLAS_FINAL_GPT);
+  expect(parchment.prompt).not.toContain("GPT SATELLITE CAPTURE");
+  expect(parchment.prompt).toContain("translucent earth pigments");
 });

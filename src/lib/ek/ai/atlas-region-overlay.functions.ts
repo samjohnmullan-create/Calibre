@@ -14,6 +14,7 @@ import {terrainLoreScope,terrainOverlayPrompt,traceTerrainOverlay,terrainOverlay
 import {cropCategoricalLayer} from "../atlas-overlay-mask";
 import {builtinStyle,isStyleRules,type StyleRules} from "../map-styles";
 import {atlasFinalArtistSchema,atlasFinalArtworkSchema,atlasFinalPath,atlasFinalSize,atlasFinalModel,atlasFinalSeedreamTier,ATLAS_FINAL_MAX_BYTES,type AtlasFinalArtwork} from "../atlas-final-artwork";
+import {gptSatelliteDirection} from "./atlas-render-prompt";
 import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
 import {atlasEnvironmentStyleSchema,DEFAULT_ATLAS_ENVIRONMENT} from "../atlas-environment-style";
 import {canRenderGuided} from "../atlas-guided-draft";
@@ -64,7 +65,7 @@ export const generateAtlasRegionOverlay=createServerFn({method:"POST"}).middlewa
     let rules:StyleRules|null=builtinStyle(finalStyle)?.rules??null;
     if(!rules){const s=await context.supabase.from("map_styles").select("rules").eq("project_id",data.projectId).eq("id",finalStyle).maybeSingle();if(!s.error&&s.data&&isStyleRules(s.data.rules))rules=s.data.rules;}
     if(!rules)throw Error("Choose an available final map style.");
-    prompt=finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined,environment);
+    prompt=[gptSatelliteDirection(finalStyle,atlasFinalModel(artist),"world",row.draft.physical?.spanKm),finalAtlasImagePrompt(rules,data.direction,row.draft.physical??undefined,environment)].filter(Boolean).join("\n\n");
    }else{
     const entries=await readResolvedAtlasLore(context.supabase,data.projectId),focus=request.focusEntryId;
     if(focus&&!entries.some(e=>e.id===focus&&e.type==="world"))throw Error("The selected world has no resolved geographic lore. Review the world links first.");

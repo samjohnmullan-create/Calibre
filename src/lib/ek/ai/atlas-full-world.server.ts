@@ -7,6 +7,7 @@ import {isHdSize} from "../coins";
 import {isHexColor,LORE_BIOME_ID} from "../climate";
 import {plannedWorldArtworkPrompt} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
+import {gptSatelliteDirection} from "./atlas-render-prompt";
 import {atlasBenchmarkPrompt} from "./atlas-map-benchmark";
 import {TENCENT_IMAGE_MODEL} from "./cloud-artwork-models";
 import {executeWorldPlanning,type PreparedWorldPlanning} from "./world-plan-prepared.server";
@@ -41,6 +42,6 @@ export function prepareFullAtlasArtwork(raw:unknown,metadata:unknown,projectId:s
  for(const key of ["size","styleRef","brief","regionDensity","focusEntryId","label","artworkModel"] as const)if(meta[key]!==input.meta[key])throw Error("World plan and artwork settings differ.");
  const [w,h]=meta.size.split("x").map(Number),globe=isGlobeMapSize(meta.size);
  const png=atlasGeographyPng(meta.plan,w/h,globe);
- return {version:1,prompt:meta.artworkModel&&meta.artworkModel!==TENCENT_IMAGE_MODEL?atlasBenchmarkPrompt(input.rules,meta.brief,globe,meta.plan):plannedWorldArtworkPrompt({project:input.planning.project,rules:input.rules,styleRef:meta.styleRef,plan:meta.plan,brief:meta.brief,context:input.context,globeMap:globe}),size:meta.size,
+ return {version:1,prompt:meta.artworkModel&&meta.artworkModel!==TENCENT_IMAGE_MODEL?[gptSatelliteDirection(meta.styleRef,meta.artworkModel,"world",meta.plan.spanKm),atlasBenchmarkPrompt(input.rules,meta.brief,globe,meta.plan)].filter(Boolean).join("\n\n"):plannedWorldArtworkPrompt({project:input.planning.project,rules:input.rules,styleRef:meta.styleRef,plan:meta.plan,brief:meta.brief,context:input.context,globeMap:globe}),size:meta.size,
   ...(meta.artworkModel?{artworkModel:meta.artworkModel}:{}),aspectRatio:globe?"2:1":w>h?"3:2":w<h?"2:3":"1:1",resolution:isHdSize(meta.size)?"4K":globe?"2K":"1.5K",guide:{mime:"image/png",data:png.toString("base64")}};
 }

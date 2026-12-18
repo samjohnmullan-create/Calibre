@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { atlasRenderPrompt } from "@/lib/ek/ai/atlas-render-prompt";
+import { atlasRenderPrompt, gptSatelliteDirection } from "@/lib/ek/ai/atlas-render-prompt";
 import { imagePromptBytes } from "@/lib/ek/ai/image-prompt-budget";
 import { builtinStyle } from "@/lib/ek/map-styles";
 import type { DetailContext } from "@/lib/ek/atlas-detail-context";
+
+import { ATLAS_FINAL_GPT } from "@/lib/ek/atlas-final-artwork";
 
 const zone = { type: "forest", at: [.2,.6], strength: 93, feather: 54, lore: "🍃".repeat(1200) };
 const input = {
@@ -91,4 +93,27 @@ it("keeps the artwork-first world refresh order and photographic direction even 
  expect(prompt).toContain("dark painted blobs");
  expect(prompt).not.toContain("Reference 1 is current paint");
  expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(3500);
+});
+
+it("prioritises photographic surfaces in full and compact GPT prompts",()=>{
+  for(const full of ["Existing painted surface and registered lore",input.full.repeat(3)]){
+    const prompt=atlasRenderPrompt({...input,model:ATLAS_FINAL_GPT,full,artworkFirst:true})!;
+    expect(prompt).toMatch(/^GPT SATELLITE CAPTURE/);
+    expect(prompt).toContain("real material reflectance");
+    expect(prompt).toContain("FINAL MEDIUM CHECK");
+    expect(prompt).toContain("terrain types, relief, shoreline, waterways, placed features");
+    expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(8000);
+  }
+});
+
+it("respects instruction zones, land stencils and different ground scales",()=>{
+  const zone=gptSatelliteDirection("builtin:satellite",ATLAS_FINAL_GPT,"region",80,"zones");
+  expect(zone).toContain("leave every pixel outside them unchanged");
+  expect(zone).toContain("sediment plumes");
+  const stencil=gptSatelliteDirection("builtin:satellite",ATLAS_FINAL_GPT,"region",10,"stencil");
+  expect(stencil).toContain("only the white land stencil");
+  expect(stencil).toContain("pixel resolution allows");
+  expect(gptSatelliteDirection("builtin:satellite",ATLAS_FINAL_GPT,"world",40000)).toContain("subpixel land cover");
+  expect(gptSatelliteDirection("builtin:parchment",ATLAS_FINAL_GPT,"world")).toBe("");
+  expect(gptSatelliteDirection("builtin:satellite",input.model,"world")).toBe("");
 });

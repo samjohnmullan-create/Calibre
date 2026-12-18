@@ -1,6 +1,7 @@
 import type { DetailContext } from "../atlas-detail-context";
 import { mapDetailLevel, scaleWidthKm, vegetationScalePrompt } from "../atlas-map-scale";
 import { STYLE_COLOUR_DIRECTION, type StyleRules } from "../map-styles";
+import { ATLAS_FINAL_GPT } from "../atlas-final-artwork";
 import { imagePromptBudget, imagePromptBytes } from "./image-prompt-budget";
 
 type RenderBrief = {
@@ -26,6 +27,23 @@ type RenderBrief = {
   draw?: { legend: string; facts: string; precise: boolean; relief: boolean; water: boolean };
 };
 
+/** GPT interprets the reference imagery as a style cue even when a generic
+ * "not painting" instruction is present. Rephotograph materials, not geometry.
+ * The author still controls the exact edit boundary and biome footprint. */
+export function gptSatelliteDirection(styleRef:string, model:string, scale:string, widthKm?:number|null, scope:"frame"|"zones"|"stencil"="frame") {
+  if(styleRef!=="builtin:satellite" || model!==ATLAS_FINAL_GPT) return "";
+  const level=mapDetailLevel(scale,widthKm);
+  const detail=level==="wide"
+    ? "Resolve fine dendritic drainage, long eroded ridge networks and mottled subpixel land cover, not sculpted mountain icons. Water has smooth, low-contrast spectral depth variation; no visible wave crests."
+    : level==="regional"
+      ? "Resolve branching valleys, varied rock outcrops, irregular canopy mosaics, sediment plumes and submerged shoals at their actual ground scale."
+      : "Resolve physically sized surface textures, individual objects only where the pixel resolution allows, with a common sun direction and natural material shadows.";
+  const boundary=scope==="zones"?"Reconstruct only the authorised instruction zones; leave every pixel outside them unchanged, with natural transitions inside the edges."
+    :scope==="stencil"?"Reconstruct only the white land stencil; preserve the surrounding padding exactly."
+    :"Reconstruct the visible surface throughout the frame, including unpainted land and visible ocean; preserve terrain types, relief, shoreline, waterways, placed features and all coordinates.";
+  return "GPT SATELLITE CAPTURE — output an orthorectified, true-colour optical remote-sensing image as if captured by a physical overhead camera. Reference images and lore define geography and materials, not the rendering medium. Scrap all illustrated surface shading and pigment, even where inherited from earlier artwork. "+boundary+" "+detail+" Render real material reflectance, restrained natural contrast, uneven microtexture and subtle tonal variation; no airbrushing, brush marks, miniature diorama relief, black contour shadows or artificial coast rims. Authored fantasy biomes must remain distinct physical materials, not painted colour blocks.";
+}
+
 function medium({ styleRef, rules }: RenderBrief, surf: boolean) {
   if (styleRef === "builtin:satellite")
     return "True-colour nadir sensor photography, not painting. No brush marks, chalk or posterized colours. Natural drainage, canopy, rock and soil; fantasy colours are real materials. Fine wet sand, rocks and sediment merge into irregular shoals and deep water across the registered shoreline. No uniform pale rim, cutout, bright outlines or broad yellow bands. " +
@@ -43,8 +61,13 @@ function medium({ styleRef, rules }: RenderBrief, surf: boolean) {
  * are added whole, with numeric paint locations ahead of descriptive lore. */
 export function atlasRenderPrompt(input: RenderBrief): string | null {
   const { model, full, draw, guide, detail, towns, size, scale } = input;
+  const photo=gptSatelliteDirection(input.styleRef,model,scale,input.widthKm,draw?"stencil":input.scopedZones?"zones":"frame");
+  // Place the output medium before all reference/lore instructions and finish
+  // with a concise final check. Do not truncate geography to fit this addition.
+  const finalCheck=photo?"FINAL MEDIUM CHECK: real overhead sensor imagery, never an illustrated or painted map. Respect the authorised edit extent and every registered feature.":"";
+  const directed=[photo,full,finalCheck].filter(Boolean).join("\n\n");
   const limit = imagePromptBudget(model);
-  if (!limit || imagePromptBytes(full) <= limit) return full;
+  if (!limit || imagePromptBytes(directed) <= limit) return directed;
 
   const span = scaleWidthKm(scale, input.widthKm);
   const sample = span && span / Number(size.split("x")[0]);
@@ -63,6 +86,7 @@ export function atlasRenderPrompt(input: RenderBrief): string | null {
   const legend = guide?.split("\n").find(line => line.startsWith("Paint colours: "));
   const entries = guide?.match(/^Visible zones [^\n]*?: (\[.*\])$/m)?.[1];
   const lines = [
+    photo,
     "Flat top-down map edit. Keep exact frame, projection, land coverage, coasts, rivers, lakes and routes. Enhance existing terrain; change relief and material only as requested. No new land, duplicates, recentering, labels, symbols, grids or guide marks. Keep cyan geometry but remove its colour.",
     input.globe && !draw && "Complete 2:1 equirectangular planet. Match edges at the same meridian, north pole up. No curvature.",
     draw ? "Reference 1 terrain plan. Reference 2 stencil. Fill only white land to the edge. Keep black and blue padding unchanged."
@@ -93,6 +117,7 @@ export function atlasRenderPrompt(input: RenderBrief): string | null {
     input.settlement,
     input.stamps,
     !draw && input.brief && "Author direction within these constraints " + input.brief,
+    finalCheck,
   ];
   let result = lines.filter(Boolean).join("\n");
   let remaining = limit - imagePromptBytes(result);
