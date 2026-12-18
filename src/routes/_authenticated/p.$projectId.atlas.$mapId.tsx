@@ -3,6 +3,7 @@ import {zoneBrushRings} from "@/lib/ek/atlas-zone-brush";
 import {AtlasAreaCard,AtlasAreaList} from "@/components/ek/atlas/AtlasAreaNavigator";
 import {atlasAreas,areasAt,doubleTapArea,preferredAreaMap,type AtlasArea} from "@/lib/ek/atlas-area-navigation";
 import {useLiveGlobeArtwork} from "@/lib/ek/atlas-live-artwork";
+import {paintedWaterVisible,unchartedVisible} from "@/lib/ek/map-view";
 import {RenderBlueprintEditor,BlueprintOutlines} from "@/components/ek/atlas/RenderBlueprintEditor";
 import {useBlueprint,blueprintPath,blueprintKey,saveBlueprint} from "@/lib/ek/atlas-blueprint-store";
 import {settlementZone,resolveZone,shapeRing,renderZoneSchema,zoneLoreCompatible,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
@@ -96,7 +97,7 @@ import { AtlasViewBar } from "@/components/ek/atlas/AtlasViewBar";
 import { atlasViewFor, atlasViewTarget, type AtlasView } from "@/lib/ek/atlas-view";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { SkyLayer } from "@/components/ek/atlas/SkyLayer";
-import { ViewOptions, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
+import { ViewOptions, ArtworkDisplayOptions, UnchartedBackground, usePrefersReducedMotion } from "@/components/ek/atlas/ViewOptions";
 import { useMapView } from "@/lib/ek/prefs";
 import { hydrologyPath } from "@/lib/ek/hydrology";
 import { loadWorldPlan, loadWater, useMapLatitudes } from "@/lib/ek/map-files";
@@ -419,8 +420,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     return drawnSurface(map, visibleLand, fogOn);
   }, [blank, featsError, layersError, loreError, featsLoading, layersLoading, loreLoading, charted, layerById, year, chronologyReady, historicalLore, map, fogOn]);
   const heightProbe = useRef<HeightProbe>(null);
+  const paintedWater=paintedWaterVisible(mapView,blank,!!visual);
+  const uncharted=unchartedVisible(mapView,blank,!!visual)&&!fogOn&&lensId!=="physical";
   const showGround = mapView.relief && !fogOn && !globeOpen && lensId !== "physical";
-  const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,placementRelief:showGround,placementWater:!fogOn&&!globeOpen&&lensId!=="physical",sculptSurface:{api,view,W,H},onEnterSculpt:()=>switchAtlasView("all"),allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
+  const elev = useElevation({ map,maps, url, drawing,drawnAreas:charted,placementRelief:showGround,placementWater:!fogOn&&!globeOpen&&lensId!=="physical"&&(paintedWater||!!drawOpen||!!worldMaskOpen),sculptSurface:{api,view,W,H},onEnterSculpt:()=>switchAtlasView("all"),allowSculpt:year===null&&!fogOn, spanKm: spanKm ?? null,planningAllowed:canReadSecrets,planningAnchors,planningResources,onPlanRoute:savePlannedRoute,onPlanSite:savePlannedSite,onPlanFocus:p=>api.current?.focus(p,2), active: lensId === "physical", readForGlobe: globeOpen||borderOpen||setupOpen||skyWanted&&(mapView.clouds||mapView.weather), interactive: group === "terrain" && tool === "select" && !globeOpen, canEdit: mode === "edit" && canReadSecrets, fertile });
   const savedShore=useMemo(()=>savedFeatures.some(f=>!f.is_secret&&(f.style as {atlas_world_mask?:{type?:string}})?.atlas_world_mask?.type==="coastal-sand"),[savedFeatures]);
   const showShore=map.scale==="world"&&savedShore&&mode==="edit"&&canReadSecrets&&year===null&&!fogOn&&!globeOpen&&!worldMaskOpen&&!showWorldMasks&&lensId!=="physical";
   const maskCoastEnabled=map.scale==="world"&&(!!worldMaskOpen||showWorldMasks||showShore);
@@ -1327,9 +1330,9 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const quickZones=zoneTool?(paintingZone?brushRings.rings:[quickZonePoints]).map(geometry=>({id:"00000000-0000-4000-8000-000000000001",kind:zoneTool.kind,geometry,brief:zoneTool.brief,density:zoneTool.density,feather:zoneTool.feather,locked:zoneTool.locked||zoneTool.kind==="protected",promote:zoneTool.promote,...(zoneTool.loreId?{loreId:zoneTool.loreId}:{})})):[];
   const zoneLimit=!!blueprint.data&&blueprint.data.zones.length+quickZones.length>40;
   const quickZoneValid=quickZones.length>0&&quickZones.every(z=>renderZoneSchema.safeParse(z).success)&&!!blueprint.data&&!blueprint.isError&&!zoneLimit&&!brushRings.error&&quickZones.every(z=>!z.loreId||zoneLoreChoices.some(e=>e.id===z.loreId))&&quickZones.every(z=>z.kind!=="settlement"||!blueprint.data!.zones.some(existing=>existing.kind==="settlement"&&existing.loreId===z.loreId))&&!!zoneTool&&(zoneTool.kind!=="custom"||!!zoneTool.loreId||!!zoneTool.brief.trim());
-  function startZone(){
+  function startZone(kind:RenderZone["kind"]="custom"){
     if(!canDesign||designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError)return;
-    switchAtlasView("all");setCommandsOpen(false);setAreaSelection(null);setZoneError("");setZoneTool({...newZoneDraft(),kind:"custom",shape:"rectangle"});
+    switchAtlasView("all");setCommandsOpen(false);setAreaSelection(null);setZoneError("");setZoneTool({...newZoneDraft(),kind,shape:kind==="custom"?"rectangle":"brush"});
   }
   function chooseZoneTown(id:string){
     if(!zoneTool||zoneBusy)return;
@@ -1439,8 +1442,8 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const incorporatedChildren=new Set(visualUrl&&displayUrl===visualUrl?kids.filter(c=>visual?.childBasis?.[c.id]===childArtworkFingerprint(c)).map(c=>c.id):[]);
   const artworkKids=year===null&&!fogOn&&!hiddenLayers.has("atlas:child-artwork")&&!elev.colorsActive&&!sculpting?kids.filter(c=>!hiddenLayers.has("atlas:child-artwork:"+c.id)&&showChildArtworkOnParent(c,map)&&(!c.lore_entry_id||eligibleDraftIds.has(c.lore_entry_id))):[];
   const liveKids=artworkKids.filter(c=>!incorporatedChildren.has(c.id));
-  const liveGlobe=useLiveGlobeArtwork(displayUrl===visualUrl?visual?.path:map.image_path,liveKids,childOpacity,globeOpen&&!globeBlock);
-  const globeImage=globeOpen&&liveKids.length&&childOpacity>0?liveGlobe.data??displayUrl:displayUrl;
+  const liveGlobe=useLiveGlobeArtwork(visual&&displayUrl===visualUrl?visual.path:map.image_path,liveKids,childOpacity,globeOpen&&!globeBlock,uncharted);
+  const globeImage=globeOpen&&(uncharted||liveKids.length&&childOpacity>0)?liveGlobe.data??displayUrl:displayUrl;
   const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
@@ -1467,7 +1470,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
           <Popover open={displayOpen} onOpenChange={setDisplayOpen}>
             <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Map layers and display" title="Layers & display" className="h-11 w-11 shrink-0 shadow-panel"><Layers className="h-4 w-4" /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Overlays":t==="personal"?"Surface & sky":"Legend"}</Button>)}</div>{displayTab==="layers"?<LayerPanel {...layerPanelProps} globe={globeOpen} canEdit={canReadSecrets&&mode==="edit"}/>:displayTab==="personal"?globeOpen?(globeBlock?<p className="text-xs">{globeBlock}</p>:<div ref={setGlobeDisplayHost}/>):<div className="space-y-3"><AtlasViewBar compact current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"} onTools={()=>{setDisplayOpen(false);if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/><ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/></div>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
+            <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-2"><div role="group" aria-label="Display sections" className="grid grid-cols-3 gap-1 mb-3">{(["layers","personal","legend"] as const).map(t=><Button key={t} size="sm" variant={displayTab===t?"secondary":"ghost"} aria-pressed={displayTab===t} onClick={()=>setDisplayTab(t)}>{t==="layers"?"Overlays":t==="personal"?"Surface & sky":"Legend"}</Button>)}</div>{displayTab==="layers"?<>{!fogOn&&(!globeOpen||blank&&!visual)&&<ArtworkDisplayOptions water={globeOpen?undefined:paintedWater} uncharted={mapView.uncharted!==false} showUncharted={blank&&!visual} onChange={setMapView}/>}<LayerPanel {...layerPanelProps} globe={globeOpen} canEdit={canReadSecrets&&mode==="edit"}/></>:displayTab==="personal"?globeOpen?(globeBlock?<p className="text-xs">{globeBlock}</p>:<div ref={setGlobeDisplayHost}/>):<div className="space-y-3"><AtlasViewBar compact current={currentAtlasView} onChange={switchAtlasView} drafts={elev.drafts} toolsOpen={commandsOpen&&group==="terrain"} onTools={()=>{setDisplayOpen(false);if(group==="terrain"&&commandsOpen)setCommandsOpen(false);else switchAtlasView(currentAtlasView);}}/><ViewOptions embedded view={mapView} onChange={setMapView} grid={grid} cellKm={spanKm?spanKm/grid.cols:null} parentName={parent?.name??null} reducedMotion={reducedMotion} indoors={indoors}/></div>:<MapLegend embedded features={visible.filter(f=>!isFog(f))} layers={layers} fogOn={fogOn}/>}</PopoverContent>
           </Popover>
           <Popover>
             <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Map settings" className="h-11 w-11 shrink-0 shadow-panel"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
@@ -1498,12 +1501,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         </div>}
         {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={()=>{setCommandsOpen(false);renderAreaAction();}} disabled={renderBlocked||!!zoneTool} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
           {(isWorldMap||mapBorderKind(map.scale))&&<Button size="sm" variant="outline" className="min-h-10 shrink-0 px-2 text-xs" aria-label={"Divide map · "+divideMapLabel(map.scale)} disabled={designBlocked||fogOn||!!zoneTool} onClick={()=>openBorders(selected??activeArea?.features.find(f=>f.kind==="area")?.id??null)}>{divideMapLabel(map.scale)}</Button>}
-          <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:startZone}>Place &amp; draw</Button>
+          <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:()=>startZone()}>Place &amp; draw</Button>
           <Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{setCommandsOpen(false);setBlueprintOpen(true);}}>Render instructions</Button>
           {renderZones.length>0&&<Button size="sm" variant={showBlueprint?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" onClick={()=>setShowBlueprint(v=>!v)}>{showBlueprint?"Hide zones":"Show zones"}</Button>}
           {!localInterior&&<Button size="sm" variant={tool==="detail"&&repaintSelection?"secondary":"ghost"}
             className="min-h-10 shrink-0 px-2 text-xs" disabled={renderBlocked}
             onClick={()=>{switchAtlasView("all");setCommandsOpen(false);setTool("detail");setRepaintSelection(true);}}>Re-render area</Button>}
+          {!isWorldMap&&!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={!!zoneTool||designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError} onClick={()=>startZone("land")}>Land &amp; Ocean</Button>}
           {isWorldMap?<>{WORLD_MASK_GROUPS.map(g=><Button key={g.id} size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>openWorldMask(g.id)}>{g.label}</Button>)}<Button size="sm" variant={showWorldMasks?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" aria-pressed={showWorldMasks} onClick={()=>setShowWorldMasks(v=>!v)}>{showWorldMasks?"Hide masks":"Show masks"}</Button></>:<>
           {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
           {blank&&charted.length>0&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setDrawOpen("paint");}}>Textures</Button>}
@@ -1548,7 +1552,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
         <div className={cn("atlas-map-frame",sculpting&&"atlas-sculpt-active",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
           <div className="relative size-full min-h-0 min-w-0 atlas-live-map" inert={sculpting?true:undefined}>
-          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{uncharted&&!sculpting&&<UnchartedBackground width={W}/>} {blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive||!!zoneTool||tool==="detail"||tool==="measure"} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder || tool==="measure" ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); if(tool==="measure"&&measurePoints.length===1)setMeasureHover(p&&validMeasurePoint(p)?p:null); } : undefined}
             onObjectStart={tool==="measure"?undefined:zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;if(paintingZone)updateZone({points:[]});}:cancelMarkerEdit}
             cursor={zoneTool||elev.editActive || tool !== "select" ? "crosshair" : "grab"}
