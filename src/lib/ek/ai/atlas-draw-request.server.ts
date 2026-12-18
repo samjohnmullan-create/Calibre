@@ -277,7 +277,7 @@ export function drawLandStylePrompt(
     return rulesToPrompt(rules).slice(0, 1400);
   return [
     "SATELLITE ART DIRECTION — physically believable true-colour orbital photography, strictly nadir, no horizon, no drawn lines or labels.",
-    "Use the style's colour families as inspiration, not literal paint swatches. Give each biome its own rich natural palette: fresh varied greens, golden grass, reddish and ochre soils, mineral rock, pale warm sand and altitude-dependent snow. Use crisp relief, coherent daylight and scale-appropriate natural detail. Preserve geographic placement and visually integrate all transitions.",
+    "Use local environmental materials and natural colours from the terrain, existing artwork and author instructions, not literal paint swatches or a predefined global colour scheme. Use crisp relief, coherent daylight and scale-appropriate natural detail. Preserve geographic placement and visually integrate all transitions.",
     "Avoid repetitions, uniform colour blankets, spray-painted strokes, artificial oversaturation, giant rocks or trees at orbital scale, borders, frames, shadows cast beyond the terrain or invented major geographic features.",
   ].join(" ");
 }

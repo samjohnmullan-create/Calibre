@@ -1,6 +1,6 @@
 import { ATLAS_TERRAIN_ONLY } from "../world-artwork-prompt";
 import {TENCENT_IMAGE_MODEL,type TencentAspectRatio,type TencentResolution} from "./cloud-artwork-models";
-import type {StyleRules} from "../map-styles";
+import {STYLE_COLOUR_DIRECTION,type StyleRules} from "../map-styles";
 import type {WorldPlan} from "../world-plan";
 import {plannedLandCoverage} from "../world-land-balance";
 import {polarDirection} from "../polar-settings";
@@ -35,7 +35,7 @@ export function atlasBenchmarkPrompt(rules:StyleRules,brief:string,globe:boolean
   globe?"Use one continuous seamless 2:1 equirectangular world texture; north pole at top, south pole at bottom, equator halfway down. The left and right edges are the same meridian. No globe curvature or interrupted hemispheres.":"Use the same flat, edge-to-edge top-down map projection as the input.",
   orbitalTerrainPrompt("world",plan?.spanKm,pixels,{compact:true}),
   "Render only the supplied natural features into the base image. Do not draw political boundaries, region guides, labels, grids, text, frames, clouds, legends or compass roses.",
-  "Palette: "+bounded(JSON.stringify(rules.palette),200)+". Terrain style: "+bounded(rules.terrain,280)+". Linework: "+bounded(rules.linework,100)+". Texture: "+bounded(rules.texture,130)+". Style notes: "+bounded(rules.notes??"",100)+".",
+  STYLE_COLOUR_DIRECTION+" Terrain style: "+bounded(rules.terrain,280)+". Linework: "+bounded(rules.linework,100)+". Texture: "+bounded(rules.texture,130)+". Style notes: "+bounded(rules.notes??"",100)+".",
   "Author's world direction (only where compatible with the fixed geography): "+bounded(brief,200),
   ATLAS_TERRAIN_ONLY,
  ].join("\n\n");

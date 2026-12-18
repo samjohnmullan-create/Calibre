@@ -18,13 +18,12 @@ export const deriveStyle = createServerFn({ method: "POST" })
     if (!map) return { ok: false as const, error: "Map not found." };
     const { runStructured, GatewayError } = await import("./seed.server");
     const schema = z.object({
-      palette: z.object({ land: z.string(), water: z.string(), ink: z.string(), accent: z.string(), paper: z.string() }),
       linework: z.string(), terrain: z.string(), texture: z.string(), view: z.string(), forbidden: z.array(z.string()), notes: z.string(),
     });
     try {
       const r = await runStructured(schema,
         "You are a cartography art director. Describe the attached map's visual style as a strict, reproducible rulebook so another artist could draw matching maps. " +
-        "Palette: hex colours sampled from the image. Linework, terrain (how each terrain type is symbolised), texture/lighting, view: one or two precise sentences each. " +
+        "Describe linework, terrain representation, texture/lighting and view in one or two precise sentences each. Do not extract colour swatches or specify fixed land, water, ink, accent or paper colours; let new terrain and author instructions determine natural colours within the medium. " +
         "Forbidden: 4-6 things that would break this style (always include 'any text, letters or labels'). Notes: anything else distinctive.",
         `Map name: ${map.name}`, data.imageDataUrl, modelFor("vision", mode), effortFor(mode));
       const rules: StyleRules = { ...r, typography: "none" };

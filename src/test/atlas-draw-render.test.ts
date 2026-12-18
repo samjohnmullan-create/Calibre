@@ -424,11 +424,12 @@ it.each(["builtin:satellite", "builtin:parchment"])("keeps exact footprints for 
   expect(prepared.prompt).not.toContain("translucent earth pigments");
 });
 
-it("uses an expressive satellite palette by default", () => {
+it("keeps natural local colours in both satellite modes without a predefined style palette", () => {
   const rules = builtinStyle("builtin:satellite")!.rules;
   expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).toContain("not literal paint swatches");
   expect(drawLandStylePrompt(rules, "builtin:satellite", "natural")).not.toContain("MUST use this palette");
-  expect(drawLandStylePrompt(rules, "builtin:satellite", "precise")).toContain("MUST use this palette");
+  expect(drawLandStylePrompt(rules, "builtin:satellite", "precise")).toContain("Do not force a predefined global colour scheme");
+  expect(drawLandStylePrompt(rules, "builtin:satellite", "precise")).not.toContain("MUST use this palette");
 });
 
 it("rejects obsolete drawings or missing HD access before charging, refunds a wrongly sized result", async () => {

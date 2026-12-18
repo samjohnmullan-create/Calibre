@@ -65,7 +65,7 @@ function waterDetailPrompt(level: ReturnType<typeof mapDetailLevel>, sample: num
     : level === "local" && sample !== null && sample <= 0.005
       ? "Resolve sandy bottoms through clear shallows, darker lagoon channels and narrow wet sand on mapped beaches. Break surf into fine irregular crests on exposed shores only. Keep sheltered bays calm."
       : "Vary shelf width with relief. Show submerged banks through clear shallows and feather sediment from mapped river mouths into deeper water. No individual waves or foam.";
-  return "For satellite views only, follow the selected palette and masks within mapped waters. " +
+  return "For satellite views only, follow the environmental guidance and masks within mapped waters. " +
     detail + " No baked clouds or sun glints.";
 }
 
@@ -98,7 +98,7 @@ export function orbitalTerrainPrompt(
       ? "Replace giant tree stamps with fine canopy texture in their original footprint."
       : vegetationScalePrompt("world", widthKm, pixels),
     options.compact
-      ? "Satellite only, within the palette, shade existing seas from deep navy to uneven teal shelves. No surf, clouds or glints."
+      ? "Satellite only, using natural water tones, shade existing seas from deep navy to uneven teal shelves. No surf, clouds or glints."
       : waterDetailPrompt("wide", sample),
     options.compact
       ? "Finer sampling, never a closer camera. Omit subpixel objects. Preserve coasts and registered water."

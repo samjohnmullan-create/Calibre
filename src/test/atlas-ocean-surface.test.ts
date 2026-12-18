@@ -132,3 +132,40 @@ it("keeps the existing sea visible under glowing currents and leaves land and un
   expect(Math.max(...colour)-Math.min(...colour)).toBeGreaterThan(8);
   expect(Math.max(...colour)).toBeLessThan(70);
 });
+
+it("retains generated satellite sea only within the registered ocean and falls back for non-water pixels",()=>{
+  const w=80,h=40,base=render(regional,[ring],w,h).data;
+  const generated=new Uint8ClampedArray(w*h*4);
+  for(let i=0;i<generated.length;i+=4)generated.set([36,175,185,255],i);
+  const shade=oceanSurface(w,h,[ring],{...regional,generatedWater:true});
+  const data=pixels(w,h);
+  shade(data,0,generated);
+  const pixel=(a:Uint8ClampedArray,x:number,y:number)=>Array.from(a.slice((y*w+x)*4,(y*w+x)*4+4));
+  expect(pixel(data,20,20)).toEqual(pixel(base,20,20));
+  expect(pixel(data,41,20)[1]).toBeGreaterThan(pixel(base,41,20)[1]);
+  expect(pixel(data,79,20)[1]).toBeGreaterThan(pixel(base,79,20)[1]);
+  for(const bad of [[130,105,55,255],[35,115,40,255],[0,0,0,255],[40,175,185,0]]){
+    const invalid=new Uint8ClampedArray(generated.length);
+    for(let i=0;i<invalid.length;i+=4)invalid.set(bad,i);
+    const repaired=pixels(w,h);
+    shade(repaired,0,invalid);
+    expect(repaired).toEqual(base);
+  }
+  const noOptIn=pixels(w,h);
+  oceanSurface(w,h,[ring],regional)(noOptIn,0,generated);
+  expect(noOptIn).toEqual(base);
+});
+
+it("retains surveyed depth, registered ice and polar continuity with generated water present",()=>{
+  const w=80,h=40,land:Pt[][]=[[[.1,.3],[.25,.3],[.25,.7],[.1,.7]]];
+  const generated=pixels(w,h);
+  for(let i=0;i<generated.length;i+=4)generated.set([30,170,180,255],i);
+  const view={...world,polarSettings:{north:"ice",south:"ocean"} as const};
+  const data=pixels(w,h);
+  oceanSurface(w,h,land,{...view,generatedWater:true})(data,0,generated);
+  expect(Array.from(data.slice(4*50,4*51))).toEqual([255,255,255,255]);
+  for(let y=0;y<h;y++)expect(data.slice(y*w*4,y*w*4+4)).toEqual(data.slice((y*w+w-1)*4,(y*w+w)*4));
+  const surveyed=pixels(w,h);
+  oceanSurface(w,h,land,{...view,bathymetry:"normal",generatedWater:true})(surveyed,0,generated);
+  expect(surveyed).toEqual(render({...view,bathymetry:"normal"},land,w,h).data);
+});

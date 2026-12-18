@@ -131,7 +131,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
       const towns=await refreshTowns(supabase,parent,span,w);
       Object.assign(editContext,{widthKm:span,scale:parent.scale,towns});
       terrainSource = { mapId: parent.id };
-      refreshScale=[mapScalePrompt(parent.scale,span,w),parent.scale==="world"?"GEOGRAPHY LOCK: The registered coastline defines the only land. Treat existing open ocean, including shelves and reef areas, as water, not a new surface to populate. Never add an enclosing continent, coastal land halo, new islands, detached terrain or background copies. Use creative natural terrain interpretation inside the established land footprints. The editor separately composites registered marine tones; do not trade the land-water boundary for visual flair.":"",towns.length?
+      refreshScale=[mapScalePrompt(parent.scale,span,w),parent.scale==="world"?"GEOGRAPHY LOCK: The registered coastline defines the only land. Treat existing open ocean, including shelves and reef areas, as water, not a new surface to populate. Never add an enclosing continent, coastal land halo, new islands, detached terrain or background copies. Use creative natural terrain interpretation inside the established land footprints. Render natural water depth and coast transitions inside the registered ocean; do not trade the land-water boundary for visual flair.":"",towns.length?
         "Only retain settlements at these registered normalized centres, with these diameters. Remove all other settlements. "+JSON.stringify(towns):
         "No eligible towns. Replace any urban textures, buildings and roads to invented settlements with matching natural terrain."].join(" ");
     }catch{return new Response("Could not verify the map scale or placed settlements. Review the current map first.",{status:409});}
@@ -160,6 +160,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
     ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
+  if (styleRef==="builtin:satellite"&&(kind==="region"||kind==="settlement"||refresh)) parts.push("Enhance only the ocean already visible within this exact image: natural coastal shallows, submerged sandbanks and appropriate reefs, smoothly transitioning into deeper water at the registered shoreline. Preserve the land outline and marine masks; no additional land or wider geography. Keep surf and water texture at the map's physical scale.");
   if (kind === "world") parts.push(ATLAS_TERRAIN_ONLY,"For original geography place a substantial mainland through the middle latitudes and interior longitudes. Spread secondary landforms across the remaining midlatitudes. Avoid corner clusters around an empty centre. Respect explicit plans and authored geography.");
   const latN = Number(str("lat_north")), latS = Number(str("lat_south")), span = Number(str("span_km"));
   const mapLatitudes = globeMap ? cleanLatitudes({ north: 90, south: -90 })
@@ -286,7 +287,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     parts.push(
       (scopedZones?"Enhance only the magenta instruction zones in the supplied crop. Add or visibly replace the requested features at the registered positions. Leave the rest of this crop unchanged. Match the existing surface and taper new materials at the zone edges. ":"Enhance the existing crop with finer terrain detail. Add or visibly replace the features requested by the instructions and masks. Preserve all other terrain. Higher resolution means finer detail, not a different geographic extent. ") +
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
-      "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
+      "All open water continues to the frame in locally appropriate water tones, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,mapScalePrompt("region",verifiedSpan,pixels)].join(" "),
       !terrainSource?.crop && placeName ? "Area name for context only: "+placeName : "",
       !terrainSource?.crop && placeSummary ? "About this place: "+placeSummary : "", !terrainSource?.crop && context ? "Nearby lore: "+context : "", brief && "Terrain direction: "+brief,

@@ -79,15 +79,14 @@ function bounded(value:string,max:number){
 }
 export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:WorldPlan,environment:AtlasEnvironmentStyle=DEFAULT_ATLAS_ENVIRONMENT){
  const coverage=plan?plannedLandCoverage(plan):null;
- // Treat the palette as anchors rather than forcing one colour for all land.
- const paletteRules=rulesToPrompt(rules).replace(/MUST use this palette: ([^\n]*)/, "Use these style palette anchors, with local environmental colours and tones from the reference rather than uniform land/water fills: $1");
+ const styleRules=rulesToPrompt(rules);
  const authored=(plan?.customBiomes??[]).filter(b=>plan?.biomes.some(zone=>zone.kind===b.id)).map(b=>b.name+": "+b.color+(b.look?" "+b.look:"")).join("; ");
  const core=[
  "IMAGE EDIT. Repaint the ONE attached image, the approved fictional world. Preserve every continent, island, peninsula, bay, lake, river and ridge at its exact position, shape and scale. Keep each vegetation zone in its designated area, with soft organic edges. Change appearance only; never redraw, move, mirror, rotate or resize geography. Never substitute Earth.",
  "Output a polished cartographic illustration, not a coloured diagram or height map. Full-frame 2:1 equirectangular projection with no padding, border or cropping. Left/right edges join. No text, grid, region borders, symbols, legend or compass. Coastlines override style conflicts.",
  plan?("Preserve "+(plan.landmasses?.length??0)+" land outlines"+(coverage===null?"":", about "+Math.round(coverage*100)+"% land")+". Follow the attached image rather than inventing geography."):"",
  plan?.polarSettings?polarDirection(plan.polarSettings)+" Floating sea ice is water.":"",
- "Render existing mountains as fine coherent ridges with valleys and foothills. Preserve the local environmental palette instead of a uniform green-brown world.",
+ "Render existing mountains as fine coherent ridges with valleys and foothills. Preserve local environmental colours and differences instead of a uniform global colour scheme.",
  atlasEnvironmentPrompt(environment),
  ATLAS_TERRAIN_ONLY,
  "Respect the selected art medium; muted or monochrome styles express the same differences through tones and texture. Do not output a generic world map."
@@ -99,5 +98,5 @@ export function finalAtlasImagePrompt(rules:StyleRules,direction:string,plan?:Wo
  // environment constraints intact, even for custom verbose styles.
  const rest=[extra,lore].filter(Boolean).join("\n");
  const available=Math.max(0,3500-bytes(core)-bytes(rest)-3);
- return [core,bounded(paletteRules,available),rest].filter(Boolean).join("\n");
+ return [core,bounded(styleRules,available),rest].filter(Boolean).join("\n");
 }

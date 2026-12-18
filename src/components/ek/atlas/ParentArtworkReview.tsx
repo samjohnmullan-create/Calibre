@@ -147,8 +147,8 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
   if(regenerate&&(!childBlueprintReady||zoneBrief.length>12000||!size||!compatible||!calibrated||guide.error)||repair&&!world)return;
   setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);
   try{
-   // Only registered land may receive AI or child artwork. Generate the
-   // ocean reference from the immutable source before any paid request.
+   // Use the immutable ocean as fallback before any paid request. Only
+   // registered land may receive AI or child terrain.
    await checkBlueprints(regenerate);
    const cleanWater=world?await worldOceanReference(original.data,plan!,masks):null;
    let p=await compose(!repair,!repair);
@@ -169,16 +169,17 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
     let result:string|undefined;
     await generateMap(form,(src,final)=>{if(final)result=src;});
     if(!result)throw Error("No completed regenerated artwork was returned.");
-    // Never bypass the coastline lock for water, shelf, reef or storm masks.
+    // Blend suitable generated satellite sea only into registered water.
+    // Never bypass the coastline lock or the author's marine masks.
     let updated=surface
-      ?await preserveDetailOcean(result,cleanWater??reference.art,reference.coast,undefined,false,surface)
+      ?await preserveDetailOcean(result,cleanWater??reference.art,reference.coast,undefined,false,{...surface,generatedWater:true})
       :await preserveDetailOcean(result,cleanWater??reference.art,reference.coast);
     if(blank&&current.width&&current.height){const image=await loadImage(updated);if(Math.abs(Math.log((image.naturalWidth/image.naturalHeight)/aspect))>.01)throw Error("The generated map has the wrong proportions.");const canvas=document.createElement("canvas");canvas.width=current.width;canvas.height=current.height;canvas.getContext("2d")!.drawImage(image,0,0,canvas.width,canvas.height);updated=canvas.toDataURL("image/png");}
     const washCoast=plan??reference.coast;
     if(parchment&&washCoast?.landmasses?.length)updated=await blendParchment(updated,washCoast,{amount:.7});
     p={...p,updated};
    }
-   // The ocean lock restores every offshore pixel. Add a narrow, landward
+   // The ocean lock preserves the shoreline. Add a narrow, landward
    // sandy edge only after the final resample, including for a free repair.
    if(world&&coast&&hasSandyCoast(masks)){
      const updated=await applySandyCoast(p.updated,masks,coast,{spanKm:registeredWidth,satellite:!!surface});
@@ -213,7 +214,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  {blueprintReady&&<p className="text-xs text-muted-foreground">{ownZones.length} local zones · {locked.length} protected · {offered.length} child instructions offered. Settlement artwork still follows the verified lore whitelist.</p>}
  {zoneBrief.length>12000&&<p role="alert" className="text-xs text-destructive">Instructions exceed the render limit. Select fewer child maps or shorten their instructions.</p>}
  {!calibrated&&<p className="text-xs text-amber-600">Preview only: every selected child must have calibrated placement before approval or AI regeneration.</p>}
- {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world render is disabled until the coastline is registered; existing artwork is safe.</p>:<p className="text-xs text-muted-foreground">Registered coastline and water guides are locked. Ocean masks change marine tones without adding land.</p>}
+ {physical.isPending?<p className="text-xs">Reading accepted geography…</p>:physical.isError?<Button variant="outline" onClick={()=>void physical.refetch()}>Retry physical data read</Button>:!plan?<p className="text-xs text-muted-foreground">No accepted coastline plan. A whole-world render is disabled until the coastline is registered; existing artwork is safe.</p>:<p className="text-xs text-muted-foreground">Registered coastline and water guides are locked. {satellite?"Generated sea texture blends into the registered ocean; marine masks retain priority.":"Ocean masks change marine tones without adding land."}</p>}
  {size&&<RenderModelPicker kind="refresh" size={size} value={renderModel} onChange={setRenderModel} disabled={busy}/>}
  <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!blueprintReady||!maskReady||!chosen.length||!active.data||!original.data||physical.isPending||physical.isError||world&&!plan} onClick={()=>void render(false)}>Synchronise selected children · free</Button>{size&&<SparkButton actions={mapCoinActions(size)} disabled={busy||!blueprintReady||!childBlueprintReady||zoneBrief.length>12000||!compatible||!!guide.error||!maskReady||!calibrated||physical.isPending||physical.isError||!active.data||!original.data||current.scale==="world"&&!plan} onClick={()=>void render(true)}>{world?"Render world terrain":"Re-render full parent"}</SparkButton>}{world&&(!satellite||hasSandyCoast(masks))&&<Button variant="outline" disabled={busy||!blueprintReady||!maskReady||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true)}>{hasSandyCoast(masks)?"Preview sandy coastline · free":"Repair world coastline · free"}</Button>}</div>
  <section className="rounded border p-2 space-y-2"><p className="text-sm font-medium">Child maps to include</p><Button variant="outline" size="sm" disabled={busy} onClick={()=>setSelected(children.filter(c=>childSyncStatus(current,c)==="Update available"&&validChild(c)).slice(0,8).map(c=>c.id))}>Select pending updates (up to 8)</Button>{allChildren.length>children.length&&<p className="text-xs text-muted-foreground">Other map styles remain independent and are not blended into this parent.</p>}{!children.length&&<p className="text-xs text-muted-foreground">No accessible child maps yet. You can regenerate the current parent artwork alone.</p>}{children.map(c=><label key={c.id} className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" disabled={busy||!selected.includes(c.id)&&selected.length>=8} checked={selected.includes(c.id)} onChange={e=>setSelected(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/><span className="min-w-0 flex-1">{c.name}<small className="block text-muted-foreground">{childSyncStatus(current,c)}{pendingDescendantUpdates(c,maps)?" · deeper updates pending; update this child first":""}</small></span></label>)}</section>

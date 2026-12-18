@@ -84,7 +84,8 @@ it.each([
     expect(payload.prompt).toContain("without baked clouds");
     expect(payload.prompt).toContain("Extend surface colour continuously to the image edges");
     expect(payload.prompt).toContain("Exclude double hemispheres, ovals, a figure-eight silhouette");
-    expect(payload.prompt).toContain("paper tone #e8d8b4 belongs inside the surface texture only");
+    expect(payload.prompt).toContain("paper grain belongs inside the surface texture only");
+    expect(payload.prompt).not.toContain("#e8d8b4");
     expect(payload.prompt).not.toContain("soft vignette at the far edges only");
   } else {
     expect(payload.prompt).not.toContain("equirectangular");
