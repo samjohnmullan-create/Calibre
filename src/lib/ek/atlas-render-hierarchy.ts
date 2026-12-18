@@ -18,17 +18,23 @@ export function entryRenderScale(entry:Pick<LoreEntry,"id"|"name"|"type"|"proper
  if(category==="historical"||category==="disputed"||category==="subsurface")return null;
  return category==="state"?"kingdom":category==="administrative"||category==="political"||entry.type==="territory"?"province":"region";
 }
-export function wholeAreaFrame(points:readonly Pt[],w:number,h:number):Rect|null{
+export function wholeAreaFrame(points:readonly Pt[],w:number,h:number,margin=.19):Rect|null{
  if(points.length<3||!points.every(p=>p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1))||!(w>0&&h>0))return null;
  const b=points.reduce((b,[x,y])=>({x0:Math.min(b.x0,x),y0:Math.min(b.y0,y),x1:Math.max(b.x1,x),y1:Math.max(b.y1,y)}),{x0:1,y0:1,x1:0,y1:0}),dx=b.x1-b.x0,dy=b.y1-b.y0;
  if(dx<=0||dy<=0)return null;
- const p={x0:Math.max(0,b.x0-dx*.19),y0:Math.max(0,b.y0-dy*.19),x1:Math.min(1,b.x1+dx*.19),y1:Math.min(1,b.y1+dy*.19)};
+ const p={x0:Math.max(0,b.x0-dx*margin),y0:Math.max(0,b.y0-dy*margin),x1:Math.min(1,b.x1+dx*margin),y1:Math.min(1,b.y1+dy*margin)};
  const aspect=(p.x1-p.x0)*w/((p.y1-p.y0)*h);
  for(const a of [1.5,1,2/3].sort((a,b)=>Math.abs(Math.log(a/aspect))-Math.abs(Math.log(b/aspect)))){
   const r=rectToAspect(p,a,w,h);
   if(r.x0<=b.x0+1e-9&&r.y0<=b.y0+1e-9&&r.x1>=b.x1-1e-9&&r.y1>=b.y1-1e-9&&validMapTransform([r.x1-r.x0,0,r.x0,0,r.y1-r.y0,r.y0]))return r;
  }
  return null;
+}
+/** Render the selected feature in its surrounding terrain, not as an isolated
+ * tile. This is reference context only: the write mask remains the saved zone.
+ * At map edges or near a whole-map selection, keep the complete outline first. */
+export function zoneContextFrame(points:readonly Pt[],w:number,h:number):Rect|null{
+ return wholeAreaFrame(points,w,h,.4)??wholeAreaFrame(points,w,h);
 }
 export type RenderTarget={id:string;entryId:string|null;name:string;scale:string;rect:Rect|null;maps:MapRow[];reason?:string};
 export function renderTargets(parent:MapRow,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],relationships:readonly LocationEdge[],maps:readonly MapRow[],spanKm?:number|null):RenderTarget[]{

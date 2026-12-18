@@ -151,9 +151,12 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
 
   const zoneBrief=form.get("zone_brief");
   if(zoneBrief!==null&&(typeof zoneBrief!=="string"||zoneBrief.length>12000||!(refresh||kind==="region"||kind==="settlement")))return new Response("Render instructions exceed the supported limit. Select a smaller area or shorten them.",{status:400});
+  const scopedZones=str("scoped_zones")==="1";
+  if(scopedZones&&(!(kind==="region"||kind==="settlement")||!form.has("crop")||!zoneBrief))return new Response("Choose a registered instruction zone before rendering.",{status:400});
+  editContext.scopedZones=scopedZones;
   const brief = [str("brief"),typeof zoneBrief==="string"?zoneBrief:""].filter(Boolean).join("\n"), placeName = str("place_name"), placeSummary = str("place_summary"), context = str("context");
   const parts = [
-    (kind==="region"||kind==="settlement")&&form.has("crop") ? "Render only the selected map rectangle. Never infer neighbouring geography or extend features beyond that frame." :
+    (kind==="region"||kind==="settlement")&&form.has("crop") ? scopedZones?"Render the exact supplied contextual frame. Use the visible surroundings as the unchanged reference; edit only the specified instruction zones. Do not invent geography beyond the reference.":"Render only the selected map rectangle. Never infer neighbouring geography or extend features beyond that frame." :
     `You are a fantasy cartographer for the world-building project "${project.name}"${project.description ? ` (${project.description})` : ""}.`,
     ...(globeMap ? [GLOBE_LAYOUT, globeSurfaceStyle(rules, styleRef)] : [rulesToPrompt(rules)]),
   ];
@@ -281,7 +284,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     }
     Object.assign(editContext,{detail,scale:detail?.scale??"region",widthKm:verifiedSpan??detail?.widthKm});
     parts.push(
-      "Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. " +
+      (scopedZones?"Edit only the magenta instruction zones within the parent map crop. Retain every feature in the surrounding context, match the adjacent terrain at the same resolution and taper new material into it without seams. Preserve shorelines, islands and registered rivers. The output is the entire unchanged-size contextual frame, not a cutout of the selected zone. ":"Edit the entire parent map crop at exactly the same geographic extent. Higher resolution means finer natural terrain, never a closer camera. Keep shorelines, islands and registered rivers fixed. Update mountains, vegetation and all other painted materials according to the new guide. ") +
       terrainEdges + " Land remains land and water remains water; preserve the land coverage of the reference even when the entire crop is inland. Never turn a continent into open ocean.",
       "All open water continues to the frame in the water palette, including between islands. No black void, blank background, transparency, offshore terrain tiles, inserted panels, floating cutouts or detached copies. Never reproduce codes, dots or coloured guide lines.",
       detail?detailContextPrompt(detail,pixels):[ATLAS_TERRAIN_ONLY,mapScalePrompt("region",verifiedSpan,pixels)].join(" "),

@@ -66,3 +66,12 @@ it("retains the scale-aware palm correction even in compact regional prompts",()
   expect(prompt).toContain("fine mottled canopy coverage");
   expect(prompt).toContain("same planted footprint");
 });
+
+it("keeps contextual zone directions when a model requires a compact prompt",()=>{
+ const prompt=atlasRenderPrompt({...input,scopedZones:true,brief:"Z1: sandy dunes; taper natural ridges into surrounding ground."})!;
+ expect(prompt).toContain("full contextual frame");
+ expect(prompt).toContain("edit only the magenta instruction zones");
+ expect(prompt).toContain("unchanged neighbouring terrain");
+ expect(prompt).toContain("sandy dunes");
+ expect(prompt).not.toContain("Exclude neighbouring geography");
+});
