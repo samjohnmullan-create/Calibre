@@ -58,10 +58,11 @@ export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedM
 
 // Keep artwork-only display controls beside the overlay list. Neither switch
 // edits registered hydrology, child placement, or the generation reference.
-export function ArtworkDisplayOptions({water,uncharted,showUncharted,onChange}:{
-  water?:boolean;uncharted:boolean;showUncharted:boolean;onChange:(patch:Partial<MapViewPrefs>)=>void;
+export function ArtworkDisplayOptions({water,shading,uncharted,showUncharted,onChange}:{
+  water?:boolean;shading?:boolean;uncharted:boolean;showUncharted:boolean;onChange:(patch:Partial<MapViewPrefs>)=>void;
 }){
   return <div className="space-y-1 border-b pb-2 mb-2">
+    {shading!==undefined&&<Row id="view-artwork-shading" label="Terrain & boundary shading" hint="Tint the finished artwork with elevation and area fills. Off keeps the artwork clear." checked={shading} onChange={artworkShading=>onChange({artworkShading})} />}
     {water!==undefined&&<Row id="view-painted-water" label="Painted water guide" checked={water} onChange={paintedWater=>onChange({paintedWater})} />}
     {showUncharted&&<Row id="view-uncharted" label="Uncharted background" checked={uncharted} onChange={uncharted=>onChange({uncharted})} />}
   </div>;

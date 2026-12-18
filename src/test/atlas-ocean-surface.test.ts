@@ -228,3 +228,31 @@ it("restrains dark painted blocks in generated orbital water without losing mari
  expect(green(painted,20,80)).toBe(255);
  expect(green(painted,305,80)).toBe(green(plain,305,80));
 });
+
+
+it("bridges a dark water strip inside a coarse coastline without a second artificial waterline",()=>{
+  const w=120,h=80,original=shoreArt(w,h);
+  // The more detailed artwork's sea extends a few pixels inland of the
+  // registered parent polygon, leaving a dark blue band at the locked edge.
+  for(let y=0;y<h;y++)for(let x=55;x<60;x++) original.set([12,32,65,255],(y*w+x)*4);
+  const data=original.slice(),hard=original.slice();
+  const view={...regional,generatedWater:true,shoreOnly:true};
+  const shade=oceanSurface(w,h,[ring],view);
+  shade(data,0,original,{top:0,data:original});
+  shade(hard,0,original);
+  const rgb=(a:Uint8ClampedArray,x:number,y:number)=>Array.from(a.subarray((y*w+x)*4,(y*w+x)*4+3));
+  const jump=(a:Uint8ClampedArray,x:number,y:number)=>rgb(a,x-1,y).reduce((sum,v,i)=>sum+Math.abs(v-rgb(a,x,y)[i]),0);
+  expect(jump(data,60,40)).toBeLessThan(jump(hard,60,40)*.5);
+  expect(jump(data,66,40)).toBeLessThan(jump(hard,60,40));
+  for(let y=0;y<h;y++){
+    expect(data.slice(y*w*4,(y*w+60)*4)).toEqual(original.slice(y*w*4,(y*w+60)*4));
+    expect(rgb(data,90,y)).toEqual(rgb(original,90,y));
+    expect(data[(y*w+60)*4+3]).toBe(255);
+  }
+  const tiled=original.slice();
+  for(let y=0;y<h;y+=17){
+    const bottom=Math.min(y+17,h),top=Math.max(0,y-SHORE_SAMPLE_HALO),end=Math.min(h,bottom+SHORE_SAMPLE_HALO);
+    shade(tiled.subarray(y*w*4,bottom*w*4),y,original.subarray(y*w*4,bottom*w*4),{top,data:original.subarray(top*w*4,end*w*4)});
+  }
+  expect(tiled).toEqual(data);
+});

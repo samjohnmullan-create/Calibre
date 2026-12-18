@@ -3,6 +3,8 @@
 export type MapViewPrefs = {
   /** Overlay accepted heights on the flat map and placement tools. */
   relief: boolean;
+  /** Optional display-only tint on finished artwork; off unless requested. */
+  artworkShading?: boolean;
   /** Undefined means automatic: guides on blank drafting surfaces, off on artwork. */
   paintedWater?: boolean;
   /** Neutral background where the world has not yet been illustrated. */
@@ -21,8 +23,8 @@ export const DEFAULT_MAP_VIEW: MapViewPrefs = { relief: true, grid: false, metri
 
 export function parseMapView(raw: unknown): MapViewPrefs {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const pick = (key: Exclude<keyof MapViewPrefs,"paintedWater"|"uncharted">) => (typeof r[key] === "boolean" ? (r[key] as boolean) : DEFAULT_MAP_VIEW[key]);
-  return { ...(typeof r.paintedWater==="boolean"?{paintedWater:r.paintedWater}:{}), ...(typeof r.uncharted==="boolean"?{uncharted:r.uncharted}:{}), relief: pick("relief"), grid: pick("grid"), metricGrid: pick("metricGrid"), parentGrid: pick("parentGrid"), sky: pick("sky"), clouds: pick("clouds"), birds: pick("birds"), weather: pick("weather") };
+  const pick = (key: Exclude<keyof MapViewPrefs,"paintedWater"|"uncharted"|"artworkShading">) => (typeof r[key] === "boolean" ? (r[key] as boolean) : DEFAULT_MAP_VIEW[key]);
+  return { ...(typeof r.artworkShading==="boolean"?{artworkShading:r.artworkShading}:{}), ...(typeof r.paintedWater==="boolean"?{paintedWater:r.paintedWater}:{}), ...(typeof r.uncharted==="boolean"?{uncharted:r.uncharted}:{}), relief: pick("relief"), grid: pick("grid"), metricGrid: pick("metricGrid"), parentGrid: pick("parentGrid"), sky: pick("sky"), clouds: pick("clouds"), birds: pick("birds"), weather: pick("weather") };
 }
 
 
@@ -34,4 +36,10 @@ export function paintedWaterVisible(view:MapViewPrefs,blankWorld:boolean,hasPare
 }
 export function unchartedVisible(view:MapViewPrefs,blankWorld:boolean,hasParentArtwork:boolean){
   return view.uncharted!==false&&blankWorld&&!hasParentArtwork;
+}
+
+/** Keep draft placement guides available while avoiding a second semitransparent
+ * map over the finished illustration. Political outlines remain selectable. */
+export function artworkShadingVisible(view:MapViewPrefs,hasArtwork:boolean){
+  return !hasArtwork||view.artworkShading===true;
 }
