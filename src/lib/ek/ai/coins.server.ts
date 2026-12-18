@@ -6,6 +6,18 @@ async function admin() { return (await import("@/integrations/supabase/client.se
 
 /** Hourly caps per Spark job type (shared by both modes), so one account can't run up large AI costs even with coins. */
 const RATE_LIMITS: Record<SparkBase, number> = { text: 60, write: 60, import: 60, quick: 120, assist: 60, token: 30, image: 20, cover: 20, map: 10, map_hd: 5, music_pro: 6 };
+// The existing account-specific exemption is the only eligibility source.
+// Retain a finite abuse/cost ceiling for rendering loops and provider outages.
+const UNLIMITED_ATLAS_RATE_LIMITS = { map: 60, map_hd: 60 } as const;
+
+async function hourlyLimit(userId:string,base:SparkBase):Promise<number> {
+  const ordinary=RATE_LIMITS[base]*((await userTier(userId))>=3?2:1);
+  if(base!=="map"&&base!=="map_hd")return ordinary;
+  const {data,error}=await (await admin()).from("unlimited_coin_accounts").select("user_id").eq("user_id",userId).maybeSingle();
+  // Never grant an exemption on a failed query or a different account's row.
+  if(error){console.error("atlas rate exemption",error.message);return ordinary;}
+  return data?.user_id===userId?UNLIMITED_ATLAS_RATE_LIMITS[base]:ordinary;
+}
 
 /** The member's saved Spark mode; the server decides, so the browser can't pick Thinking at the Lite price. */
 export async function sparkModeOf(userId: string): Promise<SparkMode> {
@@ -16,9 +28,9 @@ export async function sparkModeOf(userId: string): Promise<SparkMode> {
 
 /** Reserve coins for one Spark job in the given mode. Returns the ledger id, null when the balance is too low, or "limited" when rate-limited. */
 export async function reserveCoins(userId: string, base: SparkBase, mode: SparkMode, ref = ""): Promise<string | null | "limited"> {
-  const boost = (await userTier(userId)) >= 3 ? 2 : 1;
+  const limit = await hourlyLimit(userId,base);
   const { data: allowed, error: rlError } = await (await admin()).rpc("check_rate_limit", {
-    _user: userId, _bucket: base, _limit: RATE_LIMITS[base] * boost, _window_seconds: 3600,
+    _user: userId, _bucket: base, _limit: limit, _window_seconds: 3600,
   });
   if (rlError) { console.error("check_rate_limit", rlError.message); throw new Error("Usage could not be checked."); }
   if (!allowed) return "limited";
