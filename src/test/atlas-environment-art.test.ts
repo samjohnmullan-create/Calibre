@@ -56,7 +56,7 @@ describe("Atlas environmental art direction",()=>{
   expect(guide.width).toBe(1024);expect(guide.height).toBe(512);
   const p=finalAtlasImagePrompt(builtinStyle("builtin:painted")!.rules,"Use warm copper tones in existing deserts.",plan,rich);
   expect(p).toContain("iron-red sand");expect(p).toContain("turquoise");expect(p).toMatch(/preserve/i);
-  expect(p).toContain("palette anchors");expect(p).not.toContain("MUST use this palette:");
+  expect(p).toContain("local environmental colours");expect(p).not.toContain("palette anchors");expect(p).not.toContain("MUST use this palette:");
   expect(p).toContain("Styling only, never new geography");
   expect(new TextEncoder().encode(p).length).toBeLessThanOrEqual(3500);
   expect(atlasEnvironmentPrompt({...rich,aridTerrain:"neutral"})).not.toContain("iron-red");

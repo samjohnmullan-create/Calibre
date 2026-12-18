@@ -1,4 +1,4 @@
-import {rulesToPrompt,type StyleRules} from "./map-styles";
+import {rulesToPrompt,STYLE_COLOUR_DIRECTION,type StyleRules} from "./map-styles";
 import type {WorldPlan} from "./world-plan";
 import {plannedLandCoverage} from "./world-land-balance";
 import {polarDirection} from "./polar-settings";
@@ -12,13 +12,12 @@ export const GLOBE_LAYOUT = [
 ].join("\n");
 
 export function globeSurfaceStyle(rules: StyleRules, styleRef: string) {
-  const { land, water, ink, accent, paper } = rules.palette;
   const texture = styleRef === "builtin:parchment"
     ? "Even, fine antique paper grain embedded in both land and ocean colors."
     : rules.texture;
   return [
     "SURFACE ART — apply the selected style only to the geography. Keep the rectangular projection and uniform edge-to-edge coverage.",
-    `Use land ${land}, ocean ${water}, linework ${ink}, and accents ${accent}. If used, the paper tone ${paper} belongs inside the surface texture only.`,
+    STYLE_COLOUR_DIRECTION + " Any paper grain belongs inside the surface texture only.",
     `Linework: ${rules.linework} Terrain treatment: ${rules.terrain} Surface texture: ${texture}`,
     rules.notes && `Additional surface styling: ${rules.notes}`,
     rules.forbidden.length ? `Style exclusions: ${rules.forbidden.join("; ")}.` : "",

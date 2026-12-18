@@ -193,8 +193,10 @@ export async function preserveDetailOcean(
         );
         s.drawImage(original, 0, 0, 1, 1);
         const pixels = g.getImageData(0, y, w, rows);
+        // Keep just this strip of AI water before restoring the trusted source.
+        const generated=shade&&surface?.generatedWater&&!repair?pixels.data.slice():undefined;
         count += restoreWaterPixels(pixels.data, s.getImageData(0, 0, w, rows).data, land);
-        if(shade)count+=shade(pixels.data,y);
+        if(shade)count+=shade(pixels.data,y,generated);
         g.putImageData(pixels, 0, y);
         if(shade&&performance.now()-lastYield>55){
           await new Promise(resolve=>setTimeout(resolve,0));

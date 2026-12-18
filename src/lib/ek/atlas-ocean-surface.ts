@@ -16,6 +16,8 @@ export type OceanView = {
   polarSettings?: PolarSettings;
   /** Mix with the surveyed depth layer only, never with generated AI sea. */
   bathymetry?: "normal" | "vivid";
+  /** Retain verified-looking AI water only inside the registered ocean. */
+  generatedWater?: boolean;
   masks?: readonly WorldMask[];
   /** River paths in this output frame, not the original map. */
   rivers?: readonly {pts: Pt[]}[];
@@ -154,9 +156,15 @@ export function oceanPaint(w:number,h:number,masks:readonly WorldMask[],crop?:Re
   };
 }
 
+/** Conservative true-colour water filter; never used to locate a coastline. */
+export function generatedOceanConfidence(r:number,g:number,b:number,a:number) {
+  if(a<250||Math.max(r,g,b)<28)return 0;
+  return smooth((Math.min(g,b)-r-8)/22)*smooth((b-g*.7)/25)*smooth((Math.max(g,b)-28)/30);
+}
+
 /** Rebuild water at the final raster resolution after the geography lock.
- * No AI pixels or colour guesses determine where sea is allowed. The caller
- * supplies restored, trusted water and receives only changed ocean pixels. */
+ * Geography alone determines where sea is allowed. Optionally blend suitable
+ * generated water texture into this registered ocean, never into land. */
 export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView) {
   const {span,level,surf,shelfKm}=oceanProfile(view,w);
   const frame=view.repaintWidth?view.crop:undefined;
@@ -183,7 +191,8 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
     const near=at(x+u*probe*2,y+v*probe*2),far=at(x+u*probe*5,y+v*probe*5);
     return smooth((near*.7+far*.3)/probe-.45);
   }
-  return function shade(data:Uint8ClampedArray,y0:number){
+  return function shade(data:Uint8ClampedArray,y0:number,generated?:Uint8ClampedArray){
+    const useGenerated=view.generatedWater&&generated?.length===data.length;
     const rows=data.length/(4*w);
     let count=0;
     for(let row=0;row<rows;row++){
@@ -300,6 +309,13 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           red=mix(red,data[i],source);
           green=mix(green,data[i+1],source);
           blue=mix(blue,data[i+2],source);
+        }
+        if(useGenerated&&generated&&!view.bathymetry){
+          const confidence=generatedOceanConfidence(generated[i],generated[i+1],generated[i+2],generated[i+3]);
+          const coastal=1-smooth((dist-shelf*.6)/(shelf*3.4));
+          const guidance=Math.min(1,Math.max(Math.abs(depth),Math.abs(reef),Math.abs(magic)));
+          const amount=confidence*(.60+.25*coastal)*(1-.75*guidance)*(orbital?smooth(latitude/.17):1);
+          red=mix(red,generated[i],amount);green=mix(green,generated[i+1],amount);blue=mix(blue,generated[i+2],amount);
         }
         if(orbital&&!frame&&x===w-1&&!paint){
           // Exact closure for open-water rows, including coastal shelves.

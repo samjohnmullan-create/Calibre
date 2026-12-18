@@ -166,7 +166,7 @@ describe("High-orbit world artwork scale",()=>{
       mapScalePrompt("continent", 4000, 2048),
       orbitalTerrainPrompt("world", 40000, 2048, {compact:true}),
     ]) {
-      expect(prompt).toMatch(/satellite.*only.*palette/i);
+      expect(prompt).toMatch(/satellite.*only.*(?:environmental guidance|natural water tones)/i);
       expect(prompt).toContain("deep navy");
       expect(prompt).toContain("No surf");
       expect(prompt).toMatch(/clouds.*glints/);

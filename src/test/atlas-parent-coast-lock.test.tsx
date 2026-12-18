@@ -96,6 +96,7 @@ it("offers satellite water for existing worlds without billing, saving or changi
  expect(f.wash).not.toHaveBeenCalled();
  expect(f.generate).not.toHaveBeenCalled();
  expect(f.save).not.toHaveBeenCalled();
+ expect(f.protect.mock.calls.at(-1)?.[5]?.generatedWater).toBeUndefined();
 });
 
 it("blends only the visible parchment locally and requires review before saving",async()=>{
@@ -139,6 +140,7 @@ it("leaves satellite terrain rendering outside the parchment path",async()=>{
   fireEvent.click(button);
   await ui.findByAltText("Candidate artwork");
   expect(f.generate.mock.calls[0][0].get("brief")).toContain("orbital map");
+  expect(f.protect).toHaveBeenCalledWith("ai-phantom-land","trusted-ocean",expect.objectContaining({landmasses:[f.ring]}),undefined,false,expect.objectContaining({generatedWater:true,masks:expect.arrayContaining([expect.objectContaining({meta:expect.objectContaining({type:"shallows"})})])}));
   expect(f.wash).not.toHaveBeenCalled();
  }finally{f.world.style_ref=undefined;}
 });

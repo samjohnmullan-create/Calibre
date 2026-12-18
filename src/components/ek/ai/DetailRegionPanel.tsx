@@ -395,7 +395,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // A replacement returns to the original map's scale. A child receives
       // its own physical span and detail at the new raster resolution.
       let protectedArt=styleRef==="builtin:satellite"&&coast
-        ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,oceanView)
+        ?await preserveDetailOcean(finalUrl,preview,coast,undefined,false,{...oceanView,generatedWater:!imported})
         :await preserveDetailOcean(finalUrl,preview,coast);
       if(parchment&&coast?.landmasses?.length){
         // The guide projects river points. Recorded widths are relative to

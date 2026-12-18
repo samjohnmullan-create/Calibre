@@ -49,7 +49,7 @@ export function tokenPrompt(entry: { name: string; type: string; summary: string
     facts ? `Lore: ${facts}` : "",
     brief ? `Direction: ${brief}` : "",
     engine===TENCENT_IMAGE_MODEL?"Square artwork intended for a circular token crop. One centred subject inside the central circular safe area, simple readable silhouette clear at 32 pixels. Keep all essential details away from the corners and edges. Use a plain, subdued, unobtrusive background; no scenery, ground, frame, border, badge or drawn circle.":"One centred subject filling most of the square, simple readable silhouette that stays clear at 32 pixels, no scene, no ground, no frame, no badge, no circle background, fully transparent background.",
-    "Use the chosen token art style’s palette, linework and texture below; ignore instructions about landscape, terrain, paper backgrounds or map layout.",
+    "Use the chosen token art style’s linework and texture below; ignore instructions about landscape, terrain, paper backgrounds or map layout.",
     rulesToPrompt({ ...rules, view: "Icon seen from a natural three-quarter or side view.", texture: rules.texture.replace(/paper|parchment|vignette/gi, "") }),
     "MUST NOT contain any text, letters or numbers.",
   ].filter(Boolean).join("\n");

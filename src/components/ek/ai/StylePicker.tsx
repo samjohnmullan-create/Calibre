@@ -65,7 +65,7 @@ export function StylePicker({ projectId, value, onChange, parent, parentUrl }: {
         <SelectTrigger className="h-11"><SelectValue placeholder="Choose a style" /></SelectTrigger>
         <SelectContent>{styles.map((s) => <SelectItem key={s.ref} value={s.ref}>{s.name}{s.ref === parent?.style_ref ? " · parent's style" : ""}</SelectItem>)}</SelectContent>
       </Select>
-      {cur && <div className="flex items-center gap-1.5">{Object.values(cur.rules.palette).map((c, i) => <span key={i} className="h-4 w-4 rounded-full border" style={{ background: c }} />)}
+      {cur && <div className="flex items-center justify-end">
         <button type="button" onClick={() => edit(cur)} className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">{cur.builtin ? <><Copy className="h-3 w-3" />Duplicate & edit</> : <><Pencil className="h-3 w-3" />Edit rules</>}</button></div>}
       {parent && parentUrl && !parentHasStyle && (
         <SparkButton actions={["text"]} type="button" variant="outline" size="sm" disabled={busy} onClick={copyParent}><Wand2 className="mr-1.5 h-3.5 w-3.5" />{busy ? "Studying the map…" : `Copy ${parent.name}'s look`}</SparkButton>
@@ -76,8 +76,6 @@ export function StylePicker({ projectId, value, onChange, parent, parentUrl }: {
           {editing && R && (
             <div className="space-y-3 text-sm">
               <div className="space-y-1"><Label>Name</Label><Input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></div>
-              <div><Label>Palette</Label><div className="mt-1 grid grid-cols-5 gap-2">{(Object.keys(R.palette) as (keyof StyleRules["palette"])[]).map((k) => (
-                <label key={k} className="text-center text-xs text-muted-foreground"><input type="color" value={R.palette[k]} onChange={(e) => setR({ palette: { ...R.palette, [k]: e.target.value } })} className="h-9 w-full cursor-pointer rounded border bg-transparent" />{k}</label>))}</div></div>
               {(["linework", "terrain", "texture", "view", "notes"] as const).map((k) => (
                 <div key={k} className="space-y-1"><Label className="capitalize">{k}</Label><Textarea rows={2} value={R[k]} onChange={(e) => setR({ [k]: e.target.value })} /></div>
               ))}
