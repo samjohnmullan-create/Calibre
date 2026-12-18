@@ -27,7 +27,7 @@ type RenderBrief = {
 
 function medium({ styleRef, rules }: RenderBrief, surf: boolean) {
   if (styleRef === "builtin:satellite")
-    return "True-colour nadir photography. Fine ridges, patchy forest cover, varied soil and rock. Feather terrain into thin broken wet sand on painted coasts and render visible ocean with irregular shoals blending into deep water, within the same exact crop and registered shoreline. No bright outlines or broad yellow bands. " +
+    return "True-colour nadir photography. Fine ridges, patchy forest cover, varied soil and rock. Feather terrain into thin broken wet sand on painted coasts and render visible ocean with irregular shoals blending into deep water, within the same exact crop and registered shoreline. Let wet sand, rocks and sediment merge gradually into the shallow water; variable shore width, no uniform pale rim or hard cutout. No bright outlines or broad yellow bands. " +
       (surf ? "Resolve subtle breakers on exposed shores only." : "No waves, ripples or foam.");
   if (styleRef === "builtin:parchment")
     return "Aged parchment, crisp sepia hatching and translucent earth pigments. Blend washes along slopes, thinning trees and tapering ridges into foothills.";

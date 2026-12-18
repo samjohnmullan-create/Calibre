@@ -60,6 +60,7 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
   const qc = useQueryClient();
   const current = useSignedUrl(displayArtworkPath(map));
   const [preview, setPreview] = useState<string | null>(null);
+  const [blendShore,setBlendShore]=useState(false);
   const [loaded, setLoaded] = useState(false);
   const [before, setBefore] = useState(false);
   const [busy, setBusy] = useState("");
@@ -68,15 +69,16 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
   const blocked = disabled || !!busy || (map.visual_artwork != null && !history);
   const full = (history?.revisions.length ?? 0) >= MAX_VISUAL_REVISIONS;
 
-  async function prepare() {
+  async function prepare(blend=false) {
     if (blocked || full) return;
-    setBusy("Restoring water for preview…");
+    setBlendShore(blend);
+    setBusy(blend?"Blending the coastline…":"Restoring water for preview…");
     setError("");
     setBefore(false);
     setLoaded(false);
     try {
       await assertNoProtectedZones(map);
-      setPreview(await previewRestoredOcean(map, parent, maps));
+      setPreview(await (blend?previewRestoredOcean(map,parent,maps,true):previewRestoredOcean(map,parent,maps)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read the parent coastline.");
     } finally {
@@ -118,7 +120,7 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
       );
       setPreview(null);
       await qc.invalidateQueries({ queryKey: qk.maps(map.project_id) });
-      toast.success("Water restored. The previous artwork is in revision history.");
+      toast.success(blendShore?"Coastline blended. The previous artwork is in revision history.":"Water restored. The previous artwork is in revision history.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the water repair.");
     } finally {
@@ -138,21 +140,18 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
       {full ? (
         <p className="text-xs">Artwork revision history is full.</p>
       ) : !preview ? (
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          disabled={blocked}
-          onClick={prepare}
-        >
-          Preview restored water
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {map.style_ref==="builtin:satellite"&&<Button type="button" variant="outline" className="min-h-11" disabled={blocked} onClick={()=>void prepare(true)}>Blend coastline · free</Button>}
+          <Button type="button" variant="outline" className="min-h-11" disabled={blocked} onClick={()=>void prepare()}>
+            Preview restored water
+          </Button>
+        </div>
       ) : (
         <>
           <div className="relative">
             <img
               src={preview}
-              alt="Restored water preview"
+              alt={blendShore?"Blended coastline preview":"Restored water preview"}
               aria-hidden={before}
               className="mx-auto max-h-[48dvh] w-full object-contain"
               onLoad={() => setLoaded(true)}
@@ -193,7 +192,7 @@ function Review({ map, parent, maps, disabled }: Props & { parent: MapRow }) {
               disabled={blocked || !loaded || before}
               onClick={approve}
             >
-              Approve restored water
+              {blendShore?"Approve blended coastline":"Approve restored water"}
             </Button>
             <Button
               type="button"

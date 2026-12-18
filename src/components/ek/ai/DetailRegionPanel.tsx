@@ -243,7 +243,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     enabled:showCoast&&canPreviewCoast&&!busy&&!img,retry:false,staleTime:60_000,gcTime:60_000,
     queryFn:async()=>{
       const original=sourcePreview.data!.url;
-      const sea=await preserveDetailOcean(original,original,registeredCoast.coast,undefined,false,oceanView);
+      const sea=await preserveDetailOcean(original,original,registeredCoast.coast,undefined,false,{...oceanView,generatedWater:true,shoreOnly:true});
       return isWorld&&registeredCoast.source?applySandyCoast(sea,masks,registeredCoast.source,{
         crop:rect,spanKm:spanKm??parent.span_km,satellite:true,
       }):sea;

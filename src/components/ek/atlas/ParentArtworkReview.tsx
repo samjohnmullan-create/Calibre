@@ -141,7 +141,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
    await reviewCandidate(updated,null);
   }catch(e){setError(e instanceof Error?e.message:"Parchment preview failed.");}finally{setBusy(false);}
  }
- async function render(regenerate:boolean,repair=false,previewSatellite=false){
+ async function render(regenerate:boolean,repair=false,previewSatellite=false,blendShore=false){
   const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks,polarSettings:physical.data?.plan?.polarSettings,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
   if(busy||!blueprintReady||!maskReady||physical.isPending||physical.isError||(!repair&&chosen.length!==selected.length)||!active.data||!original.data||world&&!plan)return;
   if(regenerate&&(!childBlueprintReady||zoneBrief.length>12000||!size||!compatible||!calibrated||guide.error)||repair&&!world)return;
@@ -154,7 +154,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
    let p=await compose(!repair,!repair);
    setKind(repair?"terrain":regenerate?"regenerated":"blend");
    if(cleanWater)p={...p,updated:!regenerate&&surface
-     ?await preserveDetailOcean(p.updated,cleanWater,plan,undefined,false,surface)
+     ?await preserveDetailOcean(p.updated,cleanWater,plan,undefined,false,blendShore?{...surface,shoreOnly:true,generatedWater:true}:surface)
      :await preserveDetailOcean(p.updated,cleanWater,plan)};
    if(regenerate){
     const [w,h]=size!.split("x").map(Number);
@@ -181,7 +181,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
    }
    // The ocean lock preserves the shoreline. Add a narrow, landward
    // sandy edge only after the final resample, including for a free repair.
-   if(world&&coast&&hasSandyCoast(masks)){
+   if(world&&coast&&hasSandyCoast(masks)&&!blendShore){
      const updated=await applySandyCoast(p.updated,masks,coast,{spanKm:registeredWidth,satellite:!!surface});
      if(repair&&updated===p.updated)toast.info("No visible sand reaches the coast. Paint across the land and sea edge under Water.");
      p={...p,updated};
@@ -205,8 +205,11 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
  {world&&maskReady&&coast&&<section className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
    <h3 className="text-sm font-medium">Satellite water</h3>
    <p className="text-xs text-muted-foreground">Blend coastal shallows into the deep ocean at world scale.{hasSandyCoast(masks)?" Includes your painted beaches.":""} Review the coastline before saving.</p>
-   <Button variant="outline" className="min-h-11 w-full" disabled={busy||!plan||!active.data||!original.data||physical.isPending||physical.isError}
-     onClick={()=>void render(false,true,true)}>Preview satellite water · free</Button>
+   <div className="flex flex-wrap gap-2">
+     {satellite&&<Button variant="outline" className="min-h-11" disabled={busy||!plan||!active.data||!original.data||physical.isPending||physical.isError} onClick={()=>void render(false,true,true,true)}>Blend coastline · free</Button>}
+     <Button variant="outline" className="min-h-11" disabled={busy||!plan||!active.data||!original.data||physical.isPending||physical.isError}
+       onClick={()=>void render(false,true,true)}>Preview satellite water · free</Button>
+   </div>
  </section>}
  {world&&maskReady&&coast&&<TerrainPaintPreview {...guide}/>}
  {world&&<p className="text-xs text-muted-foreground">{maskReady?`${masks.length} saved terrain masks or compatible older footprints. Review the complete world before applying the result.`:"Reading world terrain masks…"}</p>}

@@ -18,6 +18,8 @@ export type OceanView = {
   bathymetry?: "normal" | "vivid";
   /** Retain verified-looking AI water only inside the registered ocean. */
   generatedWater?: boolean;
+  /** A local artwork touch-up: only the immediate shoreline is changed. */
+  shoreOnly?: boolean;
   masks?: readonly WorldMask[];
   /** River paths in this output frame, not the original map. */
   rivers?: readonly {pts: Pt[]}[];
@@ -162,6 +164,42 @@ export function generatedOceanConfidence(r:number,g:number,b:number,a:number) {
   return smooth((Math.min(g,b)-r-8)/22)*smooth((b-g*.7)/25)*smooth((Math.max(g,b)-28)/30);
 }
 
+// Only the narrow water-side transition needs adjacent terrain. Keep a
+// bounded halo so mobile exports do not allocate a second full image.
+export const SHORE_SAMPLE_HALO=20;
+export type ShoreSource={top:number;data:Uint8ClampedArray};
+
+/** Sample dry terrain immediately behind the shoreline, using a distance
+ * gradient rather than using colour to decide where land is located. */
+function shoreSubstrate(source:ShoreSource,w:number,h:number,d:Uint16Array,x:number,y:number,raw:number,wrap:boolean){
+  const col=(u:number)=>wrap?(u+w)%w:Math.max(0,Math.min(w-1,u));
+  const at=(u:number,v:number)=>d[Math.max(0,Math.min(h-1,v))*w+col(u)];
+  const u=at(x+1,y)-at(x-1,y),v=at(x,y+1)-at(x,y-1),len=Math.hypot(u,v);
+  if(!len)return null;
+  const reach=raw/8+1.4;
+  const X=Math.round(x-u/len*reach),Y=Math.round(y-v/len*reach);
+  const rows=source.data.length/(w*4);
+  let r=0,g=0,b=0,total=0;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+    const a=col(X+dx),q=Y+dy;
+    if(q<source.top||q>=source.top+rows||q<0||q>=h||at(a,q))continue;
+    const i=((q-source.top)*w+a)*4,red=source.data[i],green=source.data[i+1],blue=source.data[i+2];
+    // Avoid lake/river pixels or a hallucinated sea sitting on the stencil.
+    if(source.data[i+3]<250||generatedOceanConfidence(red,green,blue,255)>.25)continue;
+    const weight=1/(1+dx*dx+dy*dy);
+    r+=red*weight;g+=green*weight;b+=blue*weight;total+=weight;
+  }
+  if(!total)return null;
+  return {r:r/total,g:g/total,b:b/total};
+}
+
+/** The visible seabed melts into the water column rather than drawing a
+ * uniform beige or turquoise stroke. Width is physically bounded (with
+ * a subpixel minimum for orbital artwork), not a proportion of an island. */
+export function shoreTransition(pxKm:number){
+  return Math.min(10,Math.max(2.4,.035/Math.max(.0001,pxKm)));
+}
+
 /** Rebuild water at the final raster resolution after the geography lock.
  * Geography alone determines where sea is allowed. Optionally blend suitable
  * generated water texture into this registered ocean, never into land. */
@@ -176,6 +214,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
   const mouths=riverMouths(view.rivers,distance,w,h);
   const pxKm=span/W;
   const shelf=Math.max(1.15,shelfKm/pxKm);
+  const transitionWidth=shoreTransition(pxKm);
   const plume=Math.max(2,Math.min(.16*W,14/pxKm,shelf*1.8));
   const near=level==="wide"?0:1-smooth((Math.log10(span)-.5)/2.3);
   const wave=.056/pxKm;
@@ -191,7 +230,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
     const near=at(x+u*probe*2,y+v*probe*2),far=at(x+u*probe*5,y+v*probe*5);
     return smooth((near*.7+far*.3)/probe-.45);
   }
-  return function shade(data:Uint8ClampedArray,y0:number,generated?:Uint8ClampedArray){
+  return function shade(data:Uint8ClampedArray,y0:number,generated?:Uint8ClampedArray,shore?:ShoreSource){
     const useGenerated=view.generatedWater&&generated?.length===data.length;
     const rows=data.length/(4*w);
     let count=0;
@@ -206,6 +245,11 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         const raw=distance[y*w+x],i=(row*w+x)*4;
         if(!raw||data[i+3]<250)continue;
         if(frozen&&polarIceAt(view.polarSettings,view.crop?mix(view.crop.x0,view.crop.x1,(x+.5)/w):(x+.5)/w,worldY))continue;
+        const dist=raw*.125-.5;
+        // No changed water at all beyond the narrow shore during a free
+        // touch-up. Crossfade to the existing artwork before reaching that edge.
+        const touchup=view.shoreOnly?1-smooth((dist-transitionWidth*.75)/(transitionWidth*1.25)):1;
+        if(!touchup)continue;
         const s=(x+left)/Math.max(1,W-1);
         const a=noise(s*deepFreq,t*deepFreq+13,deepFreq);
         const b=noise(s*16+a,t*16+28,16);
@@ -215,7 +259,8 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         let red=7+drift*.48,green=33+latitude*8+drift,blue=68+latitude*10+drift*1.36;
         const tint=paint?.(x,y);
         const depth=tint?.depth??0,reef=tint?.reef??0,magic=tint?.magic??0;
-        const dist=raw*.125-.5;
+        const guidance=Math.min(1,Math.max(Math.abs(depth),Math.abs(reef),Math.abs(magic)));
+        const substrate=shore&&dist<transitionWidth*1.5&&!view.bathymetry?shoreSubstrate(shore,w,h,distance,x,y,raw,orbital&&!frame):null;
         if(dist<shelf*7||depth||reef||magic||surf&&dist<wave*5){
           const swash=noise(warp*64,v*64,64);
           const fine=noise(warp*256+swash,v*256+b);
@@ -251,9 +296,10 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           const contact=.36*smooth(1-dist/(1.55+.85*banks));
           const wash=clamp(contact+smooth(1-dist/reach)*(.27+.41*banks)*(.38+.62*clarity))
             *(1-abyss)*(orbital?latitude:1);
-          red=mix(red,151+15*detail,wash);
-          green=mix(green,191+10*detail,wash);
-          blue=mix(blue,175+6*detail,wash);
+          const waterWash=wash*(substrate ? .35 : 1);
+          red=mix(red,151+15*detail,waterWash);
+          green=mix(green,191+10*detail,waterWash);
+          blue=mix(blue,175+6*detail,waterWash);
           if(coral>0){
             const lace=coral*smooth((Math.abs(fine+detail*.45)-.12)*5);
             red+=lace*38;green+=lace*31;blue+=lace*21;
@@ -313,11 +359,33 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         if(useGenerated&&generated&&!view.bathymetry){
           const confidence=generatedOceanConfidence(generated[i],generated[i+1],generated[i+2],generated[i+3]);
           const coastal=1-smooth((dist-shelf*.6)/(shelf*3.4));
-          const guidance=Math.min(1,Math.max(Math.abs(depth),Math.abs(reef),Math.abs(magic)));
-          const amount=confidence*(.60+.25*coastal)*(1-.75*guidance)*(orbital?smooth(latitude/.17):1);
+          // Let the shoreline treatment survive the AI water blend. At
+          // the waterline there may be real wet sediment, not just blue sea.
+          const shoreBlend=substrate ? .24+.76*smooth(dist/transitionWidth) : 1;
+          const amount=confidence*(.60+.25*coastal)*shoreBlend*(1-.75*guidance)*(orbital?smooth(latitude/.17):1);
           red=mix(red,generated[i],amount);green=mix(green,generated[i+1],amount);blue=mix(blue,generated[i+2],amount);
         }
-        if(orbital&&!frame&&x===w-1&&!paint){
+        if(substrate){
+          const {r,g,b}=substrate;
+          const luma=.3*r+.59*g+.11*b;
+          const sand=smooth((r-g+9)/30)*smooth((g-b+2)/35)*smooth((luma-65)/90);
+          const warm=smooth((r-b)/42);
+          // Sand and fine sediment can extend farther underwater; rocky or
+          // vegetated banks keep a narrower, darker water contact. Tint the
+          // material by water, never copy a strip of opaque dry land.
+          const irregular=.82+.36*noise(warp*128,v*128,128);
+          const reach=transitionWidth*(.45+.85*sand)*irregular;
+          const bed=(1-smooth(dist/Math.max(1,reach)))*(.16+.25*sand);
+          const contact=.48*(1-smooth(dist/1.7));
+          const amount=(contact+(1-contact)*bed)*(1-.85*guidance)*(1-Math.max(0,-depth))*(orbital?smooth(latitude/.17):1);
+          red=mix(red,mix(luma,r,.55)*(.88+.12*warm),amount);
+          green=mix(green,mix(luma,g,.55)*.92+12,amount);
+          blue=mix(blue,mix(luma,b,.45)*.8+23,amount);
+        }
+        if(view.shoreOnly){
+          red=mix(data[i],red,touchup);green=mix(data[i+1],green,touchup);blue=mix(data[i+2],blue,touchup);
+        }
+        if(orbital&&!frame&&x===w-1&&!paint&&!view.shoreOnly){
           // Exact closure for open-water rows, including coastal shelves.
           if(distance[y*w]&&data[row*w*4+3]===255){
             red=data[row*w*4];green=data[row*w*4+1];blue=data[row*w*4+2];
