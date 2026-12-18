@@ -302,7 +302,7 @@ it("protects locked coasts while allowing brushes and the eraser", () => {
   tap(500, 250);
   expect(update).not.toHaveBeenCalled();
   click("Edit");
-  expect(queryByLabelText("Delete continent")).toBeNull();
+  expect(queryByLabelText("Delete continent")).toBeDisabled();
   expect(queryByLabelText("Coast roughness")).toBeNull();
   click("Terrain");
   click("Choose terrain");

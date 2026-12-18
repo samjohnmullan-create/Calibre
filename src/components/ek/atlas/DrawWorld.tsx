@@ -2,7 +2,7 @@ import {assertNoProtectedZones} from "@/lib/ek/atlas-blueprint-store";
 import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronUp } from "lucide-react";
+import { ChevronUp, Maximize, Minimize, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SparkButton } from "../SparkButton";
@@ -117,13 +117,15 @@ export function DrawWorld({
   const [basis, setBasis] = useState(() => drawingBasis(features));
   const [draft, setDraft] = useState(false);
   const [options, setOptions] = useState(false);
+  const [renderOpen, setRenderOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [interpretation, setInterpretation] = useState<TerrainInterpretation>("natural");
   const [model, setModel] = useState("");
   const [quality,setQuality]=useState<RenderQuality>(DEFAULT_RENDER_QUALITY);
   const [minimized,setMinimized]=useState(false);
   function minimize(value:boolean){setMinimized(value);onMinimizedChange?.(value);}
   const artist = model ? landModels.find(m => m.id === model) : landModels[0];
-  useEffect(() => setOptions(false), [selected]);
+  useEffect(() => { setOptions(false); setRenderOpen(false); }, [selected]);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState("");
   const [preview, setPreview] = useState<string | null>(null),
@@ -269,10 +271,11 @@ export function DrawWorld({
       }}
     >
       <DialogContent
-        className="flex h-[99dvh] min-h-0 w-screen max-w-none flex-col gap-0 overflow-hidden p-0"
-        style={{ maxWidth: "100vw", width: "100vw", maxHeight: "100dvh", padding: 0 }}
+        className="atlas-draw-dialog flex min-h-0 w-screen max-w-none flex-col gap-0 overflow-hidden p-0"
+        style={{ maxWidth: "100vw", width: "100vw", height: "100dvh", maxHeight: "100dvh", padding: 0, paddingTop: "env(safe-area-inset-top, 0px)" }}
+        onEscapeKeyDown={event => { if (options || renderOpen) {event.preventDefault();setOptions(false);setRenderOpen(false);} }}
       >
-        <header className="flex min-h-14 flex-wrap items-center gap-1 border-b py-1 pl-3 pr-12">
+        <header className="atlas-draw-header flex shrink-0 min-w-0 items-center gap-1 border-b py-1 pl-2 pr-10">
           <DialogTitle className="mr-auto min-w-0 flex-1 truncate text-base">
             {preview ? "Review terrain" : map.name}
           </DialogTitle>
@@ -280,10 +283,11 @@ export function DrawWorld({
             Paint continents, add terrain and review each landmass before applying it.
           </DialogDescription>
           {busy.startsWith("Rendering ")&&<Button size="sm" variant="outline" className="min-h-10" onClick={()=>minimize(true)}>Minimise render</Button>}
-          {!preview && active && onSculpt && (
+          {!preview && <Button type="button" variant="ghost" size="icon" className="size-10 shrink-0" aria-label={focusMode ? "Exit full screen drawing" : "Full screen drawing"} title={focusMode ? "Exit full screen drawing" : "Full screen drawing"} aria-pressed={focusMode} onClick={() => {setFocusMode(v => !v);setOptions(false);setRenderOpen(false);}}>{focusMode ? <Minimize /> : <Maximize />}</Button>}
+          {!preview && !focusMode && active && onSculpt && (
             <Button
               size="sm"
-              className="min-h-10 px-2"
+              className="min-h-10 shrink-0 px-2"
               variant="secondary"
               disabled={disabled || invalid}
               onClick={() => void run("sculpt")}
@@ -294,7 +298,7 @@ export function DrawWorld({
           {!preview && (
             <Button
               size="sm"
-              className="min-h-10"
+              className="min-h-10 shrink-0 px-2"
               variant="outline"
               disabled={disabled || invalid}
               onClick={() => void run("save")}
@@ -304,7 +308,7 @@ export function DrawWorld({
           )}
         </header>
         {(changed || invalid || error || full) && (
-          <p role="alert" className="bg-destructive/10 px-3 py-2 text-sm">
+          <p role="alert" className="max-h-[15dvh] shrink-0 overflow-y-auto bg-destructive/10 px-3 py-2 text-xs">
             {changed
               ? "Artwork changed. Reopen this map before drawing."
               : invalid
@@ -313,7 +317,7 @@ export function DrawWorld({
           </p>
         )}
         {busy && (
-          <div role="status" className="bg-primary/10 p-2 text-center text-sm">
+          <div role="status" className="shrink-0 bg-primary/10 p-1 text-center text-xs">
             {busy}
           </div>
         )}
@@ -348,9 +352,10 @@ export function DrawWorld({
             restoredWater={<RestoredWater previous={previous} current={lands} originalUrl={originalUrl} />}
             disabled={!!busy || changed || invalid}
             onDraft={setDraft}
+            focusMode={focusMode}
           />
         )}
-        <footer className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-1.5 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs">
+        <footer className={preview ? "relative flex shrink-0 flex-wrap items-center gap-1.5 border-t p-2 text-xs" : "atlas-draw-footer"} hidden={focusMode && !preview}>
           {preview ? (
             <>
               <span className="mr-auto">
@@ -373,13 +378,30 @@ export function DrawWorld({
           ) : active ? (
             <>
               <input
-                className="h-10 w-28 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
+                className="h-10 w-0 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
                 aria-label="Continent name"
                 maxLength={120}
                 value={active.name}
                 disabled={disabled}
                 onChange={(e) => edit({ name: e.target.value })}
               />
+              <Button
+                size="sm"
+                variant="secondary"
+                className="min-h-10 shrink-0 gap-1 px-2"
+                aria-expanded={options}
+                aria-controls="land-options"
+                disabled={disabled}
+                onClick={() => {setOptions(!options);setRenderOpen(false);}}
+              >
+                Lore &amp; details <ChevronUp className={options ? "rotate-180" : ""} />
+              </Button>
+              <div
+                id="land-options"
+                className="atlas-draw-sheet"
+                hidden={!options}
+              >
+                <div className="flex w-full items-center justify-between gap-2"><strong>Lore &amp; details</strong><Button size="sm" variant="ghost" onClick={() => setOptions(false)}>Close details</Button></div>
               <Button
                 size="sm"
                 className="min-h-10 px-2"
@@ -389,24 +411,6 @@ export function DrawWorld({
               >
                 Divide land
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="min-h-10 gap-1 px-2 lg:hidden"
-                aria-expanded={options}
-                aria-controls="land-options"
-                disabled={disabled}
-                onClick={() => setOptions(!options)}
-              >
-                Lore &amp; details <ChevronUp className={options ? "rotate-180" : ""} />
-              </Button>
-              <div
-                id="land-options"
-                className={
-                  (options ? "flex" : "hidden") +
-                  " absolute bottom-full inset-x-0 z-10 max-h-[60dvh] flex-wrap items-center gap-2 overflow-y-auto border-t bg-background p-3 shadow-lg lg:static lg:flex lg:flex-1 lg:basis-auto lg:border-0 lg:p-0 lg:shadow-none"
-                }
-              >
                 <select
                   aria-label="Link continent lore"
                   className="h-10 w-32 min-w-0 flex-1 rounded border bg-background px-2 text-sm"
@@ -441,7 +445,9 @@ export function DrawWorld({
                     "Redrawing replaces this continent’s painted details. Its pins stay saved."}
                 </span>
               </div>
-              <div className="flex w-full flex-wrap items-center gap-2 border-t pt-2 lg:w-auto lg:border-0 lg:pt-0">
+              <Button size="sm" variant="secondary" className="min-h-10 shrink-0 gap-1 px-2" aria-expanded={renderOpen} aria-controls="land-render-options" disabled={disabled || invalid || !imageUrl || full} onClick={() => {setRenderOpen(!renderOpen);setOptions(false);}}><SlidersHorizontal /> Render</Button>
+              <div id="land-render-options" className="atlas-draw-sheet" hidden={!renderOpen}>
+                <div className="flex w-full items-center justify-between gap-2"><strong>Render settings</strong><Button size="sm" variant="ghost" onClick={() => setRenderOpen(false)}>Close render settings</Button></div>
                 <div className="min-w-0 basis-full sm:min-w-44 sm:flex-1">
                   <RenderModelPicker
                     kind="draw-land"
@@ -471,7 +477,7 @@ export function DrawWorld({
                   className="min-h-10"
                   actions={mapCoinActions(renderRequestSize(artist?.id,ATLAS_FINAL_GPT_SIZE,quality))}
                   disabled={disabled || invalid || !imageUrl || full}
-                  onClick={() => void run("render")}
+                  onClick={() => {setRenderOpen(false);void run("render");}}
                 >
                   {retained.has(active.id) ? "Re-render land" : "Render terrain"}
                 </SparkButton>

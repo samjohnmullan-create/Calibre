@@ -130,7 +130,13 @@ function setup(draw = true) {
     send("up", 100, 100);
     fireEvent.change(ui.getByLabelText("Continent name"), { target: { value: "Aster" } });
   }
-  const click = (name: string) => fireEvent.click(ui.getByRole("button", { name }));
+  const click = (name: string) => {
+    if (name === "Render terrain" && ui.getByRole("button", {name:"Render"}).getAttribute("aria-expanded")==="false")
+      fireEvent.click(ui.getByRole("button", {name:"Render"}));
+    if (name === "Divide land" && ui.getByRole("button", {name:"Lore & details"}).getAttribute("aria-expanded")==="false")
+      fireEvent.click(ui.getByRole("button", {name:"Lore & details"}));
+    return fireEvent.click(ui.getByRole("button", { name, exact:true }));
+  };
   return { ...ui, click, close, borders, send };
 }
 it("saves a stamped island and extended land in one batch, then reopens with Land active", async () => {
@@ -227,7 +233,7 @@ it("keeps render visible outside the compact lore panel without losing the drawi
   const ui = setup();
   const toggle = ui.getByRole("button", { name: "Lore & details" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
-  const renderButton = ui.getByRole("button", { name: "Render terrain" });
+  const renderButton = ui.getByRole("button", { name: "Render", exact:true });
   expect(renderButton.closest("#land-options")).toBeNull();
   expect(renderButton).toBeEnabled();
   fireEvent.click(toggle);
@@ -241,6 +247,7 @@ it("keeps render visible outside the compact lore panel without losing the drawi
 
 it("lets the author opt into precise painting before starting a paid render", async () => {
   const ui = setup();
+  ui.click("Render");
   const choice = ui.getByLabelText("Terrain interpretation");
   expect(choice).toHaveValue("natural");
   fireEvent.change(choice, { target: { value: "precise" } });
@@ -253,6 +260,7 @@ it("lets the author opt into precise painting before starting a paid render", as
 
 it("keeps the model picker beside Render and only requests the chosen artist on explicit render", async () => {
   const ui = setup();
+  ui.click("Render");
   const picker = ui.getByRole("combobox", { name: "Render model" });
   expect(picker.closest("#land-options")).toBeNull();
   expect(picker).toHaveValue(ATLAS_FINAL_GPT);
@@ -267,6 +275,7 @@ it("keeps the model picker beside Render and only requests the chosen artist on 
     expect.objectContaining({ renderModel: ATLAS_FINAL_SEEDREAM_45 }),
   );
   ui.click("Discard preview");
+  ui.click("Render");
   expect(ui.getByLabelText("Render model")).toHaveValue(ATLAS_FINAL_SEEDREAM_45);
   expect(db.render).toHaveBeenCalledOnce();
   expect(db.apply).not.toHaveBeenCalled();
@@ -328,6 +337,7 @@ it("lets a GPT draft render continue while the terrain dialog is minimised",asyn
  let finish!:(value:string)=>void;
  db.render.mockImplementationOnce(()=>new Promise<string>(resolve=>{finish=resolve;}));
  const ui=setup();
+ ui.click("Render");
  fireEvent.change(ui.getByLabelText("GPT render quality"),{target:{value:"draft"}});
  ui.click("Render terrain");
  await ui.findByRole("button",{name:"Minimise render"});
@@ -339,4 +349,21 @@ it("lets a GPT draft render continue while the terrain dialog is minimised",asyn
  ui.click("Return to terrain render");
  expect(await ui.findByAltText("Proposed terrain for Aster")).toBeInTheDocument();
  expect(db.apply).not.toHaveBeenCalled();
+});
+
+it("starts with both sheets closed, preserves the drawing in focus mode, and confirms removal", () => {
+  const ui = setup();
+  expect(ui.getByRole("button", {name:"Render",exact:true})).toHaveAttribute("aria-expanded","false");
+  expect(ui.getByRole("button", {name:"Lore & details"})).toHaveAttribute("aria-expanded","false");
+  const canvas = ui.getByRole("application");
+  ui.click("Full screen drawing");
+  expect(ui.getByRole("application")).toBe(canvas);
+  ui.click("Exit full screen drawing");
+  expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  ui.click("Delete continent");
+  expect(ui.queryByLabelText("Continent name")).toBeNull();
+  ui.click("Undo");
+  expect(ui.getByLabelText("Continent name")).toHaveValue("Aster");
+  expect(db.render).not.toHaveBeenCalled();
 });

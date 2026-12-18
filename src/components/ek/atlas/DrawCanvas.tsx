@@ -23,6 +23,7 @@ import {
   Pentagon,
   Plus,
   Redo2,
+  Settings2,
   Trash2,
   Undo2,
   VectorSquare,
@@ -81,6 +82,7 @@ type Props = {
   disabled: boolean;
   relief?: ReactNode;
   onDraft?: (active: boolean) => void;
+  focusMode?: boolean;
 };
 const tools = [
   ["land", "Land", MountainSnow],
@@ -223,6 +225,7 @@ export function DrawCanvas({
   disabled,
   relief,
   onDraft,
+  focusMode = false,
 }: Props) {
   const stage = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -230,6 +233,8 @@ export function DrawCanvas({
   const [size, setSize] = useState({ w: 1, h: 1 }),
     [view, setView] = useState<View>(centered);
   const [tool, setTool] = useState<Tool>(!coastOnly && startPainting && lands.length ? "paint" : "land");
+  const [brushOpen, setBrushOpen] = useState(false);
+  useEffect(() => { if (focusMode) setBrushOpen(false); }, [focusMode]);
   const [landBrush, setLandBrush] = useState<LandBrush>("coast");
   const [landSize, setLandSize] = useState(14);
   const [material, setMaterial] = useState<Material>("mountain"),
@@ -364,7 +369,17 @@ export function DrawCanvas({
   }, [cancelGesture]);
   useLayoutEffect(() => {
     const el = stage.current!;
-    const resize = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    let initial = true;
+    const resize = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      setSize({ w, h });
+      if (initial && w > 0 && h > 0) {
+        initial = false;
+        // A 2:1 world fitted to a portrait phone is only a narrow strip.
+        // Start with a useful working zoom; Fit world still shows the entire map.
+        if (w < 600 && h > w) setView({ ...centered, k: Math.min(2.5, Math.max(1, h * 1.4 / Math.max(1, w - 12))) });
+      }
+    };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(el);
@@ -705,6 +720,7 @@ export function DrawCanvas({
     : outline && tool !== "points" ? "Land " + drawingExtent(outline, spanKm)
     : ""
   );
+  const controlsOpen = brushOpen || !!polygon.length || !!amount;
   const pointHistory = tool === "points" && !!(polygon.length || undone.length);
   const canUndo =
     amount > 0 || (pointHistory ? !!polygon.length : previous && canApply(previous.before));
@@ -714,7 +730,7 @@ export function DrawCanvas({
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto"
+      className="atlas-draw-workspace relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
       onKeyDown={(e) => {
         if (disabled) return;
         if (e.key === "Escape" && (pending || active.current)) {
@@ -733,7 +749,7 @@ export function DrawCanvas({
       <div
         role="group"
         aria-label="Drawing tools"
-        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b bg-background px-1 py-1"
+        className="atlas-draw-toolrail"
       >
         {tools.filter(([id])=>!coastOnly||id!=="paint").map(([id, name, Icon]) => (
           <Button
@@ -745,16 +761,20 @@ export function DrawCanvas({
             disabled={disabled || pending || (!lands.length && (id === "paint" || id === "edit"))}
             variant={tool === id ? "secondary" : "ghost"}
             className={cn(
-              "h-11 min-w-11 shrink-0 flex-col gap-1 px-1 text-[10px] sm:flex-row sm:px-3 sm:text-xs",
+              "atlas-draw-tool h-10 min-w-10 shrink-0 gap-1 px-2 text-xs",
               tool === id && "text-primary ring-1 ring-inset ring-primary/60",
             )}
             onClick={() => changeTool(id)}
           >
             <Icon />
-            {name}
+            <span className="atlas-draw-tool-label">{name}</span>
           </Button>
         ))}
-        <div className="ml-auto flex shrink-0 border-l pl-1">
+        <Button type="button" size="icon" variant={controlsOpen ? "secondary" : "ghost"} className="size-10 shrink-0" aria-label="Brush settings" title="Brush settings" aria-expanded={controlsOpen} aria-controls="atlas-draw-brush-panel" onClick={() => setBrushOpen(!brushOpen)}><Settings2 /></Button>
+        {land && <Button type="button" size="icon" variant="ghost" aria-label="Delete continent" title={protectedCoast ? "Resolve political boundaries first" : retained(land.id) ? "Rendered continents can be reshaped, not removed" : "Remove continent"} className="size-10 shrink-0 text-destructive" disabled={disabled || pending || protectedCoast || retained(land.id)} onClick={() => {
+          if (window.confirm("Remove " + land.name + " and its terrain from the drawing? Linked lore will stay.")) commit(land, null);
+        }}><Trash2 /></Button>}
+        <div className="atlas-draw-history flex shrink-0 gap-0.5">
           <Button
             type="button"
             title="Undo"
@@ -781,6 +801,172 @@ export function DrawCanvas({
           </Button>
         </div>
       </div>
+      <div
+        ref={stage}
+        role="application"
+        aria-label="World drawing canvas"
+        tabIndex={0}
+        className={cn(
+          "atlas-draw-surface relative min-h-0 min-w-0 flex-1 touch-none select-none overflow-hidden bg-canvas focus-visible:ring-1 focus-visible:ring-primary",
+          tool === "pan" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair",
+        )}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerLeave={() => setHover(null)}
+        onPointerCancel={cancelGesture}
+        onLostPointerCapture={(e) => {
+          if (pointers.current.has(e.pointerId)) cancelGesture();
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div
+          className="pointer-events-none absolute overflow-hidden shadow-md"
+          style={{
+            width: w,
+            height: h,
+            left,
+            top,
+            background: "linear-gradient(#255675,#32849d,#255675)",
+          }}
+        >
+          {imageUrl && (
+            <img src={imageUrl} alt="" draggable={false} className="absolute inset-0 size-full" />
+          )}
+          {restoredWater}
+          <canvas
+            ref={canvas}
+            hidden={eraseOverArt}
+            width={2000}
+            height={1000}
+            className="absolute inset-0 size-full"
+            aria-hidden
+          />
+          {paintingLand && <LandPreview stroke={paintingLand} textures={textures} />}
+          {tool === "paint" && (
+            <canvas
+              ref={preview}
+              width={2000}
+              height={1000}
+              hidden={!painting}
+              className="absolute inset-0 size-full"
+              aria-hidden
+            />
+          )}
+          {relief}
+          <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
+            {scale && <PaintGridLines width={2000} height={1000} grid={scale} />}
+            {lands.map((item) => {
+              const focus = item.id === selected;
+              const ring = focus
+                ? gesture?.kind === "vertex"
+                  ? gesture.ring
+                  : (draftRing ?? item.ring)
+                : item.ring;
+              // Thin dense handles at overview zoom without simplifying the stored coast.
+              const handles = focus && tool === "edit" && !protectedCoast && !draftRing;
+              let last: Pt | undefined;
+              return (
+                <g key={item.id}>
+                  <polygon
+                    points={path(ring)}
+                    fill={focus && draftRing ? "#f5ce835c" : "none"}
+                    stroke={focus ? "#ffe595" : "#332d24"}
+                    strokeWidth={focus ? 2 : 1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {handles &&
+                    ring.map((p, i) => {
+                      if (i !== vertex && last && pixels(p, last) < 14) return null;
+                      last = p;
+                      return (
+                        <circle
+                          key={i}
+                          cx={p[0] * 2000}
+                          cy={p[1] * 1000}
+                          r={((i === vertex ? 6 : 3.5) * 1000) / h}
+                          fill={i === vertex ? "#ffaf44" : "white"}
+                          stroke="#4b3117"
+                          strokeWidth={1.3}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      );
+                    })}
+                </g>
+              );
+            })}
+
+            {brushCursor && (
+              <polygon
+                points={path(brushCursor)}
+                fill={water ? "#2b86a757" : "#ffeba34a"}
+                stroke="white"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {!!sketch.length && (
+              <g>
+                <polygon
+                  points={path(sketch)}
+                  fill="#fed79c77"
+                  stroke="#ffeeae"
+                  strokeDasharray="5 4"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {tool === "points" &&
+                  sketch.map(([x, y], i) => (
+                    <circle
+                      key={i}
+                      cx={x * 2000}
+                      cy={y * 1000}
+                      r={((i ? 4 : 7) * 1000) / h}
+                      fill={i ? "white" : "#ffd386"}
+                      stroke="#3f3227"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+              </g>
+            )}
+            {hover && tool === "paint" && (
+              <>
+                {feather > 0 && feather < 100 && (brushTip !== "scatter" || erasing) && (
+                  <circle
+                    cx={hover[0] * 2000}
+                    cy={hover[1] * 1000}
+                    r={width * 5 * (1 - feather / 100)}
+                    fill="none"
+                    stroke="white"
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.8}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <circle
+                  cx={hover[0] * 2000}
+                  cy={hover[1] * 1000}
+                  r={width * 5}
+                  fill="none"
+                  stroke="white"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </>
+            )}
+          </svg>
+        </div>
+        {scale && (
+          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-popover/90 px-2 py-1 text-[11px] tabular-nums shadow">
+            <p>{calibrated ? "Square " + scale.label + " · equator" : "Square side · " + scale.sideKm + "% of map width"}</p>
+            {extent && <p className="font-medium">{extent}</p>}
+          </div>
+        )}
+      </div>
+      <div id="atlas-draw-brush-panel" className="atlas-draw-brush-panel" data-open={controlsOpen}>
+        <div className="flex items-center justify-between gap-1 px-2">
+          <span className="text-xs font-medium">Tool options</span>
+          <Button type="button" size="icon" variant="ghost" aria-label="Close brush settings" disabled={!!polygon.length || !!amount} onClick={() => setBrushOpen(false)}><X /></Button>
+        </div>
       {tool === "land" && (
         <div
           role="group"
@@ -956,175 +1142,9 @@ export function DrawCanvas({
           </Button>
         </div>
       )}
-      <div
-        ref={stage}
-        role="application"
-        aria-label="World drawing canvas"
-        tabIndex={0}
-        className={cn(
-          "relative min-h-24 flex-1 touch-none select-none overflow-hidden bg-canvas focus-visible:ring-1 focus-visible:ring-primary",
-          tool === "pan" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair",
-        )}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerLeave={() => setHover(null)}
-        onPointerCancel={cancelGesture}
-        onLostPointerCapture={(e) => {
-          if (pointers.current.has(e.pointerId)) cancelGesture();
-        }}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <div
-          className="pointer-events-none absolute overflow-hidden shadow-md"
-          style={{
-            width: w,
-            height: h,
-            left,
-            top,
-            background: "linear-gradient(#255675,#32849d,#255675)",
-          }}
-        >
-          {imageUrl && (
-            <img src={imageUrl} alt="" draggable={false} className="absolute inset-0 size-full" />
-          )}
-          {restoredWater}
-          <canvas
-            ref={canvas}
-            hidden={eraseOverArt}
-            width={2000}
-            height={1000}
-            className="absolute inset-0 size-full"
-            aria-hidden
-          />
-          {paintingLand && <LandPreview stroke={paintingLand} textures={textures} />}
-          {tool === "paint" && (
-            <canvas
-              ref={preview}
-              width={2000}
-              height={1000}
-              hidden={!painting}
-              className="absolute inset-0 size-full"
-              aria-hidden
-            />
-          )}
-          {relief}
-          <svg className="absolute inset-0 size-full" viewBox="0 0 2000 1000" aria-hidden>
-            {scale && <PaintGridLines width={2000} height={1000} grid={scale} />}
-            {lands.map((item) => {
-              const focus = item.id === selected;
-              const ring = focus
-                ? gesture?.kind === "vertex"
-                  ? gesture.ring
-                  : (draftRing ?? item.ring)
-                : item.ring;
-              // Thin dense handles at overview zoom without simplifying the stored coast.
-              const handles = focus && tool === "edit" && !protectedCoast && !draftRing;
-              let last: Pt | undefined;
-              return (
-                <g key={item.id}>
-                  <polygon
-                    points={path(ring)}
-                    fill={focus && draftRing ? "#f5ce835c" : "none"}
-                    stroke={focus ? "#ffe595" : "#332d24"}
-                    strokeWidth={focus ? 2 : 1}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  {handles &&
-                    ring.map((p, i) => {
-                      if (i !== vertex && last && pixels(p, last) < 14) return null;
-                      last = p;
-                      return (
-                        <circle
-                          key={i}
-                          cx={p[0] * 2000}
-                          cy={p[1] * 1000}
-                          r={((i === vertex ? 6 : 3.5) * 1000) / h}
-                          fill={i === vertex ? "#ffaf44" : "white"}
-                          stroke="#4b3117"
-                          strokeWidth={1.3}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      );
-                    })}
-                </g>
-              );
-            })}
-
-            {brushCursor && (
-              <polygon
-                points={path(brushCursor)}
-                fill={water ? "#2b86a757" : "#ffeba34a"}
-                stroke="white"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {!!sketch.length && (
-              <g>
-                <polygon
-                  points={path(sketch)}
-                  fill="#fed79c77"
-                  stroke="#ffeeae"
-                  strokeDasharray="5 4"
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
-                />
-                {tool === "points" &&
-                  sketch.map(([x, y], i) => (
-                    <circle
-                      key={i}
-                      cx={x * 2000}
-                      cy={y * 1000}
-                      r={((i ? 4 : 7) * 1000) / h}
-                      fill={i ? "white" : "#ffd386"}
-                      stroke="#3f3227"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  ))}
-              </g>
-            )}
-            {hover && tool === "paint" && (
-              <>
-                {feather > 0 && feather < 100 && (brushTip !== "scatter" || erasing) && (
-                  <circle
-                    cx={hover[0] * 2000}
-                    cy={hover[1] * 1000}
-                    r={width * 5 * (1 - feather / 100)}
-                    fill="none"
-                    stroke="white"
-                    strokeDasharray="3 3"
-                    strokeOpacity={0.8}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-                <circle
-                  cx={hover[0] * 2000}
-                  cy={hover[1] * 1000}
-                  r={width * 5}
-                  fill="none"
-                  stroke="white"
-                  vectorEffect="non-scaling-stroke"
-                />
-              </>
-            )}
-          </svg>
-        </div>
-        {scale && (
-          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-popover/90 px-2 py-1 text-[11px] tabular-nums shadow">
-            <p>{calibrated ? "Square " + scale.label + " · equator" : "Square side · " + scale.sideKm + "% of map width"}</p>
-            {extent && <p className="font-medium">{extent}</p>}
-          </div>
-        )}
-      </div>
-      <div
-        className={cn(
-          "flex shrink-0 flex-col gap-1 border-t px-2 py-1",
-          tool === "land" && "sm:flex-row sm:items-center sm:justify-between sm:gap-4",
-        )}
-      >
+      <div className="flex flex-col gap-1 px-2 py-1">
         {tool === "land" && (
-          <label className="flex min-h-10 w-full max-w-lg items-center gap-3 text-xs sm:w-2/5">
+          <label className="flex min-h-10 w-full items-center gap-3 text-xs">
             <span className="shrink-0 font-medium">Brush size</span>
             <input
               type="range"
@@ -1271,27 +1291,7 @@ export function DrawCanvas({
                           <X />
                         </Button>
                       </>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="icon"
-                        aria-label="Delete continent"
-                        title={retained(land.id) ? "Rendered continents can be reshaped" : "Delete continent"}
-                        className="size-10 shrink-0 text-destructive"
-                        variant="ghost"
-                        disabled={disabled || shaping || retained(land.id)}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              "Remove " + land.name + " and its terrain from the drawing?",
-                            )
-                          )
-                            commit(land, null);
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                    )}
+                    ) : null}
                   </>
                 )}
               </>
@@ -1322,17 +1322,20 @@ export function DrawCanvas({
             )}
           </div>
         )}
+      </div>
+      </div>
+      <div className="atlas-draw-viewbar">
         <div className="flex items-center justify-between gap-1">
           <p
             className={cn(
-              "min-w-0 text-xs",
+              "min-w-0 text-xs atlas-draw-status",
               message ? "text-destructive" : "text-muted-foreground",
             )}
             role={message ? "alert" : "status"}
           >
             {message || status}
           </p>
-          <div className="flex shrink-0">
+          <div className="atlas-draw-zoom flex shrink-0">
             <Button
               variant="ghost"
               type="button"

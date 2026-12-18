@@ -28,7 +28,7 @@ import { SparkIcon as Sparkles } from "@/components/ek/SparkIcon";
 import { featuresQuery, layersQuery, loreIndexQuery, mapsQuery, relationshipsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpLeft, ChevronDown, Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, ChevronRight, Check, X, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
+import { ArrowUpLeft, ChevronDown, Globe2, Mountain, Route as RouteIcon, MousePointer2, MapPin, Hexagon, Spline, Type, PenTool, Undo2, Redo2, Layers, Settings2, Plus, Minus, Maximize, Minimize, ChevronRight, Check, X, CalendarRange, Eye, PencilRuler, ScanSearch, Map as MapIcon, Scissors } from "lucide-react";
 import { ROUTE_TYPES, routeStroke, routeType } from "@/lib/ek/routes";
 import { splitPolygon } from "@/lib/ek/landmass";
 import {placeAtlasAreaLabels} from "@/lib/ek/atlas-area-labels";
@@ -255,6 +255,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [newLoreType, setNewLoreType] = useState<string | null>(null);
   const [group, setGroup] = useState<Group>(terrain ? "terrain" : "select");
   const [commandsOpen, setCommandsOpen] = useState(!!terrain);
+  const [mapFocusMode,setMapFocusMode]=useState(false);
   const [contentNavigation, setContentNavigation] = useState(initialContentNavigation);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const previousContext = useRef<{ group: Group; open: boolean; preset: string | null } | null>(null);
@@ -1463,13 +1464,14 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const layerPanelProps={projectId,layers,items:personalItems,hidden:personalHidden,onVisibility:selectPersonalLayers,disabled:taskBlocked||layersLoading||layersError,viewLabel:lens.label,fogActive:fogOn};
   return (
     <TooltipProvider delayDuration={300}>
-      <div className={cn("atlas-v2 relative isolate flex h-full min-h-0 flex-col overflow-hidden",inspectorVisible&&"atlas-inspecting")}>
+      <div className={cn("atlas-v2 relative isolate flex h-full min-h-0 flex-col overflow-hidden",inspectorVisible&&"atlas-inspecting",mapFocusMode&&"atlas-focus-mode")}>
         {/* top bar */}
         <div inert={sculpting?true:undefined} className="atlas-v2-header relative z-40 flex shrink-0 min-w-0 items-center gap-1 border-b px-2 py-1.5 md:gap-2">
           {parent&&<Button variant="ghost" size="icon" title={"Back to "+parent.name} aria-label={"Back to "+parent.name} className="size-11 shrink-0" disabled={workspaceBlocked||animating||sculpting||!!zoneTool} onClick={toParent}><ArrowUpLeft className="size-5"/></Button>}
           <Popover><PopoverTrigger asChild><Button variant="ghost" title="Map hierarchy" aria-label={"Map hierarchy · "+map.name} className="h-11 min-w-0 flex-1 justify-between gap-1 px-2"><MapIcon className="h-4 w-4 shrink-0"/><span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-semibold">{map.name}</span><span className="block truncate text-[10px] font-normal text-muted-foreground">{globeOpen?"Globe":map.scale==="world"?"Flat map":map.scale}{year!==null?" · "+formatYear(year,mapCal):""}</span></span><ChevronDown className="h-3 w-3 shrink-0"/></Button></PopoverTrigger><PopoverContent align="start" className="w-72 max-w-[calc(100vw-1rem)] max-h-[70dvh] overflow-y-auto space-y-2"><p className="eyebrow">Map hierarchy</p>{canDesign&&!fogOn&&<Button variant="secondary" className="w-full min-h-11" disabled={designBlocked} onClick={()=>{setCommandsOpen(false);setRenderManagerOpen(true);}}>Render manager</Button>}<Button asChild variant="outline" className="min-h-11 w-full justify-start"><Link to="/p/$projectId/atlas" params={{projectId}} onClick={e=>{if(workspaceBlocked&&!window.confirm("Leave current map drafts?"))e.preventDefault();}}>All maps</Link></Button><p className="text-xs text-muted-foreground">Open a parent or child map without returning to the catalog.</p>{chain.slice(0,-1).map(m=><Button key={m.id} variant="ghost" className="w-full justify-start truncate" disabled={workspaceBlocked||animating||sculpting} onClick={()=>{if(workspaceBlocked)return;void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:m.id},search:{flat:true,year:destinationYear(m)}});}}>{m.name}</Button>)}<p className="font-medium text-sm">{map.name}{parent?" · "+map.calibration_status:""}</p>{mapView.grid&&parent&&coverageRef&&<p className="text-xs text-muted-foreground">Covers squares {coverageRef} of {parent.name}</p>}{!fogOn&&childrenOf(maps,map.id).filter(m=>!m.lore_entry_id||featureAtDate({lore_entry_id:m.lore_entry_id})).map(m=><Button key={m.id} variant="outline" className="w-full justify-start truncate" onClick={()=>{if((elev.drafts.elevation||elev.drafts.water||draft.length||editGeom)&&!window.confirm("Leave unsaved map drafts?"))return;enter(m);}}>{m.name} · {m.scale}</Button>)}</PopoverContent></Popover>
           {isWorldMap&&<Button type="button" size="icon" variant="ghost" aria-label={globeOpen?"Switch to flat map":"Switch to globe"} title={globeOpen?"Flat map":"Globe"} aria-pressed={globeOpen} disabled={workspaceBlocked} className="size-11 shrink-0" onClick={toggleGlobe}>{globeOpen?<MapIcon className="size-5"/>:<Globe2 className="size-5"/>}</Button>}
 
+          <Button type="button" size="icon" variant="ghost" aria-label={mapFocusMode?"Exit full screen map":"Full screen map"} title={mapFocusMode?"Exit full screen map":"Full screen map"} aria-pressed={mapFocusMode} className="size-10 shrink-0" onClick={()=>{setMapFocusMode(v=>!v);setCommandsOpen(false);setInspectorCollapsed(true);}}>{mapFocusMode?<Minimize className="size-4"/>:<Maximize className="size-4"/>}</Button>
           <Popover>
             <PopoverTrigger asChild><Button variant="ghost" size="icon" disabled={workspaceBlocked} aria-label="Era" className={cn("h-11 w-11 shrink-0 shadow-panel", year !== null && "ring-1 ring-primary")}><CalendarRange className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent align="end" className="w-72">
@@ -1509,7 +1511,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </Popover>
         </div>
 
-        {!sculpting&&!fogOn&&<div className="flex shrink-0 min-w-0 items-center gap-1 border-b bg-card px-2 py-0.5">
+        {!sculpting&&!fogOn&&<div className="atlas-area-strip flex shrink-0 min-w-0 items-center gap-1 border-b bg-card px-2 py-0.5">
           <Button size="sm" variant="outline" className="min-h-9 shrink-0" disabled={!areaNavigationReady||tool!=="select"} onClick={()=>setAreaBrowserOpen(true)}><MapPin className="size-4"/>Areas</Button>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{activeArea?.name??(parent?parent.name+" / "+map.name:"Tap a geographic area to open or render it")}</span>
           {globeOpen&&<Button variant="ghost" size="sm" className="min-h-9 shrink-0" disabled={workspaceBlocked} onClick={()=>chooseGlobePanel("journey")}>Ruler</Button>}
