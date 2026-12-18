@@ -50,7 +50,7 @@ export function paintInstructions(paint:ReturnType<typeof registeredPaint>,facts
  }
  return [
   inset?"Reference 3 is current terrain paint inside the white stencil. It supersedes old materials in reference 1.":
-   artworkFirst?"Reference 1 is aligned prior satellite artwork: match its photographic surface, fine detail and geographic frame. Reference 2 is current terrain paint, a placement diagram only. Use its positions and extents to update the real terrain, never its flat surfaces or literal swatches. The current paint determines terrain type, not the output colours.":
+   artworkFirst?"Reference 1 is aligned prior satellite artwork: keep its geographic frame and natural detail; replace any stylized or schematic surfaces with real satellite detail. Reference 2 is current terrain paint, a placement diagram only. Use its positions and extents to update the real terrain, never its flat surfaces or literal swatches. The current paint determines terrain type, not the output colours.":
    parchment?"Reference 1 is the CURRENT PAINT for this exact frame. Reference 2 is the aligned prior artwork with registered physical guides. Current paint takes priority over old terrain and colour bands.":
    "Reference 1 is the CURRENT PAINT for this exact frame. Reference 2 is prior artwork with registered physical guides. They are aligned. The new paint wins over old mountains, vegetation, climate and textures wherever marked. Preserve existing terrain elsewhere.",
   parchment

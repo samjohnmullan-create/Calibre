@@ -80,3 +80,13 @@ it("keeps direct crop enhancement and requested features in compact prompts",()=
  expect(regular).toContain("Forest and dunes");
  expect(imagePromptBytes(regular)).toBeLessThanOrEqual(3500);
 });
+
+it("keeps the artwork-first world refresh order and photographic direction even in compact model prompts",()=>{
+ const prompt=atlasRenderPrompt({...input,kind:"refresh",scale:"world",globe:true,widthKm:40000,artworkFirst:true})!;
+ expect(prompt).toContain("Reference 1 is aligned prior satellite artwork");
+ expect(prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
+ expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
+ expect(prompt).toContain("dark painted blobs");
+ expect(prompt).not.toContain("Reference 1 is current paint");
+ expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(3500);
+});

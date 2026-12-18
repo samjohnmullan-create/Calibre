@@ -5,6 +5,9 @@ import {polarDirection} from "./polar-settings";
 import {orbitalTerrainPrompt} from "./atlas-map-scale";
 // These artwork passes receive terrain guides, never verified town placements.
 export const ATLAS_TERRAIN_ONLY = "Natural terrain only. No settlement placements are supplied. Do not add towns, cities, villages, buildings, castles, urban textures, settlement symbols or connecting roads, even if suggested by the brief, lore, style or reference.";
+/** The selected satellite style is authoritative even when the supplied
+ * reference is a rough blockout or an earlier illustrated render. */
+export const ORBITAL_PHOTO_DIRECTION = "PHOTOGRAPHIC SURFACE — recreate this exact fictional geography as true-colour high-orbit satellite imagery, not a painted or illustrated map. Use the reference only for coastline, elevation, watercourses and biome placement; do not copy its flat colours, brush marks, posterized shading or cartoon mountains. Rebuild all visible surfaces using fine naturalistic relief, subtle organic soil, forest and rock variation, and continuous low-contrast ocean colour. Continental shelves and depths are submerged, softly graded and textured, not abrupt outlines, dark painted blobs or separate bands. No visible individual trees, giant waves, labels or invented terrain.";
 export const GLOBE_LAYOUT = [
   "Create a single seamless 2:1 equirectangular color texture for the outside surface of a sphere. Draw one flat, uninterrupted rectangular map: longitude increases evenly from left to right, latitude evenly from top to bottom. North Pole at the top edge, South Pole at the bottom edge, equator exactly halfway down.",
   "Every pixel is part of the world. Extend surface colour continuously to the image edges. Wherever there is no land or ice, use the same continuous ocean, including along the edges and between continents. Coastlines trace land against water, never the outline of the map itself.",
@@ -38,6 +41,7 @@ export function plannedWorldArtworkPrompt(input:{project:{name:string;descriptio
   globeMap?GLOBE_LAYOUT:"Keep the same rectangular top-down projection and edges.",
   orbitalTerrainPrompt("world",plan.spanKm,pixels),
   globeMap?globeSurfaceStyle(rules,styleRef):rulesToPrompt(rules),
+  styleRef==="builtin:satellite"?ORBITAL_PHOTO_DIRECTION:"",
   "Treat satellite or orbital realism as a surface texture and lighting treatment only, never a photograph of Earth. Render the supplied fictional geography at the same projection, with natural relief, snow, vegetation and water colours; do not add clouds or lighting artifacts.",
   `Fictional world: ${project.name.slice(0,120)}. Author direction, only where compatible with the fixed reference: ${brief.slice(0,600)}`,
   context&&`World lore for surface detail only: ${context.slice(0,450)}`,

@@ -121,7 +121,7 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   expect(generate).toHaveBeenCalledTimes(1);
   const [, prompt, , , refs] = generate.mock.calls[0];
   expect(refs).toHaveLength(2);
-  const artFirst=region&&style==="builtin:satellite"&&interpretation!=="precise"&&(!model||model===TENCENT_IMAGE_MODEL)&&!stencil;
+  const artFirst=style==="builtin:satellite"&&interpretation!=="precise"&&(!region||!model||model===TENCENT_IMAGE_MODEL)&&!stencil;
   const refIndex=artFirst?0:1,guideIndex=1-refIndex;
   expect(refs[guideIndex].path).toBe(stencil?"island-stencil":"world-paint");
   expect(refs[refIndex].path).toBe("map-reference");
@@ -135,10 +135,17 @@ async function render(kind: "region" | "refresh",stale=false,style="builtin:sate
   return { prompt: prompt as string, guideBytes };
 }
 
-it("sends registered paint ahead of old artwork on a whole-world refresh", async () => {
+it("prioritizes registered artwork over the mask diagram on a whole-world satellite refresh", async () => {
   const { prompt } = await render("refresh");
   expect(prompt).toMatch(/crystal/i);
   expect(prompt).toContain("16 km per pixel");
+  expect(prompt).toContain("Reference 1 is aligned prior satellite artwork");
+  expect(prompt).toContain("Reference 2 is current terrain paint, a placement diagram only");
+  expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
+  expect(prompt).toContain("dark painted blobs");
+  const precise=await render("refresh",false,"builtin:satellite","precise");
+  expect(precise.prompt).not.toContain("PHOTOGRAPHIC SURFACE");
+  expect(precise.prompt).toContain("Reference 1 is the CURRENT PAINT");
 });
 
 it("uses the saved crop scale without towns and excludes outside masks and ambient lore", async () => {
@@ -224,7 +231,8 @@ it.each(["region","refresh"] as const)("routes %s edits through the selected mod
     const {prompt}=await render(kind,false,"builtin:satellite","natural",model);
     expect(generate.mock.calls[0][6]).toBe(model);
     expect(generate.mock.calls[0][7]).toMatchObject({map:true,atlasEdit:true});
-    expect(prompt).toMatch(model?/Reference 1 is (?:the )?current paint/i:/Reference 1 is aligned prior satellite artwork/i);
+    expect(prompt).toMatch(kind==="refresh"?/Reference 1 is aligned prior satellite artwork/i:/Reference 1 is (?:the )?current paint/i);
+    if(kind==="refresh")expect(prompt).toContain("PHOTOGRAPHIC SURFACE");
     expect(prompt).toContain(kind==="region"?"8192 km":"16 km per pixel");
     if(kind==="region")expect(prompt).not.toMatch(/Excluded(Project|Parent|Lore|Place|Summary)|crystal/);
     expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(model===ATLAS_FINAL_GPT?8000:3500);
