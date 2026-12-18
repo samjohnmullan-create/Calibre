@@ -116,7 +116,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const population=entry?.type==="settlement"?settlementLoreDefaults(entry.properties).population:null;
   const [household,setHousehold]=useState(5),[householdsPerBuilding,setHouseholdsPerBuilding]=useState(1);
   const [economy,setEconomy]=useState<SettlementPlanningInput["economy"]>("mixed"),[waterSetting,setWaterSetting]=useState<SettlementPlanningInput["water"]|"auto">("auto"),[defences,setDefences]=useState<SettlementPlanningInput["defences"]>("unknown");
-  const [highRes,setHighRes]=useState(!!target),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<AreaReview|null>(null);
+  const [highRes,setHighRes]=useState(false),[guidePreview,setGuidePreview]=useState<string|null>(null),[showGuide,setShowGuide]=useState(false),[reviewed,setReviewed]=useState(false),[basis,setBasis]=useState<string|null>(null),[artReview,setArtReview]=useState<AreaReview|null>(null);
   const [expanded,setExpanded]=useState(false);
   const [zoneChange,setZoneChange]=useState<{id:string;changed:number|null}[]>([]);
   const [receipt,setReceipt]=useState<AtlasRenderReceipt|null>(null);

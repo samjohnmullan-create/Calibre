@@ -117,3 +117,10 @@ it("respects instruction zones, land stencils and different ground scales",()=>{
   expect(gptSatelliteDirection("builtin:parchment",ATLAS_FINAL_GPT,"world")).toBe("");
   expect(gptSatelliteDirection("builtin:satellite",input.model,"world")).toBe("");
 });
+
+it("keeps the authored brief and existing geographic rules in the GPT Draft baseline without the newer photo wrapper",()=>{
+  const full="Satellite view; retain the registered coast, terrain masks and lore: ancient fungal woodland.";
+  const baseline=atlasRenderPrompt({...input,model:ATLAS_FINAL_GPT,full,baseline:true});
+  expect(baseline).toBe(full);
+  expect(atlasRenderPrompt({...input,model:ATLAS_FINAL_GPT,full,baseline:false})).toContain("GPT SATELLITE CAPTURE");
+});

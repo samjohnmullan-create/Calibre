@@ -361,7 +361,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const full = (benchmarkModel||artworkModel&&artworkModel!==TENCENT_IMAGE_MODEL) ? atlasBenchmarkPrompt(rules,brief,globeMap,worldPlan,Number(size.split("x")[0])) : kind==="world"&&worldPlan?.landmasses?.length ? plannedWorldArtworkPrompt({project,rules,styleRef,plan:worldPlan,brief,context,globeMap,pixels:Number(size.split("x")[0])}) : parts.filter(Boolean).join("\n\n");
   const prompt=renderModel&&renderModel!==TENCENT_IMAGE_MODEL
     ? atlasRenderPrompt({...editContext,full,model:renderModel,kind,size,styleRef,rules,brief:drawing?"":brief,
-        scale:editContext.scale??"region",globe:globeMap,precise:str("interpretation")==="precise"})
+        scale:editContext.scale??"region",globe:globeMap,baseline:isGptAtlasRenderer(renderModel)&&quality==="draft",precise:str("interpretation")==="precise"})
     : artworkModel===ATLAS_FINAL_GPT&&!benchmarkModel ? [gptSatelliteDirection(styleRef,artworkModel,"world",worldPlan?.spanKm),full].filter(Boolean).join("\n\n") : full;
   if(!prompt)return new Response("These map details exceed this model’s prompt limit. Choose Tencent or shorten the brief.",{status:400});
   if([image,stencil,maskGuide].reduce((sum,ref)=>sum+(ref?.size??0),0)>ATLAS_REFERENCE_LIMIT)

@@ -102,9 +102,12 @@ async function imageDeclineReason(response: Response, model: string, promptInfo:
 // Restrict downloads to the dedicated OpenRouter generated-media buckets or
 // Tencent's documented image output bucket. Both path-style and virtual-hosted
 // GCS URLs are supported, regardless of regional bucket or signing version.
-// Never follow redirects, forward API credentials, or expose signed queries.
+// Only follow a bounded OpenRouter redirect to a trusted image store.
+// Never forward API credentials or expose signed queries.
 function trustedAtlasImageUrl(url: URL): boolean {
   if (url.protocol !== "https:" || url.port || url.username || url.password) return false;
+  // OpenRouter may return its own delivery URL instead of a direct GCS URL.
+  if (url.hostname === "openrouter.ai") return url.pathname.length > 1;
   const bucket = /^openrouter-generated-media(?:-[a-z0-9]+)*$/;
   if (url.hostname === "storage.googleapis.com") {
     const [, name, ...object] = url.pathname.split("/");
@@ -141,8 +144,19 @@ async function downloadAtlasImage(value: string, maxBytes: number, signal?: Abor
   let download: Response;
   try {
     const timeout = AbortSignal.timeout(30000);
-    download = await fetch(url.href, { redirect:"error", credentials:"omit", cache:"no-store",
-      signal:signal ? AbortSignal.any([signal,timeout]) : timeout });
+    const downloadSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
+    // Follow only a first-party delivery redirect to an allowlisted image
+    // store. Never follow arbitrary redirects, and never attach the API key.
+    const fromRouter = url.hostname === "openrouter.ai";
+    download = await fetch(url.href, { redirect:fromRouter?"manual":"error", credentials:"omit", cache:"no-store",signal:downloadSignal });
+    if (fromRouter && [301,302,303,307,308].includes(download.status)) {
+      const target = download.headers.get("Location");
+      await download.body?.cancel().catch(() => {});
+      const next = target ? new URL(target,url) : null;
+      if (!next || !trustedAtlasImageUrl(next) || next.hostname === "openrouter.ai")
+        throw new Error("Untrusted image redirect");
+      download = await fetch(next.href,{redirect:"error",credentials:"omit",cache:"no-store",signal:downloadSignal});
+    }
   } catch { throw new ArtworkProviderError(label+"'s image was generated but could not be downloaded. Check OpenRouter Activity before trying again."); }
   const reader = download.body?.getReader();
   if (!download.ok || !reader || Number(download.headers.get("Content-Length")) > maxBytes) {
@@ -206,15 +220,12 @@ export async function generateOpenRouterArtwork(
   const tencent = options?.tencent;
   const prepared=prepareOpenRouterArtworkPrompt(prompt,model,refs,options);
   const promptHeaders={"X-Spark-Prompt-Mode":prepared.info.mode,"X-Spark-Prompt-Bytes":String(prepared.info.sentBytes),"X-Spark-Prompt-Omitted":String(prepared.info.omittedRecords)};
-  // Atlas maps can be very large. Prefer OpenRouter's temporary signed output
-  // for supported Atlas providers; ZDR/storage fallback still supplies inline base64.
+  // Restore GPT's original inline response and provider-default planning.
+  // Still accept a signed URL if the provider supplies one unexpectedly.
   const gptMap=options?.map===true&&isGptAtlasRenderer(model);
-  const signedMap=options?.map===true&&(model===TENCENT_IMAGE_MODEL||gptMap);
+  const tencentMap=options?.map===true&&model===TENCENT_IMAGE_MODEL;
+  const signedMap=tencentMap||gptMap;
   const deliveryLabel=model===TENCENT_IMAGE_MODEL?"Tencent":model;
-  // Planning is independent of output quality. Avoid the provider's default
-  // high planning cost for Balanced and Draft while retaining Ultra unchanged.
-  const gptQuality=options?.quality??(benchmarkGpt?"high":"max");
-  const complexity=gptQuality==="medium"?"low":gptQuality==="high"?"medium":"high";
   const timeout=AbortSignal.timeout(nativeFinal||edit?300000:highRes?180000:120000);
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
   let response:Response;
@@ -225,8 +236,7 @@ export async function generateOpenRouterArtwork(
       model, prompt: prepared.prompt,
       ...(edit ?? benchmarkGpt ?? (nativeFinal ? { size, quality: options?.quality ?? "max", background: "opaque", output_format: options?.nativeAtlasPng?"png":"webp", ...(options?.nativeAtlasPng?{}:{output_compression:100}) } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) })),
       n: 1, stream: false,
-      ...(signedMap ? { response_format:"url" } : {}),
-      ...(gptMap ? {provider:{options:{openai:{complexity}}}} : {}),
+      ...(tencentMap ? { response_format:"url" } : {}),
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),

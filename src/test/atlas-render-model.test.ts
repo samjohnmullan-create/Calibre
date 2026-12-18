@@ -80,14 +80,17 @@ it("benchmarks GPT with the same input reference and standard crop in Balanced q
   expect(body.input_references).toHaveLength(1);
 });
 
-it.each([[gpt,"medium","low"],[gpt,"high","medium"],[gpt,"max","high"],[ATLAS_GPT_FLARE,"high","medium"]] as const)("uses signed delivery and the independent planning tier for %s %s",async(model,quality,complexity)=>{
+it.each([[gpt,"medium"],[gpt,"high"],[gpt,"max"],[ATLAS_GPT_FLARE,"high"]] as const)("requests the original inline response and accepts signed fallback for %s %s",async(model,quality)=>{
  const bytes=encode({width:1024,height:1024,data:new Uint8Array(1024*1024*4)},60).data;
  const link="https://storage.googleapis.com/openrouter-generated-media-us/v1/gpt-result.jpg?X-Goog-Signature=test";
  const request=vi.fn().mockResolvedValueOnce(Response.json({data:[{url:link}]})).mockResolvedValueOnce(new Response(bytes));
  vi.stubGlobal("fetch",request);
  const result=await generateOpenRouterArtwork("test","registered map","1024x1024",false,refs,undefined,model,{map:true,atlasEdit:true,quality,binary:true});
  expect(Buffer.from(await result.arrayBuffer())).toEqual(Buffer.from(bytes));
- expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({model,size:"1024x1024",quality,response_format:"url",provider:{options:{openai:{complexity}}}});
+ const body=JSON.parse(request.mock.calls[0][1].body);
+ expect(body).toMatchObject({model,size:"1024x1024",quality});
+ expect(body).not.toHaveProperty("response_format");
+ expect(body).not.toHaveProperty("provider");
  expect(request.mock.calls[1][0]).toBe(link);
  expect(request.mock.calls[1][1]).toMatchObject({redirect:"error",credentials:"omit"});
  expect(request).toHaveBeenCalledTimes(2);

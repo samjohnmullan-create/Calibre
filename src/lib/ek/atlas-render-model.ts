@@ -8,7 +8,7 @@ export const ATLAS_GPT_FLARE = "openai/gpt-image-2.6-flare";
 export function isGptAtlasRenderer(model:string|undefined){return model===ATLAS_FINAL_GPT||model===ATLAS_GPT_FLARE;}
 
 export type RenderQuality = "draft" | "balanced" | "ultra";
-export const DEFAULT_RENDER_QUALITY: RenderQuality = "balanced";
+export const DEFAULT_RENDER_QUALITY: RenderQuality = "draft";
 export function isRenderQuality(value: unknown): value is RenderQuality {
   return value === "draft" || value === "balanced" || value === "ultra";
 }

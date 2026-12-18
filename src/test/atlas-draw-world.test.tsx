@@ -192,7 +192,7 @@ it("saves a land brush loop once and waits for approval before applying a terrai
     "paper",
     [],
     "natural",
-    expect.objectContaining({renderQuality:"balanced"}),
+    expect.objectContaining({renderQuality:"draft"}),
   );
   expect(db.apply).not.toHaveBeenCalled();
   ui.click("Apply terrain");
@@ -254,7 +254,7 @@ it("lets the author opt into precise painting before starting a paid render", as
   expect(db.render).not.toHaveBeenCalled();
   ui.click("Render terrain");
   await ui.findByAltText("Proposed terrain for Aster");
-  expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise", expect.objectContaining({renderQuality:"balanced"}));
+  expect(db.render).toHaveBeenCalledWith(db.map, expect.any(Object), "paper", [], "precise", expect.objectContaining({renderQuality:"draft"}));
   expect(db.apply).not.toHaveBeenCalled();
 });
 

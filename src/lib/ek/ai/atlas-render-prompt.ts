@@ -23,6 +23,7 @@ type RenderBrief = {
   stamps?: string;
   settlement?: string;
   precise?: boolean;
+  baseline?: boolean;
   scopedZones?: boolean;
   draw?: { legend: string; facts: string; precise: boolean; relief: boolean; water: boolean };
 };
@@ -61,7 +62,7 @@ function medium({ styleRef, rules }: RenderBrief, surf: boolean) {
  * are added whole, with numeric paint locations ahead of descriptive lore. */
 export function atlasRenderPrompt(input: RenderBrief): string | null {
   const { model, full, draw, guide, detail, towns, size, scale } = input;
-  const photo=gptSatelliteDirection(input.styleRef,model,scale,input.widthKm,draw?"stencil":input.scopedZones?"zones":"frame");
+  const photo=input.baseline?"":gptSatelliteDirection(input.styleRef,model,scale,input.widthKm,draw?"stencil":input.scopedZones?"zones":"frame");
   // Place the output medium before all reference/lore instructions and finish
   // with a concise final check. Do not truncate geography to fit this addition.
   const finalCheck=photo?"FINAL MEDIUM CHECK: real overhead sensor imagery, never an illustrated or painted map. Respect the authorised edit extent and every registered feature.":"";
