@@ -64,11 +64,11 @@ import { cn } from "@/lib/utils";
 
 const prop = (props: unknown, key: string) => (Array.isArray(props) ? (props as Property[]) : []).find((p) => p.key.toLowerCase() === key.toLowerCase())?.value ?? "";
 
-export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, initialRepaint=false, target, zoneId, zoneIds }: {
+export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features, presetEntryId, quick, onCreated, onClose, onRectChange, onMinimizedChange, initialRepaint=false, target, zoneId, zoneIds }: {
   target?:RenderTarget;
   zoneId?:string;zoneIds?:string[];
   initialRepaint?:boolean;
-  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void;
+  projectId: string; parent: MapRow; parentUrl: string | null; quick?: {name:string;scale:string}; onCreated?:(child:MapRow,drawn:[number,number][])=>void|Promise<void>; rect: Rect; onRectChange:(r:Rect)=>void; features: Feature[]; presetEntryId?: string | null; onClose: () => void; onMinimizedChange?: (minimized:boolean)=>void;
 }) {
   const selectedZoneIds=zoneIds?.length?zoneIds:zoneId?[zoneId]:[];
   const scopedZones=selectedZoneIds.length>0;
@@ -97,6 +97,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [renderModel,setRenderModel]=useState("");
   const [quality,setQuality]=useState<RenderQuality>(DEFAULT_RENDER_QUALITY);
   const [minimized,setMinimized]=useState(false);
+  const [rendering,setRendering]=useState(false);
+  function minimize(value:boolean){setMinimized(value);onMinimizedChange?.(value);}
   const gptDraft=renderModel===ATLAS_FINAL_GPT&&quality==="draft";
   const [brief, setBrief] = useState("");
   const blueprint=useBlueprint(parent),[inheritBrief,setInheritBrief]=useState(true);
@@ -344,7 +346,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   async function generate(imported?:File) {
     if(!readyToGenerate||!sourceUrl)return;
     // Keep the preceding render until a replacement completes successfully.
-    setBusy(true);setErr(null);setReviewed(false);
+    setBusy(true);setRendering(true);setErr(null);setReviewed(false);
     let importedUrl:string|null=null;
     let renderReceipt:AtlasRenderReceipt|null=null;
     const renderSnapshot:DetailOverlaySnapshot={plan:registeredCoast.guide??registered.plan,anchors:context.guides.filter(g=>g.anchor.artwork),zones:[...zoneGuideRings(promptZones),...croppedProtected.map((z,i)=>({code:`Lock ${i+1}`,geometry:z.geometry}))],paint:guide.paint};
@@ -453,7 +455,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
       setImg(resultUrl);setFinal(true);
-    } catch (e) { setErr((e as Error).message); } finally { if(importedUrl)URL.revokeObjectURL(importedUrl);setBusy(false); }
+    } catch (e) { setErr((e as Error).message); } finally { if(importedUrl)URL.revokeObjectURL(importedUrl);setBusy(false);setRendering(false); }
   }
 
   async function accept() {
@@ -542,12 +544,12 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     } catch { /* the parent has no terrain yet; the child can still read its own */ }
   }
 
-  if(minimized)return <div role="status" className="fixed bottom-20 right-4 z-40 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy?"Rendering "+(name||"selected area")+"…":err?"Render needs attention":img?"Map ready for review":"Area render"}</p><p className="text-xs text-muted-foreground">Keep this map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>setMinimized(false)}>Return to area render</Button></div>;
+  if(minimized)return <div role="status" className="fixed bottom-20 right-4 z-40 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy?"Rendering "+(name||"selected area")+"…":err?"Render needs attention":img?"Map ready for review":"Area render"}</p><p className="text-xs text-muted-foreground">Keep this map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>minimize(false)}>Return to area render</Button></div>;
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-2xl border bg-popover shadow-panel md:absolute md:inset-x-auto md:bottom-3 md:right-3 md:top-3 md:max-h-none md:w-[26rem] md:rounded-xl">
       <div className="flex items-center gap-2 border-b px-4 py-3">
         <Sparkles className="h-4 w-4 text-primary" /><span className="eyebrow flex-1">Generate this area</span>
-        {busy&&<Button size="sm" variant="outline" onClick={()=>setMinimized(true)}>Minimise</Button>}
+        {rendering&&<Button size="sm" variant="outline" onClick={()=>minimize(true)}>Minimise</Button>}
         <button aria-label="Close" onClick={onClose} disabled={busy} className="grid h-8 w-8 place-items-center rounded hover:bg-accent"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">

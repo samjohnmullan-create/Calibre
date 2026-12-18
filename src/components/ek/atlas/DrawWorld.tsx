@@ -51,6 +51,7 @@ type DrawProps = {
   originalUrl?: string | null;
   selectedId: string | null;
   onClose: () => void;
+  onMinimizedChange?: (minimized:boolean)=>void;
   onBorders: (id: string) => void;
   onSculpt?: () => void;
 };
@@ -91,6 +92,7 @@ export function DrawWorld({
   originalUrl,
   selectedId,
   onClose,
+  onMinimizedChange,
   onBorders,
   onSculpt,
 }: DrawProps) {
@@ -119,6 +121,7 @@ export function DrawWorld({
   const [model, setModel] = useState("");
   const [quality,setQuality]=useState<RenderQuality>(DEFAULT_RENDER_QUALITY);
   const [minimized,setMinimized]=useState(false);
+  function minimize(value:boolean){setMinimized(value);onMinimizedChange?.(value);}
   const artist = model ? landModels.find(m => m.id === model) : landModels[0];
   useEffect(() => setOptions(false), [selected]);
   const [busy, setBusy] = useState(""),
@@ -258,7 +261,7 @@ export function DrawWorld({
   }
   return (
     <>
-    {minimized&&<div role="status" className="fixed bottom-20 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy|| (preview?"Terrain ready for review":error?"Terrain render needs attention":"Terrain editor")}</p><p className="text-xs text-muted-foreground">Keep this Atlas map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>setMinimized(false)}>Return to terrain render</Button></div>}
+    {minimized&&<div role="status" className="fixed bottom-20 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy|| (preview?"Terrain ready for review":error?"Terrain render needs attention":"Terrain editor")}</p><p className="text-xs text-muted-foreground">Keep this Atlas map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>minimize(false)}>Return to terrain render</Button></div>}
     <Dialog
       open={!minimized}
       onOpenChange={(v) => {
@@ -276,7 +279,7 @@ export function DrawWorld({
           <DialogDescription className="sr-only">
             Paint continents, add terrain and review each landmass before applying it.
           </DialogDescription>
-          {busy.startsWith("Rendering ")&&<Button size="sm" variant="outline" className="min-h-10" onClick={()=>setMinimized(true)}>Minimise render</Button>}
+          {busy.startsWith("Rendering ")&&<Button size="sm" variant="outline" className="min-h-10" onClick={()=>minimize(true)}>Minimise render</Button>}
           {!preview && active && onSculpt && (
             <Button
               size="sm"

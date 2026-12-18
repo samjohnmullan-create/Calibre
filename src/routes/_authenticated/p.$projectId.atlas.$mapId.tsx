@@ -212,9 +212,11 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [worldMaskOpen,setWorldMaskOpen]=useState<{group:WorldMaskGroup;camera:CameraCentre|null}|null>(null);
   const [showWorldMasks,setShowWorldMasks]=useState(false);
   const [drawOpen,setDrawOpen]=useState<boolean|"paint">(!!draw&&continentDrawing);
+  const [drawMinimized,setDrawMinimized]=useState(false);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
   function closeDrawing(){
+    setDrawMinimized(false);
     setDrawOpen(false);
     if(draw)void navigate({to:"/p/$projectId/atlas/$mapId",params:{projectId,mapId:map.id},search:prev=>({...prev,draw:undefined,flat:true}),replace:true});
   }
@@ -329,7 +331,16 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const [shapeSaving,setShapeSaving]=useState(false);
   useEffect(()=>{setEditVertex(null);setShowOriginalOutline(false);},[selected,tool]);
   const [initialView] = useState(() => (focus ? null : loadView(map.id)));
-  const [detail, setDetail] = useState<{ rect: Rect; entryId: string | null; repaint?: boolean; quick?: {name:string;scale:string};target?:RenderTarget;zoneId?:string;zoneIds?:string[] } | null>(null);
+  type DetailDraft={ rect: Rect; entryId: string | null; repaint?: boolean; quick?: {name:string;scale:string};target?:RenderTarget;zoneId?:string;zoneIds?:string[] };
+  const [detail, setDetailState] = useState<DetailDraft | null>(null);
+  const [detailMinimized,setDetailMinimized]=useState(false);
+  function setDetail(next:DetailDraft|null|((prior:DetailDraft|null)=>DetailDraft|null)){
+    if(detailMinimized&&next!==null&&typeof next!=="function"){
+      toast.info("Review or close the current area render first.");return;
+    }
+    if(next===null)setDetailMinimized(false);
+    setDetailState(next);
+  }
   const [animating, setAnimating] = useState(false);
   const placeable = ["continent", "settlement", "landmark", "region", "kingdom", "territory", "biome", "fauna", "flora"];
   const geographicRealms=useMemo(()=>resolveGeographicRealms(lore,relationships),[lore,relationships]);
@@ -789,7 +800,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     if (g === "place") { setToolRaw("select"); return; }
     setToolRaw("select");
   }
-  const taskBlocked=!!(shapeSaving||draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail||sugg.drafts.length||sugg.busy);
+  const taskBlocked=!!(shapeSaving||draft.length||editGeom||markerSaving.current||placing||markerPreview||claim||detail&&!detailMinimized||sugg.drafts.length||sugg.busy);
   const workspaceBlocked=taskBlocked||libraryPlacing||elev.drafts.elevation||elev.drafts.water||inheritBusy||!!zoneTool||zoneBusy;
   function toggleGlobe(){
     if(workspaceBlocked){toast.info("Save or cancel the current edit before changing map display.");return;}
@@ -1435,10 +1446,12 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
     toast.success(added.length===1?"Stamp saved":added.length+" stamps saved");
   }
   function openTerrainSculpt(entry:"brush"|"river"|"lake"="brush"){
+    if(drawMinimized){toast.info("Return to the pending terrain render before sculpting.");return;}
     if(drawOpen)closeDrawing();
     elev.openSculpt(entry);
   }
   function openBorders(id:string|null){
+    if(drawMinimized){toast.info("Return to the pending terrain render before changing borders.");return;}
     if(drawOpen)closeDrawing();
     switchAtlasView("all");setAreaSelection(null);setAreaBrowserOpen(false);setCommandsOpen(false);setSelected(id);setInspectorCollapsed(true);setBorderOpen(true);
   }
@@ -1530,7 +1543,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           under={<>{continentDrawing&&charted.length>0&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}{elev.placementWaterUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={closeStamps}/>}
-        {canDesign&&continentDrawing&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
+        {canDesign&&continentDrawing&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onMinimizedChange={setDrawMinimized} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner spanKm={spanKm} open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage} parentMap={parent??undefined} parentFeatures={parentFeats}
           rivers={blank?charted.flatMap(f=>{
@@ -1625,7 +1638,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <Button variant="ghost" size="icon" aria-label="Fit map" onClick={() => api.current?.fit()} className="h-11 w-11"><Maximize /></Button>
           {mode === "edit" && <><Button variant="ghost" size="icon" aria-label="Undo" disabled={!past.length||workspaceBlocked} onClick={undo} className="h-11 w-11"><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="Redo" disabled={!future.length||workspaceBlocked} onClick={redo} className="h-11 w-11"><Redo2 /></Button></>}
         </div>}
-        <AtlasWorkspaceDock group={group} expanded={commandsOpen} locked={workspaceBlocked} canEdit={canReadSecrets&&mode==="edit"} hidden={sculpting||inspectorVisible||!!picker||!!claim||!!detail||sugg.drafts.length>0||libraryPlacing||!!editGeom||draft.length>0||(globeOpen&&!!globePanel)} onCategory={chooseGroup} onCollapse={()=>setCommandsOpen(false)} onAction={()=>setCommandsOpen(false)}>
+        <AtlasWorkspaceDock group={group} expanded={commandsOpen} locked={workspaceBlocked} canEdit={canReadSecrets&&mode==="edit"} hidden={sculpting||inspectorVisible||!!picker||!!claim||!!detail&&!detailMinimized||sugg.drafts.length>0||libraryPlacing||!!editGeom||draft.length>0||(globeOpen&&!!globePanel)} onCategory={chooseGroup} onCollapse={()=>setCommandsOpen(false)} onAction={()=>setCommandsOpen(false)}>
             {!globeOpen&&canReadSecrets&&mode === "edit" && ["territory","route"].includes(group) && <Select value={layerId} onValueChange={chooseLayer} disabled={tool === "region"}>
               <SelectTrigger aria-label="Drawing on layer" className="mb-3 h-11 w-full"><SelectValue placeholder="Pick a layer" /></SelectTrigger>
               <SelectContent>{lensLayers.map((l) => <SelectItem key={l.id} value={l.id} disabled={l.locked}>{l.name}{l.locked ? " (locked)" : ""}</SelectItem>)}</SelectContent>
@@ -1685,7 +1698,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           </div>
         ))}
         {detail && url && (
-          <DetailRegionPanel zoneIds={detail.zoneIds} zoneId={detail.zoneId} target={detail.target} initialRepaint={!!detail.repaint} projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} onRectChange={rect=>setDetail(prev=>prev?{...prev,rect}:prev)} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
+          <DetailRegionPanel zoneIds={detail.zoneIds} zoneId={detail.zoneId} target={detail.target} initialRepaint={!!detail.repaint} projectId={projectId} parent={map} parentUrl={visual?visualUrl??null:url} quick={detail.quick} rect={detail.rect} onRectChange={rect=>setDetail(prev=>prev?{...prev,rect}:prev)} features={features.filter(f=>!f.is_secret&&!isFog(f)&&featureAtDate(f,false)&&(!f.layer_id||!!layerById.get(f.layer_id)?.visible))} presetEntryId={detail.entryId} onMinimizedChange={setDetailMinimized} onCreated={(child,points)=>rememberGeneratedSites(child,maps,lore,layers,points)} onClose={() => setDetail(null)} />
         )}
         {sugg.drafts.length > 0 && !detail && (
           <PlaceSuggestionsPanel projectId={projectId} map={map} drafts={sugg.drafts} setDrafts={sugg.setDrafts} layers={layers} featureCount={features.length} run={run} />
