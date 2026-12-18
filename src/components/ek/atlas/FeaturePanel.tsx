@@ -200,7 +200,7 @@ export function FeaturePanel({ projectId, map, feature, layers, onClose, run, on
               </>}
             </details>
             <div className="flex flex-wrap gap-2">
-              {feature.kind === "area" && layer?.category === "landmass" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Add state / region</Button>}
+              {feature.kind === "area" && onAddRegion && <Button variant="default" size="sm" onClick={onAddRegion}><Plus className="mr-1.5 h-3.5 w-3.5" />Divide this area</Button>}
               {feature.kind === "area" && onSplitRegions && <SparkButton actions={["text"]} variant="spark" size="sm" disabled={splitting} onClick={onSplitRegions}><Sparkles className="mr-1.5 h-3.5 w-3.5" />{splitting ? "Spark is drawing…" : "Split into states with Spark"}</SparkButton>}
               {isNew&&(feature.kind==="area"||feature.kind==="line")&&<Button variant="outline" size="sm" onClick={onEditShape}><PenTool className="mr-1.5 h-3.5 w-3.5" />Edit outline</Button>}
               <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { if(window.confirm("Delete this map feature? Linked lore is retained."))void run({t:"delete",f:feature}).then(onClose,e=>toast.error(e.message)); }}><Trash2 className="mr-1.5 h-3.5 w-3.5" />Delete</Button>

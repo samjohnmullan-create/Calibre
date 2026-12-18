@@ -13,6 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   featuresQuery,
   layersQuery,
+  mapsQuery,
   loreIndexQuery,
   relationshipsQuery,
   type Feature,
@@ -23,6 +24,12 @@ import {
 } from "@/lib/ek/api";
 import {
   borderCatalog,
+  borderParentsForMap,
+  registeredDivisionOutline,
+  mapBorderKind,
+  nextBorderLevel,
+  borderLevelNames,
+  type BorderParentKind,
   borderAnchor,
   maxBorders,
   borderLayout,
@@ -51,6 +58,8 @@ type Props = {
   rivers?: Pt[][];
   hiddenLayers?: ReadonlySet<string>;
   onTraceContinents?: () => void;
+  parentMap?: MapRow;
+  parentFeatures?: Feature[];
 };
 const colours = ["#ebac5b", "#65c6bc", "#e78e85", "#a6a8ef", "#bdd876", "#85b3d9", "#c88bba"];
 const box = "w-full min-w-0 rounded-md border bg-background p-2 text-sm min-h-11";
@@ -83,19 +92,20 @@ function Planner(props: Props) {
     () => borderCatalog(features, lore, layers, relationships),
     [features, lore, layers, relationships],
   );
-  const visibleIds = new Set(visible.map((f) => f.id));
-  const parents = catalog.parents.filter((f) => visibleIds.has(f.id));
+  const {parents:localParents,own}=borderParentsForMap(catalog,map,visible);
+  const registered=useMemo(()=>own?null:registeredDivisionOutline(map,props.parentMap,props.parentFeatures??[],layers,lore,props.hiddenLayers),[own,map,props.parentMap,props.parentFeatures,layers,lore,props.hiddenLayers]);
+  const parents=registered?[registered,...localParents]:localParents;
+  const mapKind=mapBorderKind(map.scale);
+  const allowLocal=!!mapKind;
   const [parentId, setParentId] = useState(
-    () => parents.find((p) => p.id === selectedId)?.id ?? parents[0]?.id ?? "",
+    () => parents.find((p) => p.id === selectedId)?.id ?? own?.id ?? registered?.id ?? (map.scale==="world"?parents[0]?.id:"") ?? "",
   );
   const [outline, setOutline] = useState<Pt[]>([]);
   const [local, setLocal] = useState<Feature | null>(null);
-  const allowLocal = map.scale === "continent" || map.scale === "kingdom";
   const parent = parents.find((p) => p.id === parentId) ?? (!parentId ? local : null);
   const [directStates, setDirectStates] = useState(false);
-  const isCountry =
-    parent && parent !== local ? catalog.kind(parent) === "country" : map.scale === "kingdom";
-  const level: BorderLevel = isCountry || directStates ? "state" : "country";
+  const parentKind = (parent===local||parent===own||parent===registered?mapKind:parent?catalog.kind(parent):mapKind) as BorderParentKind|null;
+  const level: BorderLevel = nextBorderLevel(parentKind??"continent",directStates);
   const parentName = (f: Feature) =>
     catalog.byId.get(f.lore_entry_id ?? "")?.name ||
     f.label ||
@@ -111,10 +121,9 @@ function Planner(props: Props) {
     >
       <DialogContent className="w-[96vw] max-h-[92dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Countries &amp; states</DialogTitle>
+          <DialogTitle>{map.scale==="province"?"Divide state into regions":map.scale==="region"?"Divide region into subregions / areas":"Divide geographic areas"}</DialogTitle>
           <DialogDescription>
-            Divide a continent into countries or states. Choose a country to plan its own states.
-            Saved borders stay in place.
+            Choose an existing outline, then divide it into its next geographic level. Saved borders and artwork stay in place. Each saved division can be rendered independently.
           </DialogDescription>
         </DialogHeader>
         <fieldset className="min-w-0 space-y-3" disabled={saving}>
@@ -128,7 +137,7 @@ function Planner(props: Props) {
               >
                 {parents.map((p) => (
                   <option value={p.id} key={p.id}>
-                    {catalog.kind(p) === "country" ? "Country" : "Land"} · {parentName(p)}
+                    {(p===own||p===registered)&&mapKind?mapKind:catalog.kind(p)} · {parentName(p)}
                   </option>
                 ))}
                 {allowLocal && <option value="">Draw the outline on this map</option>}
@@ -138,7 +147,7 @@ function Planner(props: Props) {
           {!parent && allowLocal && (
             <div className="space-y-2">
               <p className="text-sm">
-                Tap around the {map.scale === "kingdom" ? "country" : "continent"} on this map. This
+                Tap around the {mapKind??"land"} on this map. This
                 outline limits the new borders to the land you trace.
               </p>
               <svg
@@ -201,7 +210,7 @@ function Planner(props: Props) {
           )}
           {!parent && !allowLocal && (
             <p className="text-sm">
-              Show a land or country outline on this map to begin. Choose the full map view if your
+              Show a continent, country, state or region outline on this map to begin. Choose the full map view if your
               layers are filtered.
             </p>
           )}
@@ -210,7 +219,7 @@ function Planner(props: Props) {
               Edit outline
             </Button>
           )}
-          {parent && !isCountry && (
+          {parent && parentKind==="continent" && (
             <div
               className="flex items-center gap-2"
               role="group"
@@ -232,6 +241,8 @@ function Planner(props: Props) {
               </Button>
             </div>
           )}
+          {parent===registered&&registered&&<p className="text-xs text-muted-foreground">Using the registered outline from the parent map.</p>}
+          {parent && <p className="rounded border p-2 text-sm"><strong>{parentName(parent)}</strong> → {level==="area"?"Subregions / local areas":borderLevelNames[level].plural}</p>}
           {parent && (
             <Review
               key={parent.id + level}
@@ -239,7 +250,8 @@ function Planner(props: Props) {
               catalog={catalog}
               parent={parent}
               level={level}
-              local={parent === local}
+              local={parent === local || parent === registered}
+              registered={parent === registered}
               setSaving={setSaving}
               saving={saving}
             />
@@ -273,6 +285,7 @@ function Review(
     parent: Feature;
     level: BorderLevel;
     local: boolean;
+    registered?: boolean;
     saving: boolean;
     setSaving: (v: boolean) => void;
   },
@@ -315,6 +328,7 @@ function Review(
   const [names, setNames] = useState<Record<number, string>>({});
   const [active, setActive] = useState(0);
   const [stored] = useState(() => borderStamp(features));
+  const [registeredBasis]=useState(()=>JSON.stringify(parent.geometry));
   const width = map.width || 1000,
     height = map.height || 500;
   const [replay, setReplay] = useState<BorderDivider[] | undefined>();
@@ -512,8 +526,7 @@ function Review(
     dragging.current = null;
     setDragPath(null);
   }
-  const levels = level === "country" ? "Countries" : "States",
-    unit = level === "country" ? "Country" : "State";
+  const {plural:levels,unit}=borderLevelNames[level];
   const political = layers.filter((l) => l.category === "political");
   const available = political.filter((l) => l.visible && !l.locked && !hiddenLayers?.has(l.id));
   const [chosen, setChosen] = useState(available[0]?.id ?? "");
@@ -545,8 +558,18 @@ function Review(
           "Reopen the planner after checking that all outlines have loaded and are unchanged.",
         );
       const rechecked = borderCatalog(current, latestLore, latestLayers, latestRels);
-      if (!local && !rechecked.parents.some((p) => p.id === parent.id))
+      if (!local && !borderParentsForMap(rechecked,map,visible).parents.some((p) => p.id === parent.id))
         throw Error("The selected outline changed. Select it again.");
+      if(props.registered){
+        const [latestMaps,source]=await Promise.all([
+          query.fetchQuery({...mapsQuery(map.project_id),staleTime:0}),
+          query.fetchQuery({...featuresQuery(props.parentMap!.id),staleTime:0})
+        ]);
+        const freshMap=latestMaps.find(m=>m.id===map.id),freshParent=latestMaps.find(m=>m.id===props.parentMap!.id);
+        const fresh=freshMap&&registeredDivisionOutline(freshMap,freshParent,source,latestLayers,latestLore,hiddenLayers);
+        if(!fresh||freshMap?.scale!==map.scale||freshMap?.lore_entry_id!==map.lore_entry_id||fresh.id!==parent.id||JSON.stringify(fresh.geometry)!==registeredBasis)
+          throw Error("The registered parent outline or calibration changed. Reopen the planner.");
+      }
       const ids = new Set(rechecked.choices(parent, level).map((e) => e.id));
       const assignments = parts.map((_, i) => links[i]).filter(Boolean);
       if (

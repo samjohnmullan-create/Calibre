@@ -52,7 +52,7 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
   // an inherited island outline is not a region within its own island map.
   const border=f.style?.atlas_border;
   const borderScale=category==="political"
-    ?border==="country"?"kingdom":border==="state"?"province":border==="region"?"region":null:null;
+    ?border==="country"?"kingdom":border==="state"?"province":border==="region"?"region":border==="area"?"district":null:null;
   const island=category==="landmass"&&(!e||loreScale==="continent"||loreScale==="region"&&(parent.scale==="world"||!!f.style?.inherited_from));
   const scale=borderScale??(island?"continent":loreScale);
   if(!scale||rank(scale)<=rank(parent.scale)||scale==="settlement"||scale==="building")continue;
@@ -108,7 +108,7 @@ export function renderTargets(parent:MapRow,features:readonly Feature[],layers:r
  * and unclassified features, but do not turn an explicitly unrelated border
  * into a child of the selected territory just because the crop overlaps it. */
 export function childTargetFeatures(features:readonly Feature[],target:RenderTarget|undefined):Feature[]{
- if(!target||!["continent","kingdom","province","region"].includes(target.scale))return [...features];
+ if(!target||!["continent","kingdom","province","region","district"].includes(target.scale))return [...features];
  const selected=new Set(features.filter(f=>f.kind==="area"&&(target.entryId?f.lore_entry_id===target.entryId:f.id===target.id)).map(f=>f.id));
  if(!selected.size)return [...features];
  const byId=new Map(features.map(f=>[f.id,f]));
