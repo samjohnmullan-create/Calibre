@@ -22,6 +22,8 @@ type RenderBrief = {
   settlement?: string;
   precise?: boolean;
   scopedZones?: boolean;
+  tileContinuity?: boolean;
+  overviewDirection?: string;
   draw?: { legend: string; facts: string; precise: boolean; relief: boolean; water: boolean };
 };
 
@@ -63,7 +65,9 @@ export function atlasRenderPrompt(input: RenderBrief): string | null {
     "Flat top-down map edit. Keep exact frame, projection, land coverage, coasts, relief, rivers, lakes and routes. No new land, duplicates, recentering, labels, symbols, grids or guide marks. Keep cyan geometry but remove its colour.",
     input.globe && !draw && "Complete 2:1 equirectangular planet. Match edges at the same meridian, north pole up. No curvature.",
     draw ? "Reference 1 terrain plan. Reference 2 stencil. Fill only white land to the edge. Keep black and blue padding unchanged."
-      : input.kind === "refresh" ? "Refresh the full registered map." : input.scopedZones ? "Render the full contextual frame; edit only the magenta instruction zones. Match unchanged neighbouring terrain, lighting, scale and relief. Taper new material naturally inside the zone." : "Render only this crop. Exclude neighbouring geography.",
+      : input.kind === "refresh" ? "Refresh the full registered map." : input.scopedZones ? "Render the full contextual frame; edit only the magenta instruction zones. Match unchanged neighbouring terrain, lighting, scale and relief. Taper new material naturally inside the zone." : "Render only the exact crop; continue terrain through the edges.",
+    input.tileContinuity && "Tile is a window into one landscape. Continue larger features through edges; never squeeze, close, recenter or duplicate them to fit.",
+    input.overviewDirection,
     draw?.legend && "Terrain swatches " + draw.legend,
     draw?.relief && "Follow shaded relief from green lowlands to rocky peaks.",
     draw?.water && "Keep blue channels and lakes at their exact widths.",
