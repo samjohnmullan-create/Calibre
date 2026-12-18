@@ -309,8 +309,8 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           // shallows. Vary the reach along the shore and leave exposed
           // deep water darker. The effect never crosses the dry stencil.
           const reach=Math.min(16,1.8+shelf*.095)*(1.15+banks+mottling*.58);
-          const contact=.36*smooth(1-dist/(1.55+.85*banks));
-          const wash=clamp(contact+smooth(1-dist/reach)*(.27+.41*banks)*(.38+.62*clarity))
+          const washContact=.36*smooth(1-dist/(1.55+.85*banks));
+          const wash=clamp(washContact+smooth(1-dist/reach)*(.27+.41*banks)*(.38+.62*clarity))
             *(1-abyss)*(orbital?latitude:1);
           const waterWash=wash*(contact?.water&&contact.water.share>.55 ? .08 : substrate ? .35 : 1);
           red=mix(red,151+15*detail,waterWash);
