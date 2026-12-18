@@ -75,3 +75,12 @@ it("keeps contextual zone directions when a model requires a compact prompt",()=
  expect(prompt).toContain("sandy dunes");
  expect(prompt).not.toContain("Exclude neighbouring geography");
 });
+
+it("retains the distinction between the exact tile and wider context in compact prompts",()=>{
+ const overviewDirection="LAST REFERENCE: read-only wider overview. Output ONLY the amber rectangle.";
+ const prompt=atlasRenderPrompt({...input,tileContinuity:true,overviewDirection})!;
+ expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(3500);
+ expect(prompt).toContain("never squeeze, close, recenter or duplicate");
+ expect(prompt).toContain(overviewDirection);
+ expect(prompt).not.toContain("Exclude neighbouring geography");
+});

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {ATLAS_CONTEXT_FIELD,ATLAS_CONTEXT_LIMIT} from "@/lib/ek/atlas-map-transport";
 import { handleMapArtworkRequest } from "@/lib/ek/ai/map-artwork-request.server";
 
 const { access, reserve, refund, download, remove, identity } = vi.hoisted(() => ({
@@ -14,9 +15,9 @@ vi.mock("@/lib/ek/ai/user-client.server", () => ({
     supabase: {
       rpc: access,
       storage:{from:()=>({download,remove})},
-      from: () => {
-        const query = { select: () => query, eq: () => query,
-          maybeSingle: async () => ({ data: { name: "Tidefall", description: "A world of island kingdoms" } }) };
+      from: (table:string) => {
+        const query = { select: () => query, eq: () => query, is:()=>query,like:()=>query,order:()=>query,range:async()=>({data:[],error:null}),
+          maybeSingle: async () => ({ data: table==="maps"?{id:project,span_km:1000,parent_map_id:null,realm_id:null,width:1000,height:1000,scale:"region"}:{ name: "Tidefall", description: "A world of island kingdoms" } }) };
         return query;
       },
     },
@@ -227,4 +228,31 @@ it("rejects a contextual zone render without a registered crop and instructions"
  expect(await response.text()).toContain("registered instruction zone");
  expect(provider).not.toHaveBeenCalled();
  expect(reserve).not.toHaveBeenCalled();
+});
+
+it("sends the exact registered tile and separate read-only wider map to the provider",async()=>{
+ const provider=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png}]}));
+ vi.stubGlobal("fetch",provider);
+ const body=await request("region","1024x1024",reference()).formData();
+ body.set("map_id",project);body.set("crop",JSON.stringify({x0:.2,y0:.2,x1:.4,y1:.4}));
+ body.set(ATLAS_CONTEXT_FIELD,reference());
+ const response=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+ expect(response.status).toBe(200);
+ const payload=JSON.parse(provider.mock.calls[0][1].body);
+ expect(payload.input_references).toHaveLength(2);
+ expect(payload.prompt).toContain("cropped window into one connected landscape");
+ expect(payload.prompt).toContain("27.27,27.27,72.73,72.73%");
+ expect(payload.prompt).toContain("Output ONLY that rectangle");
+ expect(payload.prompt).not.toContain("Never infer neighbouring geography");
+ expect(payload.prompt).toContain("200 km");
+});
+it("rejects unregistered or excessive surrounding references before billing",async()=>{
+ const provider=vi.fn();vi.stubGlobal("fetch",provider);
+ const body=await request("region","1024x1024",reference()).formData();
+ body.set(ATLAS_CONTEXT_FIELD,reference());
+ const send=()=>handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+ expect((await send()).status).toBe(400);
+ body.set(ATLAS_CONTEXT_FIELD,new File([new Uint8Array(ATLAS_CONTEXT_LIMIT+1)],"oversized.png"));
+ expect((await send()).status).toBe(400);
+ expect(provider).not.toHaveBeenCalled();expect(reserve).not.toHaveBeenCalled();
 });
