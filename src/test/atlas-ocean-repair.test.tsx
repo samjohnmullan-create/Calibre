@@ -145,3 +145,17 @@ it("only offers repair on generated maps with a compatible parent and valid plac
     expect(screen.queryByRole("region", { name: "Restore water" })).toBeNull();
   }
 });
+
+it("offers a separate free satellite shoreline preview and requires approval",async()=>{
+  const {update}=open(),satellite={...child,style_ref:"builtin:satellite"};
+  update(satellite);
+  db.rows.mockResolvedValue({data:[parent,satellite]});
+  fireEvent.click(button("Blend coastline · free"));
+  const img=await screen.findByAltText("Blended coastline preview");
+  expect(db.preview).toHaveBeenCalledWith(satellite,parent,[parent,satellite],true);
+  expect(db.save).not.toHaveBeenCalled();
+  expect(button("Approve blended coastline")).toBeDisabled();
+  fireEvent.load(img);
+  fireEvent.click(button("Approve blended coastline"));
+  await waitFor(()=>expect(db.save).toHaveBeenCalledTimes(1));
+});

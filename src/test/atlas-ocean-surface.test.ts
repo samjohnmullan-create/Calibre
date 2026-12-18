@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {it,expect} from "vitest";
-import {offshoreDistance,oceanProfile,oceanPaint,oceanSurface,type OceanView} from "@/lib/ek/atlas-ocean-surface";
+import {offshoreDistance,oceanProfile,oceanPaint,oceanSurface,shoreTransition,SHORE_SAMPLE_HALO,type OceanView} from "@/lib/ek/atlas-ocean-surface";
 import type {WorldMask} from "@/lib/ek/atlas-world-masks";
 import type {Pt} from "@/lib/ek/geometry";
 
@@ -168,4 +168,46 @@ it("retains surveyed depth, registered ice and polar continuity with generated w
   const surveyed=pixels(w,h);
   oceanSurface(w,h,land,{...view,bathymetry:"normal",generatedWater:true})(surveyed,0,generated);
   expect(surveyed).toEqual(render({...view,bathymetry:"normal"},land,w,h).data);
+});
+
+function shoreArt(w:number,h:number) {
+  const data=pixels(w,h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const land=x<w/2;
+    data.set(land?(y<h/2?[204,174,126,255]:[69,87,55,255]):[12,91,151,255],(y*w+x)*4);
+  }
+  return data;
+}
+
+it("matches the adjacent shore material, preserving all dry terrain and distant sea in a free touch-up",()=>{
+  const w=100,h=64,original=shoreArt(w,h),data=original.slice();
+  const shade=oceanSurface(w,h,[ring],{...regional,generatedWater:true,shoreOnly:true});
+  shade(data,0,original,{top:0,data:original});
+  const rgb=(a:Uint8ClampedArray,x:number,y:number)=>Array.from(a.subarray((y*w+x)*4,(y*w+x)*4+4));
+  expect(rgb(data,50,12)[0]).toBeGreaterThan(rgb(data,50,50)[0]+30);
+  expect(rgb(data,50,12)).not.toEqual(rgb(original,49,12));
+  expect(rgb(data,50,12)).not.toEqual(rgb(original,50,12));
+  const hard=original.slice();
+  shade(hard,0,original);
+  const edgeJump=(a:Uint8ClampedArray,y:number)=>rgb(a,49,y).slice(0,3).reduce((sum,v,i)=>sum+Math.abs(v-rgb(a,50,y)[i]),0);
+  expect(edgeJump(data,12)).toBeLessThan(edgeJump(hard,12));
+  expect(edgeJump(data,50)).toBeLessThan(edgeJump(hard,50));
+  for(let y=0;y<h;y++){
+    expect(rgb(data,49,y)).toEqual(rgb(original,49,y));
+    expect(rgb(data,70,y)).toEqual(rgb(original,70,y));
+  }
+  expect(shoreTransition(2)).toBeLessThan(shoreTransition(.003));
+});
+
+it("produces the same terrain-adaptive edge when split across raster strips",()=>{
+  const w=100,h=64,original=shoreArt(w,h);
+  const view={...regional,generatedWater:true,shoreOnly:true};
+  const single=original.slice(),tiled=original.slice();
+  const shade=oceanSurface(w,h,[ring],view);
+  shade(single,0,original,{top:0,data:original});
+  for(let top=0;top<h;top+=13){
+    const bottom=Math.min(h,top+13),y0=Math.max(0,top-SHORE_SAMPLE_HALO),y1=Math.min(h,bottom+SHORE_SAMPLE_HALO);
+    shade(tiled.subarray(top*w*4,bottom*w*4),top,original.subarray(top*w*4,bottom*w*4),{top:y0,data:original.subarray(y0*w*4,y1*w*4)});
+  }
+  expect(tiled).toEqual(single);
 });

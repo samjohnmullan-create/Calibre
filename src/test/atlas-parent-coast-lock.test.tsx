@@ -164,3 +164,15 @@ it("passes the selected rendering model with the registered world and requires a
  expect(ui.queryByAltText("Candidate artwork")).toBeNull();
  expect(f.save).not.toHaveBeenCalled();
 });
+
+it("previews a targeted shoreline blend on satellite worlds without generating or saving",async()=>{
+ f.world.style_ref="builtin:satellite";
+ try{
+  const ui=setup(),button=await ui.findByRole("button",{name:"Blend coastline · free"});
+  await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  await ui.findByAltText("Candidate artwork");
+  expect(f.protect).toHaveBeenCalledWith("data:image/png;base64,AA==","trusted-ocean",expect.objectContaining({landmasses:[f.ring]}),undefined,false,expect.objectContaining({shoreOnly:true,generatedWater:true}));
+  expect(f.generate).not.toHaveBeenCalled();expect(f.save).not.toHaveBeenCalled();
+ }finally{f.world.style_ref=undefined;}
+});

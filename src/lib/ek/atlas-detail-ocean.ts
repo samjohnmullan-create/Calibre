@@ -2,7 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { type Feature, type MapRow, signedUrl } from "./api";
 import {drawRegionCrop,loadImage} from "./ai/map-gen-client";
 import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
-import { oceanPaint, oceanSurface, type OceanView } from "./atlas-ocean-surface";
+import { oceanPaint, oceanSurface, SHORE_SAMPLE_HALO, type OceanView } from "./atlas-ocean-surface";
 import { inheritedCoast } from "./atlas-ancestor-coast";
 import { previousDrawingRing, isDrawn } from "./atlas-drawing-store";
 import { readAllPages } from "./pagination";
@@ -157,6 +157,7 @@ export async function preserveDetailOcean(
 ) {
   const inverse = invertAffine(transform);
   if (!inverse) throw Error("Check this map’s alignment.");
+  if(surface?.shoreOnly&&!coast?.landmasses?.length)throw Error("Register the coastline before blending the shore.");
   const [img, original] = await Promise.all([loadImage(candidate), loadImage(reference)]);
   const w = img.naturalWidth,
     h = img.naturalHeight;
@@ -193,10 +194,14 @@ export async function preserveDetailOcean(
         );
         s.drawImage(original, 0, 0, 1, 1);
         const pixels = g.getImageData(0, y, w, rows);
-        // Keep just this strip of AI water before restoring the trusted source.
+        // Read the original adjacent terrain, including a short halo across
+        // the strip boundary. Only land samples are used, and those never
+        // change in this pass. The rest of the raster stays on the canvas.
+        const top=Math.max(0,y-SHORE_SAMPLE_HALO),bottom=Math.min(h,y+rows+SHORE_SAMPLE_HALO);
+        const shore=shade?{top,data:g.getImageData(0,top,w,bottom-top).data}:undefined;
         const generated=shade&&surface?.generatedWater&&!repair?pixels.data.slice():undefined;
-        count += restoreWaterPixels(pixels.data, s.getImageData(0, 0, w, rows).data, land);
-        if(shade)count+=shade(pixels.data,y,generated);
+        if(!(shade&&surface?.shoreOnly))count += restoreWaterPixels(pixels.data, s.getImageData(0, 0, w, rows).data, land);
+        if(shade)count+=shade(pixels.data,y,generated,shore);
         g.putImageData(pixels, 0, y);
         if(shade&&performance.now()-lastYield>55){
           await new Promise(resolve=>setTimeout(resolve,0));
@@ -206,6 +211,7 @@ export async function preserveDetailOcean(
       y += rows;
     }
     if (!count) {
+      if(surface?.shoreOnly)throw Error("No visible registered coastline in this area.");
       if (repair)
         throw Error("No water to restore in this area. Check the parent coastline and alignment.");
       return candidate;
@@ -350,16 +356,23 @@ export async function ancestorOcean(map:MapRow,maps:MapRow[]) {
   return inheritedCoast(map,maps,(child,parent,rows)=>registeredParentOcean(child,parent,rows,true));
 }
 
-export async function previewRestoredOcean(child: MapRow, parent: MapRow, maps: MapRow[]) {
-  const { coast, tf, image, base } = await registeredParentOcean(child, parent, maps);
+export async function previewRestoredOcean(child: MapRow, parent: MapRow, maps: MapRow[], blendShore=false) {
+  const { coast, tf, image, base } = await registeredParentOcean(child, parent, maps,blendShore);
   const [current, original] = await Promise.all([signedUrl(image), signedUrl(base)]);
-  if(child.style_ref!=="builtin:satellite")return preserveDetailOcean(current,original,coast,tf,true);
+  if(child.style_ref!=="builtin:satellite"){
+    if(blendShore)throw Error("Shoreline blending is available for satellite artwork.");
+    return preserveDetailOcean(current,original,coast,tf,true);
+  }
   const spanKm=spanOf(child.id,maps)??child.span_km;
   const local=await loadDetailPhysical(child,spanKm);
   const known=local.plan?.landmasses?.length?local.plan:coast??await ancestorOcean(child,maps);
-  if(!known)return preserveDetailOcean(current,original,null,tf,true);
-  return preserveDetailOcean(current,original,{...known,lakes:local.water?.lakes??known.lakes},tf,true,{
+  if(!known){
+    if(blendShore)throw Error("Register the coastline before blending the shore.");
+    return preserveDetailOcean(current,original,null,tf,true);
+  }
+  return preserveDetailOcean(current,original,{...known,lakes:local.water?.lakes??known.lakes},tf,!blendShore,{
     scale:child.scale,spanKm,rivers:local.water?.rivers??local.plan?.rivers,
+    ...(blendShore?{shoreOnly:true,generatedWater:true}:{}),
   });
 }
 
