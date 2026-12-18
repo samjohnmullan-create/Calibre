@@ -8,11 +8,14 @@ import { z } from "zod";
 import { imageSize } from "image-size";
 import type { clientFromRequest } from "./user-client.server";
 import { drawLandSchema, landDigest, strokesOnLand, type DrawLand } from "../atlas-drawing";
-import { blankDimensions, isBlankWorld } from "../atlas-blank";
+import { blankDimensions, canDrawContinents, isBlankWorld } from "../atlas-blank";
 import { cropSpanKm, scaleWidthKm, mapDetailLevel, orbitalTerrainPrompt } from "../atlas-map-scale";
 import { ATLAS_FINAL_MAX_BYTES } from "../atlas-final-artwork";
 import { authoredContextFacts } from "../world-context";
 import { isCanonical } from "../canon-status";
+import {readAllPages} from "../pagination";
+import {loadAtlasPhysical} from "./atlas-physical-context.server";
+import {ringsMeet} from "../world-geology";
 import { plannedLandMask } from "../world-geography";
 import { encodeAtlasPng } from "./atlas-geography-png.server";
 import {
@@ -87,9 +90,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   if (
     error ||
     !map ||
-    !isBlankWorld(map) ||
-    map.width !== blankDimensions.width ||
-    map.height !== blankDimensions.height ||
+    !canDrawContinents(map) ||
     map.image_path !== get("basis_image_path") ||
     map.updated_at !== get("basis_updated_at")
   )
@@ -138,6 +139,25 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
   )
     return new Response("Show and unlock the landmass layer before rendering.", { status: 409 });
   const land = parsed.data;
+  if(!isBlankWorld(map)){
+    try{
+      const physical=await loadAtlasPhysical(db,map);
+      const layers=await db.from("overlay_layers").select("id,category").eq("project_id",projectId).eq("category","landmass");
+      if(layers.error)throw Error("Could not verify landmass layers");
+      const layerIds=(layers.data??[]).map(l=>l.id);
+      const areas=layerIds.length?await readAllPages(async(offset,size)=>{
+        const result=await db.from("map_features").select("id,geometry,style").eq("map_id",mapId).eq("project_id",projectId).eq("kind","area").eq("is_secret",false).in("layer_id",layerIds).order("id").range(offset,offset+size-1);
+        if(result.error)throw Error("Could not verify landmass outlines");
+        return result.data??[];
+      }):[];
+      const registered=physical?.plan?.landmasses??[];
+      if(!registered.length&&!areas.some(a=>a.id!==landId&&!(a.style as {atlas_draw?:unknown})?.atlas_draw))
+        return new Response("Trace the existing continents before adding new land.",{status:409});
+      const saved=areas.filter(a=>a.id!==landId).flatMap(a=>drawLandSchema.shape.ring.safeParse(a.geometry).success?[a.geometry as unknown as DrawLand["ring"]]:[]);
+      if([...registered,...saved].some(r=>ringsMeet(r,land.ring)))
+        return new Response("This continent overlaps registered land.",{status:409});
+    }catch{return new Response("Could not verify existing continental geography.",{status:409});}
+  }
   let facts = "";
   if (land.loreId) {
     const { data: e, error } = await db

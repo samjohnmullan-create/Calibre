@@ -5,6 +5,7 @@ import { activeVisual, displayArtworkPath } from "./atlas-visual-revisions";
 import { oceanPaint, oceanSurface, SHORE_SAMPLE_HALO, type OceanView } from "./atlas-ocean-surface";
 import { inheritedCoast } from "./atlas-ancestor-coast";
 import { previousDrawingRing, isDrawn } from "./atlas-drawing-store";
+import {worldMaskCoast} from "./atlas-world-masks";
 import { readAllPages } from "./pagination";
 import { isBlankWorld } from "./atlas-blank";
 import { loadDetailPhysical } from "./atlas-detail-files";
@@ -347,6 +348,19 @@ async function registeredParentOcean(child: MapRow, parent: MapRow, maps: MapRow
   const plan = physical?.plan
     ? { ...physical.plan, lakes: physical.water?.lakes ?? physical.plan.lakes }
     : null;
+  // Generated/imported worlds can now acquire independent drawn continents.
+  // Only accepted drawing revisions enter inherited child repair geometry.
+  if(parent.scale==="world"&&!isBlankWorld(parent)&&Object.keys(activeVisual(parent)?.terrain??{}).length){
+    const rendered=activeVisual(parent)?.terrain??{};
+    const publicAreas=await readPublicCoastalAreas(parent);
+    const layers=await supabase.from("overlay_layers").select("id,category").eq("project_id",parent.project_id);
+    if(layers.error)throw Error("Could not verify world landmass layers.");
+    const accepted=publicAreas.filter(f=>!isDrawn(f)||!!rendered[f.id]).map(f=>{
+      const previous=previousDrawingRing(f,rendered[f.id]);return previous?{...f,geometry:previous}:f;
+    });
+    const source=worldMaskCoast(parent,accepted,layers.data??[],plan,physical.water);
+    if(source)return {coast:projectRegisteredCoast(source,tf),tf,image,base,parentLakes:physical.water?.lakes};
+  }
   const coast = detailCoast(parent, features, plan, tf, physical.water);
   return { coast, tf, image, base, parentLakes:physical.water?.lakes };
 }

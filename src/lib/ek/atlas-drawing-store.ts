@@ -12,10 +12,13 @@ import { type QueryClient } from "@tanstack/react-query";
 import { drawLandSchema, validateLand, type DrawLand } from "./atlas-drawing";
 import { layerRevision } from "./atlas-layer-model";
 import { isCanonical } from "./canon-status";
-import { isBlankWorld } from "./atlas-blank";
+import { canDrawContinents, isBlankWorld } from "./atlas-blank";
 import { visualHistory } from "./atlas-visual-revisions";
 import { pointInPolygon, type Pt } from "./geometry";
 import { ringsMeet } from "./world-geology";
+import {loadWorldPlan} from "./map-files";
+import {worldPlanPath} from "./world-plan";
+import {matchesMapArtwork} from "./elevation";
 
 export function isDrawn(f: Feature) {
   return (
@@ -110,7 +113,7 @@ export function drawingBasis(features: Feature[]) {
   );
 }
 export async function loadDrawingState(qc: QueryClient, map: MapRow) {
-  const [fresh, features, layers, lore] = await Promise.all([
+  const [fresh, features, layers, lore, savedPlan] = await Promise.all([
     supabase
       .from("maps")
       .select("image_path,updated_at")
@@ -120,15 +123,17 @@ export async function loadDrawingState(qc: QueryClient, map: MapRow) {
     qc.fetchQuery({ ...featuresQuery(map.id), staleTime: 0 }),
     qc.fetchQuery({ ...layersQuery(map.project_id), staleTime: 0 }),
     qc.fetchQuery({ ...loreIndexQuery(map.project_id), staleTime: 0 }),
+    isBlankWorld(map)?Promise.resolve(null):loadWorldPlan(worldPlanPath(map.project_id,map.id)),
   ]);
   if (
     fresh.error ||
-    !isBlankWorld(map) ||
+    !canDrawContinents(map) ||
     fresh.data.image_path !== map.image_path ||
     fresh.data.updated_at !== map.updated_at
   )
     throw Error("Map changed. Reopen the drawing to use its latest artwork.");
-  return { features, layers, lore };
+  const plan=matchesMapArtwork(savedPlan,map.image_path)&&(!savedPlan?.elevation.sourceImagePath||savedPlan.elevation.sourceImagePath===map.image_path)?savedPlan:null;
+  return { features, layers, lore, plan };
 }
 export function checkDrawings(
   map: MapRow,
@@ -136,6 +141,7 @@ export function checkDrawings(
   layers: Layer[],
   lore: LoreEntry[],
   lands: DrawLand[],
+  registeredLand:Pt[][]=[],
 ) {
   const landLayers = layers.filter(
     (l) => l.project_id === map.project_id && l.category === "landmass" && l.visible && !l.locked,
@@ -161,21 +167,23 @@ export function checkDrawings(
       !isDrawn(f) &&
       layers.some((l) => l.id === f.layer_id && l.category === "landmass"),
   );
+  if(map.scale==="world"&&!isBlankWorld(map)&&!registeredLand.length&&!otherLand.length)
+    throw Error("Trace the existing continents before adding new land, so their coastlines stay protected.");
   for (const land of lands) {
     const error = validateLand(land, lands);
     if (error) throw Error(error);
     if (land.loreId && !allowed.has(land.loreId))
       throw Error("Choose a public, established continent in this world.");
-    if (otherLand.some((f) => f.geometry.length >= 3 && ringsMeet(f.geometry, land.ring)))
+    if (registeredLand.some(r=>ringsMeet(r,land.ring))||otherLand.some((f) => f.geometry.length >= 3 && ringsMeet(f.geometry, land.ring)))
       throw Error("An existing land outline overlaps this drawing.");
   }
   return landLayers[0];
 }
 export async function saveDrawings(qc: QueryClient, map: MapRow, basis: string, lands: DrawLand[]) {
-  const { features, layers, lore } = await loadDrawingState(qc, map);
+  const { features, layers, lore, plan } = await loadDrawingState(qc, map);
   if (drawingBasis(features) !== basis)
     throw Error("Outlines changed. Reopen the drawing before saving.");
-  const layer = checkDrawings(map, features, layers, lore, lands);
+  const layer = checkDrawings(map, features, layers, lore, lands,plan?.landmasses);
   const existing = features.filter(isDrawn);
   const rows = lands.map((land, i) => {
     const old = existing.find((f) => f.id === land.id);

@@ -81,6 +81,18 @@ describe("world terrain masks",()=>{
   expect(worldMaskSurface("forest")).toBe("land");
   expect(worldMaskSurface("reef")).toBe("ocean");
  });
+ it("adds drawn continents to a rendered world's original registered geography without replacing it",()=>{
+  const map={id:"m",project_id:"p",scale:"world",parent_map_id:null,image_path:"p/maps/m/v1.webp"};
+  const established:Pt[]=[[.1,.1],[.3,.1],[.3,.3],[.1,.3]];
+  const newRing:Pt[]=[[.6,.6],[.8,.6],[.8,.8],[.6,.8]];
+  const f={...row(mask("forest")),style:{atlas_draw:{version:1,strokes:[]}},layer_id:"land",geometry:newRing};
+  const layer=[{id:"land",category:"landmass"}];
+  const plan={landmasses:[established],lakes:[]};
+  const result=worldMaskCoast(map,[f],layer,plan,null);
+  expect(result?.landmasses).toEqual([established,newRing]);
+  expect(maskSurfaceAt("forest",[.7,.7],result)).toBe(true);
+  expect(worldMaskCoast(map,[{...f,geometry:established}],layer,plan,null)?.landmasses).toEqual([established]);
+ });
  it("excludes secret, historical and hidden masks and rejects invalid data",()=>{
   const m=mask("reef");
   expect(readWorldMask({...row(m),is_secret:true})).toBeNull();

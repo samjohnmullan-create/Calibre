@@ -3,6 +3,7 @@ import { landMask } from "@/lib/ek/landmass";
 import {
   blankAssetPath,
   blankDimensions,
+  canDrawContinents,
   drawingWorlds,
   isBlankWorld,
   missingDrawingLayers,
@@ -26,6 +27,13 @@ describe("blank world drawing", () => {
     expect(isBlankWorld({ ...world, id: "b" })).toBe(false);
     expect(isBlankWorld({ ...world, parent_map_id: "b" })).toBe(false);
     expect(isBlankWorld({ ...world, image_path: "p/maps/a/v2.webp" })).toBe(false);
+  });
+  it("keeps the continent editor available on a rendered or imported 2:1 root world",()=>{
+    expect(canDrawContinents({...world,...blankDimensions})).toBe(true);
+    expect(canDrawContinents({...world,image_path:"p/maps/a/v1.webp",width:4096,height:2048})).toBe(true);
+    expect(canDrawContinents({...world,image_path:"p/maps/a/v1.webp",width:2048,height:1024})).toBe(true);
+    expect(canDrawContinents({...world,...blankDimensions,parent_map_id:"parent"})).toBe(false);
+    expect(canDrawContinents({...world,width:1000,height:1000})).toBe(false);
   });
   it("does not bypass existing locked or hidden layers by creating duplicates", () => {
     const existing = [

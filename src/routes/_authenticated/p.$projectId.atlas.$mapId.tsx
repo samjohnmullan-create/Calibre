@@ -69,7 +69,7 @@ import {renderTargets,descendantFrames,zoneContextFrame,type RenderTarget} from 
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { childCoverage, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
 import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
-import { isBlankWorld } from "@/lib/ek/atlas-blank";
+import { canDrawContinents, isBlankWorld } from "@/lib/ek/atlas-blank";
 import { drawnSurface } from "@/lib/ek/atlas-drawn-surface";
 import { isDrawn, readDrawing } from "@/lib/ek/atlas-drawing-store";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
@@ -207,11 +207,11 @@ function loadView(id: string): View | null { try { const s = sessionStorage.getI
 function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; maps: MapRow[] }) {
   const navigate = useNavigate();
   const { focus, seed, terrain,year:routeYear,placeLore,flat,draw,refreshArt } = Route.useSearch();
-  const blank=isBlankWorld(map);
+  const blank=isBlankWorld(map),continentDrawing=canDrawContinents(map);
   const [stampSession,setStampSession]=useState<{original:MapRow;image:string;camera:CameraCentre|null}|null>(null);
   const [worldMaskOpen,setWorldMaskOpen]=useState<{group:WorldMaskGroup;camera:CameraCentre|null}|null>(null);
   const [showWorldMasks,setShowWorldMasks]=useState(false);
-  const [drawOpen,setDrawOpen]=useState<boolean|"paint">(!!draw&&blank);
+  const [drawOpen,setDrawOpen]=useState<boolean|"paint">(!!draw&&continentDrawing);
   const [commitOpen,setCommitOpen]=useState(false);
   const [borderOpen,setBorderOpen]=useState(false);
   function closeDrawing(){
@@ -407,7 +407,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   const layerById = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
   const fogLayers = layers.filter((l) => l.category === "fog" && l.visible && inLens(lens, l.category));
   const fogOn = fogLayers.length > 0;
-  const charted=useMemo(()=>!blank?[]:features.filter(f=>isDrawn(f)&&!f.is_secret&&(!f.layer_id||(!hiddenLayers.has(f.layer_id)&&layerById.get(f.layer_id)?.visible))),[blank,features,hiddenLayers,layerById]);
+  const charted=useMemo(()=>!continentDrawing?[]:features.filter(f=>isDrawn(f)&&!f.is_secret&&(!f.layer_id||(!hiddenLayers.has(f.layer_id)&&layerById.get(f.layer_id)?.visible))),[continentDrawing,features,hiddenLayers,layerById]);
   const drawing = useMemo(() => {
     if (!blank) return undefined;
     if (featsError || layersError || loreError) return "error";
@@ -1500,6 +1500,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           {canDesign&&<Button variant="ghost" size="sm" className="min-h-9 shrink-0" disabled={designBlocked||!drawImage||!!zoneTool} onClick={selectCustomArea}>Custom area</Button>}
         </div>}
         {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={()=>{setCommandsOpen(false);renderAreaAction();}} disabled={renderBlocked||!!zoneTool} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
+          {isWorldMap&&!map.parent_map_id&&<Button size="sm" variant="outline" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage||!continentDrawing} title={!continentDrawing?"Use a 2:1 world map to draw continents":undefined} onClick={()=>{switchAtlasView("all");setCommandsOpen(false);setSelected(null);setDrawOpen(true);}}>Draw continents</Button>}
           {(isWorldMap||mapBorderKind(map.scale))&&<Button size="sm" variant="outline" className="min-h-10 shrink-0 px-2 text-xs" aria-label={"Divide map · "+divideMapLabel(map.scale)} disabled={designBlocked||fogOn||!!zoneTool} onClick={()=>openBorders(selected??activeArea?.features.find(f=>f.kind==="area")?.id??null)}>{divideMapLabel(map.scale)}</Button>}
           <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:()=>startZone()}>Place &amp; draw</Button>
           <Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{setCommandsOpen(false);setBlueprintOpen(true);}}>Render instructions</Button>
@@ -1509,7 +1510,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
             onClick={()=>{switchAtlasView("all");setCommandsOpen(false);setTool("detail");setRepaintSelection(true);}}>Re-render area</Button>}
           {!isWorldMap&&!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={!!zoneTool||designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError} onClick={()=>startZone("land")}>Land &amp; Ocean</Button>}
           {isWorldMap?<>{WORLD_MASK_GROUPS.map(g=><Button key={g.id} size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>openWorldMask(g.id)}>{g.label}</Button>)}<Button size="sm" variant={showWorldMasks?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" aria-pressed={showWorldMasks} onClick={()=>setShowWorldMasks(v=>!v)}>{showWorldMasks?"Hide masks":"Show masks"}</Button></>:<>
-          {blank&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setDrawOpen(true);}}>Draw</Button>}
+
           {blank&&charted.length>0&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setDrawOpen("paint");}}>Textures</Button>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt()}>Sculpt</Button>
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("river")}>River</Button>}
@@ -1523,10 +1524,10 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
         {stampSession&&<AtlasStampStudio map={map} spanKm={spanKm} imageUrl={drawImage??stampSession.image}
           placementHeight={elev.placementHeight} initialCamera={stampSession.camera}
           linked={fogOn?undefined:{parents:visibleParents.filter(f=>!f.is_secret),children:visibleChildren.filter(f=>!f.is_secret),layers:layerById}}
-          under={<>{blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}{elev.placementWaterUnder}</>}
+          under={<>{continentDrawing&&charted.length>0&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={visual?.terrain}/>}{elev.placementUnder}{elev.placementWaterUnder}</>}
           existing={visible.filter(f=>f.kind==="marker"&&!f.is_secret&&!!stampInfo(f.style?.icon))}
           onSave={saveStamps} onClose={closeStamps}/>}
-        {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
+        {canDesign&&continentDrawing&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner spanKm={spanKm} open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
           layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage} parentMap={parent??undefined} parentFeatures={parentFeats}
           rivers={blank?charted.flatMap(f=>{
@@ -1552,7 +1553,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
 
         <div className={cn("atlas-map-frame",sculpting&&"atlas-sculpt-active",globeOpen&&"invisible pointer-events-none")} aria-hidden={globeOpen} inert={globeOpen?true:undefined}>
           <div className="relative size-full min-h-0 min-w-0 atlas-live-map" inert={sculpting?true:undefined}>
-          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{uncharted&&!sculpting&&<UnchartedBackground width={W}/>} {blank&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
+          <MapViewport ref={api} brushMode={sculpting} imageUrl={displayUrl} W={W} H={H} animating={animating} under={<>{uncharted&&!sculpting&&<UnchartedBackground width={W}/>} {continentDrawing&&charted.length>0&&!fogOn&&<ChartedLand originalUrl={url} features={charted} rendered={displayUrl===visualUrl?visual?.terrain:undefined}/>}{!sculpting&&elev.placementUnder}{elev.placementWaterUnder}{!sculpting&&elev.under}{showShore&&!sculpting&&maskCoast&&mapPaint.some(m=>m.meta.type==="coastal-sand")&&<SandyCoastPreview coast={maskCoast} masks={mapPaint} width={W} height={H} spanKm={spanKm}/>}</>} behind={parent ? <ParentContext parent={parent} map={map} W={W} H={H} /> : null} initialView={initialView} onViewChange={onViewChange} onTap={onTap} onDoubleTap={onDoubleTap}
             placementMode={libraryPlacing} singleTapMode={elev.editActive||!!zoneTool||tool==="detail"||tool==="measure"} onHover={libraryPlacing || mapView.grid || !!elev.placementUnder || tool==="measure" ? (p) => { heightProbe.current?.read(p); if (libraryPlacing) setHoverPoint(p); if (mapView.grid && p) readCell(p); if(tool==="measure"&&measurePoints.length===1)setMeasureHover(p&&validMeasurePoint(p)?p:null); } : undefined}
             onObjectStart={tool==="measure"?undefined:zoneTool?zoneStart:startMarkerDrag} onObjectMove={zoneTool?zoneMove:moveMarker} onObjectEnd={zoneTool?zoneEnd:endMarkerDrag} onObjectCancel={zoneTool?()=>{zoneDrag.current=null;if(paintingZone)updateZone({points:[]});}:cancelMarkerEdit}
             cursor={zoneTool||elev.editActive || tool !== "select" ? "crosshair" : "grab"}
@@ -1657,6 +1658,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
                 <Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setArtworkReviewOpen(true);}}>Map artwork &amp; consistency</Button>{parent&&<Button variant="outline" className="w-full min-h-11" disabled={workspaceBlocked||fogOn} onClick={()=>{setCommandsOpen(false);setParentReviewOpen(true);}}>Reconcile with parent</Button>}
                 <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer py-1 text-sm font-medium">Map-wide &amp; import tools</summary><p className="text-xs text-muted-foreground">Use these for whole-map suggestions or imported geography. Accepted terrain and existing lore are retained.</p><SparkButton actions={["text"]} variant="outline" size="sm" disabled={sugg.busy} onClick={()=>{setCommandsOpen(false);sugg.run();}} className="min-h-11">Suggest new places</SparkButton>
                 {isWorldMap&&<><SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext());}} className="min-h-11">Review unassigned continents</SparkButton>{linkedContinents>0&&<SparkButton actions={["quick"]} variant="outline" size="sm" disabled={sugg.busy||!url} onClick={()=>{setCommandsOpen(false);void sugg.findContinents(draftContext(),true);}} className="min-h-11">Review continent links</SparkButton>}</>}
+                {continentDrawing&&<Button variant="outline" size="sm" className="min-h-11" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{switchAtlasView("all");setCommandsOpen(false);setSelected(null);setDrawOpen(true);}}>Draw continents</Button>}
                 {url&&!blank&&<Button variant="outline" size="sm" className="min-h-11" onClick={()=>{setCommandsOpen(false);outlineLand().catch(e=>toast.error((e as Error).message));}}>Restore or trace missing outlines</Button>}</details></div>
               </>}
             </div>

@@ -20,6 +20,7 @@ const db = vi.hoisted(() => ({
     name: "Paper",
     image_path: "p/maps/m/blank-v1.webp",
     scale: "world",
+    width:3840,height:1920,
     updated_at: "start",
   } as MapRow,
   updated: "start",
@@ -301,4 +302,23 @@ it("keeps sandy masks scoped to public saved paint and rechecks them at approval
   ui.click("Apply terrain");
   expect(await ui.findByRole("alert")).toHaveTextContent("Shoreline paint changed");
   expect(db.apply).not.toHaveBeenCalled();
+});
+
+it("saves a new continent alongside a pre-existing rendered world outline",async()=>{
+  const priorPath=db.map.image_path;
+  db.map.image_path="p/maps/m/v1.webp";
+  const established={id:"existing",project_id:"p",map_id:"m",kind:"area",label:"Existing",layer_id:"l",style:{},geometry:[[.8,.15],[.96,.15],[.96,.35],[.8,.35]],is_secret:false} as unknown as Feature;
+  db.features=[established];
+  db.insert.mockImplementation((rows:Feature[])=>({select:async()=>{
+    db.features.push(...rows.map(row=>({...row,updated_at:"saved"})));
+    return {data:rows.map(({id})=>({id}))};
+  }}));
+  try{
+    const ui=setup();
+    ui.click("Save & close");
+    await waitFor(()=>expect(ui.close).toHaveBeenCalledOnce());
+    expect(db.features.find(f=>f.id==="existing")).toEqual(established);
+    expect(db.features.filter(f=>readDrawing(f)!=null)).toHaveLength(1);
+    expect(db.render).not.toHaveBeenCalled();
+  }finally{db.map.image_path=priorPath;}
 });
