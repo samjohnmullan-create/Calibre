@@ -83,7 +83,7 @@ export async function prepareDrawLand(db: Client, projectId: string, get: (key: 
     return new Response("Invalid map or drawing identifier.", { status: 400 });
   const { data: map, error } = await db
     .from("maps")
-    .select("id,project_id,realm_id,image_path,scale,parent_map_id,width,height,updated_at,span_km")
+    .select("id,name,project_id,realm_id,lore_entry_id,image_path,scale,parent_map_id,width,height,updated_at,span_km,transform,calibration_status")
     .eq("project_id", projectId)
     .eq("id", mapId)
     .maybeSingle();
