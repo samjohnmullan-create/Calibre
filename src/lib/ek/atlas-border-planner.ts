@@ -1,14 +1,37 @@
 import clipping from "polygon-clipping";
-import type { Feature, Layer, LoreEntry, Relationship } from "./api";
-import { bbox, pointInPolygon, type Pt } from "./geometry";
+import type { Feature, Layer, LoreEntry, MapRow, Relationship } from "./api";
+import { applyAffine, bbox, invertAffine, pointInPolygon, type Pt } from "./geometry";
 import { polygonArea } from "./landmass";
+import { validMapTransform } from "./atlas-integrity";
 import { MAX_APPROVED_COASTLINE_VERTICES } from "./approved-coastlines";
 import { loreBoundary } from "./lore-drafts";
 import { landmassRole } from "./atlas-silhouette-lore";
 import { namedAreaLayer, namedRegionKind } from "./atlas-named-geography";
-import { publicCanonical, resolveGeographicRealms } from "./geographic-realm";
+import { permanentLocation, publicCanonical, resolveGeographicRealms } from "./geographic-realm";
 
-export type BorderLevel = "country" | "state";
+export type BorderLevel = "country" | "state" | "region" | "area";
+export type BorderParentKind = "continent" | "country" | "state" | "region";
+export const borderLevelNames: Record<BorderLevel, { unit: string; plural: string }> = {
+  country: {unit:"Country",plural:"Countries"},
+  state: {unit:"State",plural:"States"},
+  region: {unit:"Region",plural:"Regions"},
+  area: {unit:"Area",plural:"Areas"},
+};
+export function mapBorderKind(scale: string): BorderParentKind | null {
+  switch (scale) {
+    case "continent": return "continent";
+    case "kingdom": return "country";
+    case "province": return "state";
+    case "region": return "region";
+    default: return null;
+  }
+}
+export function nextBorderLevel(kind: BorderParentKind, directStates = false): BorderLevel {
+  return kind === "continent" ? directStates ? "state" : "country" : kind === "country" ? "state" : kind === "state" ? "region" : "area";
+}
+export function divideMapLabel(scale:string) {
+  return scale === "province" ? "Regions" : scale === "region" ? "Subregions" : scale === "kingdom" ? "States" : "Divide";
+}
 export const maxBorders = 48;
 type Polygon = Pt[][];
 type Multi = Polygon[];
@@ -438,17 +461,17 @@ export function borderCatalog(
     const linked = byId.get(f.lore_entry_id ?? "");
     const category = layerById.get(f.layer_id ?? "")?.category;
     if (linked?.type === "continent") return landmassRole(linked) === "major" ? "continent" : null;
-    if (linked && country(linked)) return "country";
     if (meta(f).atlas_border) return meta(f).atlas_border;
+    if (linked && country(linked)) return "country";
     if (!f.lore_entry_id && category === "landmass" && !/\b(pole|polar)\b/i.test(f.label ?? ""))
       return "continent";
-    if (linked && jurisdiction(linked) && category === "political") return "state";
+    if (linked && jurisdiction(linked) && category === "political") return namedAreaLayer(linked)==="region"?"region":"state";
     if (category === "political" && !f.lore_entry_id) return "country";
     return null;
   }
   const allowed = (f: Feature) => !f.is_secret && (!f.lore_entry_id || byId.has(f.lore_entry_id));
   const parents = records.filter(
-    (f) => allowed(f) && ["continent", "country"].includes(kind(f) ?? ""),
+    (f) => allowed(f) && ["continent", "country", "state", "region"].includes(kind(f) ?? ""),
   );
   function choices(parent: Feature, level: BorderLevel) {
     if (!parent.lore_entry_id) return [];
@@ -464,6 +487,13 @@ export function borderCatalog(
           location.realms.length > 1
         )
           return false;
+        if (level === "region" || level === "area") {
+          // The author must explicitly locate a region within this state
+          // (or an area within this region), not merely within the same world.
+          const direct=relationships.filter(r=>permanentLocation(r)&&r.source_id===e.id);
+          const ancestors=scope.get(parentId)?.ancestors;
+          return direct.some(r=>r.target_id===parentId)&&direct.every(r=>r.target_id===parentId||ancestors?.has(r.target_id));
+        }
         const directStates = level === "state" && byId.get(parentId)?.type === "continent";
         if (
           directStates &&
@@ -490,4 +520,50 @@ export function borderCatalog(
     });
   }
   return { parents, choices, kind, existing, allowed, byId };
+}
+
+
+/** A named rendered child uses its own registered outline as the default.
+ * Padding may contain neighbouring political borders: never choose those as
+ * the division parent just because they intersect the crop. */
+export function borderParentsForMap(catalog: ReturnType<typeof borderCatalog>, map: Pick<MapRow,"scale"|"name"|"lore_entry_id">, visible: readonly Feature[]) {
+  const ids=new Set(visible.map(f=>f.id));
+  const candidates=catalog.parents.filter(f=>ids.has(f.id));
+  const parentKind=mapBorderKind(map.scale);
+  if(map.scale==="world")return {parents:candidates,own:null as Feature|null};
+  if(!parentKind)return {parents:[],own:null as Feature|null};
+  const rank=(k:string|null)=>["continent","country","state","region","area"].indexOf(k??"");
+  const ownMatches=candidates.filter(f=>map.lore_entry_id?f.lore_entry_id===map.lore_entry_id:!!map.name&&f.label===map.name);
+  const own=ownMatches.length===1?ownMatches[0]:null;
+  const insideOwn=(f:Feature)=>{
+    if(!own)return true;
+    try{return area(clipping.difference(poly(f.geometry),poly(own.geometry)))<1e-10;}catch{return false;}
+  };
+  const parents=candidates.filter(f=>ownMatches.includes(f)||rank(catalog.kind(f))>rank(parentKind)&&insideOwn(f));
+  return {parents,own};
+}
+
+
+/** A linked render historically omitted its own lore polygon when copying
+ * features. Recover the exact outline from the calibrated parent rather
+ * than treating the padded rectangle as the state or requiring a retrace.
+ * This is a review-only proxy, not a persisted duplicate. */
+export function registeredDivisionOutline(map:MapRow,parent:MapRow|undefined,features:readonly Feature[],layers:readonly Layer[],lore:readonly LoreEntry[],hidden?:ReadonlySet<string>):Feature|null {
+  if(!parent||!mapBorderKind(map.scale)||map.calibration_status!=="calibrated"||map.parent_map_id!==parent.id||map.project_id!==parent.project_id||map.realm_id!==parent.realm_id)return null;
+  const tf=validMapTransform(map.transform),inv=tf&&invertAffine(tf);
+  if(!inv)return null;
+  const eligible=new Set(layers.filter(l=>l.visible&&l.category!=="fog"&&!hidden?.has(l.id)).map(l=>l.id));
+  const entries=new Map(lore.filter(publicCanonical).map(e=>[e.id,e]));
+  const matches=features.filter(f=>{
+    if(f.map_id!==parent.id||f.project_id!==map.project_id||f.kind!=="area"||f.is_secret||f.valid_from!=null||f.valid_to!=null||f.style?.region_proposal||f.style?.atlas_world_mask||f.layer_id&&!eligible.has(f.layer_id))return false;
+    if(map.lore_entry_id)return f.lore_entry_id===map.lore_entry_id&&entries.has(map.lore_entry_id);
+    const kind=mapBorderKind(map.scale);
+    return !f.lore_entry_id&&f.label===map.name&&(kind==="continent"?layers.some(l=>l.id===f.layer_id&&l.category==="landmass"):f.style?.atlas_border===kind);
+  });
+  if(matches.length!==1)return null;
+  const source=matches[0],vertices=source.geometry.map(p=>applyAffine(inv,p));
+  if(!vertices.every(p=>p.every(n=>Number.isFinite(n)&&n>=-1e-8&&n<=1+1e-8)))return null;
+  const geometry=loreBoundary("region",vertices.map(p=>p.map(n=>Math.max(0,Math.min(1,n))) as Pt),MAX_APPROVED_COASTLINE_VERTICES);
+  if(!geometry)return null;
+  return {...source,id:"registered:"+source.id,map_id:map.id,geometry,label:map.name,style:{...source.style,atlas_parent:undefined}};
 }

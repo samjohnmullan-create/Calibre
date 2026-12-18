@@ -111,3 +111,21 @@ describe("drawn political borders without lore",()=>{
   expect(renderTargets(island,[footprint,...excluded],layers,[islandEntry],[],[island])).toEqual([]);
  });
 });
+
+
+it("links Linus regions and local areas through successive independently rendered maps",()=>{
+ const state={...child,id:"linus",name:"Linus",scale:"province",lore_entry_id:null} as MapRow;
+ const parent={...area("state",null),map_id:state.id,label:"Linus",layer_id:"political",geometry:[[.1,.1],[.9,.1],[.9,.9],[.1,.9]],style:{atlas_border:"state"}} as Feature;
+ const region={...parent,id:"region",label:"Northern Linus",geometry:[[.1,.1],[.5,.1],[.5,.9],[.1,.9]],style:{atlas_border:"region",atlas_parent:parent.id}} as Feature;
+ const local={...parent,id:"area",label:"Green Vale",geometry:[[.1,.1],[.3,.1],[.3,.4],[.1,.4]],style:{atlas_border:"area",atlas_parent:region.id}} as Feature;
+ const features=[parent,region,local];
+ const targets=renderTargets(state,features,layers,[],[],[state]);
+ expect(targets.map(t=>[t.name,t.scale])).toEqual([["Northern Linus","region"]]);
+ const regionMap={...state,id:"north",name:region.label,scale:"region",parent_map_id:state.id} as MapRow;
+ const carried=carryOver(childTargetFeatures(features,targets[0]),[.6,0,0,0,1,0],regionMap.id,null);
+ const areas=renderTargets(regionMap,carried,layers,[],[],[state,regionMap]);
+ expect(areas.map(t=>[t.name,t.scale])).toEqual([["Green Vale","district"]]);
+ expect(areas[0].rect).toBeTruthy();
+ const areaMap={...regionMap,id:"vale",parent_map_id:regionMap.id,name:"Green Vale",scale:"district"} as MapRow;
+ expect(renderTargets(regionMap,carried,layers,[],[],[state,regionMap,areaMap])[0].maps).toEqual([areaMap]);
+});

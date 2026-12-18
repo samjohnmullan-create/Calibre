@@ -63,6 +63,7 @@ import { childrenOf, coverageOf, mapChain, transformOf } from "@/lib/ek/maps";
 import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "@/lib/ek/atlas-placement-history";
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {RenderManager} from "@/components/ek/atlas/RenderManager";
+import {divideMapLabel,mapBorderKind} from "@/lib/ek/atlas-border-planner";
 import {renderTargets,descendantFrames,wholeAreaFrame,type RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { childCoverage, zoomCrop, zoomDefaults, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
@@ -1412,7 +1413,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   }
   function openBorders(id:string|null){
     if(drawOpen)closeDrawing();
-    switchAtlasView("all");setSelected(id);setInspectorCollapsed(true);setBorderOpen(true);
+    switchAtlasView("all");setAreaSelection(null);setAreaBrowserOpen(false);setCommandsOpen(false);setSelected(id);setInspectorCollapsed(true);setBorderOpen(true);
   }
   const incorporatedChildren=new Set(visualUrl&&displayUrl===visualUrl?kids.filter(c=>visual?.childBasis?.[c.id]===childArtworkFingerprint(c)).map(c=>c.id):[]);
   const artworkKids=year===null&&!fogOn&&!hiddenLayers.has("atlas:child-artwork")&&!elev.colorsActive&&!sculpting?kids.filter(c=>!hiddenLayers.has("atlas:child-artwork:"+c.id)&&showChildArtworkOnParent(c,map)&&(!c.lore_entry_id||eligibleDraftIds.has(c.lore_entry_id))):[];
@@ -1474,6 +1475,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           {canDesign&&<Button variant="ghost" size="sm" className="min-h-9 shrink-0" disabled={designBlocked||!drawImage||!!zoneTool} onClick={selectCustomArea}>Custom area</Button>}
         </div>}
         {canDesign&&!sculpting&&<AtlasBuildToolbar onRender={()=>{setCommandsOpen(false);renderAreaAction();}} disabled={renderBlocked||!!zoneTool} disabledReason={blank&&!charted.length?"Draw and save a landmass first.":fogOn?"Hide fog to render terrain.":!drawImage?"Waiting for map artwork.":designBlocked?"Finish current map edits before rendering.":undefined}>
+          {(isWorldMap||mapBorderKind(map.scale))&&<Button size="sm" variant="outline" className="min-h-10 shrink-0 px-2 text-xs" aria-label={"Divide map · "+divideMapLabel(map.scale)} disabled={designBlocked||fogOn||!!zoneTool} onClick={()=>openBorders(selected??activeArea?.features.find(f=>f.kind==="area")?.id??null)}>{divideMapLabel(map.scale)}</Button>}
           <Button size="sm" variant={zoneTool?"secondary":"outline"} className="min-h-10 shrink-0 px-2 text-xs" disabled={zoneBusy||(!zoneTool&&(designBlocked||fogOn||!drawImage||blueprint.isPending||blueprint.isError))} onClick={zoneTool?closeZone:startZone}>Draw zones</Button>
           <Button size="sm" variant="ghost" className="min-h-10 shrink-0 px-2 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={()=>{setCommandsOpen(false);setBlueprintOpen(true);}}>Render instructions</Button>
           {renderZones.length>0&&<Button size="sm" variant={showBlueprint?"secondary":"ghost"} className="min-h-10 shrink-0 px-2 text-xs" onClick={()=>setShowBlueprint(v=>!v)}>{showBlueprint?"Hide zones":"Show zones"}</Button>}
@@ -1487,7 +1489,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("river")}>River</Button>}
           {!localInterior&&<Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!url||(blank&&!charted.length)} onClick={()=>openTerrainSculpt("lake")}>Water</Button>}
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked||fogOn||!drawImage} onClick={openStamps}>Stamps</Button></>}
-          <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>openBorders(selected)}>Borders</Button>
+
           <Button size="sm" variant="ghost" className="min-h-10 px-1.5 text-xs" disabled={designBlocked} onClick={()=>{switchAtlasView("all");setGroup("place");setCommandsOpen(true);}}>Place lore</Button>
           <CommitLore map={map} maps={maps} features={savedFeatures} layers={layers} lore={lore} open={commitOpen} onOpenChange={v=>{if(v)setCommandsOpen(false);setCommitOpen(v);}} disabled={designBlocked||fogOn||!url}/>
         </AtlasBuildToolbar>}
@@ -1500,13 +1502,13 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           onSave={saveStamps} onClose={closeStamps}/>}
         {canDesign&&blank&&drawOpen&&surveyReady&&!featsError&&<DrawWorld spanKm={spanKm} originalUrl={url} coastOnly={isWorldMap} startPainting={drawOpen==="paint"} relief={elev.placementUnder||elev.placementWaterUnder?<>{elev.placementUnder}{elev.placementWaterUnder}</>:null} map={map} features={savedFeatures} layers={layers} lore={lore} imageUrl={drawImage} selectedId={selected} onClose={closeDrawing} onBorders={openBorders} onSculpt={fogOn?undefined:openTerrainSculpt}/>}
         {canDesign&&<BorderPlanner open={borderOpen} onOpenChange={setBorderOpen} map={map} features={features} visible={visible} lore={lore}
-          layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage}
+          layers={layers} relationships={relationships} hiddenLayers={hiddenLayers} selectedId={selected} imageUrl={drawImage} parentMap={parent??undefined} parentFeatures={parentFeats}
           rivers={blank?charted.flatMap(f=>{
             const strokes=readDrawing(f)?.strokes??[];
             return strokes.filter((s,i)=>s.brush==="river"&&!strokes.slice(i+1).some(t=>t.brush==="erase")).map(s=>s.points);
           }):elev.staleTerrain?undefined:elev.borderRivers?.map(r=>r.pts)}
           onTraceContinents={blank?()=>setDrawOpen(true):()=>{void outlineLand().then(()=>setBorderOpen(true)).catch(e=>toast.error((e as Error).message));}}
-          onSaved={id=>{setSelected(id);setCommandsOpen(false);setInspectorCollapsed(true);}}/>}
+          onSaved={id=>{setSelected(null);setAreaSelection(null);setCommandsOpen(false);setInspectorCollapsed(true);toast.info("Tap a new division or open Areas to render it.");}}/>}
         <div className="atlas-v2-stage relative min-h-0 flex-1 overflow-hidden">
           <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}><DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Atlas survey & journey planner</DialogTitle><DialogDescription>Explore mapped lore and recorded route connections.</DialogDescription><AtlasSurvey key={map.id+":"+year+":"+lensId+":"+surveyTab} initialTab={surveyTab} onTerrain={canReadSecrets&&mode==="edit"&&!fogOn?request=>{if(workspaceBlocked)return;setSurveyOpen(false);switchAtlasView("planning");elev.openRoutePlanning(request);}:undefined} onGlobe={isWorldMap&&!fogOn?()=>{if(workspaceBlocked)return;setSurveyOpen(false);setLensId("all");setGroup("select");setToolRaw("select");setCommandsOpen(false);setSelected(null);setGlobePanel("journey");setGlobeOpen(true);}:undefined} networkPlanner={canReadSecrets&&mode==="edit"?<CrossMapJourneys projectId={projectId} maps={maps} initialOpen initialMapId={map.id} initialYear={year}/>:undefined} projectId={projectId} map={map} entries={historicalLore} livingRealmId={mapRealm} calendar={mapCal} sourceDateLabels={Object.fromEntries(permittedLore.filter(e=>e.start_year!=null).map(e=>[e.id,formatYear(e.start_year!,calendarForRealm(chronology.data?.calendars??[],e.realm_id))+" · "+(chronology.data?.realms.find(r=>r.id===e.realm_id)?.name??"Local calendar")]))} features={visible.filter(f=>!isFog(f)&&(!fogOn||mode!=="view"||f.geometry.every(p=>isRevealed(p,reveals))))} relationships={historicalRelationships} year={year} spanKm={spanKm??null} aspect={H/W} onFocus={id=>{const f=visible.find(x=>x.id===id);if(!f||!f.geometry.length)return;setSurveyOpen(false);if(globeOpen)switchAtlasView("all");setTool("select");setCommandsOpen(false);setNewId(null);setSelected(id);requestAnimationFrame(()=>api.current?.focus(anchorOf(f),3));}}/></DialogContent></Dialog>
           <Dialog open={habitatOpen} onOpenChange={setHabitatOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Place plants &amp; creatures by habitat</DialogTitle><DialogDescription>Review candidate locations before adding markers.</DialogDescription><HabitatPlacement entries={draftEntries.filter(e=>permittedLore.some(l=>l.id===e.id&&!l.is_secret&&isCanonical(l.properties)&&featureAtDate({lore_entry_id:l.id},false)))} areas={draftAreas.filter(a=>visible.some(f=>f.id===a.id&&!f.is_secret&&!!f.layer_id&&!isFog(f)&&(!f.lore_entry_id||permittedLore.some(l=>l.id===f.lore_entry_id&&!l.is_secret&&isCanonical(l.properties)))))} placed={placedIds} onReview={(es,as)=>{setHabitatOpen(false);setCommandsOpen(false);sugg.placeHabitats(es,as,placedIds);}}/></DialogContent></Dialog>
@@ -1549,7 +1551,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           onRender={a=>{if(a.target)renderTarget(a.target);}} onOpen={enter} onBlend={c=>{setAreaSelection(null);setBlendChildId(c.id);}}
           onInspect={activeArea.features.length?()=>inspectArea(activeArea):undefined}
           onObjects={areaSelection&&areaSelection.objects.length>1&&!globeOpen?()=>{const objects=areaSelection.objects.flatMap(id=>{const f=visible.find(f=>f.id===id);return f?[f]:[];});if(objects.length){setAreaSelection(null);setPicker({items:objects.slice(0,8),at:areaSelection.point??[.5,.5]});}}:undefined}/></div>}
-        <Dialog open={areaBrowserOpen} onOpenChange={setAreaBrowserOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Areas in {map.name}</DialogTitle><DialogDescription>Choose an existing area, even a tiny island, without changing its geography.</DialogDescription><AtlasAreaList areas={areaItems} parent={map} onSelect={selectListedArea} onCustom={canDesign&&!designBlocked&&!!drawImage?selectCustomArea:undefined} onCurrent={canDesign&&!renderBlocked?()=>{setAreaBrowserOpen(false);openRender();}:undefined} onManager={canDesign&&!designBlocked?()=>{setAreaBrowserOpen(false);setRenderManagerOpen(true);}:undefined}/></DialogContent></Dialog>
+        <Dialog open={areaBrowserOpen} onOpenChange={setAreaBrowserOpen}><DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto"><DialogTitle>Areas in {map.name}</DialogTitle><DialogDescription>Choose an existing area, even a tiny island, without changing its geography.</DialogDescription><AtlasAreaList areas={areaItems} parent={map} onSelect={selectListedArea} onCustom={canDesign&&!designBlocked&&!!drawImage?selectCustomArea:undefined} onCurrent={canDesign&&!renderBlocked?()=>{setAreaBrowserOpen(false);openRender();}:undefined} onDivide={canDesign&&!designBlocked&&!fogOn&&(isWorldMap||mapBorderKind(map.scale))?()=>openBorders(null):undefined} onManager={canDesign&&!designBlocked?()=>{setAreaBrowserOpen(false);setRenderManagerOpen(true);}:undefined}/></DialogContent></Dialog>
         {canDesign&&blendChild&&<Dialog open={!!blendChildId} onOpenChange={v=>{if(!v)setBlendChildId(null);}}><DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto"><DialogTitle>Blend {blendChild.name} into {map.name}</DialogTitle><DialogDescription>Review parent artwork with the calibrated child. Neither geography nor the child image is overwritten.</DialogDescription><ParentArtworkReview key={blendChild.id} parent={map} child={blendChild}/></DialogContent></Dialog>}
         {browsingZoom && view && <AtlasZoomActions parent={parent} hint={hint}
           autoChild={matches.length===1 && matches[0].score>=.88 && matches[0].child.id===hint?.id && !childHint}
@@ -1608,7 +1610,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
               {!globeOpen&&["territory","route"].includes(group)&&<div className="flex w-full gap-1 rounded border p-1"><Button className="min-h-10 flex-1" variant={group==="territory"?"secondary":"ghost"} onClick={()=>{if(workspaceBlocked)return;setGroup("territory");setToolRaw("select");setLayerId(layerForTool(layers,"area",layerId,lens));}}>Boundaries</Button><Button className="min-h-10 flex-1" variant={group==="route"?"secondary":"ghost"} onClick={()=>{if(workspaceBlocked)return;setGroup("route");setToolRaw("select");setLayerId(roadLayer());}}>Routes</Button></div>}
               {!globeOpen&&group === "territory" && <>
                 <SubTool on={tool === "area"} onClick={() => { setTool("area"); setLayerId(layerForTool(layers, "area", layerId, lens)); }}>Draw area</SubTool>
-                <SubTool on={tool === "region"} onClick={() => startNestedRegion(selectedF?.kind === "area" && selLayerCat === "landmass" ? selectedF : undefined)}>Add state / region</SubTool>
+                {(isWorldMap||mapBorderKind(map.scale))&&<Button variant="outline" className="min-h-11" disabled={!canDesign||designBlocked||fogOn} onClick={()=>openBorders(selected??activeArea?.features.find(f=>f.kind==="area")?.id??null)}>Divide geographic area</Button>}
                 {showTool("edit") && !selectedF && <SubTool on={tool === "edit"} onClick={() => setTool("edit")}>Select outline to edit</SubTool>}
                 {showTool("slice") && <SubTool on={tool === "slice"} onClick={() => { setTool("slice"); setDraft([]); }}>Slice</SubTool>}
               </>}
@@ -1699,7 +1701,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
           <FeaturePanel key={selectedF.id} projectId={projectId} map={map} calendar={mapCal} calendarReady={chronologyReady} year={year} feature={selectedF} layers={layers} isNew={newId === selectedF.id}
             presetType={newId === selectedF.id ? newLoreType ?? presetOf(presetId)?.loreType : undefined}
             gridRef={mapView.grid ? gridRefOf(selectedF.kind === "marker" || selectedF.kind === "label" ? [selectedF.geometry[0]] : selectedF.geometry) : null}
-            onAddRegion={selectedF.kind === "area" && selLayerCat === "landmass" ? () => startNestedRegion(selectedF) : undefined}
+            onAddRegion={canDesign&&!designBlocked&&!fogOn&&selectedF.kind==="area"&&(selLayerCat==="landmass"||["country","state","region"].includes(selectedF.style?.atlas_border??""))?()=>openBorders(selectedF.id):undefined}
             splitting={sugg.busy}
             onSplitRegions={selectedF.kind === "area" && selectedF.lore_entry_id && mode === "edit" && url && ["continent", "kingdom", "region", "territory"].includes(lore.find((e) => e.id === selectedF.lore_entry_id)?.type ?? "")
               ? () => { const pid = selectedF.lore_entry_id!; const ids = relationships.filter((r) => r.rel_type === "located_within" && r.target_id === pid).map((r) => r.source_id)

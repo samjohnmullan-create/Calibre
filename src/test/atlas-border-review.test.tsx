@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Feature, Layer, MapRow } from "@/lib/ek/api";
+import type { Feature, Layer, LoreEntry, MapRow } from "@/lib/ek/api";
 import { polygonArea } from "@/lib/ek/landmass";
 import { pointInPolygon } from "@/lib/ek/geometry";
 import { BorderPlanner } from "@/components/ek/atlas/BorderPlanner";
@@ -11,7 +11,8 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { error: backend.error, success: vi.fn() } }));
 vi.mock("@/lib/ek/api", () => ({
-  featuresQuery: () => ({ queryKey: ["features"] }),
+  featuresQuery: (id?:string) => ({ queryKey: ["features",id] }),
+  mapsQuery: () => ({ queryKey: ["maps"] }),
   layersQuery: () => ({ queryKey: ["layers"] }),
   relationshipsQuery: () => ({ queryKey: ["rels"] }),
   loreIndexQuery: () => ({ queryKey: ["lore"] }),
@@ -309,4 +310,61 @@ it("applies a continuous line across two adjacent proposals as one undoable edit
   expect(screen.getByLabelText("Border 1").getAttribute("points")).toEqual(first);
   expect(screen.queryByLabelText("Border 2")).not.toBeInTheDocument();
   expect(backend.insert).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  ["province","state","Linus","Regions in total","Region 1 name","Save 2 new regions","region"],
+  ["region","region","North Linus","Areas in total","Area 1 name","Save 2 new areas","area"],
+] as const)("divides the saved %s outline into independently renderable children",async(scale,level,name,countLabel,nameLabel,saveLabel,childLevel)=>{
+  const map={id:"map",project_id:"project",name,scale,width:2048,height:3072,lore_entry_id:null} as MapRow;
+  const layers=[{id:"borders",category:"political",visible:true,locked:false}] as Layer[];
+  const own={id:"own",label:name,map_id:map.id,layer_id:"borders",kind:"area",geometry:[[.1,.1],[.7,.1],[.7,.9],[.1,.9]],style:{atlas_border:level},valid_from:null,valid_to:null,sort:1} as Feature;
+  const other={...own,id:"other",label:"Neighbour",geometry:[[.72,.1],[.99,.1],[.99,.9],[.72,.9]]} as Feature;
+  const features=[other,own],client=new QueryClient();
+  vi.spyOn(client,"fetchQuery").mockImplementation(async opts=>opts.queryKey[0]==="features"?features:opts.queryKey[0]==="layers"?layers:[]);
+  backend.insert.mockImplementation(rows=>({select:async()=>({data:rows,error:null})}));
+  const onSaved=vi.fn();
+  render(<QueryClientProvider client={client}><BorderPlanner open onOpenChange={vi.fn()} map={map} features={features} visible={features} lore={[]} relationships={[]} layers={layers} selectedId={null} onSaved={onSaved}/></QueryClientProvider>);
+  expect(screen.getByText(name,{exact:true})).toBeInTheDocument();
+  expect(screen.queryByRole("option",{name:/Neighbour/})).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(countLabel),{target:{value:"2"}});
+  fireEvent.change(screen.getByLabelText(nameLabel),{target:{value:"First division"}});
+  expect(backend.insert).not.toHaveBeenCalled();
+  button(saveLabel);
+  await waitFor(()=>expect(onSaved).toHaveBeenCalledOnce());
+  const rows=backend.insert.mock.calls[0][0] as Feature[];
+  expect(rows).toHaveLength(2);
+  expect(rows[0].label).toBe("First division");
+  expect(rows.every(f=>f.style.atlas_parent===own.id&&f.style.atlas_border===childLevel)).toBe(true);
+  expect(rows.flatMap(f=>f.geometry).every(([x,y])=>x>=.1-1e-9&&x<=.7+1e-9&&y>=.1-1e-9&&y<=.9+1e-9)).toBe(true);
+  expect(rows.reduce((n,f)=>n+polygonArea(f.geometry),0)).toBeCloseTo(polygonArea(own.geometry),9);
+});
+
+
+it("recovers the registered outline of a linked state instead of dividing the padded crop",async()=>{
+  const source={id:"source",project_id:"project",scale:"continent",realm_id:"realm",name:"Listing Isle"} as MapRow;
+  const state={id:"map",project_id:"project",realm_id:"realm",parent_map_id:source.id,scale:"province",name:"Linus",width:2048,height:3072,lore_entry_id:"linus",calibration_status:"calibrated",transform:[.5,0,.2,0,.5,.2]} as MapRow;
+  const layers=[{id:"borders",category:"political",visible:true,locked:false}] as Layer[];
+  const lore=[{id:"linus",name:"Linus",type:"region",realm_id:"realm",properties:[]}] as LoreEntry[];
+  const boundary={id:"outline",project_id:"project",map_id:source.id,layer_id:"borders",lore_entry_id:"linus",kind:"area",style:{atlas_border:"state"},valid_from:null,valid_to:null,geometry:[[.25,.25],[.6,.25],[.6,.6],[.25,.6]]} as Feature;
+  const client=new QueryClient();
+  vi.spyOn(client,"fetchQuery").mockImplementation(async opts=>{
+    if(opts.queryKey[0]==="features")return opts.queryKey[1]===source.id?[boundary]:[];
+    if(opts.queryKey[0]==="maps")return [source,state];
+    if(opts.queryKey[0]==="layers")return layers;
+    if(opts.queryKey[0]==="lore")return lore;
+    return [];
+  });
+  backend.insert.mockImplementation(rows=>({select:async()=>({data:rows,error:null})}));
+  const onSaved=vi.fn();
+  render(<QueryClientProvider client={client}><BorderPlanner open onOpenChange={vi.fn()} map={state} parentMap={source} parentFeatures={[boundary]} features={[]} visible={[]} lore={lore} relationships={[]} layers={layers} selectedId={null} onSaved={onSaved}/></QueryClientProvider>);
+  expect(screen.getByText(/Using the registered outline/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Regions in total"),{target:{value:"2"}});
+  button("Save 2 new regions");
+  await waitFor(()=>expect(onSaved).toHaveBeenCalledOnce());
+  const rows=backend.insert.mock.calls[0][0] as Feature[];
+  expect(rows.every(f=>f.map_id===state.id&&f.style.atlas_border==="region"&&!f.style.atlas_parent)).toBe(true);
+  expect(rows.flatMap(f=>f.geometry).every(([x,y])=>x>=.1-1e-9&&x<=.8+1e-9&&y>=.1-1e-9&&y<=.8+1e-9)).toBe(true);
+  expect(rows.reduce((n,f)=>n+polygonArea(f.geometry),0)).toBeCloseTo(.49,9);
 });
