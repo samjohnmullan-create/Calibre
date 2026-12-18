@@ -117,8 +117,9 @@ export function worldMaskCoast(map:CoastMap,features:readonly WorldMaskRow[],lay
  const outlines=features.filter(f=>f.kind==="area"&&!f.is_secret&&f.valid_from==null&&f.valid_to==null&&!isWorldMaskFeature(f)&&!!f.layer_id&&landLayers.has(f.layer_id)&&Array.isArray(f.geometry)&&f.geometry.length>=3&&f.geometry.every(validPoint));
  // Accepted physical land remains authoritative. Independently drawn new
  // continents extend it, without replacing old coasts with traced polygons.
- const landmasses=!blank&&plan?.landmasses?.length?[...plan.landmasses,...outlines.filter(f=>
-  (f.style as {atlas_draw?:{version?:number}})?.atlas_draw?.version===1&&!plan.landmasses.some(r=>ringsMeet(r,f.geometry))).map(f=>f.geometry)]:outlines.map(f=>f.geometry);
+ const registered=plan?.landmasses??[];
+ const landmasses=!blank&&registered.length?[...registered,...outlines.filter(f=>
+  (f.style as {atlas_draw?:{version?:number}})?.atlas_draw?.version===1&&!registered.some(r=>ringsMeet(r,f.geometry))).map(f=>f.geometry)]:outlines.map(f=>f.geometry);
  if(!blank&&!landmasses.length)return null;
  const rivers=(water?.rivers??plan?.rivers??[]).filter(r=>typeof r.width==="number"&&Number.isFinite(r.width)&&r.width>0);
  return {landmasses,lakes:water?.lakes??plan?.lakes??[],...(rivers.length?{rivers}:{})};
