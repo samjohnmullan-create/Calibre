@@ -89,15 +89,45 @@ async function imageDeclineReason(response: Response, model: string, promptInfo:
   return (getCloudArtworkModel(model)?.label ?? model) + " (HTTP " + response.status + "). " + reason;
 }
 
-// OpenRouter's documented signed image store. Never fetch arbitrary provider
-// URLs, follow redirects, forward the API key, or log the signed query string.
-async function downloadAtlasImage(value: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+// Restrict downloads to the dedicated OpenRouter generated-media buckets or
+// Tencent's documented image output bucket. Both path-style and virtual-hosted
+// GCS URLs are supported, regardless of regional bucket or signing version.
+// Never follow redirects, forward API credentials, or expose signed queries.
+function trustedAtlasImageUrl(url: URL): boolean {
+  if (url.protocol !== "https:" || url.port || url.username || url.password) return false;
+  const bucket = /^openrouter-generated-media(?:-[a-z0-9]+)*$/;
+  if (url.hostname === "storage.googleapis.com") {
+    const [, name, ...object] = url.pathname.split("/");
+    return bucket.test(name ?? "") && object.join("/").length > 0;
+  }
+  const gcsSuffix = ".storage.googleapis.com";
+  if (url.hostname.endsWith(gcsSuffix))
+    return bucket.test(url.hostname.slice(0,-gcsSuffix.length)) && url.pathname.length > 1;
+  return url.hostname === "aigc-output-image-file-1326893053.cos.ap-guangzhou.myqcloud.com" &&
+    url.pathname.length > 1;
+}
+
+function tencentGenerationReference(generationId: string | null): string {
+  return generationId && /^[A-Za-z0-9_-]{1,128}$/.test(generationId) ? " Generation reference: "+generationId+"." : "";
+}
+
+async function downloadAtlasImage(value: string, maxBytes: number, signal?: AbortSignal, generationId: string | null = null): Promise<Buffer> {
+  // Some providers put inline bytes in the URL field instead of b64_json.
+  const inline = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(value);
+  if (inline) {
+    if (inline[1]!.length > Math.ceil(maxBytes/3)*4) throw new ArtworkProviderError("Tencent's generated image exceeds the image size limit.");
+    const bytes = Buffer.from(inline[1]!, "base64");
+    if (bytes.length > maxBytes) throw new ArtworkProviderError("Tencent's generated image exceeds the image size limit.");
+    return bytes;
+  }
   let url: URL;
-  try { url = new URL(value); } catch { throw new ArtworkProviderError("Tencent returned an invalid image download link."); }
-  if (url.origin !== "https://storage.googleapis.com" || url.username || url.password ||
-      !url.pathname.startsWith("/openrouter-generated-media-us/v1/") ||
-      !url.searchParams.has("X-Goog-Signature"))
-    throw new ArtworkProviderError("Tencent returned an unrecognized image download link. Check OpenRouter Activity.");
+  try { url = new URL(value); } catch { throw new ArtworkProviderError("Tencent returned an invalid image download link."+tencentGenerationReference(generationId)); }
+  if (!trustedAtlasImageUrl(url)) {
+    const host = /^[a-z0-9.-]{1,120}$/.test(url.hostname) ? url.hostname : "unknown";
+    const reference = tencentGenerationReference(generationId);
+    console.warn("Atlas Tencent image download host rejected", {host,generationId:reference ? generationId : undefined});
+    throw new ArtworkProviderError("Tencent returned an unrecognized image download link (host: "+host+")."+reference+" Check OpenRouter Activity before retrying.");
+  }
   let download: Response;
   try {
     const timeout = AbortSignal.timeout(30000);
@@ -215,11 +245,11 @@ export async function generateOpenRouterArtwork(
   const validInline = typeof b64 === "string" && !!b64 && b64.length <= maxBase64 && /^[A-Za-z0-9+/]+={0,2}$/.test(b64);
   if (validInline) bytes = Buffer.from(b64 as string, "base64");
   else if (tencentMap && typeof item?.url === "string") {
-    bytes = await downloadAtlasImage(item.url, Math.floor(maxBase64/4)*3, signal);
+    bytes = await downloadAtlasImage(item.url, Math.floor(maxBase64/4)*3, signal, response.headers.get("X-Generation-Id"));
     b64 = bytes.toString("base64");
   } else if (tencentMap) {
     const generationId=response.headers.get("X-Generation-Id");
-    const reference=generationId && /^[A-Za-z0-9_-]{1,128}$/.test(generationId) ? " Generation reference: "+generationId+"." : "";
+    const reference=tencentGenerationReference(generationId);
     const detail=body?.error || item?.error ? "Tencent reported an image generation error." :
       typeof b64 === "string" && b64.length > maxBase64 ? "Tencent returned an image larger than the supported size." :
       "Tencent returned no usable image or download link.";

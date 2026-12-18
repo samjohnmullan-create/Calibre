@@ -268,13 +268,39 @@ describe("Tencent Atlas image delivery",()=>{
     expect(fetcher.mock.calls[1][1].headers).toBeUndefined();
     expect(Buffer.from(await result.arrayBuffer())).toEqual(png);
   });
+  it.each([
+    "https://storage.googleapis.com/openrouter-generated-media-eu/v2/result.png?Signature=legacy",
+    "https://openrouter-generated-media-us.storage.googleapis.com/output/result.png?X-Goog-Signature=test",
+    "https://aigc-output-image-file-1326893053.cos.ap-guangzhou.myqcloud.com/result/main.png?q-signature=test",
+  ])("accepts trusted alternate delivery URL %s",async(url)=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({data:[{url}]})).mockResolvedValueOnce(new Response(png));
+    vi.stubGlobal("fetch",fetcher);
+    expect(Buffer.from(await (await render()).arrayBuffer())).toEqual(png);
+    expect(fetcher.mock.calls[1][0]).toBe(url);
+    expect(fetcher.mock.calls[1][1]).toMatchObject({redirect:"error",credentials:"omit"});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it("accepts an inline image in the URL field without fetching it",async()=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{url:"data:image/png;base64,"+png.toString("base64")}]}));
+    vi.stubGlobal("fetch",fetcher);
+    expect(Buffer.from(await (await render()).arrayBuffer())).toEqual(png);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("diagnoses unknown hosts without disclosing signed URLs or retrying",async()=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{url:"https://unknown.example/private?signature=SECRET"}]},{headers:{"X-Generation-Id":"gen-host-test"}}));
+    vi.stubGlobal("fetch",fetcher);
+    const failure = await render().catch(error => error);
+    expect(failure.message).toMatch(/host: unknown.example.*Generation reference: gen-host-test/);
+    expect(failure.message).not.toMatch(/SECRET|private/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("supports the inline fallback without a second call",async()=>{
     const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png.toString("base64")}]}));
     vi.stubGlobal("fetch",fetcher);
     expect(Buffer.from(await (await render()).arrayBuffer())).toEqual(png);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it.each(["http://127.0.0.1/private","https://storage.googleapis.com/other-bucket/v1/result.png?X-Goog-Signature=x","https://storage.googleapis.com.evil.example/openrouter-generated-media-us/v1/result.png?X-Goog-Signature=x"])("rejects untrusted download links %s", async(url)=>{
+  it.each(["http://127.0.0.1/private","https://storage.googleapis.com/other-bucket/v1/result.png?X-Goog-Signature=x","https://storage.googleapis.com.evil.example/openrouter-generated-media-us/v1/result.png?X-Goog-Signature=x","https://openrouter-generated-media-us.storage.googleapis.com.evil.example/result.png","https://other.storage.googleapis.com/result.png","https://aigc-output-image-file-999.cos.ap-guangzhou.myqcloud.com/result.png","https://user@storage.googleapis.com/openrouter-generated-media-us/result.png","https://storage.googleapis.com:8443/openrouter-generated-media-us/result.png","https://storage.googleapis.com/openrouter-generated-media-us/../other-bucket/result.png"])("rejects untrusted download links %s", async(url)=>{
     const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{url}]}));
     vi.stubGlobal("fetch",fetcher);
     await expect(render()).rejects.toThrow("unrecognized image download link");
