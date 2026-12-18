@@ -30,7 +30,7 @@ import { PARCHMENT_WASH, worldMaskGuide } from "./atlas-world-mask-guide.server"
 import { terrainStampPrompt } from "./atlas-stamp-prompt.server";
 import { artworkSpan, verifiedDetailSpan, detailCropSchema, verifyDetailTowns, refreshTowns } from "./atlas-placed-towns.server";
 import {mapScalePrompt,mapDetailLevel,orbitalTerrainPrompt} from "../atlas-map-scale";
-import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt} from "../world-artwork-prompt";
+import {ATLAS_TERRAIN_ONLY,GLOBE_LAYOUT,globeSurfaceStyle,plannedWorldArtworkPrompt,ORBITAL_PHOTO_DIRECTION} from "../world-artwork-prompt";
 import {atlasGeographyPng} from "./atlas-geography-png.server";
 
 async function mapReference(value: FormDataEntryValue | Blob | null): Promise<Blob | null> {
@@ -184,6 +184,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   // A new world or a full-world sketch is an orbital rendering, even
   // without a complete physical plan. Planned-world and comparison prompts
   // independently include the same shared rule in their dedicated builders.
+  if(styleRef==="builtin:satellite"&&(kind==="world"||kind==="sketch"||refresh&&editContext.scale==="world")&&str("interpretation")!=="precise")parts.push(ORBITAL_PHOTO_DIRECTION);
   if(kind==="world"||kind==="sketch")parts.push(orbitalTerrainPrompt("world",worldPlan?.spanKm??(Number.isFinite(span)&&span>0?span:null),Number(size.split("x")[0])));
   const chosenModel=artworkModel?atlasWorldArtworkModelSchema.safeParse(artworkModel):null;
   if(chosenModel&&(!chosenModel.success||kind!=="world"||!geographyReferenceRequired||benchmarkModel||(artworkModel!==TENCENT_IMAGE_MODEL&&!atlasBenchmarkSettings(artworkModel,size))))return new Response("Choose a supported planned-world artwork model and resolution.",{status:400});
@@ -310,7 +311,10 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
     try {
       const { mapId, crop } = terrainSource;
       const naturalSatellite=styleRef==="builtin:satellite"&&str("interpretation")!=="precise";
-      const artworkFirst=naturalSatellite&&(kind==="region"||kind==="settlement")&&(!renderModel||renderModel===TENCENT_IMAGE_MODEL);
+      // Whole-world refresh must never inherit the semantic mask diagram as
+      // its primary visual style (including compact-prompt providers).
+      const artworkFirst=naturalSatellite&&(refresh&&editContext.scale==="world"||
+        (kind==="region"||kind==="settlement")&&(!renderModel||renderModel===TENCENT_IMAGE_MODEL));
       const guide=str("world_masks")==="1"&&kind!=="lore-commit"?await worldMaskGuide(supabase,projectId,mapId,crop,undefined,parchment,naturalSatellite,artworkFirst):null;
       if(str("paint_signature")&&guide?.signature!==str("paint_signature"))
         return new Response("The visible terrain paint changed. Reopen the area and check its guide before rendering.",{status:409});
@@ -319,6 +323,7 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
         editContext.islands=guide.islands;
         maskGuide=guide.image;
         referenceArtworkFirst=!!("artworkFirst" in guide&&guide.artworkFirst);
+        editContext.artworkFirst=referenceArtworkFirst;
         visibleMaskCount="visibleMasks" in guide?guide.visibleMasks??0:0;
         if(guide.islands)parts.unshift(guide.islands);
         if(guide.prompt)parts.unshift(guide.prompt);

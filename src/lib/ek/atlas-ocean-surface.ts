@@ -288,7 +288,10 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           red+=shelfTone*6+sand*73+current*.7;
           green+=shelfTone*(80+near*30)+sand*66+current;
           blue+=shelfTone*65+sand*46+current*.85;
-          red-=abyss*3;green-=abyss*13;blue-=abyss*15;
+          // High-orbit bathymetry is a subtle tonal change, not dark
+          // brush-shaped trenches cut into the ocean photograph.
+          const abyssTone=abyss*(orbital?.48:1);
+          red-=abyssTone*3;green-=abyssTone*13;blue-=abyssTone*15;
           // Sediment and the visible bed soften the waterline in sheltered
           // shallows. Vary the reach along the shore and leave exposed
           // deep water darker. The effect never crosses the dry stencil.
@@ -362,7 +365,13 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           // Let the shoreline treatment survive the AI water blend. At
           // the waterline there may be real wet sediment, not just blue sea.
           const shoreBlend=substrate ? .24+.76*smooth(dist/transitionWidth) : 1;
-          const amount=confidence*(.60+.25*coastal)*shoreBlend*(1-.75*guidance)*(orbital?smooth(latitude/.17):1);
+          // At planetary scale, reduce the transfer of broad AI colour
+          // blocks and avoid a sudden switch from generated ocean to
+          // procedural water exactly at a marine-mask edge. Coastal
+          // texture remains stronger than the distant open sea.
+          const transfer=orbital?.25+.27*coastal:.60+.25*coastal;
+          const guideInfluence=orbital?.28:.75;
+          const amount=confidence*transfer*shoreBlend*(1-guideInfluence*guidance)*(orbital?smooth(latitude/.17):1);
           red=mix(red,generated[i],amount);green=mix(green,generated[i+1],amount);blue=mix(blue,generated[i+2],amount);
         }
         if(substrate){

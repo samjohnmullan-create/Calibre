@@ -211,3 +211,20 @@ it("produces the same terrain-adaptive edge when split across raster strips",()=
   }
   expect(tiled).toEqual(single);
 });
+
+it("restrains dark painted blocks in generated orbital water without losing marine depth or changing land",()=>{
+ const w=320,h=160,generated=pixels(w,h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)generated.set(x>=220&&x<270&&y>=60&&y<100?[8,28,55,255]:[38,115,150,255],(y*w+x)*4);
+ const deep:WorldMask={...enchanted,id:"abyss",geometry:[[.68,.39],[.83,.39],[.83,.62],[.68,.62]],meta:{...enchanted.meta,type:"deep-ocean",mode:"area",strength:100,feather:30}};
+ const plain=pixels(w,h),painted=pixels(w,h);
+ oceanSurface(w,h,[ring],{...world,generatedWater:true})(plain,0,generated);
+ oceanSurface(w,h,[ring],{...world,generatedWater:true,masks:[deep]})(painted,0,generated);
+ const green=(img:Uint8ClampedArray,x:number,y:number)=>img[(y*w+x)*4+1];
+ // The deep-water mask can still darken the ocean, but must not switch
+ // an entire brush patch to a near-black categorical fill.
+ expect(green(painted,243,80)).toBeLessThan(green(plain,243,80));
+ expect(green(painted,243,80)).toBeGreaterThanOrEqual(green(plain,243,80)-15);
+ expect(Math.abs(green(plain,215,80)-green(plain,243,80))).toBeLessThan(35);
+ expect(green(painted,20,80)).toBe(255);
+ expect(green(painted,305,80)).toBe(green(plain,305,80));
+});
