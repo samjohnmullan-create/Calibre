@@ -5,8 +5,8 @@ import {clipDetailGeometry} from "./atlas-detail-context";
 import {settlementFootprint,mapDetailLevel} from "./atlas-map-scale";
 import {isCanonical} from "./canon-status";
 
-export const ZONE_KINDS=["trees","farmland","settlement","mountains","water","roads","natural","structures","fantasy","custom","protected"] as const;
-export const zoneLabels:Record<typeof ZONE_KINDS[number],string>={trees:"Trees / woodland",farmland:"Agriculture",settlement:"Settlement footprint",mountains:"Mountains / relief",water:"Water",roads:"Roads / infrastructure",natural:"Natural terrain",structures:"Buildings / structures",fantasy:"Fantasy",custom:"Custom instruction",protected:"Protected artwork"};
+export const ZONE_KINDS=["land","shelf","ocean","trees","farmland","settlement","mountains","water","roads","natural","structures","fantasy","custom","protected"] as const;
+export const zoneLabels:Record<typeof ZONE_KINDS[number],string>={land:"Land terrain",shelf:"Continental shelf / shallows",ocean:"Deep ocean / marine terrain",trees:"Trees / woodland",farmland:"Agriculture",settlement:"Settlement footprint",mountains:"Mountains / relief",water:"Water",roads:"Roads / infrastructure",natural:"Natural terrain",structures:"Buildings / structures",fantasy:"Fantasy",custom:"Custom instruction",protected:"Protected artwork"};
 const pt=z.tuple([z.number().finite().min(0).max(1),z.number().finite().min(0).max(1)]);
 const ring=z.array(pt).min(3).max(128).refine(p=>polygonArea(p)>1e-12,"Draw a non-empty zone");
 export const renderZoneSchema=z.object({id:z.string().uuid(),kind:z.enum(ZONE_KINDS),geometry:ring,brief:z.string().max(600),density:z.number().int().min(0).max(100),feather:z.number().int().min(0).max(50),locked:z.boolean(),promote:z.boolean(),loreId:z.string().uuid().optional(),rendered:z.string().max(12000).optional()}).strict().refine(z=>z.kind!=="settlement"||!!z.loreId,"Link a saved settlement");
@@ -19,6 +19,9 @@ export function zoneSignature(zone:RenderZone){const {rendered:_,...rest}=zone;r
 export const changedZone=(z:RenderZone)=>z.rendered!==zoneSignature(z);
 export function zoneRole(kind:RenderZone["kind"],scale:string,span?:number|null){
  const level=mapDetailLevel(scale,span);
+ if(kind==="land")return "Enhance dry ground within the registered coastline; preserve water and built structures; match the physical scale";
+ if(kind==="shelf")return "Enhance existing coastal waters with realistic shallows, submerged shelf, sandbanks or reefs at physical scale; blend gradually into deep water; preserve shoreline and structures";
+ if(kind==="ocean")return "Enhance existing ocean at physical scale with natural depth and water texture; preserve shoreline, harbours, piers and other structures; do not create new land";
  if(kind==="trees")return level==="wide"?"Vegetation coverage, not individual trees":level==="regional"?"Forest, groves and tree clusters":"Groves and individual trees at physical scale";
  if(kind==="settlement")return level==="wide"?"Subtle developed land only; no individual buildings":level==="regional"?"Built-up footprint only":"Buildings and streets within the recorded footprint";
  if(kind==="farmland")return level==="wide"?"Agricultural coverage":level==="regional"?"Field patterns and farms":"Individual fields and crops";
@@ -44,7 +47,7 @@ export function zoneLoreCompatible(kind:RenderZone["kind"],type:string){
  if(kind==="settlement")return type==="settlement";
  if(kind==="protected"||type==="settlement")return false;
  const kinds:Partial<Record<RenderZone["kind"],string[]>>={
-  trees:["flora","biome"],farmland:["flora","biome","landmark"],mountains:["landmark","biome","region"],
+  land:["biome","landmark","region","flora"],shelf:["biome","landmark","region"],ocean:["biome","landmark","region"],trees:["flora","biome"],farmland:["flora","biome","landmark"],mountains:["landmark","biome","region"],
   water:["landmark","biome","region"],roads:["road","landmark"],natural:["biome","flora","fauna","landmark","region"],
   structures:["landmark","artefact"],fantasy:["landmark","biome","flora","fauna","magic","artefact"],
   custom:["landmark","flora","fauna","biome","road","region","artefact","magic"],

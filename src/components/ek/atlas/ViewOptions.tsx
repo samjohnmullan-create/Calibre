@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { fmtDist } from "@/lib/ek/distance";
 import { colLabel, type MapGrid } from "@/lib/ek/map-grid";
-import type { MapViewPrefs } from "@/lib/ek/map-view";
+import { UNCHARTED_COLOUR, type MapViewPrefs } from "@/lib/ek/map-view";
 import { cn } from "@/lib/utils";
 
 const QUERY = "(prefers-reduced-motion: reduce)";
@@ -53,4 +53,21 @@ export function ViewOptions({ view, onChange, grid, cellKm, parentName, reducedM
   </div>;
   if(embedded)return content;
   return <Popover><PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Grid and sky" className={cn("h-11 w-11",view.grid&&"bg-primary/15 ring-1 ring-primary")}><Grid3x3/></Button></PopoverTrigger><PopoverContent side={mobile?"bottom":"right"} align="start" collisionPadding={8} className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-3">{content}</PopoverContent></Popover>;
+}
+
+
+// Keep artwork-only display controls beside the overlay list. Neither switch
+// edits registered hydrology, child placement, or the generation reference.
+export function ArtworkDisplayOptions({water,uncharted,showUncharted,onChange}:{
+  water?:boolean;uncharted:boolean;showUncharted:boolean;onChange:(patch:Partial<MapViewPrefs>)=>void;
+}){
+  return <div className="space-y-1 border-b pb-2 mb-2">
+    {water!==undefined&&<Row id="view-painted-water" label="Painted water guide" checked={water} onChange={paintedWater=>onChange({paintedWater})} />}
+    {showUncharted&&<Row id="view-uncharted" label="Uncharted background" checked={uncharted} onChange={uncharted=>onChange({uncharted})} />}
+  </div>;
+}
+export function UnchartedBackground({width}:{width:number}){
+  return <div aria-label="Uncharted background" className="pointer-events-none absolute inset-0 select-none" style={{background:UNCHARTED_COLOUR, color:"#a49b89"}}>
+    {[18,50,82].map(x=>[23,67].map(y=><span key={x+"-"+y} className="absolute -translate-x-1/2 -translate-y-1/2 font-medium tracking-wider uppercase" style={{left:x+"%",top:y+"%",fontSize:Math.max(12,width*.009)}}>Uncharted</span>))}
+  </div>;
 }

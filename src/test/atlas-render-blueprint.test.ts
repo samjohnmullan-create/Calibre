@@ -53,6 +53,18 @@ describe("persistent map render blueprints",()=>{
   expect(prompt).toContain("Sandy dunes");expect(prompt).toContain("Fine curved ridges");expect(prompt).toContain("4 km wide × 2 km tall");expect(prompt).toContain("visibly replace");
   expect(blueprintPrompt("",[linked],"region",10,[{...dunes,is_secret:true}],.5)).not.toContain("Sandy dunes");
  });
+ it("uses local land and ocean brush instructions at the registered scale without changing the coastline",()=>{
+  for(const kind of ["land","shelf","ocean"] as const){
+   const guide={...zone,kind,brief:"Subtle natural detail"};
+   expect(blueprintSchema.safeParse({...emptyBlueprint(map.image_path!),zones:[guide]}).success).toBe(true);
+   const prompt=blueprintPrompt("",[guide],"region",10,[],.5);
+   expect(prompt).toContain("4 km wide × 2 km tall");
+   expect(prompt).toContain("physical scale");
+   expect(prompt).toContain("Preserve registered coastline");
+   expect(zoneGuideRings([guide])).toHaveLength(1);
+  }
+  expect(zoneRole("ocean","settlement",1)).toContain("harbours");
+ });
  it("flags changed settings and unplaced linked lore without editing them",()=>{
   expect(changedZone(zone)).toBe(true);
   expect(changedZone({...zone,rendered:zoneSignature(zone)})).toBe(false);

@@ -4,18 +4,20 @@ import {displayArtworkPath,childArtworkFingerprint} from "./atlas-visual-revisio
 import {validMapTransform} from "./atlas-integrity";
 import {childEdgeAlpha} from "./atlas-parent-blend";
 import {loadImage} from "./ai/map-gen-client";
+import {UNCHARTED_COLOUR} from "./map-view";
 /** A bounded globe texture, never a saved artwork revision or a model input.
  * Decode one child at a time and retain exact affine placement. */
-export async function liveGlobeArtwork(basePath:string,children:MapRow[],opacity:number){
+export async function liveGlobeArtwork(basePath:string,children:MapRow[],opacity:number,uncharted=false){
  const base=await loadImage(await signedUrl(basePath));
  const factor=Math.min(1,4096/Math.max(base.naturalWidth,base.naturalHeight));
  const w=Math.max(2,Math.round(base.naturalWidth*factor)),h=Math.max(2,Math.round(base.naturalHeight*factor));
  const c=document.createElement("canvas");c.width=w;c.height=h;const ctx=c.getContext("2d");
  if(!ctx)throw Error("Globe preview unavailable.");
  try{
-  ctx.drawImage(base,0,0,w,h);
+  if(uncharted){ctx.fillStyle=UNCHARTED_COLOUR;ctx.fillRect(0,0,w,h);}
+  else ctx.drawImage(base,0,0,w,h);
   const area=(m:MapRow)=>{const tf=validMapTransform(m.transform);return tf?Math.abs(tf[0]*tf[4]-tf[1]*tf[3]):0;};
-  for(const child of [...children].sort((a,b)=>area(b)-area(a)||a.id.localeCompare(b.id))){
+  for(const child of (opacity>0?[...children]:[]).sort((a,b)=>area(b)-area(a)||a.id.localeCompare(b.id))){
    const tf=validMapTransform(child.transform),path=displayArtworkPath(child);if(!tf||!path)continue;
    // No oversized representations of subpixel islands.
    if(Math.hypot(tf[0]*w,tf[3]*h)<1||Math.hypot(tf[1]*w,tf[4]*h)<1)continue;
@@ -29,7 +31,7 @@ export async function liveGlobeArtwork(basePath:string,children:MapRow[],opacity
   return c.toDataURL("image/jpeg",.92);
  }finally{c.width=1;}
 }
-export function useLiveGlobeArtwork(path:string|null|undefined,children:MapRow[],opacity:number,enabled:boolean){
- const key=["atlas-live-globe",path,children.map(c=>[c.id,childArtworkFingerprint(c)]),opacity] as const;
- return useQuery({queryKey:key,enabled:enabled&&!!path&&children.length>0&&opacity>0,queryFn:()=>liveGlobeArtwork(path!,children,opacity),gcTime:30000,staleTime:60000,retry:0});
+export function useLiveGlobeArtwork(path:string|null|undefined,children:MapRow[],opacity:number,enabled:boolean,uncharted=false){
+ const key=["atlas-live-globe",path,children.map(c=>[c.id,childArtworkFingerprint(c)]),opacity,uncharted] as const;
+ return useQuery({queryKey:key,enabled:enabled&&!!path&&(uncharted||children.length>0&&opacity>0),queryFn:()=>liveGlobeArtwork(path!,children,opacity,uncharted),gcTime:30000,staleTime:60000,retry:0});
 }

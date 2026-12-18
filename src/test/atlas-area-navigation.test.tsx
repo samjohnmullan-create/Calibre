@@ -88,6 +88,9 @@ describe("map-first area navigation",()=>{
   expect(availableZoneKinds("continent",2000)).not.toContain("structures");
   expect(availableZoneKinds("continent",2)).toContain("structures");
   expect(availableZoneKinds("settlement",2)).toContain("trees");
+  for(const scale of ["continent","country","province","region","area","settlement"]){
+    expect(availableZoneKinds(scale,10)).toEqual(expect.arrayContaining(["land","shelf","ocean"]));
+  }
   const save=vi.fn(),change=vi.fn();
   render(<AtlasZoneComposer draft={newZoneDraft()} scale="region" span={10} towns={[]} valid={true} busy={false} error="" onChange={change} onReset={vi.fn()} onClose={vi.fn()} onSave={save}/>);
   expect(screen.getByLabelText("Zone-specific render instructions")).toBeTruthy();
