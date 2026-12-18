@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 import {render,screen,fireEvent} from "@testing-library/react";
-import {parseMapView,paintedWaterVisible,unchartedVisible,UNCHARTED_COLOUR} from "@/lib/ek/map-view";
+import {parseMapView,artworkShadingVisible,paintedWaterVisible,unchartedVisible,UNCHARTED_COLOUR} from "@/lib/ek/map-view";
 import {ArtworkDisplayOptions,UnchartedBackground} from "@/components/ek/atlas/ViewOptions";
 describe("Atlas artwork-only display",()=>{
  it("hides water guides over completed artwork by default and retains them when drafting",()=>{
@@ -18,9 +18,17 @@ describe("Atlas artwork-only display",()=>{
   expect(unchartedVisible(prefs,false,false)).toBe(false);
   expect(unchartedVisible(parseMapView({uncharted:false}),true,false)).toBe(false);
  });
+ it("keeps rendered artwork free of shaded overlays until explicitly requested",()=>{
+  expect(artworkShadingVisible(parseMapView({relief:true}),true)).toBe(false);
+  expect(artworkShadingVisible(parseMapView({}),false)).toBe(true);
+  expect(artworkShadingVisible(parseMapView({artworkShading:true}),true)).toBe(true);
+  expect(artworkShadingVisible(parseMapView({artworkShading:false}),true)).toBe(false);
+ });
  it("exposes independent view preferences",()=>{
   const change=vi.fn();
-  render(<ArtworkDisplayOptions water={false} uncharted={true} showUncharted={true} onChange={change}/>);
+  render(<ArtworkDisplayOptions shading={false} water={false} uncharted={true} showUncharted={true} onChange={change}/>);
+  fireEvent.click(screen.getByRole("switch",{name:/Terrain & boundary shading/}));
+  expect(change).toHaveBeenCalledWith({artworkShading:true});
   fireEvent.click(screen.getByRole("switch",{name:"Painted water guide"}));
   expect(change).toHaveBeenCalledWith({paintedWater:true});
   fireEvent.click(screen.getByRole("switch",{name:"Uncharted background"}));

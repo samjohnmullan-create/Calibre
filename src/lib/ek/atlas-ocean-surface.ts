@@ -171,7 +171,7 @@ export type ShoreSource={top:number;data:Uint8ClampedArray};
 
 /** Sample dry terrain immediately behind the shoreline, using a distance
  * gradient rather than using colour to decide where land is located. */
-function shoreSubstrate(source:ShoreSource,w:number,h:number,d:Uint16Array,x:number,y:number,raw:number,wrap:boolean){
+function shoreContact(source:ShoreSource,w:number,h:number,d:Uint16Array,x:number,y:number,raw:number,wrap:boolean){
   const col=(u:number)=>wrap?(u+w)%w:Math.max(0,Math.min(w-1,u));
   const at=(u:number,v:number)=>d[Math.max(0,Math.min(h-1,v))*w+col(u)];
   const u=at(x+1,y)-at(x-1,y),v=at(x,y+1)-at(x,y-1),len=Math.hypot(u,v);
@@ -179,18 +179,27 @@ function shoreSubstrate(source:ShoreSource,w:number,h:number,d:Uint16Array,x:num
   const reach=raw/8+1.4;
   const X=Math.round(x-u/len*reach),Y=Math.round(y-v/len*reach);
   const rows=source.data.length/(w*4);
-  let r=0,g=0,b=0,total=0;
+  let r=0,g=0,b=0,total=0,wr=0,wg=0,wb=0,water=0;
   for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
     const a=col(X+dx),q=Y+dy;
     if(q<source.top||q>=source.top+rows||q<0||q>=h||at(a,q))continue;
     const i=((q-source.top)*w+a)*4,red=source.data[i],green=source.data[i+1],blue=source.data[i+2];
-    // Avoid lake/river pixels or a hallucinated sea sitting on the stencil.
-    if(source.data[i+3]<250||generatedOceanConfidence(red,green,blue,255)>.25)continue;
+    if(source.data[i+3]<250)continue;
     const weight=1/(1+dx*dx+dy*dy);
-    r+=red*weight;g+=green*weight;b+=blue*weight;total+=weight;
+    // A high-resolution render may place real blue water slightly inside a
+    // coarse registered outline. Do not paint a second beach over that blue
+    // contact or snap its colour to the procedural ocean at the vector edge.
+    // This is a colour sample only, never a new land/water classification.
+    const blueWater=blue>red+18&&blue>=green*.87&&green>red+4;
+    if(blueWater||generatedOceanConfidence(red,green,blue,255)>.25){
+      wr+=red*weight;wg+=green*weight;wb+=blue*weight;water+=weight;
+    }else{r+=red*weight;g+=green*weight;b+=blue*weight;total+=weight;}
   }
-  if(!total)return null;
-  return {r:r/total,g:g/total,b:b/total};
+  if(!total&&!water)return null;
+  return {
+    substrate:total&&water<total*.8?{r:r/total,g:g/total,b:b/total}:null,
+    water:water?{r:wr/water,g:wg/water,b:wb/water,share:water/(total+water)}:null,
+  };
 }
 
 /** The visible seabed melts into the water column rather than drawing a
@@ -215,6 +224,9 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
   const pxKm=span/W;
   const shelf=Math.max(1.15,shelfKm/pxKm);
   const transitionWidth=shoreTransition(pxKm);
+  // A small raster-space allowance is for colour continuity only. It is
+  // not a larger physical beach and does not change registered geography.
+  const seamWidth=Math.min(SHORE_SAMPLE_HALO-4,Math.max(8,transitionWidth*1.8));
   const plume=Math.max(2,Math.min(.16*W,14/pxKm,shelf*1.8));
   const near=level==="wide"?0:1-smooth((Math.log10(span)-.5)/2.3);
   const wave=.056/pxKm;
@@ -248,7 +260,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         const dist=raw*.125-.5;
         // No changed water at all beyond the narrow shore during a free
         // touch-up. Crossfade to the existing artwork before reaching that edge.
-        const touchup=view.shoreOnly?1-smooth((dist-transitionWidth*.75)/(transitionWidth*1.25)):1;
+        const touchup=view.shoreOnly?1-smooth((dist-transitionWidth*.75)/(Math.max(seamWidth,transitionWidth*2)-transitionWidth*.75)):1;
         if(!touchup)continue;
         const s=(x+left)/Math.max(1,W-1);
         const a=noise(s*deepFreq,t*deepFreq+13,deepFreq);
@@ -260,7 +272,8 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
         const tint=paint?.(x,y);
         const depth=tint?.depth??0,reef=tint?.reef??0,magic=tint?.magic??0;
         const guidance=Math.min(1,Math.max(Math.abs(depth),Math.abs(reef),Math.abs(magic)));
-        const substrate=shore&&dist<transitionWidth*1.5&&!view.bathymetry?shoreSubstrate(shore,w,h,distance,x,y,raw,orbital&&!frame):null;
+        const contact=shore&&dist<seamWidth&&!view.bathymetry?shoreContact(shore,w,h,distance,x,y,raw,orbital&&!frame):null;
+        const substrate=dist<transitionWidth*1.5?contact?.substrate:null;
         if(dist<shelf*7||depth||reef||magic||surf&&dist<wave*5){
           const swash=noise(warp*64,v*64,64);
           const fine=noise(warp*256+swash,v*256+b);
@@ -299,7 +312,7 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           const contact=.36*smooth(1-dist/(1.55+.85*banks));
           const wash=clamp(contact+smooth(1-dist/reach)*(.27+.41*banks)*(.38+.62*clarity))
             *(1-abyss)*(orbital?latitude:1);
-          const waterWash=wash*(substrate ? .35 : 1);
+          const waterWash=wash*(contact?.water&&contact.water.share>.55 ? .08 : substrate ? .35 : 1);
           red=mix(red,151+15*detail,waterWash);
           green=mix(green,191+10*detail,waterWash);
           blue=mix(blue,175+6*detail,waterWash);
@@ -390,6 +403,16 @@ export function oceanSurface(w:number,h:number,continents:Pt[][],view:OceanView)
           red=mix(red,mix(luma,r,.55)*(.88+.12*warm),amount);
           green=mix(green,mix(luma,g,.55)*.92+12,amount);
           blue=mix(blue,mix(luma,b,.45)*.8+23,amount);
+        }
+        if(contact?.water&&(!view.shoreOnly||generatedOceanConfidence(data[i],data[i+1],data[i+2],data[i+3])>.1)){
+          const wet=contact.water;
+          // Let the actual underwater colour bridge the stencil. Fade over
+          // a short irregular distance into existing offshore texture instead
+          // of drawing a straight contrasting translucent-looking strip.
+          const irregular=.84+.26*noise(warp*128,v*128,128);
+          const reach=seamWidth*irregular;
+          const amount=smooth((wet.share-.35)/.55)*(1-smooth(dist/reach))*(1-.75*guidance)*(orbital?smooth(latitude/.17):1);
+          red=mix(red,wet.r,amount);green=mix(green,wet.g,amount);blue=mix(blue,wet.b,amount);
         }
         if(view.shoreOnly){
           red=mix(data[i],red,touchup);green=mix(data[i+1],green,touchup);blue=mix(data[i+2],blue,touchup);
