@@ -97,6 +97,7 @@ export async function generateOpenRouterArtwork(
   const model = selectedModel ?? options?.legacyModel ?? openRouterArtworkModel();
   const benchmark = options?.map && options.mapBenchmark ? atlasBenchmarkSettings(model,size) : null;
   if(options?.mapBenchmark&&!benchmark)throw new ArtworkProviderError("Unsupported Atlas benchmark model or dimensions.",400);
+  const benchmarkGpt=benchmark&&model===ATLAS_FINAL_GPT?renderModelSettings(model,size,"high"):null;
   const cloud = getCloudArtworkModel(model) ?? (benchmark ? atlasMapTestModel(model) : undefined);
   if(!supportsTencentResolution(selectedModel,options?.cloudResolution))throw new ArtworkProviderError("Resolution selection is only supported for Tencent.",400);
   if (options?.tencent && model !== TENCENT_IMAGE_MODEL) throw new ArtworkProviderError("These artwork controls require Tencent.", 400);
@@ -107,11 +108,11 @@ export async function generateOpenRouterArtwork(
   if(seedreamFinal&&(!options?.map||nativeFinal||transparent||options?.mapBenchmark||options?.cloudResolution||refs.length>4||!(seedreamFinal==="2K"&&model===ATLAS_FINAL_SEEDREAM_55&&size==="2048x1024"||seedreamFinal==="4K"&&model===ATLAS_FINAL_SEEDREAM_45&&size==="4096x2048")))throw new ArtworkProviderError("Invalid Seedream Atlas final resolution or model.",400);
   // Registered edits use two or three aligned inputs. Benchmark models
   // are deliberately limited to one guide, and cannot be reused here.
-  const edit=options?.atlasEdit ? renderModelSettings(model,size) : null;
+  const edit=options?.atlasEdit ? renderModelSettings(model,size,options?.quality) : null;
   if(options?.atlasEdit&&(!edit||!options.map||!selectedModel||!refs.length||transparent||
     options.mapBenchmark||options.cloudResolution||options.tencent||nativeFinal||seedreamFinal))
     throw new ArtworkProviderError("Invalid Atlas edit model or dimensions.",400);
-  const highRes=nativeFinal||!!seedreamFinal||!!edit||model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
+  const highRes=nativeFinal||!!seedreamFinal||!!edit||!!benchmarkGpt||model===TENCENT_IMAGE_MODEL&&options?.cloudResolution==="4K";
   const maxBase64=nativeFinal||seedreamFinal?Math.ceil(ATLAS_FINAL_MAX_BYTES/3)*4:(highRes?24:16)*1024*1024;
   const riverflow = model === RIVERFLOW;
   if (riverflow && refs.reduce((n, ref) => n + ref.image.size, 0) > 3_000_000) throw new ArtworkProviderError("Riverflow needs a base figure under 3 MB. Choose GPT Image for larger files.", 400);
@@ -133,7 +134,7 @@ export async function generateOpenRouterArtwork(
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
     body: JSON.stringify({
       model, prompt: prepared.prompt,
-      ...(edit ?? (nativeFinal ? { size, quality: "max", background: "opaque", output_format: options?.nativeAtlasPng?"png":"webp", ...(options?.nativeAtlasPng?{}:{output_compression:100}) } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) })),
+      ...(edit ?? benchmarkGpt ?? (nativeFinal ? { size, quality: options?.quality ?? "max", background: "opaque", output_format: options?.nativeAtlasPng?"png":"webp", ...(options?.nativeAtlasPng?{}:{output_compression:100}) } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) })),
       n: 1, stream: false,
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
@@ -173,12 +174,13 @@ export async function generateOpenRouterArtwork(
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";
-  if ((!png && !jpeg && !((cloud || riverflow || nativeFinal || edit) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
-  if(edit){
+  if ((!png && !jpeg && !((cloud || riverflow || nativeFinal || edit || benchmarkGpt) && webp)) || (transparent && !png && !(riverflow && webp))) throw new ArtworkProviderError("The provider returned an unsupported image format.");
+  if(edit||benchmarkGpt){
+    const settings=edit??benchmarkGpt!;
     const {width,height}=imageSize(bytes);
     const [w,h]=size.split("x").map(Number);
     // Reject a wrong crop or downgraded output inside the refund boundary.
-    const wrongSize=edit.size ? width+"x"+height!==edit.size : !width||!height||width*height<w*h*.95;
+    const wrongSize=settings.size ? width+"x"+height!==settings.size : !width||!height||width*height<w*h*.95;
     if(!width||!height||width*height>16777216||Math.max(width,height)>8192||wrongSize||
       Math.abs(Math.log(width/height/(w/h)))>.01)
       throw new ArtworkProviderError("The renderer returned the wrong map resolution or aspect ratio.");

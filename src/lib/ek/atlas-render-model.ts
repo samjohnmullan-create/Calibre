@@ -4,6 +4,24 @@ import {
 } from "./atlas-final-artwork";
 import { isHdSize } from "./coins";
 
+export type RenderQuality = "draft" | "balanced" | "ultra";
+export const DEFAULT_RENDER_QUALITY: RenderQuality = "balanced";
+export function isRenderQuality(value: unknown): value is RenderQuality {
+  return value === "draft" || value === "balanced" || value === "ultra";
+}
+export function gptRenderQuality(value: RenderQuality): "medium" | "high" | "max" {
+  return value === "draft" ? "medium" : value === "balanced" ? "high" : "max";
+}
+/** Draft uses the existing standard-resolution contract, while maintaining
+ * the exact crop aspect ratio. Non-GPT models retain their own native tiers. */
+export function renderRequestSize(model: string | undefined, size: string, quality: RenderQuality = "ultra"): string {
+  if (model !== ATLAS_FINAL_GPT || quality !== "draft") return size;
+  return ({
+    "3840x1920":"2048x1024", "4096x2048":"2048x1024", "3072x2048":"1536x1024",
+    "2048x3072":"1024x1536", "2048x2048":"1024x1024",
+  } as Record<string,string>)[size] ?? size;
+}
+
 export type RenderKind = "refresh" | "region" | "settlement" | "draw-land";
 export type RenderModel = { id:string; label:string };
 const sizes = new Map<string,string>([
@@ -28,12 +46,12 @@ export function renderModels(kind:RenderKind,size:string):readonly RenderModel[]
 }
 
 /** Validated settings for a map edit, separate from single-guide benchmarks. */
-export function renderModelSettings(model:string,size:string) {
+export function renderModelSettings(model:string,size:string,quality:"medium"|"high"|"max"="max") {
   const ratio=sizes.get(size);
   if(!ratio)return null;
   if(model===ATLAS_FINAL_GPT)return {
     size:size==="4096x2048"?ATLAS_FINAL_GPT_SIZE:size,
-    quality:"max", background:"opaque", output_format:"webp", output_compression:100,
+    quality, background:"opaque", output_format:"webp", output_compression:100,
   };
   if(model===(isHdSize(size)?ATLAS_FINAL_SEEDREAM_45:ATLAS_FINAL_SEEDREAM_55))return {
     aspect_ratio:ratio,resolution:isHdSize(size)?"4K":"2K",output_format:"jpeg",
@@ -41,8 +59,8 @@ export function renderModelSettings(model:string,size:string) {
   return null;
 }
 
-export function validDrawRenderSize(model:string,width:number,height:number) {
-  if(!model||model===ATLAS_FINAL_GPT)return width===3840&&height===1920;
+export function validDrawRenderSize(model:string,width:number,height:number,quality:RenderQuality="ultra") {
+  if(!model||model===ATLAS_FINAL_GPT)return quality==="draft"?width===2048&&height===1024:width===3840&&height===1920;
   return (model===ATLAS_FINAL_TENCENT||model===ATLAS_FINAL_SEEDREAM_45)
     && Number.isInteger(width)&&Number.isInteger(height)&&width>=3840&&width<=4096&&height>0
     && width*height<=16777216&&Math.abs(width/height-2)<=.01;

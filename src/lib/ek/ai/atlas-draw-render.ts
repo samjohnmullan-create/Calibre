@@ -1,8 +1,8 @@
 import type { MapRow } from "../api";
 import { canDrawContinents } from "../atlas-blank";
 import { landDigest, strokesOnLand, validateLand, type Brush, type DrawLand } from "../atlas-drawing";
-import { ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
-import { renderModels, validDrawRenderSize } from "../atlas-render-model";
+import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "../atlas-final-artwork";
+import { renderModels, validDrawRenderSize, type RenderQuality } from "../atlas-render-model";
 import { visualHistory, MAX_VISUAL_REVISIONS } from "../atlas-visual-revisions";
 import type { Pt, Rect } from "../geometry";
 import { paintSandyCoast } from "../atlas-shoreline";
@@ -146,12 +146,14 @@ export async function renderDrawLand(
   edit?: {
     previous: Pt[][];
     renderModel?: string;
+    renderQuality?: RenderQuality;
     originalUrl?: string | null;
     shoreline?: { masks: WorldMask[]; coast: WorldMaskCoast; frame: Rect };
   },
 ): Promise<string> {
   const models = renderModels("draw-land", ATLAS_FINAL_GPT_SIZE);
   const model = edit?.renderModel || models[0].id;
+  const quality=model===ATLAS_FINAL_GPT?(edit?.renderQuality??"ultra"):"ultra";
   if (!models.some(m => m.id === model)) throw Error("Select an available render model.");
   const issue = validateLand(land, others);
   if (issue) throw Error(issue);
@@ -207,6 +209,7 @@ export async function renderDrawLand(
   }
   form.set("kind", "draw-land");
   if (model !== models[0].id) form.set("render_model", model);
+  if(model===ATLAS_FINAL_GPT&&edit?.renderQuality)form.set("render_quality",quality);
   form.set("world_masks","1");
   const shoreline = edit?.shoreline;
   let coast: WorldMaskCoast | undefined;
@@ -244,7 +247,7 @@ export async function renderDrawLand(
     });
     if (!src) throw Error("Spark did not return finished terrain.");
     const candidate = await loadImage(src);
-    if (!validDrawRenderSize(model, candidate.naturalWidth, candidate.naturalHeight))
+    if (!validDrawRenderSize(model, candidate.naturalWidth, candidate.naturalHeight,quality))
       throw Error("Unexpected terrain image size. The original map is unchanged.");
     compose(base, candidate, land, others, material, authoredWater, textures, interpretation);
     // Use the native full-map canvas after the inset has been composited.

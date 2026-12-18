@@ -116,7 +116,7 @@ const record = {
 const jpg = (width: number, height: number) =>
   encode({ width, height, data: new Uint8Array(width * height * 4) }, 70).data;
 const guide = jpg(2048, 1024);
-function request(digest = landDigest(land), model?: string) {
+function request(digest = landDigest(land), model?: string, quality?:string) {
   const form = new FormData();
   for (const [key, value] of Object.entries({
     kind: "draw-land",
@@ -132,6 +132,7 @@ function request(digest = landDigest(land), model?: string) {
     form.set(key, value);
   form.set("image", new Blob([new Uint8Array(guide)], { type: "image/jpeg" }), "guide.jpg");
   if (model) form.set("render_model", model);
+  if (quality) form.set("render_quality",quality);
   return new Request("https://example.org/api/generate-map", { method: "POST", body: form });
 }
 beforeEach(() => {
@@ -314,6 +315,23 @@ it("routes to native GPT at maximum quality with a saved stencil and bills one H
   expect(reserve).toHaveBeenCalledExactlyOnceWith("author", "map_hd", "lite");
   expect(refund).not.toHaveBeenCalled();
 });
+it.each([["draft","medium",2048,1024,"map"],["balanced","high",3840,1920,"map_hd"]] as const)(
+  "uses the selected %s quality and bills for the actual terrain resolution",async(mode,quality,width,height,action)=>{
+    provider.mockResolvedValue(Response.json({data:[{b64_json:Buffer.from(jpg(width,height)).toString("base64")}]}));
+    const response=await handleMapArtworkRequest(request(undefined,ATLAS_FINAL_GPT,mode));
+    expect(response.status).toBe(200);
+    const sent=JSON.parse(provider.mock.calls[0][1].body);
+    expect(sent).toMatchObject({model:ATLAS_FINAL_GPT,size:width+"x"+height,quality});
+    expect(sent.input_references).toHaveLength(2);
+    expect(reserve).toHaveBeenCalledExactlyOnceWith("author",action,"lite");
+    expect(refund).not.toHaveBeenCalled();
+  });
+it("rejects invalid quality and quality overrides for non-GPT models before billing",async()=>{
+  expect((await handleMapArtworkRequest(request(undefined,ATLAS_FINAL_GPT,"unknown"))).status).toBe(400);
+  expect((await handleMapArtworkRequest(request(undefined,ATLAS_FINAL_TENCENT,"draft"))).status).toBe(400);
+  expect(provider).not.toHaveBeenCalled();
+  expect(reserve).not.toHaveBeenCalled();
+});
 it.each([ATLAS_FINAL_TENCENT, ATLAS_FINAL_SEEDREAM_45])(
   "sends the terrain guide and stencil together for a 4K %s land render",
   async model => {
@@ -362,7 +380,8 @@ it.each([
     if (prepared instanceof Response) throw Error(await prepared.text());
     expect(prepared.prompt).toContain(cue);
     expect(prepared.interpretation).toBe("natural");
-    expect(prepared.prompt).toContain("visually striking");
+    expect(prepared.prompt).toContain("remote-sensing camera");
+    expect(prepared.prompt).toContain("not pigment");
     expect(prepared.prompt).toContain("organic terrain boundaries");
     expect(prepared.prompt).toContain("Keep registered rivers and lakes in place");
     expect(prepared.prompt.includes("high orbit")).toBe(wide);

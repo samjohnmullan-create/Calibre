@@ -32,7 +32,7 @@ export function AtlasArtworkComparison({form,plan,size,original,active,busy,setB
  return <section className="space-y-3 rounded-lg border p-3">
   <Button type="button" variant="outline" className="min-h-10 w-full" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>Compare artwork &amp; preserve geography</Button>
   {open&&<>
-   <p className="text-xs text-muted-foreground">The original world plan is fixed. The three test candidates use the same physical guide, style and common prompt. The original artwork used the ordinary generation prompt. Each test costs one map generation; no additional world planning.</p>
+   <p className="text-xs text-muted-foreground">The original world plan is fixed. All test candidates use the same physical guide, style and common prompt. The original artwork used the ordinary generation prompt. Each test costs one map generation; no additional world planning.</p>
    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={active===original?"secondary":"outline"} disabled={busy} onClick={()=>onChoose(original,false)}>Original artwork</Button></div>
    {testSize!==size&&<p className="text-xs text-muted-foreground">Your original map is high resolution. Comparison images use {testSize} at standard map pricing, with the same aspect ratio and plan.</p>}
    {!supported&&<p className="text-xs">Model comparisons are available at standard map sizes. High-resolution original artwork and the physical render remain available.</p>}

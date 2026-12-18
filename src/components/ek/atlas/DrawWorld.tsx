@@ -8,8 +8,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { SparkButton } from "../SparkButton";
 import { DrawCanvas } from "./DrawCanvas";
 import { RenderModelPicker } from "./RenderModelPicker";
-import { ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
-import { renderModels } from "@/lib/ek/atlas-render-model";
+import { ATLAS_FINAL_GPT, ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
+import { renderModels, renderRequestSize, DEFAULT_RENDER_QUALITY, type RenderQuality } from "@/lib/ek/atlas-render-model";
+import { mapCoinActions } from "@/lib/ek/coins";
 import { type Feature, type MapRow, type Layer, type LoreEntry, qk } from "@/lib/ek/api";
 import { landDigest, type DrawLand } from "@/lib/ek/atlas-drawing";
 import { blankDimensions } from "@/lib/ek/atlas-blank";
@@ -116,6 +117,8 @@ export function DrawWorld({
   const [options, setOptions] = useState(false);
   const [interpretation, setInterpretation] = useState<TerrainInterpretation>("natural");
   const [model, setModel] = useState("");
+  const [quality,setQuality]=useState<RenderQuality>(DEFAULT_RENDER_QUALITY);
+  const [minimized,setMinimized]=useState(false);
   const artist = model ? landModels.find(m => m.id === model) : landModels[0];
   useEffect(() => setOptions(false), [selected]);
   const [busy, setBusy] = useState(""),
@@ -214,9 +217,9 @@ export function DrawWorld({
       }
       if (task === "render" && imageUrl) {
         if (!artist) throw Error("Select an available render model.");
-        setBusy("Rendering " + active.name + " with " + artist.label + " · Keep this window open");
-        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model
-          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined}]
+        setBusy("Rendering " + active.name + " with " + artist.label);
+        const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model || artist.id===ATLAS_FINAL_GPT
+          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined, ...(artist.id===ATLAS_FINAL_GPT?{renderQuality:quality}:{})}]
           : [];
         setPreview(
           await renderDrawLand(
@@ -254,8 +257,10 @@ export function DrawWorld({
     }
   }
   return (
+    <>
+    {minimized&&<div role="status" className="fixed bottom-20 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border bg-popover p-3 shadow-lg"><p className="text-sm font-medium">{busy|| (preview?"Terrain ready for review":error?"Terrain render needs attention":"Terrain editor")}</p><p className="text-xs text-muted-foreground">Keep this Atlas map open to retain the preview.</p><Button variant="outline" className="mt-2 w-full min-h-10" onClick={()=>setMinimized(false)}>Return to terrain render</Button></div>}
     <Dialog
-      open
+      open={!minimized}
       onOpenChange={(v) => {
         if (!v) close();
       }}
@@ -271,6 +276,7 @@ export function DrawWorld({
           <DialogDescription className="sr-only">
             Paint continents, add terrain and review each landmass before applying it.
           </DialogDescription>
+          {busy.startsWith("Rendering ")&&<Button size="sm" variant="outline" className="min-h-10" onClick={()=>setMinimized(true)}>Minimise render</Button>}
           {!preview && active && onSculpt && (
             <Button
               size="sm"
@@ -438,6 +444,8 @@ export function DrawWorld({
                     kind="draw-land"
                     size={ATLAS_FINAL_GPT_SIZE}
                     value={model}
+                    quality={quality}
+                    onQualityChange={setQuality}
                     disabled={disabled || invalid}
                     onChange={(id) => setModel(id === landModels[0].id ? "" : id)}
                   />
@@ -458,7 +466,7 @@ export function DrawWorld({
                 <SparkButton
                   size="sm"
                   className="min-h-10"
-                  actions={["map_hd"]}
+                  actions={mapCoinActions(renderRequestSize(artist?.id,ATLAS_FINAL_GPT_SIZE,quality))}
                   disabled={disabled || invalid || !imageUrl || full}
                   onClick={() => void run("render")}
                 >
@@ -477,6 +485,7 @@ export function DrawWorld({
         </footer>
       </DialogContent>
     </Dialog>
+    </>
   );
 }
 
