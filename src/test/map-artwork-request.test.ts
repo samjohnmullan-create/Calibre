@@ -217,3 +217,14 @@ it("rejects missing, ambiguous, unscoped and excessive private uploads without b
  expect((await send(id)).status).toBe(400);expect(cancel).toHaveBeenCalledOnce();
  expect(reserve).not.toHaveBeenCalled();expect(provider).not.toHaveBeenCalled();
 });
+
+it("rejects a contextual zone render without a registered crop and instructions",async()=>{
+ const body=await request("region","1024x1024",reference()).formData();
+ body.set("scoped_zones","1");
+ const provider=vi.fn();vi.stubGlobal("fetch",provider);
+ const response=await handleMapArtworkRequest(new Request("https://calibreco.com.au/api/generate-map",{method:"POST",body}));
+ expect(response.status).toBe(400);
+ expect(await response.text()).toContain("registered instruction zone");
+ expect(provider).not.toHaveBeenCalled();
+ expect(reserve).not.toHaveBeenCalled();
+});

@@ -1,5 +1,6 @@
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
 import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
+import {blendScopedZoneArtwork,captureZoneContext} from "@/lib/ek/atlas-zone-blend";
 import {protectZoneArtwork,compareZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
 import type {RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {childTargetFeatures,entryRenderScale} from "@/lib/ek/atlas-render-hierarchy";
@@ -115,6 +116,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const [receipt,setReceipt]=useState<AtlasRenderReceipt|null>(null);
   const [overlay,setOverlay]=useState<DetailOverlaySnapshot|null>(null),[showMasks,setShowMasks]=useState(false),[maskOpacity,setMaskOpacity]=useState(.85);
   const importRef=useRef<HTMLInputElement>(null);
+  const unblendedDraft=useRef<string|null>(null);
   const [renderedSettings,setRenderedSettings]=useState<{styleRef:string;brief:string;inheritBrief:boolean;highRes:boolean;renderModel:string;name:string;childScale:string;entryId:string|null;household:number;householdsPerBuilding:number;economy:typeof economy;waterSetting:typeof waterSetting;defences:typeof defences}|null>(null);
   const [busy, setBusy] = useState(false);
   const [img, setImg] = useState<string | null>(null); const [final, setFinal] = useState(false);
@@ -258,8 +260,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   let croppedZones:RenderZone[]=[];let croppedProtected:RenderZone[]=[];let zoneClipError=false;try{croppedZones=cropZones([...resolvedZones.filter(z=>!z.locked&&z.kind!=="protected"),...protectedZones],rect);croppedProtected=croppedZones.filter(z=>z.locked||z.kind==="protected");}catch{zoneClipError=true;}
   const promptZones=scopedZones?croppedZones.filter(z=>selectedZoneIds.includes(z.id)):croppedZones;
   const inheritedBrief=(repaint||inheritBrief&&blueprint.data?.inherit)?blueprint.data?.brief??"":"";
-  const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm,lore,outH/outW);
-  const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!scopedZones||selectedZones.length===selectedZoneIds.length&&selectedZoneIds.every(id=>promptZones.some(z=>z.id===id))&&selectedZones.every(z=>!z.locked&&z.kind!=="protected"));
+  const zoneBrief=blueprintPrompt([inheritedBrief,brief].filter(Boolean).join("\n"),promptZones,scale,widthKm,lore,outH/outW,scopedZones&&repaint);
+  const zoneReady=!zoneClipError&&!blueprint.isPending&&!blueprint.isError&&!!blueprint.data&&zoneBrief.length<=12000&&(repaint||croppedZones.length<=40&&croppedZones.every(z=>z.geometry.length<=128))&&(!scopedZones||selectedZones.length===selectedZoneIds.length&&selectedZoneIds.every(id=>promptZones.some(z=>z.id===id))&&selectedZones.every(z=>!z.locked&&z.kind!=="protected"&&z.geometry.every(([x,y])=>x>=rect.x0-1e-9&&x<=rect.x1+1e-9&&y>=rect.y0-1e-9&&y<=rect.y1+1e-9)));
   const currentBasis=renderBasis({
     frame:{repaint,artwork:displayArtworkPath(parent),parentImage:parent.image_path,rect,width:parent.width,height:parent.height},
     subject:{entryId,scale,styleRef,zoneIds:selectedZoneIds},settings:{size:sz.size},
@@ -345,6 +347,10 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       await verifyParentArtwork();
       if(renderBasis(await readBlueprint(parent))!==renderBasis(blueprint.data))throw Error("Render instructions changed. Reopen this area.");
       const coast=registeredCoast.coast;
+      // Keep a lossless reference to real surrounding artwork before the
+      // provider call. A private image URL can expire during generation.
+      const originalContext=scopedZones&&repaint&&parentUrl?await captureZoneContext(parentUrl,rect,outW,outH):null;
+      if(scopedZones&&repaint&&!originalContext)throw Error("Reopen the active map.");
       // A previous AI world revision may already contain phantom land.
       // Rebuild its water from the immutable original before taking the
       // crop, and use the same clean reference to constrain the result.
@@ -374,6 +380,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       form.set("map_id",parent.id);form.set("crop",JSON.stringify(rect));if(isWorld){form.set("world_masks","1");form.set("paint_signature",paintSignature);}
       form.set("brief","");
       if(zoneBrief)form.set("zone_brief",zoneBrief);
+      if(scopedZones&&repaint)form.set("scoped_zones","1");
       form.set("detail_context",JSON.stringify(context.context));
       if (plan) { form.set("population", String(plan.population)); form.set("settlement_type", (prop(entry?.properties, "Settlement type") || prop(entry?.properties, "Settlement tier"))); form.set("terrain", entry?.summary ?? "");form.set("settlement_planning",JSON.stringify(plan.assumptions)); }
       form.append("image", file);
@@ -401,11 +408,29 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         crop:rect,spanKm:spanKm??parent.span_km,satellite,
         destinationWidth:repaint?(activeVisual(parent)?.width??parent.width??undefined):outW,
       }):protectedArt;
-      updated=await protectZoneArtwork(updated,preview,croppedProtected.map(z=>z.geometry));
-      // Only the clean, identically framed source may restore missing land.
+      // The model sees the whole contextual frame, but its surrounding pixels
+      // are never committed. Blend the selected areas into the active artwork
+      // before review, so the user approves the result that will be saved.
+      let reviewReference=preview,rawDraft:string|null=null;
+      if(scopedZones&&repaint){
+        if(!originalContext)throw Error("Reopen the active map.");
+        rawDraft=updated;
+        if(rawDraft===importedUrl){const reader=new FileReader();rawDraft=await new Promise<string>((res,rej)=>{reader.onload=()=>res(String(reader.result));reader.onerror=()=>rej(Error("Could not preserve the imported image."));reader.readAsDataURL(imported!);});}
+        updated=await blendScopedZoneArtwork(rawDraft,originalContext,promptZones);
+        reviewReference=originalContext;
+      }
+      updated=await protectZoneArtwork(updated,reviewReference,croppedProtected.map(z=>z.geometry));
       // A recovered draft must pass the same geography and approval checks.
-      const review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,preview,true);
-      const result=review.recovery?.url?await protectZoneArtwork(review.recovery.url,preview,croppedProtected.map(z=>z.geometry)):updated;
+      let review=await reviewDetailArtwork(updated,coast??registered.plan,sz.aspect,reviewReference,true);
+      let result=review.recovery?.url?await protectZoneArtwork(review.recovery.url,reviewReference,croppedProtected.map(z=>z.geometry)):updated;
+      if(scopedZones&&repaint&&review.recovery&&originalContext){
+        // Geography recovery may restore pixels outside the selection. Restrict
+        // it to the write mask without applying feather twice, and recheck.
+        result=await blendScopedZoneArtwork(result,originalContext,promptZones.map(z=>({...z,feather:0})));
+        result=await protectZoneArtwork(result,reviewReference,croppedProtected.map(z=>z.geometry));
+        const post=await reviewDetailArtwork(result,coast??registered.plan,sz.aspect,reviewReference);
+        review={...review,...post,recovery:{...review.recovery,url:result}};
+      }
       // Some paths retain the imported blob URL; keep an independent data URL
       // before revoking the browser's source object URL.
       let resultUrl=result;
@@ -413,11 +438,11 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
       // An unchanged candidate can still match the coastline perfectly. Check
       // the requested polygons separately before review (not semantic proof).
       let change:{id:string;changed:number|null}[]=[];
-      try{change=await compareZoneArtwork(resultUrl,preview,promptZones.filter(z=>!z.locked&&z.kind!=="protected"));}catch{/* Geometry review is still available. */}
+      try{change=await compareZoneArtwork(resultUrl,reviewReference,promptZones.filter(z=>!z.locked&&z.kind!=="protected"));}catch{/* Geometry review is still available. */}
       setZoneChange(change);
       // Commit image, comparison and all frozen inputs together, even if the
       // live editor refetched while Spark was working.
-      setCrop(preview);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setReceipt(renderReceipt);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
+      unblendedDraft.current=rawDraft;setCrop(reviewReference);setGuidePreview(guidePreview);setArtReview(review);setBasis(currentBasis);setOverlay(renderSnapshot);setReceipt(renderReceipt);setRenderedSettings(settings);setExpanded(false);setShowMasks(false);
       const safeLand=canUseDetailLand(review);
       setFade(safeLand?1:0);setShowGuide(false);
       if(!safeLand)setErr("Atlas could not verify all the land in this draft. Showing the original crop. Fit the landmass or choose a different model before trying again.");
@@ -522,18 +547,18 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           <div role="group" aria-label="Generation destination" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
             {[false,true].map(value=><button key={String(value)} type="button" aria-pressed={repaint===value}
               className={cn("min-h-11 rounded-md px-2 text-sm font-medium",repaint===value?"bg-background shadow-sm":"text-muted-foreground")}
-              disabled={!!target&&value} onClick={()=>{setRepaint(value);setReviewed(false);setErr(null);setBasis(null);}}>
+              disabled={!!target&&value||scopedZones&&!value} onClick={()=>{setRepaint(value);setReviewed(false);setErr(null);setBasis(null);}}>
               {value?"Update this map":"New detailed map"}
             </button>)}
           </div>
-          <p className="text-xs text-muted-foreground">{repaint?"The frame fits inside your selection. Check its edges before rendering. Earlier artwork stays in history.":"Create a separate close-up linked to this map."}</p>
+          <p className="text-xs text-muted-foreground">{repaint?scopedZones?"The wider reference gives Spark neighbouring terrain to match. Only the outlined zones will change, with soft inward edges.":"The frame fits inside your selection. Check its edges before rendering. Earlier artwork stays in history.":"Create a separate close-up linked to this map."}</p>
         </div>}
         {parentUrl&&!img&&!busy&&<section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-            <span className="font-medium">Area to generate</span><span className="text-muted-foreground">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
+            <span className="font-medium">{scopedZones?"Area and surrounding context":"Area to generate"}</span><span className="text-muted-foreground">{MAP_SCALES.find(s=>s.key===scale)?.label} · {outW} × {outH}</span>
           </div>
           <div className="grid min-h-24 place-items-center overflow-hidden rounded-md border bg-canvas">
-            {sourcePreview.data?<img src={comparison??sourcePreview.data.url} alt={comparison?"Satellite coastline preview":"Current map crop"} className="max-h-[28dvh] w-full object-contain" draggable={false}/>
+            {sourcePreview.data?<div className="relative" style={{aspectRatio:sz.aspect,width:`min(100%, ${28*sz.aspect}dvh)`}}><img src={comparison??sourcePreview.data.url} alt={comparison?"Satellite coastline preview":"Current map crop"} className="absolute inset-0 h-full w-full object-fill" draggable={false}/>{scopedZones&&<svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="Editable zone outlines; everything outside is context">{promptZones.map((z,i)=><polygon key={z.id+":"+i} points={z.geometry.map(([x,y])=>`${x*1000},${y*1000}`).join(" ")} stroke="#f0abfc" strokeWidth={2} vectorEffect="non-scaling-stroke" fill="#d946ef" fillOpacity={.07}/>)}</svg>}</div>
             :<p role="status" className="p-3 text-xs text-muted-foreground">{sourcePreview.isError||source.isError?"The source crop could not be loaded.":"Preparing source crop…"}</p>}
           </div>
           {canPreviewCoast&&<div className="flex flex-wrap items-center gap-2 text-xs">
@@ -543,8 +568,9 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </div>}
           {(sourcePreview.isError||source.isError)&&<Button type="button" variant="outline" size="sm" onClick={()=>source.isError?void source.refetch():void sourcePreview.refetch()}>Retry source preview</Button>}
           <p className="text-xs text-muted-foreground">{widthKm?fmtDist(widthKm)+" wide · ":""}{resolution?Number(resolution.toPrecision(3))+" km/px · ":""}{scale==="world"?(parchment?"World terrain":"Orbital terrain"):level==="wide"?"Continental terrain":level==="regional"?"Regional terrain":"Local detail"}{landPercent!==null?" · "+landPercent+"% registered land":""}</p>
+          {scopedZones&&<p className="text-xs text-muted-foreground">Magenta outlines mark the editable footprint. Everything outside is reference only.</p>}
           {isWorld&&registeredCoast.source&&<TerrainPaintPreview {...guide}/>}
-          <AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||scopedZones||busy}/>
+          {!scopedZones&&<AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||busy}/>}
           {mostlyWater&&<div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-xs space-y-2">
             <p>This crop is mostly water. {isWorld&&landPercent?"Atlas will guide the model to the islands in this frame. ":""}For more land detail, choose Fit nearby landmass above.</p>
             <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={confirmedWater===areaKey} onChange={e=>setConfirmedWater(e.target.checked?areaKey:null)}/>I intentionally want this water-heavy area.</label>
@@ -598,7 +624,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             ? "Spark returned too little land detail. Atlas kept the original terrain. "+(originalBlocked?"Fit the landmass or change models to generate new terrain.":"You can keep it as a close-up or fit the landmass for a new render.")
             : "Atlas restored missing terrain from the original crop and kept the new detail elsewhere. Check the shoreline before saving."}</p>
         </div>}
-        {img&&final&&parentUrl&&!busy&&<AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||scopedZones||busy}/>}
+        {img&&final&&parentUrl&&!busy&&!scopedZones&&<AtlasAreaFrame url={sourceUrl??parentUrl} rect={rect} w={parent.width??1} h={parent.height??1} landmasses={registeredCoast.source?.landmasses??[]} onChange={changeFrame} disabled={!!target||scopedZones||busy}/>}
         {(crop || img || busy) && (
           <div className="space-y-2">
             <div className="relative mx-auto overflow-hidden rounded-lg border bg-canvas" style={{ aspectRatio: `${outW}/${outH}`, width: final&&!expanded?`min(100%, ${39*sz.aspect}dvh)`:"100%" }}>
@@ -617,7 +643,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         <input ref={importRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void generate(file);}}/>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={()=>importRef.current?.click()}><Upload className="mr-1.5 h-4 w-4"/>Review saved image</Button>
-          {img&&final&&!originalBlocked&&canRecheckDraft&&basis!==currentBasis&&<Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={async()=>{if(!window.confirm("Recheck this draft against the current map inputs? Coast and protected artwork may be restored to match the registered map. No AI generation will be charged."))return;try{const blob=await(await fetch(img)).blob();await generate(new File([blob],"atlas-draft",{type:blob.type}));}catch(e){toast.error((e as Error).message);}}}>Recheck this draft</Button>}
+          {img&&final&&!originalBlocked&&canRecheckDraft&&basis!==currentBasis&&<Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={async()=>{if(!window.confirm("Recheck this draft against the current map inputs? Coast and protected artwork may be restored to match the registered map. No AI generation will be charged."))return;try{const blob=await(await fetch(unblendedDraft.current??img)).blob();await generate(new File([blob],"atlas-draft",{type:blob.type}));}catch(e){toast.error((e as Error).message);}}}>Recheck this draft</Button>}
         </div>
         <p className="text-xs text-muted-foreground">Review an existing image for this exact frame without another AI render. Atlas checks alignment and retains protected areas; confirm the masks and placements before saving.</p>
         <div className="sticky bottom-0 z-10 space-y-2 bg-popover py-2">
@@ -634,7 +660,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">{repaint?"Only pixels inside the selected frame or painted zones change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
+        <p className="text-xs text-muted-foreground">{repaint?scopedZones?"Preview includes the feathered edges and unchanged surrounding map. Apply to map saves only the selected zones.":"Only pixels inside the selected frame change when you choose “Apply to map”.":target?"Saving creates an independent, registered area map. The parent remains unchanged until you approve a synchronisation.":"Saving creates a linked map. Its position is approximate until calibrated."}</p>
       </div>
     </div>
   );

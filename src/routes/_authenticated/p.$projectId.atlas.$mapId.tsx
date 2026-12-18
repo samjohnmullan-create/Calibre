@@ -64,7 +64,7 @@ import {placementOverlapIssue,recordedPlacementPeriod,singleLocationType} from "
 import {activeVisual,displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {RenderManager} from "@/components/ek/atlas/RenderManager";
 import {divideMapLabel,mapBorderKind} from "@/lib/ek/atlas-border-planner";
-import {renderTargets,descendantFrames,wholeAreaFrame,type RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
+import {renderTargets,descendantFrames,zoneContextFrame,type RenderTarget} from "@/lib/ek/atlas-render-hierarchy";
 import {ParentArtworkReview} from "@/components/ek/atlas/ParentArtworkReview";
 import { childCoverage, overlapsRenderedLand, showChildArtworkOnParent, viewportMapRect } from "@/lib/ek/atlas-zoom";
 import { settlementFootprint } from "@/lib/ek/atlas-map-scale";
@@ -1380,7 +1380,7 @@ function MapEditor({ projectId, map, maps }: { projectId: string; map: MapRow; m
   async function saveQuickZone(render:boolean){
     if(!quickZoneValid||!blueprint.data||zoneBusy||!canDesign||fogOn)return;
     const zones=quickZones.map(zone=>({...zone,id:crypto.randomUUID()}));
-    const rect=render?wholeAreaFrame(zones.flatMap(z=>z.geometry),W,H):null;
+    const rect=render?zoneContextFrame(zones.flatMap(z=>z.geometry),W,H):null;
     if(render&&(!rect||zones.some(z=>z.locked))){setZoneError("Choose an unlocked zone with a valid render frame.");return;}
     setZoneBusy(true);setZoneError("");
     try{
