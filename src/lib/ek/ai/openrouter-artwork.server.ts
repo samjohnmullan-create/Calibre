@@ -89,6 +89,43 @@ async function imageDeclineReason(response: Response, model: string, promptInfo:
   return (getCloudArtworkModel(model)?.label ?? model) + " (HTTP " + response.status + "). " + reason;
 }
 
+// OpenRouter's documented signed image store. Never fetch arbitrary provider
+// URLs, follow redirects, forward the API key, or log the signed query string.
+async function downloadAtlasImage(value: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new ArtworkProviderError("Tencent returned an invalid image download link."); }
+  if (url.origin !== "https://storage.googleapis.com" || url.username || url.password ||
+      !url.pathname.startsWith("/openrouter-generated-media-us/v1/") ||
+      !url.searchParams.has("X-Goog-Signature"))
+    throw new ArtworkProviderError("Tencent returned an unrecognized image download link. Check OpenRouter Activity.");
+  let download: Response;
+  try {
+    const timeout = AbortSignal.timeout(30000);
+    download = await fetch(url.href, { redirect:"error", credentials:"omit", cache:"no-store",
+      signal:signal ? AbortSignal.any([signal,timeout]) : timeout });
+  } catch { throw new ArtworkProviderError("Tencent's image was generated but could not be downloaded. Check OpenRouter Activity before trying again."); }
+  const reader = download.body?.getReader();
+  if (!download.ok || !reader || Number(download.headers.get("Content-Length")) > maxBytes) {
+    await reader?.cancel().catch(() => {});
+    throw new ArtworkProviderError("Tencent's image download failed or exceeded the image size limit. Check OpenRouter Activity.");
+  }
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if(received > maxBytes) throw new ArtworkProviderError("Tencent's generated image exceeds the image size limit.");
+      chunks.push(value);
+    }
+  } catch(e) {
+    if(e instanceof ArtworkProviderError) throw e;
+    throw new ArtworkProviderError("Tencent's image download was interrupted. Check OpenRouter Activity before trying again.");
+  } finally { await reader.cancel().catch(() => {}); }
+  return Buffer.concat(chunks, received);
+}
+
 export async function generateOpenRouterArtwork(
   key: string, prompt: string, size: string, transparent: boolean,
   refs: LoadedReference[], signal?: AbortSignal, selectedModel?: string, options?: ArtworkOptions,
@@ -129,6 +166,9 @@ export async function generateOpenRouterArtwork(
   const tencent = options?.tencent;
   const prepared=prepareOpenRouterArtworkPrompt(prompt,model,refs,options);
   const promptHeaders={"X-Spark-Prompt-Mode":prepared.info.mode,"X-Spark-Prompt-Bytes":String(prepared.info.sentBytes),"X-Spark-Prompt-Omitted":String(prepared.info.omittedRecords)};
+  // Atlas maps can be very large. Prefer OpenRouter's temporary signed output
+  // for Tencent only; ZDR/storage fallback still supplies inline base64.
+  const tencentMap = options?.map === true && model === TENCENT_IMAGE_MODEL;
   const response = await fetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "HTTP-Referer": "https://calibreco.com.au", "X-Title": "Calibre" },
@@ -136,6 +176,7 @@ export async function generateOpenRouterArtwork(
       model, prompt: prepared.prompt,
       ...(edit ?? benchmarkGpt ?? (nativeFinal ? { size, quality: options?.quality ?? "max", background: "opaque", output_format: options?.nativeAtlasPng?"png":"webp", ...(options?.nativeAtlasPng?{}:{output_compression:100}) } : seedreamFinal ? { resolution:seedreamFinal,aspect_ratio:"2:1",output_format:"jpeg" } : riverflow ? { size, background: transparent ? "transparent" : "opaque", output_format: "webp" } : { aspect_ratio: tencent?.aspectRatio ?? aspectRatio, ...(cloud ? cloudSettings : { quality: options?.quality ?? "medium", background: transparent ? "transparent" : "opaque" }), ...(model.includes("2.6") ? { output_format: "png" } : {}) })),
       n: 1, stream: false,
+      ...(tencentMap ? { response_format:"url" } : {}),
       ...(tencent?.seed !== undefined ? { seed: tencent.seed } : {}),
       ...(references.length ? { input_references: references } : {}),
     }),
@@ -165,12 +206,27 @@ export async function generateOpenRouterArtwork(
     }
     raw += decoder.decode();
   } finally { await reader.cancel().catch(() => {}); }
-  let body: { data?: { b64_json?: unknown }[] };
+  let body: { data?: { b64_json?: unknown; url?: unknown; error?: unknown }[]; error?: unknown };
   try { body = JSON.parse(raw); } catch { throw new ArtworkProviderError("The image provider returned an invalid response."); }
-  const b64 = body?.data?.[0]?.b64_json;
-  if (typeof b64 !== "string" || !b64 || b64.length > maxBase64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
-    throw new ArtworkProviderError("The provider returned no usable inline image.");
-  const bytes = Buffer.from(b64, "base64");
+  const item = body?.data?.[0];
+  let b64 = item?.b64_json;
+  let bytes: Buffer;
+  // Accept the valid inline fallback without performing another request.
+  const validInline = typeof b64 === "string" && !!b64 && b64.length <= maxBase64 && /^[A-Za-z0-9+/]+={0,2}$/.test(b64);
+  if (validInline) bytes = Buffer.from(b64 as string, "base64");
+  else if (tencentMap && typeof item?.url === "string") {
+    bytes = await downloadAtlasImage(item.url, Math.floor(maxBase64/4)*3, signal);
+    b64 = bytes.toString("base64");
+  } else if (tencentMap) {
+    const generationId=response.headers.get("X-Generation-Id");
+    const reference=generationId && /^[A-Za-z0-9_-]{1,128}$/.test(generationId) ? " Generation reference: "+generationId+"." : "";
+    const detail=body?.error || item?.error ? "Tencent reported an image generation error." :
+      typeof b64 === "string" && b64.length > maxBase64 ? "Tencent returned an image larger than the supported size." :
+      "Tencent returned no usable image or download link.";
+    // Metadata only; never emit prompts, private references, or signed links.
+    console.warn("Atlas Tencent image response failed", {reason:detail, generationId:reference ? generationId : undefined});
+    throw new ArtworkProviderError(detail+reference+" Check OpenRouter Activity before retrying. No automatic generation retry was sent.");
+  } else throw new ArtworkProviderError("The provider returned no usable inline image.");
   const png = bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const webp = bytes.subarray(0,4).toString() === "RIFF" && bytes.subarray(8,12).toString() === "WEBP";

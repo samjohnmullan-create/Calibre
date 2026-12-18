@@ -250,3 +250,47 @@ describe("Seedream native Atlas artists",()=>{
   expect(fetcher).not.toHaveBeenCalled();
  });
 });
+
+describe("Tencent Atlas image delivery",()=>{
+  const png=Buffer.from([137,80,78,71,13,10,26,10,0]);
+  const link="https://storage.googleapis.com/openrouter-generated-media-us/v1/result.png?X-Goog-Signature=test";
+  const options={map:true,binary:true,cloudResolution:"4K" as const,tencent:{aspectRatio:"2:1" as const}};
+  const render=()=>generateOpenRouterArtwork("test-key","Atlas continent","4096x2048",false,[],undefined,TENCENT_IMAGE_MODEL,options);
+  it("downloads the signed result once without credentials or redirects, preserving native bytes",async()=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({data:[{url:link,media_type:"image/png"}]}))
+      .mockResolvedValueOnce(new Response(png));
+    vi.stubGlobal("fetch",fetcher);
+    const result=await render();
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({resolution:"4K",aspect_ratio:"2:1",response_format:"url"});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][0]).toBe(link);
+    expect(fetcher.mock.calls[1][1]).toMatchObject({redirect:"error",credentials:"omit"});
+    expect(fetcher.mock.calls[1][1].headers).toBeUndefined();
+    expect(Buffer.from(await result.arrayBuffer())).toEqual(png);
+  });
+  it("supports the inline fallback without a second call",async()=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{b64_json:png.toString("base64")}]}));
+    vi.stubGlobal("fetch",fetcher);
+    expect(Buffer.from(await (await render()).arrayBuffer())).toEqual(png);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each(["http://127.0.0.1/private","https://storage.googleapis.com/other-bucket/v1/result.png?X-Goog-Signature=x","https://storage.googleapis.com.evil.example/openrouter-generated-media-us/v1/result.png?X-Goog-Signature=x"])("rejects untrusted download links %s", async(url)=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({data:[{url}]}));
+    vi.stubGlobal("fetch",fetcher);
+    await expect(render()).rejects.toThrow("unrecognized image download link");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("reports the sanitized upstream generation ID instead of a raw provider error",async()=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({error:{message:"private upstream error"}},{headers:{"X-Generation-Id":"gen-test-123"}}));
+    vi.stubGlobal("fetch",fetcher);
+    await expect(render()).rejects.toThrow("Generation reference: gen-test-123");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("rejects oversized downloads without another paid generation",async()=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(Response.json({data:[{url:link}]}))
+      .mockResolvedValueOnce(new Response(png,{headers:{"Content-Length":String(19*1024*1024)}}));
+    vi.stubGlobal("fetch",fetcher);
+    await expect(render()).rejects.toThrow("exceeded the image size limit");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
