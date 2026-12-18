@@ -5,6 +5,7 @@ import {Popover,PopoverContent,PopoverTrigger} from "@/components/ui/popover";
 import {Textarea} from "@/components/ui/textarea";
 import type {Pt} from "@/lib/ek/geometry";
 import type {ZoneBrushStroke} from "@/lib/ek/atlas-zone-brush";
+import {BRUSH_GROUPS,BRUSH_PRESETS} from "@/lib/ek/atlas-brush-presets";
 import {mapDetailLevel} from "@/lib/ek/atlas-map-scale";
 import {ZONE_KINDS,zoneLabels,zoneRole,zoneLoreCompatible,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 export type ZoneShape="rectangle"|"ellipse"|"polygon"|"freehand"|"brush";
@@ -15,6 +16,8 @@ export function availableZoneKinds(scale:string,span?:number|null){
 }
 export function AtlasZoneComposer({draft,scale,span,towns,loreChoices=[],valid,busy,error,onChange,onReset,onClose,onSave,onChooseTown}:{draft:ZoneDraft;scale:string;span?:number|null;towns:{id:string;name:string;placed?:boolean}[];loreChoices?:{id:string;name:string;type:string}[];valid:boolean;busy:boolean;error:string;onChange:(patch:Partial<ZoneDraft>)=>void;onReset:()=>void;onClose:()=>void;onSave:(render:boolean)=>void;onChooseTown?:(id:string)=>void}){
  const [minimized,setMinimized]=useState(false),[settings,setSettings]=useState(false),[loreOpen,setLoreOpen]=useState(false),[query,setQuery]=useState("");
+ const kinds=availableZoneKinds(scale,span);
+ const activePreset=BRUSH_PRESETS.find(p=>p.kind===draft.kind&&p.brief===draft.brief);
  const linked=loreChoices.find(e=>e.id===draft.loreId);
  const matches=loreChoices.filter(e=>zoneLoreCompatible(draft.kind,e.type)&&[e.name,e.type].some(v=>v.toLowerCase().includes(query.trim().toLowerCase()))).slice(0,60);
  const drawing=draft.points.length>0||draft.strokes.length>0||!!draft.loreId;
@@ -22,6 +25,10 @@ export function AtlasZoneComposer({draft,scale,span,towns,loreChoices=[],valid,b
  return <section className="space-y-1.5 rounded-xl border bg-popover/95 p-2 shadow-panel backdrop-blur-sm" aria-label="Draw render zone">
   <div className="flex items-center gap-1.5"><Paintbrush className="size-4 shrink-0 text-primary"/><h3 className="min-w-0 flex-1 truncate text-xs font-semibold">{minimized?linked?.name??zoneLabels[draft.kind]:"Place & draw"}</h3>{minimized&&<Button size="sm" className="h-8" disabled={!valid||busy} onClick={()=>onSave(false)}><Check className="mr-1 size-3"/>Save</Button>}<Button size="icon" variant="ghost" className="size-8" aria-label={minimized?"Expand zone controls":"Collapse zone controls"} onClick={()=>setMinimized(v=>!v)}>{minimized?<ChevronUp className="size-4"/>:<ChevronDown className="size-4"/>}</Button><Button size="icon" variant="ghost" className="size-8" disabled={busy} aria-label="Close zone tools" onClick={onClose}><X className="size-4"/></Button></div>
   {!minimized&&<>
+   <select aria-label="Brush preset" className="min-h-9 w-full rounded border bg-background px-2 text-xs" value={activePreset?.id??""} disabled={busy} onChange={e=>{
+    const p=BRUSH_PRESETS.find(p=>p.id===e.target.value);if(!p||!kinds.includes(p.kind))return;
+    changeDrawing({kind:p.kind,shape:"brush",brief:p.brief,density:p.density,feather:p.feather,locked:false,loreId:""});
+   }}><option value="">Choose a terrain or fantasy brush…</option>{BRUSH_GROUPS.map(group=><optgroup key={group.name} label={group.name}>{group.presets.filter(p=>kinds.includes(p.kind)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>)}</select>
    <div className="grid grid-cols-2 gap-1.5"><select aria-label="Zone type" title="Zone type" value={draft.kind} className="min-w-0 min-h-9 rounded border bg-background px-2 text-xs" disabled={busy} onChange={e=>changeDrawing({kind:e.target.value as RenderZone["kind"],locked:e.target.value==="protected"})}>{availableZoneKinds(scale,span).map(k=><option key={k} value={k}>{zoneLabels[k]}</option>)}</select>
    {draft.kind==="settlement"?<select aria-label="Town from lore" className="min-w-0 min-h-9 rounded border bg-background px-2 text-xs" value={draft.loreId} disabled={busy} onChange={e=>onChooseTown?onChooseTown(e.target.value):onChange({loreId:e.target.value,points:[],strokes:[]})}><option value="">Choose a town</option>{towns.map(t=><option key={t.id} value={t.id}>{t.name}{t.placed===false?" · place first":""}</option>)}</select>:<select aria-label="Drawing tool" className="min-w-0 min-h-9 rounded border bg-background px-2 text-xs" value={draft.shape} disabled={busy} onChange={e=>changeDrawing({shape:e.target.value as ZoneShape})}><option value="brush">Paint brush</option><option value="rectangle">Rectangle</option><option value="ellipse">Ellipse</option><option value="polygon">Polygon</option><option value="freehand">Freehand outline</option></select>}</div>
    {draft.shape==="brush"&&draft.kind!=="settlement"&&<label className="flex min-h-8 items-center gap-2 text-xs"><span className="shrink-0">Size {Math.round(draft.brushWidth*1000)/10}%</span><input aria-label="Zone brush size" className="min-w-0 flex-1" type="range" min={.003} max={.2} step={.001} value={draft.brushWidth} disabled={busy} onChange={e=>onChange({brushWidth:Number(e.target.value)})}/></label>}

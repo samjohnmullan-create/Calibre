@@ -1,3 +1,4 @@
+import {marineZoneMasks} from "@/lib/ek/atlas-brush-presets";
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
 import {blueprintPrompt,projectZones,resolveZone,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {protectZoneArtwork} from "@/lib/ek/atlas-zone-artwork";
@@ -142,7 +143,7 @@ export function ParentArtworkReview({parent,child}:{parent:MapRow;child?:MapRow}
   }catch(e){setError(e instanceof Error?e.message:"Parchment preview failed.");}finally{setBusy(false);}
  }
  async function render(regenerate:boolean,repair=false,previewSatellite=false,blendShore=false){
-  const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks,polarSettings:physical.data?.plan?.polarSettings,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
+  const surface=satellite||previewSatellite?{scale:current.scale,spanKm:registeredWidth,masks:[...masks,...marineZoneMasks(regenerate?instructions:ownZones)],polarSettings:physical.data?.plan?.polarSettings,rivers:plan?.rivers??physical.data?.water?.rivers}:undefined;
   if(busy||!blueprintReady||!maskReady||physical.isPending||physical.isError||(!repair&&chosen.length!==selected.length)||!active.data||!original.data||world&&!plan)return;
   if(regenerate&&(!childBlueprintReady||zoneBrief.length>12000||!size||!compatible||!calibrated||guide.error)||repair&&!world)return;
   setBusy(true);setError("");setApproved(false);setPreview(null);setCheck(null);setBasis(snapshot);

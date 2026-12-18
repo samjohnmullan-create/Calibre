@@ -1,3 +1,4 @@
+import {marineZoneMasks} from "@/lib/ek/atlas-brush-presets";
 import {useBlueprint,readBlueprint,saveBlueprint,blueprintKey} from "@/lib/ek/atlas-blueprint-store";
 import {blueprintPrompt,cropZones,resolveZone,emptyBlueprint,zoneGuideRings,zoneSignature,type RenderZone} from "@/lib/ek/atlas-render-blueprint";
 import {blendScopedZoneArtwork,captureZoneContext} from "@/lib/ek/atlas-zone-blend";
@@ -231,14 +232,16 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   // geography. It never enters the generation or artwork approval flow.
   const [showCoast,setShowCoast]=useState(false);
   const canPreviewCoast=satellite&&!!sourcePreview.data&&!!registeredCoast.coast?.landmasses?.length&&!guide.error;
+  const resolvedZones=(blueprint.data?.zones??[]).map(z=>resolveZone(z,safeFeatures,lore,parent,spanKm)).filter((z):z is RenderZone=>!!z);
+  const zoneWater=marineZoneMasks(scopedZones?resolvedZones.filter(z=>selectedZoneIds.includes(z.id)):resolvedZones);
   const oceanView={
-    scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks,
+    scale,spanKm:repaint?(spanKm??parent.span_km):widthKm,crop:rect,masks:[...masks,...zoneWater],
     polarSettings:isWorld?physical.data?.plan?.polarSettings:undefined,
     repaintWidth:repaint?(activeVisual(parent)?.width??parent.width??outW):undefined,
     rivers:registeredCoast.guide?.rivers,
   };
   const coastalPreview=useQuery({
-    queryKey:["atlas-coastal-preview",projectId,parent.id,areaKey,scale,repaint,sz.aspect,paintSignature,
+    queryKey:["atlas-coastal-preview",projectId,parent.id,areaKey,scale,repaint,sz.aspect,paintSignature,zoneWater,
       physical.dataUpdatedAt,authoritativeFeatures.dataUpdatedAt,sourcePreview.dataUpdatedAt,oceanView.spanKm],
     enabled:showCoast&&canPreviewCoast&&!busy&&!img,retry:false,staleTime:60_000,gcTime:60_000,
     queryFn:async()=>{
@@ -254,7 +257,6 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
   const layersBasis=(list:typeof layers)=>JSON.stringify(list.map(l=>[l.id,l.category,l.visible]).sort());
   const renderKind=plan?"settlement":"region";
   const compatible=!renderModel||renderModels(renderKind,sz.size).some(m=>m.id===renderModel);
-  const resolvedZones=(blueprint.data?.zones??[]).map(z=>resolveZone(z,safeFeatures,lore,parent,spanKm)).filter((z):z is RenderZone=>!!z);
   const protectedZones=(blueprint.data?.zones??[]).filter(z=>z.locked||z.kind==="protected").map(z=>resolvedZones.find(r=>r.id===z.id)??z);
   const selectedZones=resolvedZones.filter(z=>selectedZoneIds.includes(z.id));
   let croppedZones:RenderZone[]=[];let croppedProtected:RenderZone[]=[];let zoneClipError=false;try{croppedZones=cropZones([...resolvedZones.filter(z=>!z.locked&&z.kind!=="protected"),...protectedZones],rect);croppedProtected=croppedZones.filter(z=>z.locked||z.kind==="protected");}catch{zoneClipError=true;}
