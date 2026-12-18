@@ -67,20 +67,16 @@ it("retains the scale-aware palm correction even in compact regional prompts",()
   expect(prompt).toContain("same planted footprint");
 });
 
-it("keeps contextual zone directions when a model requires a compact prompt",()=>{
+it("keeps direct crop enhancement and requested features in compact prompts",()=>{
  const prompt=atlasRenderPrompt({...input,scopedZones:true,brief:"Z1: sandy dunes; taper natural ridges into surrounding ground."})!;
- expect(prompt).toContain("full contextual frame");
- expect(prompt).toContain("edit only the magenta instruction zones");
- expect(prompt).toContain("unchanged neighbouring terrain");
+ expect(prompt).toContain("Enhance only the magenta instruction zones in the supplied crop");
+ expect(prompt).toContain("Add requested features");
+ expect(prompt).toContain("Keep the rest unchanged");
  expect(prompt).toContain("sandy dunes");
- expect(prompt).not.toContain("Exclude neighbouring geography");
-});
-
-it("retains the distinction between the exact tile and wider context in compact prompts",()=>{
- const overviewDirection="LAST REFERENCE: read-only wider overview. Output ONLY the amber rectangle.";
- const prompt=atlasRenderPrompt({...input,tileContinuity:true,overviewDirection})!;
- expect(imagePromptBytes(prompt)).toBeLessThanOrEqual(3500);
- expect(prompt).toContain("never squeeze, close, recenter or duplicate");
- expect(prompt).toContain(overviewDirection);
- expect(prompt).not.toContain("Exclude neighbouring geography");
+ expect(prompt).not.toContain("full contextual frame");
+ const regular=atlasRenderPrompt({...input,brief:"Forest and dunes"})!;
+ expect(regular).toContain("Enhance the supplied crop in place");
+ expect(regular).toContain("No zoom out");
+ expect(regular).toContain("Forest and dunes");
+ expect(imagePromptBytes(regular)).toBeLessThanOrEqual(3500);
 });

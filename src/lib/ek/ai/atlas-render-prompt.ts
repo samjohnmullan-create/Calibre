@@ -22,8 +22,6 @@ type RenderBrief = {
   settlement?: string;
   precise?: boolean;
   scopedZones?: boolean;
-  tileContinuity?: boolean;
-  overviewDirection?: string;
   draw?: { legend: string; facts: string; precise: boolean; relief: boolean; water: boolean };
 };
 
@@ -62,12 +60,10 @@ export function atlasRenderPrompt(input: RenderBrief): string | null {
   const legend = guide?.split("\n").find(line => line.startsWith("Paint colours: "));
   const entries = guide?.match(/^Visible zones [^\n]*?: (\[.*\])$/m)?.[1];
   const lines = [
-    "Flat top-down map edit. Keep exact frame, projection, land coverage, coasts, relief, rivers, lakes and routes. No new land, duplicates, recentering, labels, symbols, grids or guide marks. Keep cyan geometry but remove its colour.",
+    "Flat top-down map edit. Keep exact frame, projection, land coverage, coasts, rivers, lakes and routes. Enhance existing terrain; change relief and material only as requested. No new land, duplicates, recentering, labels, symbols, grids or guide marks. Keep cyan geometry but remove its colour.",
     input.globe && !draw && "Complete 2:1 equirectangular planet. Match edges at the same meridian, north pole up. No curvature.",
     draw ? "Reference 1 terrain plan. Reference 2 stencil. Fill only white land to the edge. Keep black and blue padding unchanged."
-      : input.kind === "refresh" ? "Refresh the full registered map." : input.scopedZones ? "Render the full contextual frame; edit only the magenta instruction zones. Match unchanged neighbouring terrain, lighting, scale and relief. Taper new material naturally inside the zone." : "Render only the exact crop; continue terrain through the edges.",
-    input.tileContinuity && "Tile is a window into one landscape. Continue larger features through edges; never squeeze, close, recenter or duplicate them to fit.",
-    input.overviewDirection,
+      : input.kind === "refresh" ? "Enhance the supplied registered map; visibly add requested features. No zoom out or wider region." : input.scopedZones ? "Enhance only the magenta instruction zones in the supplied crop. Add requested features. Keep the rest unchanged. Feather within the zones." : "Enhance the supplied crop in place. Add requested features at their registered positions and scale. No zoom out, recentering or reconstruction of the wider region; keep the existing crop edges.",
     draw?.legend && "Terrain swatches " + draw.legend,
     draw?.relief && "Follow shaded relief from green lowlands to rocky peaks.",
     draw?.water && "Keep blue channels and lakes at their exact widths.",

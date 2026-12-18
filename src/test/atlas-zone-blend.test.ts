@@ -6,12 +6,13 @@ import {bbox,type Pt} from "@/lib/ek/geometry";
 const box=(x0:number,y0:number,x1:number,y1:number):Pt[]=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const zone={id:"00000000-0000-4000-8000-000000000001",geometry:box(.4,.4,.6,.6),kind:"natural",brief:"Golden sandy dunes",density:100,feather:15,locked:false,promote:false} satisfies RenderZone;
 
-describe("context-aware zone render",()=>{
- it("expands the reference without altering the registered footprint or child frame",()=>{
-  const prior=wholeAreaFrame(zone.geometry,2000,2000)!;
+describe("tight zone render",()=>{
+ it("uses the tight crop, without the old context margin, and keeps the registered footprint",()=>{
+  const prior=wholeAreaFrame(zone.geometry,2000,2000,.4)!;
   const frame=zoneContextFrame(zone.geometry,2000,2000)!;
-  expect(frame.x0).toBeLessThan(prior.x0);expect(frame.y0).toBeLessThan(prior.y0);
-  expect(frame.x1).toBeGreaterThan(prior.x1);expect(frame.y1).toBeGreaterThan(prior.y1);
+  expect(frame.x0).toBeCloseTo(.4);expect(frame.y0).toBeCloseTo(.4);
+  expect(frame.x1).toBeCloseTo(.6);expect(frame.y1).toBeCloseTo(.6);
+  expect(frame.x0).toBeGreaterThan(prior.x0);expect(frame.x1).toBeLessThan(prior.x1);
   expect(zone.geometry).toEqual(box(.4,.4,.6,.6));
  });
  it("keeps the complete selection at the edge and preserves a supported aspect",()=>{
@@ -20,13 +21,14 @@ describe("context-aware zone render",()=>{
   expect([1,1.5,2/3].some(a=>Math.abs(a-(f.x1-f.x0)*2/(f.y1-f.y0))<1e-6)).toBe(true);
   expect(zoneContextFrame([],4000,2000)).toBeNull();
  });
- it("tells the generator to match the neighbouring terrain only for a scoped edit",()=>{
+ it("enhances the supplied crop and adds the requested terrain without reconstructing a wider area",()=>{
   const prompt=blueprintPrompt("",[zone],"region",50,[],1,true);
-  expect(prompt).toContain("unchanged context");
-  expect(prompt).toContain("sunlight and shadow direction");
-  expect(prompt).toContain("taper sand ridges");
+  expect(prompt).toContain("Enhance the supplied crop only");
+  expect(prompt).toContain("Add or replace the requested features");
+  expect(prompt).toContain("Feather the new material inward");
   expect(prompt).toContain("Golden sandy dunes");
-  expect(blueprintPrompt("",[zone],"region",50,[],1)).not.toContain("unchanged context");
+  expect(prompt).not.toContain("buffer of surrounding map artwork");
+  expect(blueprintPrompt("",[zone],"region",50,[],1)).not.toContain("Enhance the supplied crop only");
  });
  it("feathers only inward, keeps the interior fully visible, and retains an intentional hard edge",()=>{
   const w=15,h=15,mask=new Uint8ClampedArray(w*h);
