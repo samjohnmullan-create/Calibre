@@ -61,6 +61,18 @@ describe("map-first area navigation",()=>{
   expect(screen.queryByText("Other region")).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:/Little Island/}));expect(select).toHaveBeenCalledWith(areas[0]);
  });
+ it("selects named regions before rendering and keeps custom cropping opt-in",()=>{
+  const state={...parent,name:"Linus",scale:"province"};
+  const areas=atlasAreas(state,[t("r1",[],"Region 1"),t("r2",[],"Region 2")],[f("r1",outer),f("r2",inner)],[],true);
+  const select=vi.fn(),custom=vi.fn(),current=vi.fn();
+  render(<AtlasAreaList areas={areas} parent={state} onSelect={select} onCustom={custom} onCurrent={current}/>);
+  fireEvent.click(screen.getByRole("button",{name:/Region 2/}));
+  expect(select).toHaveBeenCalledWith(areas.find(a=>a.name==="Region 2"));
+  expect(custom).not.toHaveBeenCalled();
+  expect(current).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Select custom area"}));
+  expect(custom).toHaveBeenCalledOnce();
+ });
  it("keeps tree zones available at all scales but limits individual structures to local maps",()=>{
   expect(availableZoneKinds("continent",2000)).toContain("trees");
   expect(availableZoneKinds("continent",2000)).not.toContain("structures");

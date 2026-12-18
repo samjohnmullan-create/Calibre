@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ArrowUpLeft, LogIn, Sparkles } from "lucide-react";
+import { ArrowUpLeft, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { MapRow } from "@/lib/ek/api";
 
@@ -10,7 +10,6 @@ interface Props {
   zoom: number;
   x: number;
   y: number;
-  generate?: () => void;
   enter: (m: MapRow) => void;
   back: () => void;
 }
@@ -22,7 +21,6 @@ export function AtlasZoomActions({
   zoom,
   x,
   y,
-  generate,
   enter,
   back,
 }: Props) {
@@ -48,7 +46,7 @@ export function AtlasZoomActions({
     return () => window.clearTimeout(timer);
   }, [zoom, x, y, autoChild, hintId, outward]);
 
-  if (!hint && !outward && !generate) return null;
+  if (!hint && !outward) return null;
   return (
     <div className="pointer-events-none absolute inset-x-2 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-30 flex justify-center">
       {outward && parent ? (
@@ -68,12 +66,7 @@ export function AtlasZoomActions({
           <LogIn className="size-4" />
           <span className="truncate">Open {hint.name}</span>
         </Button>
-      ) : (
-        <Button className="pointer-events-auto h-11 shadow-panel" onClick={generate}>
-          <Sparkles className="size-4" />
-          Generate this area
-        </Button>
-      )}
+      ) : null}
     </div>
   );
 }
