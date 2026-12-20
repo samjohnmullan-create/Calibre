@@ -1,3 +1,4 @@
+import {TiledArtwork} from "./TiledArtwork";
 import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { centreCamera, type CameraCentre } from "@/lib/ek/atlas-camera";
 import type { Pt } from "@/lib/ek/geometry";
@@ -20,7 +21,7 @@ export const useViewport = () => useContext(VpCtx);
  * so vectors stay aligned at any zoom. Overlay coordinates are image pixels (normalised * W/H).
  */
 export const MapViewport = forwardRef<ViewportApi, {
-  imageUrl?: string | null; W: number; H: number; initialView?: View | null; initialCamera?: CameraCentre | null;
+  artworkKey?:string; imageUrl?: string | null; W: number; H: number; initialView?: View | null; initialCamera?: CameraCentre | null;
   onViewChange?: (v: View) => void; onTap?: (p: Pt, e: PointerEvent | React.PointerEvent) => void; onDoubleTap?: (p: Pt) => void;
   overlay?: ReactNode; className?: string; cursor?: string; under?: ReactNode;
   /** Rendered beneath the map image in the same pixel space (e.g. dimmed parent map for edge context). */
@@ -28,7 +29,7 @@ export const MapViewport = forwardRef<ViewportApi, {
   brushMode?: boolean; placementMode?: boolean; singleTapMode?: boolean; onHover?: (point: Pt | null) => void;
   onObjectStart?: (point: Pt, held: boolean) => boolean; onObjectMove?: (point: Pt) => void;
   onObjectEnd?: (point: Pt) => void; onObjectCancel?: () => void;
-}>(function MapViewport({ imageUrl, W, H, initialView, initialCamera, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, brushMode, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
+}>(function MapViewport({ artworkKey, imageUrl, W, H, initialView, initialCamera, onViewChange, onTap, onDoubleTap, overlay, className, cursor, under, behind, animating, brushMode, placementMode, singleTapMode, onHover, onObjectStart, onObjectMove, onObjectEnd, onObjectCancel }, ref) {
   const el = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ x: 0, y: 0, k: 0.1 });
   const viewRef = useRef(view); viewRef.current = view;
@@ -217,7 +218,9 @@ export const MapViewport = forwardRef<ViewportApi, {
       onContextMenu={e => { if (pointers.current.size) e.preventDefault(); }}>
       <div className="absolute left-0 top-0 origin-top-left" style={{ width: W, height: H, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transition: animating ? "transform 420ms cubic-bezier(.4,0,.2,1)" : undefined }}>
         {behind}
-        {imageUrl && <img src={imageUrl} alt="" draggable={false} width={W} height={H} className="pointer-events-none relative block h-full w-full max-w-none select-none" />}
+        {imageUrl && (artworkKey&&W*H>=6000000&&/\.(png|jpe?g|webp)$/i.test(artworkKey)?
+          <TiledArtwork key={artworkKey} src={imageUrl} stage={el} w={W} h={H} view={view} animating={animating}/>:
+          <img src={imageUrl} alt="" draggable={false} width={W} height={H} className="pointer-events-none relative block h-full w-full max-w-none select-none" />)}
         {under}
         <VpCtx.Provider value={{ k: view.k, W, H, toNorm }}>
           <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${W} ${H}`}>{overlay}</svg>
