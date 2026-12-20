@@ -9,7 +9,7 @@ import { mapsQuery, realmsQuery } from "@/lib/ek/api";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { PencilLine, Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
+import { FlaskConical, PencilLine, Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { qk, useMaps, useMyRole, useRealms, type MapRow } from "@/lib/ek/api";
 import { usePrefs } from "@/lib/ek/prefs";
@@ -59,6 +59,7 @@ function AtlasIndex() {
     <div className="workspace-page">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><p className="eyebrow">Living Atlas</p><h1 className="mt-1 text-4xl">Your maps</h1><p className="text-sm text-muted-foreground mt-1">Build a map, continue a saved draft or explore the worlds you have created.</p></div>
+        <Button asChild><Link to="/p/$projectId/terrain-lab" params={{projectId}}><FlaskConical className="size-4" />Atlas Terrain Lab</Link></Button>
         {canEdit&&maps.length>0&&<div className="flex flex-wrap gap-2">
           <DrawWorld projectId={projectId}/>
           {sparkOn&&<Button variant="spark" asChild><Link to="/p/$projectId/atlas/import" params={{ projectId }} search={{ create: true }}><Flame className="mr-1.5 h-4 w-4" />Open map builder</Link></Button>}
