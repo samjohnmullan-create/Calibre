@@ -93,3 +93,84 @@ describe("Terrain lab drawing", () => {
     expect(s.heights[40]).toBe(0);
   });
 });
+
+import {
+  mapFrame,
+  scaleDefaults,
+  brushUnits,
+  ruler,
+  falloff,
+  loreMetres,
+  type ScaleMap,
+} from "../components/ek/atlas/terrain-scale";
+describe("Terrain Lab physical scale", () => {
+  const parent: ScaleMap = {
+    id: "world",
+    scale: "world",
+    span_km: 40000,
+    width: 2000,
+    height: 1000,
+    parent_map_id: null,
+  };
+  const child: ScaleMap = {
+    id: "region",
+    parent_map_id: "world",
+    scale: "region",
+    coverage: [
+      [0.25, 0.5],
+      [0.35, 0.5],
+      [0.35, 0.75],
+      [0.25, 0.75],
+    ],
+  };
+  it("inherits a measured parent extent and gives saved widths priority", () => {
+    const f = mapFrame(child, [child, parent]);
+    expect(f.metres).toBeCloseTo(4000000);
+    expect(f.origin).toEqual([10000000, 10000000]);
+    const explicit = { ...child, span_km: 150 };
+    expect(mapFrame(explicit, [explicit, parent]).metres).toBe(150000);
+  });
+  it("respects aspect and rotation on calibrated maps", () => {
+    const rotated = {
+      ...child,
+      calibration_status: "calibrated",
+      transform: [0, -0.1, 0.25, 0.3, 0, 0.5],
+    };
+    const f = mapFrame(rotated, [rotated, parent]);
+    expect(f.metres).toBeCloseTo(6000000);
+    expect(f.angle).toBeCloseTo(Math.PI / 2);
+  });
+  it("labels estimates on malformed, cyclic or unrelated ancestry", () => {
+    const orphan = { ...child, parent_map_id: "region", coverage: [null] };
+    expect(mapFrame(orphan, [orphan]).source).toBe("Scale estimate");
+    expect(
+      mapFrame({ ...child, realm_id: "a" }, [
+        child,
+        { ...parent, realm_id: "b" },
+      ]).metres,
+    ).toBe(150000);
+  });
+  it("keeps physical width through zoom, portrait aspect and resolution changes", () => {
+    for (const [w, h] of [
+      [960, 720],
+      [720, 960],
+      [1920, 1440],
+    ]) {
+      const px = (brushUnits(12, 2400, w, h) * Math.max(w, h)) / 960;
+      for (const zoom of [0.5, 1, 3])
+        expect(px * zoom * ruler(2400, w * zoom).mpp).toBeCloseTo(12);
+    }
+  });
+  it("attenuates undersampled effects and parses explicit lore units", () => {
+    expect(falloff(0, 10, 1000)).toBeCloseTo(0.01);
+    expect(falloff(11, 10, 1)).toBe(0);
+    expect(
+      loreMetres([{ key: "river_width", value: "0.2 km" }], "river width"),
+    ).toBe(200);
+    expect(
+      scaleDefaults(mapFrame(parent, [parent]), [
+        { key: "wave width", value: "-10 m" },
+      ]).surf,
+    ).toBe(9);
+  });
+});

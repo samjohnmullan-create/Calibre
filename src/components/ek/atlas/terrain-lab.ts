@@ -10,6 +10,8 @@ export type Mark = {
     | "Land"
     | "Sea";
   size?: number;
+  widthM?: number;
+  canopyM?: number;
   strength?: number;
   feather?: number;
   points: Point[];
@@ -20,6 +22,7 @@ export type Subject = {
   name: string;
   type: string;
   summary?: string | null;
+  properties?: unknown;
 };
 export type Surface = {
   canvas: HTMLCanvasElement;
@@ -70,7 +73,7 @@ export function sample(): Surface {
     [0, 16, 48, 68],
     [0.035, 31, 107, 123],
     [0.085, 93, 179, 169],
-    [0.1, 220, 205, 154],
+    [0.092, 146, 171, 115],
     [0.12, 155, 175, 105],
     [0.21, 67, 116, 76],
     [0.33, 40, 78, 64],
@@ -237,7 +240,7 @@ export function annotate(
     g.fillStyle = color + (m.kind === "Boundary" ? "32" : "ff");
     if (m.kind === "Pin" || m.kind === "Boundary") g.fill();
     g.strokeStyle = "#112432aa";
-    g.lineWidth = (m.kind === "River" ? (m.size ?? 4) + 2 : 6) * scale;
+    g.lineWidth = (m.kind === "River" ? (m.size ?? 4) * 1.12 : 6) * scale;
     g.stroke();
     g.strokeStyle = color;
     g.lineWidth = (m.kind === "River" ? (m.size ?? 4) : 3) * scale;

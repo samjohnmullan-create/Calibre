@@ -1,3 +1,13 @@
+import {
+  ruler,
+  scaleDefaults,
+  brushUnits,
+  sampleFrame,
+  loreMetres,
+  lengthLabel,
+  type Frame,
+  type TerrainScale,
+} from "./terrain-scale";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MapViewport, type ViewportApi } from "./MapViewport";
 import {
@@ -89,12 +99,19 @@ function Relief({
             ? ""
             : settings.play
               ? fps
-                ? fps + " FPS"
+                ? fps === -1
+                  ? "Distant view"
+                  : fps + " FPS"
                 : "Measuring…"
               : "Paused"}
         </small>
       </header>
       <div className="tl-frame">
+        <ScaleBar
+          metres={settings.physical.frame.metres}
+          aspect={s.canvas.width / s.canvas.height}
+          zoom={settings.zoom}
+        />
         <canvas
           ref={ref}
           className="tl-gpu"
@@ -198,7 +215,110 @@ function Range({
     </label>
   );
 }
+function ScaleBar({
+  metres,
+  aspect,
+  zoom,
+}: {
+  metres: number;
+  aspect: number;
+  zoom: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(0);
+  useLayoutEffect(() => {
+    const node = ref.current?.parentElement;
+    if (!node) return;
+    const update = () =>
+      setFit(0.95 * Math.min(node.clientWidth, node.clientHeight * aspect));
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    update();
+    return () => observer.disconnect();
+  }, [aspect]);
+  const bar = fit ? ruler(metres, fit * zoom) : null;
+  return (
+    <div
+      ref={ref}
+      className="tl-ruler"
+      title="Horizontal distance on the map plane"
+    >
+      {bar && (
+        <>
+          <span>{bar.label}</span>
+          <i style={{ width: bar.pixels }} />
+        </>
+      )}
+    </div>
+  );
+}
+function ScalePanel({
+  base,
+  physical,
+  apply,
+  reset,
+}: {
+  base: TerrainScale;
+  physical: TerrainScale;
+  apply: (v: TerrainScale) => void;
+  reset: () => void;
+}) {
+  return (
+    <form
+      className="tl-calibration"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const metres = Number(data.get("km")) * 1000;
+        apply({
+          frame:
+            metres === base.frame.metres
+              ? base.frame
+              : { ...base.frame, metres, source: "Lab override" },
+          beach: Number(data.get("beach")),
+          surf: Number(data.get("surf")),
+          canopy: Number(data.get("canopy")),
+        });
+      }}
+    >
+      <div className="tl-controls">
+        {(
+          [
+            ["km", "Map width (km)", physical.frame.metres / 1000],
+            ["beach", "Beach width (m)", physical.beach],
+            ["surf", "Wave width (m)", physical.surf],
+            ["canopy", "Canopy width (m)", physical.canopy],
+          ] as const
+        ).map(([key, label, value]) => (
+          <label key={key}>
+            {label}
+            <input
+              type="number"
+              required
+              step="any"
+              min={key === "km" ? 0.001 : 0.01}
+              max={key === "km" ? 1000000 : 100000}
+              name={key}
+              defaultValue={value}
+            />
+          </label>
+        ))}
+        <button type="submit">Apply scale</button>
+        <button type="reset" onClick={reset}>
+          Reset scale
+        </button>
+      </div>
+      <small>
+        {base.frame.source} · {lengthLabel(base.frame.metres)} wide. Scale
+        changes stay in this lab. Linked lore can supply beach, wave, canopy and
+        river widths in metres.
+      </small>
+    </form>
+  );
+}
 export function TerrainLab({
+  frame = sampleFrame,
+  mapProperties,
   s,
   entries,
   saved,
@@ -207,8 +327,18 @@ export function TerrainLab({
   s: Surface;
   entries: Subject[];
   saved: Mark[];
+  frame?: Frame;
+  mapProperties?: unknown;
   open?: (id: string) => void;
 }) {
+  const [calibrate, setCalibrate] = useState(false);
+  const defaults = useMemo(
+    () => scaleDefaults(frame, mapProperties),
+    [frame, mapProperties],
+  );
+  const [override, apply] = useState<TerrainScale | null>(null);
+  const physical = override ?? defaults;
+  const span = physical.frame.metres;
   const [mode, show] = useState<(typeof modes)[number]>("2D"),
     [tool, setTool] = useState<Tool>("Pan"),
     [selected, select] = useState(""),
@@ -232,13 +362,25 @@ export function TerrainLab({
     [clouds, setClouds] = useState(32),
     [waves, setWaves] = useState(65);
   const [size, setSize] = useState(64),
-    [width, setWidth] = useState(5),
+    [width, setWidth] = useState<number | null>(null),
     [strength, setStrength] = useState(85),
     [feather, setFeather] = useState(55),
     [satellite, setSatellite] = useState(true);
   const [view, setView] = useState({ cx: 0.5, cy: 0.5, zoom: 1 }),
     api = useRef<ViewportApi>(null);
-  const marks = useMemo(() => saved.concat(history), [saved, history]);
+  const painted = useMemo(
+    () =>
+      history.map((m) =>
+        m.kind === "River" && m.widthM
+          ? {
+              ...m,
+              size: brushUnits(m.widthM, span, s.canvas.width, s.canvas.height),
+            }
+          : m,
+      ),
+    [history, s, span],
+  );
+  const marks = useMemo(() => saved.concat(painted), [saved, painted]);
 
   // History is append-only with undo/redo. A pin or boundary leaves the last paint stroke unchanged.
   const lastPaint = useMemo(
@@ -251,12 +393,18 @@ export function TerrainLab({
   );
   const { z, texture } = useMemo(() => {
     const z = sculpt(s, history);
-    return { z, texture: terrainTexture(s, history, z, satellite) };
+    return { z, texture: terrainTexture(s, painted, z, satellite, physical) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s, lastPaint, satellite]);
+  }, [s, lastPaint, satellite, physical]);
   const settings = useMemo(
     () => ({
       ...view,
+      physical,
+      rivers: painted.some(
+        (m) =>
+          m.kind === "River" &&
+          ((m.widthM ?? 0) * s.canvas.width) / span >= 0.5,
+      ),
       play,
       tilt,
       sun,
@@ -267,13 +415,31 @@ export function TerrainLab({
       waves: waves / 100,
       flow: texture.flow,
     }),
-    [view, play, tilt, sun, relief, hour, cycle, clouds, waves, texture],
+    [
+      view,
+      play,
+      tilt,
+      sun,
+      relief,
+      hour,
+      cycle,
+      clouds,
+      waves,
+      texture,
+      physical,
+      painted,
+      s,
+      span,
+    ],
   );
   const art = useMemo(
     () => annotate({ ...s, canvas: texture.canvas }, marks, entries, selected),
     [s, texture, marks, entries, selected],
   );
   const subject = entries.find((e) => e.id === selected);
+  const riverLore = loreMetres(subject?.properties, "river width");
+  const riverWidth = width ?? riverLore ?? 12;
+  const canopyM = loreMetres(subject?.properties, "canopy width");
   const hits = entries.filter((e) =>
     (e.name + " " + e.type).toLowerCase().includes(query.toLowerCase()),
   );
@@ -284,7 +450,7 @@ export function TerrainLab({
   const w = art.width,
     h = art.height,
     brush = !["Pan", "Pin", "Boundary"].includes(tool),
-    diameter = tool === "River" ? width : size,
+    diameter = tool === "River" ? brushUnits(riverWidth, span, w, h) : size,
     px = (diameter * Math.max(w, h)) / 960;
   useEffect(() => {
     if (!full) return;
@@ -300,6 +466,7 @@ export function TerrainLab({
   }
   function choose(id: string) {
     select(id);
+    setWidth(null);
     const hit = marks
       .slice()
       .reverse()
@@ -313,6 +480,7 @@ export function TerrainLab({
       return;
     }
     select(id);
+    setWidth(null);
     add({ kind: "Pin", points: [p], entry: id });
     setTool("Pan");
     inspect(true);
@@ -321,7 +489,14 @@ export function TerrainLab({
     if (p.some((v) => v < 0 || v > 1)) return;
     if (tool === "Pin") return pin(p, selected);
     if (tool !== "Pan" && tool !== "Boundary" && tool !== "River")
-      add({ kind: tool, points: [p], size: diameter, strength, feather });
+      add({
+        kind: tool,
+        points: [p],
+        size: diameter,
+        strength,
+        feather,
+        canopyM,
+      });
     if (tool === "Pan") {
       const hit = marks
         .slice()
@@ -339,6 +514,7 @@ export function TerrainLab({
         );
       if (hit?.entry) {
         select(hit.entry);
+        setWidth(null);
         inspect(true);
       }
     }
@@ -357,6 +533,8 @@ export function TerrainLab({
       kind: tool,
       points,
       size: diameter,
+      canopyM,
+      widthM: tool === "River" ? riverWidth : undefined,
       strength,
       feather,
       entry:
@@ -435,6 +613,27 @@ export function TerrainLab({
           {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
+      <div className="tl-scale-row">
+        <button
+          aria-expanded={calibrate}
+          onClick={() => setCalibrate(!calibrate)}
+        >
+          Scale · {lengthLabel(span)} wide
+        </button>
+        <small>
+          {physical.frame.source} · {lengthLabel(span / s.canvas.width)} per
+          texture pixel
+        </small>
+      </div>
+      {calibrate && (
+        <ScalePanel
+          key={JSON.stringify(physical)}
+          base={defaults}
+          physical={physical}
+          apply={apply}
+          reset={() => apply(null)}
+        />
+      )}
       {panel && (
         <div className="tl-controls">
           <button
@@ -560,14 +759,51 @@ export function TerrainLab({
           </div>
           {brush && (
             <div className="tl-controls">
-              <Range
-                name="Size"
-                min={tool === "River" ? 2 : 10}
-                max={tool === "River" ? 24 : 180}
-                value={diameter}
-                set={tool === "River" ? setWidth : setSize}
-                unit=""
-              />
+              {tool === "River" ? (
+                <label>
+                  River width (m)
+                  <input
+                    type="number"
+                    min=".1"
+                    max="100000"
+                    step="any"
+                    value={width ?? ""}
+                    placeholder={String(riverLore ?? 12)}
+                    onChange={(e) =>
+                      setWidth(
+                        e.target.value
+                          ? Math.max(
+                              0.1,
+                              Math.min(100000, Number(e.target.value)),
+                            )
+                          : null,
+                      )
+                    }
+                  />
+                  <small>
+                    {lengthLabel(riverWidth)}{" "}
+                    {width === null && riverLore ? "from lore" : ""}
+                    {px < 1 ? " · below texture resolution" : ""}
+                  </small>
+                </label>
+              ) : (
+                <div>
+                  <Range
+                    name="Size"
+                    min={10}
+                    max={180}
+                    value={size}
+                    set={setSize}
+                    unit=""
+                  />
+                  <small>
+                    {lengthLabel((px * span) / w)} across
+                    {tool === "Forest" && canopyM
+                      ? " · " + lengthLabel(canopyM) + " canopy from lore"
+                      : ""}
+                  </small>
+                </div>
+              )}
               {tool !== "River" && (
                 <>
                   <Range
@@ -617,6 +853,7 @@ export function TerrainLab({
                       pin(p, e.dataTransfer.getData("application/x-lab-lore"));
                   }}
                 >
+                  <ScaleBar metres={span} aspect={w / h} zoom={view.zoom} />
                   <MapViewport
                     ref={api}
                     W={w}
