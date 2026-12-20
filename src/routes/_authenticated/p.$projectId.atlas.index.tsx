@@ -1,3 +1,4 @@
+import {PrivateThumbnail} from "@/components/ek/PrivateThumbnail";
 import {isBlankWorld} from "@/lib/ek/atlas-blank";
 import {displayArtworkPath} from "@/lib/ek/atlas-visual-revisions";
 import {CrossMapJourneys} from "@/components/ek/atlas/CrossMapJourneys";
@@ -10,7 +11,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { PencilLine, Upload, Globe, Plus, ChevronRight, ChevronDown, Map as MapIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { qk, useMaps, useMyRole, useRealms, useSignedUrl, type MapRow } from "@/lib/ek/api";
+import { qk, useMaps, useMyRole, useRealms, type MapRow } from "@/lib/ek/api";
 import { usePrefs } from "@/lib/ek/prefs";
 import { EmptyPrimer } from "@/components/ek/EmptyPrimer";
 import { atlasCatalog } from "@/lib/ek/atlas-catalog";
@@ -101,7 +102,7 @@ function AtlasIndex() {
 }
 
 function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: MapRow[]; projectId: string; depth: number; realmName?: string }) {
-  const { data: url } = useSignedUrl(displayArtworkPath(m));
+  const path=displayArtworkPath(m);
   const kids = childrenOf(maps, m.id);
   const [expanded, setExpanded] = useState(false);
   const calibration = m.calibration_status === "calibrated" ? "Calibrated" : m.calibration_status === "approximate" ? "Approximate position" : "Not calibrated";
@@ -109,7 +110,7 @@ function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: Ma
     <div className={depth > 0 ? "ml-2 md:ml-4" : ""}>
       <Link to="/p/$projectId/atlas/$mapId" params={{ projectId, mapId: m.id }} search={isBlankWorld(m)?{flat:true}:undefined} className="group flex items-center gap-4 rounded-lg border bg-card p-3 transition hover:border-primary">
         <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-md bg-muted md:h-28 md:w-44">
-          {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <MapIcon className="h-6 w-6 text-muted-foreground" />}
+          <PrivateThumbnail path={path} width={384} className="h-full w-full object-cover" fallback={<MapIcon className="h-6 w-6 text-muted-foreground" />}/>
         </div>
         <div className="min-w-0 flex-1">
           <div className="break-words font-display text-xl group-hover:text-primary">{m.name}</div>
@@ -129,9 +130,9 @@ function MapNode({ m, maps, projectId, depth, realmName }: { m: MapRow; maps: Ma
 }
 
 function CatalogCard({projectId,row}:{projectId:string;row:{map:MapRow;items:MapRow[];cycle:boolean}}){
- const m=row.map,{data:url}=useSignedUrl(displayArtworkPath(m));
+ const m=row.map,path=displayArtworkPath(m);
  return <Link to="/p/$projectId/atlas/$mapId" params={{projectId,mapId:m.id}} search={isBlankWorld(m)?{flat:true}:undefined} className="group min-w-0 overflow-hidden rounded-xl border bg-card hover:border-primary">
- <div className="relative aspect-[2/1] bg-muted overflow-hidden">{url?<img src={url} loading="lazy" alt="" className="h-full w-full object-cover"/>:<div className="grid h-full place-items-center"><MapIcon className="size-8 text-muted-foreground"/></div>}<span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{isBlankWorld(m)?"Open drawing":m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
+ <div className="relative aspect-[2/1] bg-muted overflow-hidden"><PrivateThumbnail path={path} width={768} className="h-full w-full object-cover" fallback={<MapIcon className="size-8 text-muted-foreground"/>}/><span className="absolute bottom-2 right-2 rounded bg-background/90 px-2 py-1 text-xs">{isBlankWorld(m)?"Open drawing":m.scale==="world"&&m.image_path?"Explore globe":m.image_path?"Open map":"Add artwork"}</span></div>
  <div className="p-3 space-y-1"><p className="text-xs text-muted-foreground break-words">{row.items.slice(0,-1).map(x=>x.name).join(" / ")||"Root map"}</p><h3 className="font-display text-xl break-words group-hover:text-primary">{m.name}</h3><p className="text-xs text-muted-foreground">{MAP_SCALES.find(s=>s.key===m.scale)?.label??m.scale}{m.parent_map_id?" · "+(m.calibration_status==="calibrated"?"Calibrated":m.calibration_status==="approximate"?"Approximate position":"Not calibrated"):""}</p>{row.cycle&&<p className="text-xs text-destructive">Circular hierarchy · review parent links</p>}</div></Link>;
 }
 
