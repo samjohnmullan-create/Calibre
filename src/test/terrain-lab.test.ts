@@ -69,6 +69,15 @@ describe("Terrain lab drawing", () => {
       ...shoreDistances(4, 2, new Uint8Array([0, 0, 1, 1, 0, 0, 1, 1])),
     ]).toEqual([1, 0, 0, 1, 1, 0, 0, 1]);
   });
+  it("softens diagonal shoreline corners without inventing surf on open water", () => {
+    const sea = new Uint8Array(25).fill(1);
+    expect(shoreDistances(5, 5, sea).every((d) => d > 18)).toBe(true);
+    sea[12] = 0;
+    const d = shoreDistances(5, 5, sea);
+    expect(d[12]).toBe(0);
+    expect(d[0]).toBeCloseTo(1 + Math.SQRT2);
+    expect(d[24]).toBeCloseTo(d[0]);
+  });
   it("builds cumulative relief and can lower it or carve sea", () => {
     const s = { heights: new Float32Array(81), cols: 9, rows: 9 } as Surface;
     const m: Mark = {

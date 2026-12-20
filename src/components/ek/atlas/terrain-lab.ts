@@ -83,7 +83,8 @@ export function sample(): Surface {
       const x = i / w,
         y = j / h,
         z = island(x, y),
-        v = z || 0.052 * noise(x * 7, y * 7);
+        // Fade the offshore colour variation out before reaching the shallows.
+        v = z + Math.max(0, 0.047 - z) * (0.18 + 0.62 * noise(x * 7, y * 7));
       water[j * w + i] = +(v < 0.092);
       const b = colors.findIndex((c) => c[0] >= v),
         lo = colors[Math.max(0, b < 0 ? colors.length - 2 : b - 1)],
