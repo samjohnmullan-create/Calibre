@@ -104,6 +104,8 @@ const response=(job:DurableTencentJob)=>Response.json({id:job.id,status:job.stat
 export async function existingDurableTencentJob(input:TencentInput) {
   return await rpc("existing",input) as DurableTencentJob|null;
 }
+/** Also invoked by scheduled maintenance, independent of Activity polling. */
+export async function maintainDurableTencentJobs(userId:string){await reconcile(userId,defaults());}
 export async function listDurableTencentJobs(userId:string,projectId:string,entryId?:string) {
   const jobs=await rpc("list",{userId,projectId,...(entryId?{entryId}:{})}) as DurableTencentJob[];
   await reconcile(userId,defaults()).catch(()=>{});

@@ -53,6 +53,8 @@ async function reconcile(userId:string,worker:AtlasMapWorker){
  const paths=await worker.rpc("cleanup",{userId}) as Cleanup[];
  await Promise.allSettled(paths.map(async p=>{if(!p.path.startsWith(userId+"/"+p.id+"/"))throw Error("Invalid cleanup scope.");await worker.remove(p.path);await worker.rpc("cleaned",{userId,...p});}));
 }
+/** Also invoked by the scheduled maintenance worker; no provider calls. */
+export async function maintainDurableAtlasMaps(userId:string){await reconcile(userId,defaults());}
 export async function listDurableAtlasMaps(userId:string,projectId:string){
  const jobs=await rpc("list",{userId,projectId}) as AtlasMapJob[];
  await reconcile(userId,defaults()).catch(()=>{});

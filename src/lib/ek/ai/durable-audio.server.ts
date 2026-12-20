@@ -21,6 +21,7 @@ function worker():AudioWorkerDeps{
  write:async(path,blob)=>{const {error}=await (await admin()).storage.from(BUCKET).upload(path,blob,{contentType:"audio/mpeg",upsert:false,cacheControl:"0"});if(error)throw new Error("Audio storage failed.");},
  remove:async path=>{const {error}=await (await admin()).storage.from(BUCKET).remove([path]);if(error)throw new Error("Audio cleanup failed.");}};
 }
+export async function maintainDurableAudioJobs(owner:string){await reconcileAudio(owner,worker());}
 export async function runAudioJob(ref:DurableAudioRef){await executeDurableAudio(ref,worker());}
 export async function startAudioJob(input:Omit<DurableAudioRef,"attempt">,payload:PreparedSpeech|PreparedSound|PreparedMusic,label="Narration segment",audioKind:"speech"|"ambience"|"effects"|"music"|"music-pro"="speech"){
  if(!durableAudioEnabled())return {ok:false as const,error:"Background narration is not enabled."};
