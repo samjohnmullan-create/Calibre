@@ -1,6 +1,11 @@
 import * as T from "three";
 import type { Surface } from "./terrain-lab";
 export type Controls = {
+  hour: number;
+  cycle: boolean;
+  clouds: number;
+  waves: number;
+  flow: HTMLCanvasElement;
   tilt: number;
   sun: number;
   relief: number;
@@ -26,7 +31,23 @@ export function createScene(
   const geometry = new T.PlaneGeometry(2, 2 / aspect, s.cols - 1, s.rows - 1);
   const texture = new T.CanvasTexture(s.canvas);
   texture.colorSpace = T.SRGBColorSpace;
+  const seed = new Uint8Array(256 * 256);
+  let random = 123456;
+  for (let i = 0; i < seed.length; i++) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    seed[i] = random >>> 24;
+  }
+  const noiseMap = new T.DataTexture(seed, 256, 256, T.RedFormat);
+  noiseMap.wrapS = noiseMap.wrapT = T.RepeatWrapping;
+  noiseMap.magFilter = noiseMap.minFilter = T.LinearFilter;
+  noiseMap.needsUpdate = true;
+  const flow = new T.CanvasTexture(s.canvas);
   const uniforms = {
+    grain: { value: noiseMap },
+    field: { value: flow },
+    hour: { value: 12 },
+    clouds: { value: 0 },
+    waves: { value: 1 },
     art: { value: texture },
     clock: { value: 0 },
     lightDir: { value: new T.Vector3() },
@@ -36,23 +57,39 @@ export function createScene(
     transparent: true,
     side: T.DoubleSide,
     vertexShader: `varying vec2 p;varying vec3 n;void main(){p=uv;n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform sampler2D art;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
+    fragmentShader: `uniform sampler2D art,field,grain;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
+ float noise2(vec2 v){return texture2D(grain,v/256.).r;}
+ float cloudAt(vec2 v){return smoothstep(.56,.84,noise2(v)*.57+noise2(v*2.6)*.25+noise2(v*6.)*.12+noise2(v*15.)*.06);}
  void main(){
  vec4 c=texture2D(art,p);
- float sea=smoothstep(.02,.12,c.b-c.r)*smoothstep(.0,.045,c.b-c.g+.03);
- float shade=.51+.72*max(0.,dot(normalize(n),lightDir));
- float wave=sin(p.y*510.+clock*2.7+sin(52.*p.x+clock)*2.)*sin(155.*p.x-clock*1.3+p.y*56.);
- vec2 q=p+vec2(clock*.009,clock*.003);
- float cloud=smoothstep(.75,1.9,sin(14.*q.x+sin(q.y*22.))+cos(17.*q.y-8.*q.x)+.23*sin(q.x*41.+q.y*48.));
- c.rgb*=mix(shade,1.+.12*wave,sea)*(1.-.24*cloud);
- c.rgb+=vec3(.04,.065,.08)*sea*pow(max(0.,wave),5.);
+ vec3 f=texture2D(field,p).rgb;
+ float sea=smoothstep(.03,.15,f.b);
+ float coast=smoothstep(.16,1.,f.b);
+ vec2 river=f.rg*2.-1.;
+ float day=cos((hour-12.)*.261799);
+ float daylight=smoothstep(-.32,.35,day);
+ float dusk=1.-smoothstep(.0,.45,abs(day));
+ vec3 light=normalize(vec3(lightDir.xy,max(.12,day)));
+ float shade=.58+.58*max(0.,dot(normalize(n),light));
+ float wave=sin(p.y*680.+clock*2.7+sin(52.*p.x+clock)*2.)*sin(245.*p.x-clock*1.3+p.y*56.);
+ float foam=pow(.5+.5*cos(24.*coast-clock*2.6+noise2(p*125.)*3.),5.)*coast;
+ c.rgb*=mix(shade,1.+waves*.09*wave,sea);
+ c.rgb+=waves*sea*(vec3(.04,.065,.08)*pow(max(0.,wave),5.)+foam*vec3(.35,.45,.43));
+ c.rgb+=vec3(.32,.41,.46)*pow(clamp(dot(river,vec2(cos(clock*3.),sin(clock*3.))),0.,1.),4.);
+ if(clouds>0.){
+ vec2 q=p*6.+vec2(clock*.047,clock*.018);
+ c.rgb*=1.-.36*clouds*cloudAt(q+vec2(.085,.13));
+ c.rgb=mix(c.rgb,vec3(.93,.96,1.),clouds*cloudAt(q)*.84);
+ }
+ c.rgb*=mix(vec3(.08,.14,.29),vec3(1.),daylight)*mix(vec3(1.),vec3(1.32,.73,.46),dusk);
  gl_FragColor=c;
  #include <colorspace_fragment>
  }`,
   });
   const mesh = new T.Mesh(geometry, mat);
   scene.add(mesh);
-  let frame = 0,
+  let cycleStart = 0,
+    frame = 0,
     last = 0,
     begin = 0,
     count = 0,
@@ -67,12 +104,19 @@ export function createScene(
       last = time;
       if (!begin) begin = time;
       if (time - begin >= 1000) {
-        report(Math.round((count * 1000) / (time - begin)));
+        const fps = Math.round((count * 1000) / (time - begin));
+        report(fps);
+        if (fps < 23 && renderer.getPixelRatio() > 0.8 && !document.hidden) {
+          renderer.setPixelRatio(Math.max(0.8, renderer.getPixelRatio() * 0.8));
+        }
         begin = time;
         count = 0;
       }
       count++;
     }
+    uniforms.hour.value =
+      settings.hour +
+      (settings.cycle ? (uniforms.clock.value - cycleStart) * 0.4 : 0);
     renderer.render(scene, camera);
     if (settings.play) frame = requestAnimationFrame(render);
   }
@@ -100,7 +144,26 @@ export function createScene(
   const lost = () => fail();
   canvas.addEventListener("webglcontextlost", lost);
   return {
+    pick(x: number, y: number): [number, number] | null {
+      const r = canvas.getBoundingClientRect(),
+        caster = new T.Raycaster();
+      caster.setFromCamera(
+        new T.Vector2(
+          ((x - r.left) / r.width) * 2 - 1,
+          1 - ((y - r.top) / r.height) * 2,
+        ),
+        camera,
+      );
+      const uv = caster.intersectObject(mesh)[0]?.uv;
+      return uv ? [uv.x, 1 - uv.y] : null;
+    },
     update(art: HTMLCanvasElement, z: Float32Array, next: Controls) {
+      if (flow.image !== next.flow) {
+        flow.image = next.flow;
+        flow.needsUpdate = true;
+      }
+      uniforms.clouds.value = next.clouds;
+      uniforms.waves.value = next.waves;
       if (texture.image !== art) {
         texture.image = art;
         texture.needsUpdate = true;
@@ -115,6 +178,7 @@ export function createScene(
         heights = z;
       }
       if (settings?.play !== next.play) last = begin = count = 0;
+      if (!settings?.cycle && next.cycle) cycleStart = uniforms.clock.value;
       settings = next;
       const angle = (next.sun * Math.PI) / 180;
       uniforms.lightDir.value
@@ -137,6 +201,8 @@ export function createScene(
       canvas.removeEventListener("webglcontextlost", lost);
       geometry.dispose();
       texture.dispose();
+      flow.dispose();
+      noiseMap.dispose();
       mat.dispose();
       renderer.dispose();
     },

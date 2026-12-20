@@ -44,8 +44,18 @@ const demo = [
   },
 ];
 const pins: Mark[] = [
+  {
+    kind: "Boundary",
+    entry: "vale",
+    points: [
+      [0.21, 0.51],
+      [0.33, 0.46],
+      [0.46, 0.56],
+      [0.42, 0.71],
+      [0.24, 0.69],
+    ],
+  },
   { kind: "Pin", entry: "peak", points: [[0.52, 0.43]] },
-  { kind: "Pin", entry: "vale", points: [[0.34, 0.59]] },
 ];
 function Lab() {
   const { projectId } = Route.useParams();
@@ -68,8 +78,8 @@ function Lab() {
         <div>
           <h1>Atlas Terrain Lab</h1>
           <p>
-            Compare the same terrain in two views. Trial edits stay here and
-            clear on exit or map change.
+            Draw in 2D or explore animated relief in 3D. Trial edits clear on
+            exit or map change.
           </p>
         </div>
         <select

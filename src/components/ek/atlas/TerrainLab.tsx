@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MapViewport, type ViewportApi } from "./MapViewport";
 import {
   annotate,
+  relationships,
   sculpt,
   unit,
   type Mark,
@@ -11,17 +12,45 @@ import {
 } from "./terrain-lab";
 import type { Controls, createScene } from "./terrain-scene";
 import "./terrain-lab.css";
+import { terrainTexture } from "./terrain-texture";
+import {
+  Hand,
+  MapPin,
+  Pentagon,
+  Waves,
+  Mountain,
+  Trees,
+  Shovel,
+  LandPlot,
+  Droplets,
+  Undo2,
+  Redo2,
+  Maximize,
+  Minimize,
+  BookOpen,
+  SlidersHorizontal,
+  Play,
+  Pause,
+  X,
+} from "lucide-react";
 function Relief({
+  drag,
+  press,
+  pan,
   s,
   art,
   z,
   settings,
 }: {
+  drag: (p: Point, id: string) => void;
+  press: (p: Point) => void;
+  pan: (x: number, y: number) => void;
   s: Surface;
   art: HTMLCanvasElement;
   z: Float32Array;
   settings: Controls;
 }) {
+  const start = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const ref = useRef<HTMLCanvasElement>(null),
     engine = useRef<ReturnType<typeof createScene> | null>(null);
   const [state, setState] = useState("Starting Three.js…"),
@@ -66,7 +95,39 @@ function Relief({
         </small>
       </header>
       <div className="tl-frame">
-        <canvas ref={ref} className="tl-gpu" />
+        <canvas
+          ref={ref}
+          className="tl-gpu"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const p = engine.current?.pick(e.clientX, e.clientY);
+            if (p) drag(p, e.dataTransfer.getData("application/x-lab-lore"));
+          }}
+          onPointerDown={(e) => {
+            if (!e.isPrimary) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            start.current = { x: e.clientX, y: e.clientY, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const t = start.current;
+            if (!t || !e.isPrimary) return;
+            const dx = e.clientX - t.x,
+              dy = e.clientY - t.y;
+            if (!t.moved && Math.hypot(dx, dy) < 4) return;
+            pan(dx, dy / Math.cos((settings.tilt * Math.PI) / 180));
+            start.current = { x: e.clientX, y: e.clientY, moved: true };
+          }}
+          onPointerCancel={() => (start.current = null)}
+          onPointerUp={(e) => {
+            if (!e.isPrimary) return;
+            if (start.current && !start.current.moved) {
+              const p = engine.current?.pick(e.clientX, e.clientY);
+              if (p) press(p);
+            }
+            start.current = null;
+          }}
+        />
         {state && <p role="status">{state}</p>}
       </div>
     </section>
@@ -80,14 +141,63 @@ function Flat({ art }: { art: HTMLCanvasElement }) {
   }, [art]);
   return <div ref={node} className="tl-art" />;
 }
-const tools = ["Pan", "Pin", "Boundary", "River", "Ridge"] as const;
-const hints = {
-  Pan: "Drag to move. Tap a pin to inspect its lore.",
-  Pin: "Choose a lore entry, then tap the flat map.",
-  Boundary: "Draw around a place. Release to close the boundary.",
-  River: "Drag to trace a river on the flat map.",
-  Ridge: "Drag to raise a ridge. Tilt the relief view to see its height.",
+const tools = {
+  Pan: Hand,
+  Pin: MapPin,
+  Boundary: Pentagon,
+  River: Waves,
+  Land: LandPlot,
+  Sea: Droplets,
+  Forest: Trees,
+  Ridge: Mountain,
+  Lower: Shovel,
 };
+type Tool = keyof typeof tools;
+const hints = {
+  Pan: "Drag to explore or tap a pin for lore.",
+  Pin: "Select lore, then tap either map to place a pin.",
+  Boundary: "Trace a region on the flat map. Release to close it.",
+  River: "Draw from source to mouth on the flat map.",
+  Land: "Paint land and a blended shoreline.",
+  Sea: "Carve lakes and open ocean.",
+  Forest: "Paint forest canopy over land.",
+  Ridge: "Raise mountains. Repeat a stroke to build height.",
+  Lower: "Sculpt valleys into raised terrain.",
+};
+const modes = ["2D", "3D", "Compare"] as const;
+function Range({
+  name,
+  value,
+  set,
+  min = 0,
+  max = 100,
+  unit = "%",
+}: {
+  name: string;
+  value: number;
+  set: (v: number) => void;
+  min?: number;
+  max?: number;
+  unit?: string;
+}) {
+  return (
+    <label>
+      {name}{" "}
+      <span>
+        {value}
+        {unit}
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={value}
+        aria-label={name}
+        onChange={(e) => set(+e.target.value)}
+      />
+    </label>
+  );
+}
 export function TerrainLab({
   s,
   entries,
@@ -99,33 +209,91 @@ export function TerrainLab({
   saved: Mark[];
   open?: (id: string) => void;
 }) {
-  const [tool, setTool] = useState<(typeof tools)[number]>("Pan"),
+  const [mode, show] = useState<(typeof modes)[number]>("2D"),
+    [tool, setTool] = useState<Tool>("Pan"),
     [selected, select] = useState(""),
     [query, search] = useState("");
+  const [lore, inspect] = useState(() => window.innerWidth > 980),
+    [full, expand] = useState(false),
+    [panel, toggle] = useState(false);
   const [history, setHistory] = useState<Mark[]>([]),
     [redo, setRedo] = useState<Mark[]>([]);
   const stroke = useRef<Point[]>([]),
-    [line, setLine] = useState<Point[]>([]);
+    [line, setLine] = useState<Point[]>([]),
+    [hover, over] = useState<Point | null>(null);
   const [play, setPlay] = useState(
     () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
-  const [tilt, setTilt] = useState(38),
+  const [tilt, setTilt] = useState(35),
     [sun, setSun] = useState(135),
-    [relief, setRelief] = useState(1);
+    [relief, setRelief] = useState(90),
+    [hour, setHour] = useState(12),
+    [cycle, setCycle] = useState(false),
+    [clouds, setClouds] = useState(32),
+    [waves, setWaves] = useState(65);
+  const [size, setSize] = useState(64),
+    [width, setWidth] = useState(5),
+    [strength, setStrength] = useState(85),
+    [feather, setFeather] = useState(55),
+    [satellite, setSatellite] = useState(true);
   const [view, setView] = useState({ cx: 0.5, cy: 0.5, zoom: 1 }),
     api = useRef<ViewportApi>(null);
   const marks = useMemo(() => saved.concat(history), [saved, history]);
-  const art = useMemo(
-    () => annotate(s, marks, entries, selected),
-    [s, marks, entries, selected],
+
+  // History is append-only with undo/redo. A pin or boundary leaves the last paint stroke unchanged.
+  const lastPaint = useMemo(
+    () =>
+      history
+        .slice()
+        .reverse()
+        .find((m) => m.kind !== "Pin" && m.kind !== "Boundary"),
+    [history],
   );
-  const z = useMemo(() => sculpt(s, history), [s, history]);
+  const { z, texture } = useMemo(() => {
+    const z = sculpt(s, history);
+    return { z, texture: terrainTexture(s, history, z, satellite) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s, lastPaint, satellite]);
+  const settings = useMemo(
+    () => ({
+      ...view,
+      play,
+      tilt,
+      sun,
+      relief: relief / 100,
+      hour,
+      cycle,
+      clouds: clouds / 100,
+      waves: waves / 100,
+      flow: texture.flow,
+    }),
+    [view, play, tilt, sun, relief, hour, cycle, clouds, waves, texture],
+  );
+  const art = useMemo(
+    () => annotate({ ...s, canvas: texture.canvas }, marks, entries, selected),
+    [s, texture, marks, entries, selected],
+  );
   const subject = entries.find((e) => e.id === selected);
   const hits = entries.filter((e) =>
     (e.name + " " + e.type).toLowerCase().includes(query.toLowerCase()),
   );
+  const links = useMemo(
+    () => (selected ? relationships(marks, selected) : null),
+    [marks, selected],
+  );
   const w = art.width,
-    h = art.height;
+    h = art.height,
+    brush = !["Pan", "Pin", "Boundary"].includes(tool),
+    diameter = tool === "River" ? width : size,
+    px = (diameter * Math.max(w, h)) / 960;
+  useEffect(() => {
+    if (!full) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") expand(false);
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [full]);
   function add(mark: Mark) {
     setHistory((prev) => [...prev, mark]);
     setRedo([]);
@@ -139,6 +307,42 @@ export function TerrainLab({
     if (!hit && tool === "Pan") setTool("Pin");
     if (hit?.points.length) api.current?.focus(hit.points[0], 2);
   }
+  function pin(p: Point, id: string) {
+    if (!entries.some((e) => e.id === id)) {
+      inspect(true);
+      return;
+    }
+    select(id);
+    add({ kind: "Pin", points: [p], entry: id });
+    setTool("Pan");
+    inspect(true);
+  }
+  function tap(p: Point) {
+    if (p.some((v) => v < 0 || v > 1)) return;
+    if (tool === "Pin") return pin(p, selected);
+    if (tool !== "Pan" && tool !== "Boundary" && tool !== "River")
+      add({ kind: tool, points: [p], size: diameter, strength, feather });
+    if (tool === "Pan") {
+      const hit = marks
+        .slice()
+        .reverse()
+        .find(
+          (m) =>
+            m.entry &&
+            m.points.length &&
+            Math.hypot(
+              (m.points[0][0] - p[0]) * w,
+              (m.points[0][1] - p[1]) * h,
+            ) *
+              (api.current?.getView().k ?? 1) <
+              22,
+        );
+      if (hit?.entry) {
+        select(hit.entry);
+        inspect(true);
+      }
+    }
+  }
   function finish(p: Point) {
     const points = [...stroke.current, p];
     stroke.current = [];
@@ -149,217 +353,380 @@ export function TerrainLab({
       points.length < (tool === "Boundary" ? 3 : 2)
     )
       return;
-    add({ kind: tool, points, entry: selected || undefined });
+    add({
+      kind: tool,
+      points,
+      size: diameter,
+      strength,
+      feather,
+      entry:
+        tool === "Boundary" || tool === "River"
+          ? selected || undefined
+          : undefined,
+    });
+  }
+  function changeTool(t: Tool) {
+    setTool(t);
+    over(null);
+    toggle(false);
+    if (t === "Pin" && !selected) inspect(true);
+    if (t !== "Pan" && t !== "Pin" && mode === "3D") show("Compare");
   }
   return (
-    <div className="tl">
+    <div className={"tl" + (full ? " tl-full" : "")}>
       <div className="tl-bar">
-        {tools.map((t) => (
-          <button key={t} aria-pressed={tool === t} onClick={() => setTool(t)}>
-            {t}
-          </button>
-        ))}
-        <span />
+        <div className="tl-group">
+          {modes.map((m) => (
+            <button
+              key={m}
+              aria-pressed={mode === m}
+              onClick={() => {
+                show(m);
+                if (m === "3D" && tool !== "Pin") setTool("Pan");
+              }}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+        <button aria-expanded={lore} onClick={() => inspect(!lore)}>
+          <BookOpen /> Lore
+        </button>
         <button
+          title="Undo"
+          aria-label="Undo"
           disabled={!history.length}
           onClick={() => {
             setRedo([...redo, history[history.length - 1]]);
             setHistory(history.slice(0, -1));
           }}
         >
-          Undo
+          <Undo2 />
         </button>
         <button
+          title="Redo"
+          aria-label="Redo"
           disabled={!redo.length}
           onClick={() => {
             setHistory([...history, redo[redo.length - 1]]);
             setRedo(redo.slice(0, -1));
           }}
         >
-          Redo
+          <Redo2 />
         </button>
-        <button onClick={() => setPlay(!play)}>
-          {play ? "Pause motion" : "Play motion"}
+        <span />
+        {mode !== "2D" && (
+          <button
+            aria-label={play ? "Pause motion" : "Play motion"}
+            title={play ? "Pause motion" : "Play motion"}
+            onClick={() => setPlay(!play)}
+          >
+            {play ? <Pause /> : <Play />}
+          </button>
+        )}
+        <button aria-expanded={panel} onClick={() => toggle(!panel)}>
+          <SlidersHorizontal /> Scene
+        </button>
+        <button
+          title={full ? "Exit full screen" : "Full screen"}
+          aria-label={full ? "Exit full screen" : "Full screen"}
+          onClick={() => expand(!full)}
+        >
+          {full ? <Minimize /> : <Maximize />}
         </button>
       </div>
-      <div className="tl-body">
-        <aside>
-          <strong>Linked lore</strong>
-          <input
-            placeholder="Find a name or type"
-            aria-label="Search lore"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <div className="tl-list">
-            {hits.slice(0, 60).map((e) => (
+      {panel && (
+        <div className="tl-controls">
+          <button
+            aria-pressed={satellite}
+            onClick={() => setSatellite(!satellite)}
+          >
+            Satellite detail
+          </button>
+          {mode === "2D" ? (
+            <button onClick={() => show("Compare")}>
+              Show animated relief
+            </button>
+          ) : (
+            <>
+              <Range name="Tilt" value={tilt} set={setTilt} max={70} unit="°" />
+              <Range name="Height" value={relief} set={setRelief} max={200} />
+              <Range name="Sun" value={sun} set={setSun} max={360} unit="°" />
+              <Range name="Clouds" value={clouds} set={setClouds} />
+              <Range name="Waves" value={waves} set={setWaves} />
+              <Range
+                name="Time"
+                value={hour}
+                set={(n) => {
+                  setHour(n);
+                  setCycle(false);
+                }}
+                max={23}
+                unit=":00"
+              />
               <button
-                key={e.id}
-                aria-pressed={selected === e.id}
-                onClick={() => choose(e.id)}
+                aria-pressed={cycle}
+                onClick={() => {
+                  setCycle(!cycle);
+                  if (!cycle) setPlay(true);
+                }}
               >
-                <b>{e.name}</b>
-                <small>
-                  {e.type} · {marks.filter((m) => m.entry === e.id).length}{" "}
-                  linked
-                </small>
+                Day / night cycle
               </button>
-            ))}
-            {!hits.length && <small>No matching lore</small>}
-            {hits.length > 60 && <small>Showing 60 · refine search</small>}
-          </div>
-          {subject && (
-            <div className="tl-detail">
-              <strong>{subject.name}</strong>
-              <p>{subject.summary?.slice(0, 240)}</p>
-              {open && (
-                <button onClick={() => open(subject.id)}>Open lore ↗</button>
-              )}
-              <button onClick={() => select("")}>Unselect</button>
-            </div>
+            </>
           )}
-        </aside>
-        <main>
+        </div>
+      )}
+      <div className="tl-body">
+        {lore && (
+          <aside>
+            <div className="tl-row">
+              <strong>Lore inspector</strong>
+              <button aria-label="Collapse lore" onClick={() => inspect(false)}>
+                <X />
+              </button>
+            </div>
+            <input
+              placeholder="Search name or type"
+              aria-label="Search lore"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <small>Drag onto either map or select and tap Pin.</small>
+            <div className="tl-list">
+              {hits.slice(0, 60).map((e) => (
+                <button
+                  key={e.id}
+                  draggable
+                  onDragStart={(ev) => {
+                    ev.dataTransfer.setData("application/x-lab-lore", e.id);
+                    ev.dataTransfer.effectAllowed = "copy";
+                  }}
+                  aria-pressed={selected === e.id}
+                  onClick={() => choose(e.id)}
+                >
+                  <b>{e.name}</b>
+                  <small>
+                    {e.type} · {marks.filter((m) => m.entry === e.id).length}{" "}
+                    linked
+                  </small>
+                </button>
+              ))}
+              {!hits.length && <small>No matching lore</small>}
+              {hits.length > 60 && <small>Showing 60 · refine search</small>}
+            </div>
+            {subject && (
+              <div className="tl-detail">
+                <strong>{subject.name}</strong>
+                <p>{subject.summary?.slice(0, 180)}</p>
+                {links &&
+                  (["within", "contains"] as const).map(
+                    (key) =>
+                      links[key].length > 0 && (
+                        <div key={key}>
+                          <small>
+                            {key === "within" ? "Inside" : "Contains"} ·
+                            inferred
+                          </small>
+                          {links[key].map((id) => (
+                            <button key={id} onClick={() => choose(id)}>
+                              {entries.find((e) => e.id === id)?.name}
+                            </button>
+                          ))}
+                        </div>
+                      ),
+                  )}
+                {open && (
+                  <button onClick={() => open(subject.id)}>Open lore ↗</button>
+                )}
+                <button
+                  onClick={() => {
+                    select("");
+                    if (tool === "Pin") setTool("Pan");
+                  }}
+                >
+                  Unselect
+                </button>
+              </div>
+            )}
+          </aside>
+        )}
+        <div className="tl-work">
           <div className="tl-hint" role="status">
-            {subject ? subject.name + " · " : ""}
+            {selected && ["River", "Boundary", "Pin"].includes(tool)
+              ? subject?.name + " · "
+              : ""}
             {hints[tool]}
           </div>
-          <div className="tl-views">
-            <section>
-              <header>
-                Atlas · Flat <small>Draw here</small>
-              </header>
-              <div className="tl-frame">
-                <MapViewport
-                  ref={api}
-                  W={w}
-                  H={h}
-                  under={<Flat art={art} />}
-                  cursor={tool === "Pan" ? "grab" : "crosshair"}
-                  singleTapMode
-                  onViewChange={(v) => {
-                    const a = api.current;
-                    if (!a) return;
-                    const size = a.size();
-                    setView({
-                      cx: (size.w / 2 - v.x) / v.k / w,
-                      cy: (size.h / 2 - v.y) / v.k / h,
-                      zoom: v.k / a.fitK(),
-                    });
-                  }}
-                  onTap={(p) => {
-                    if (p.some((v) => v < 0 || v > 1)) return;
-                    if (tool === "Pin" && selected)
-                      add({ kind: "Pin", points: [p], entry: selected });
-                    else if (tool === "Pan") {
-                      const hit = marks
-                        .slice()
-                        .reverse()
-                        .find(
-                          (m) =>
-                            m.entry &&
-                            m.points.length &&
-                            Math.hypot(
-                              (m.points[0][0] - p[0]) * w,
-                              (m.points[0][1] - p[1]) * h,
-                            ) *
-                              (api.current?.getView().k ?? 1) <
-                              22,
-                        );
-                      if (hit?.entry) select(hit.entry);
-                    }
-                  }}
-                  onObjectStart={(p) => {
-                    if (
-                      tool === "Pan" ||
-                      tool === "Pin" ||
-                      p.some((v) => v < 0 || v > 1)
-                    )
-                      return false;
-                    stroke.current = [p];
-                    return true;
-                  }}
-                  onObjectMove={(p) => {
-                    if (stroke.current.length < 1500) {
-                      stroke.current.push([unit(p[0]), unit(p[1])]);
-                      setLine([...stroke.current]);
-                    }
-                  }}
-                  onObjectEnd={(p) => finish([unit(p[0]), unit(p[1])])}
-                  onObjectCancel={() => {
-                    stroke.current = [];
-                    setLine([]);
-                  }}
-                  overlay={
-                    line.length > 0 ? (
-                      <polyline
-                        fill="none"
-                        vectorEffect="non-scaling-stroke"
-                        stroke="#ffe594"
-                        strokeWidth={3}
-                        points={line
-                          .map(([x, y]) => x * w + "," + y * h)
-                          .join(" ")}
-                      />
-                    ) : null
-                  }
-                />
-                <div className="tl-zoom">
+          {brush && (
+            <div className="tl-controls">
+              <Range
+                name="Size"
+                min={tool === "River" ? 2 : 10}
+                max={tool === "River" ? 24 : 180}
+                value={diameter}
+                set={tool === "River" ? setWidth : setSize}
+                unit=""
+              />
+              {tool !== "River" && (
+                <>
+                  <Range
+                    name="Strength"
+                    min={1}
+                    value={strength}
+                    set={setStrength}
+                  />
+                  <Range name="Feather" value={feather} set={setFeather} />
+                </>
+              )}
+            </div>
+          )}
+          <div className="tl-stage">
+            <div className="tl-tools" role="toolbar" aria-label="Drawing">
+              {(Object.keys(tools) as Tool[]).map((t) => {
+                const Icon = tools[t];
+                return (
                   <button
-                    aria-label="Zoom out"
-                    onClick={() => api.current?.zoomBy(0.75)}
+                    key={t}
+                    aria-pressed={tool === t}
+                    onClick={() => changeTool(t)}
                   >
-                    −
+                    <Icon />
+                    {t}
                   </button>
-                  <button onClick={() => api.current?.fit()}>Fit</button>
-                  <button
-                    aria-label="Zoom in"
-                    onClick={() => api.current?.zoomBy(1.33)}
-                  >
-                    +
-                  </button>
+                );
+              })}
+            </div>
+            <div
+              className={"tl-views " + (mode === "Compare" ? "tl-pair" : "")}
+            >
+              <section
+                className={mode === "3D" ? "tl-hidden" : ""}
+                aria-hidden={mode === "3D"}
+              >
+                <header>
+                  Atlas · Flat <small>Draw here</small>
+                </header>
+                <div
+                  className="tl-frame"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const p = api.current?.pointAt(e.clientX, e.clientY);
+                    if (p)
+                      pin(p, e.dataTransfer.getData("application/x-lab-lore"));
+                  }}
+                >
+                  <MapViewport
+                    ref={api}
+                    W={w}
+                    H={h}
+                    under={<Flat art={art} />}
+                    cursor={tool === "Pan" ? "grab" : "crosshair"}
+                    singleTapMode
+                    onViewChange={(v) => {
+                      const a = api.current;
+                      if (!a) return;
+                      const size = a.size();
+                      setView({
+                        cx: (size.w / 2 - v.x) / v.k / w,
+                        cy: (size.h / 2 - v.y) / v.k / h,
+                        zoom: v.k / a.fitK(),
+                      });
+                    }}
+                    onTap={tap}
+                    onHover={brush ? over : undefined}
+                    onObjectStart={(p) => {
+                      if (
+                        tool === "Pan" ||
+                        tool === "Pin" ||
+                        p.some((v) => v < 0 || v > 1)
+                      )
+                        return false;
+                      stroke.current = [p];
+                      return true;
+                    }}
+                    onObjectMove={(p) => {
+                      if (stroke.current.length < 1500) {
+                        stroke.current.push([unit(p[0]), unit(p[1])]);
+                        setLine([...stroke.current]);
+                      }
+                    }}
+                    onObjectEnd={(p) => finish([unit(p[0]), unit(p[1])])}
+                    onObjectCancel={() => {
+                      stroke.current = [];
+                      setLine([]);
+                    }}
+                    overlay={
+                      <>
+                        {hover && brush && (
+                          <circle
+                            cx={hover[0] * w}
+                            cy={hover[1] * h}
+                            r={px / 2}
+                            vectorEffect="non-scaling-stroke"
+                            stroke="white"
+                            fill="#ffffff22"
+                          />
+                        )}
+                        {line.length > 0 && (
+                          <polyline
+                            fill="none"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            stroke={tool === "River" ? "#71dcff" : "#ffe59499"}
+                            strokeWidth={brush ? px : 4}
+                            points={line
+                              .map(([x, y]) => x * w + "," + y * h)
+                              .join(" ")}
+                          />
+                        )}
+                      </>
+                    }
+                  />
                 </div>
-              </div>
-            </section>
-            <Relief
-              s={s}
-              art={art}
-              z={z}
-              settings={{ ...view, play, tilt, sun, relief }}
-            />
-          </div>
-          <div className="tl-controls">
-            {(
-              [
-                ["Tilt", tilt, setTilt, 70],
-                ["Sun", sun, setSun, 360],
-                [
-                  "Height",
-                  relief * 100,
-                  (n: number) => setRelief(n / 100),
-                  200,
-                ],
-              ] as const
-            ).map(([label, value, set, max]) => (
-              <label key={label}>
-                {label} · {Math.round(value)}
-                {label === "Height" ? "%" : "°"}
-                <input
-                  type="range"
-                  min={0}
-                  max={max}
-                  value={value}
-                  onChange={(e) => set(+e.target.value)}
+              </section>
+              {mode !== "2D" && (
+                <Relief
+                  drag={pin}
+                  press={(p) => {
+                    if (tool === "Pan" || tool === "Pin") tap(p);
+                  }}
+                  pan={(dx, dy) => {
+                    const a = api.current;
+                    if (a) {
+                      const v = a.getView();
+                      a.setView({ ...v, x: v.x + dx, y: v.y + dy });
+                    }
+                  }}
+                  s={s}
+                  art={art}
+                  z={z}
+                  settings={settings}
                 />
-              </label>
-            ))}
+              )}
+            </div>
+            <div className="tl-zoom">
+              <button
+                aria-label="Zoom out"
+                onClick={() => api.current?.zoomBy(0.75)}
+              >
+                −
+              </button>
+              <button onClick={() => api.current?.fit()}>Fit</button>
+              <button
+                aria-label="Zoom in"
+                onClick={() => api.current?.zoomBy(1.33)}
+              >
+                +
+              </button>
+            </div>
           </div>
-          <small>
-            {s.source} · {history.length} trial edits · Changes clear when you
-            switch maps or leave.
-          </small>
-        </main>
+        </div>
       </div>
+      <small>
+        {s.source} · {history.length} trial edits · Clears on map change or exit
+      </small>
     </div>
   );
 }

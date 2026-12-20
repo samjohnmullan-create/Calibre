@@ -1,0 +1,201 @@
+import { hash, noise, unit, type Mark, type Surface } from "./terrain-lab";
+
+function layer(w: number, h: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  return canvas.getContext("2d", { willReadFrequently: true })!;
+}
+
+// Keep the water classification independent of labels and the display palette.
+export function shoreDistances(w: number, h: number, sea: Uint8Array) {
+  const d = new Uint16Array(w * h);
+  d.fill(4096);
+  for (let i = 0; i < d.length; i++) {
+    if (i % w) {
+      if (sea[i] !== sea[i - 1]) d[i] = d[i - 1] = 0;
+      else d[i] = Math.min(d[i], d[i - 1] + 1);
+    }
+    if (i >= w) {
+      if (sea[i] !== sea[i - w]) d[i] = d[i - w] = 0;
+      else d[i] = Math.min(d[i], d[i - w] + 1);
+    }
+  }
+  for (let i = d.length - 1; i >= 0; i--) {
+    if (i % w < w - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+    if (i < d.length - w) d[i] = Math.min(d[i], d[i + w] + 1);
+  }
+  return d;
+}
+export function terrainTexture(
+  s: Surface,
+  marks: Mark[],
+  heights: Float32Array,
+  satellite: boolean,
+) {
+  const { width: w, height: h } = s.canvas,
+    scale = Math.max(w, h) / 960;
+  const ctx = layer(w, h),
+    flow = layer(w, h),
+    mask = layer(w, h);
+  ctx.drawImage(s.canvas, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h),
+    data = img.data,
+    sea = new Uint8Array(w * h);
+  for (let i = 0; i < sea.length; i++) {
+    const a = i * 4;
+    sea[i] =
+      s.water?.[i] ??
+      +(
+        data[a + 2] > data[a] + 20 &&
+        data[a + 2] > data[a + 1] - 8 &&
+        data[a + 3] > 0
+      );
+  }
+  for (const m of marks) {
+    if (
+      !m.points.length ||
+      !["Land", "Sea", "Forest", "Ridge", "Lower"].includes(m.kind)
+    )
+      continue;
+    const radius = ((m.size ?? 64) * scale) / 2,
+      blur = (radius * (m.feather ?? 50)) / 350;
+    let left = w,
+      right = 0,
+      top = h,
+      bottom = 0;
+    mask.clearRect(0, 0, w, h);
+    mask.beginPath();
+    for (const [x, y] of m.points) {
+      left = Math.min(left, x * w);
+      right = Math.max(right, x * w);
+      top = Math.min(top, y * h);
+      bottom = Math.max(bottom, y * h);
+      mask.lineTo(x * w, y * h);
+    }
+    mask.lineCap = mask.lineJoin = "round";
+    mask.lineWidth = 2 * radius;
+    mask.filter = blur > 0.3 ? "blur(" + blur + "px)" : "none";
+    if (m.points.length === 1) {
+      mask.arc(left, top, radius, 0, 2 * Math.PI);
+      mask.fill();
+    } else mask.stroke();
+    const pad = radius + blur * 3 + 2,
+      x0 = Math.max(0, Math.floor(left - pad)),
+      y0 = Math.max(0, Math.floor(top - pad)),
+      mw = Math.min(w, Math.ceil(right + pad)) - x0,
+      mh = Math.min(h, Math.ceil(bottom + pad)) - y0;
+    const brush = mask.getImageData(x0, y0, mw, mh).data;
+    for (let j = 0; j < mh; j++)
+      for (let i = 0; i < mw; i++) {
+        const opacity = brush[(j * mw + i) * 4 + 3] / 255;
+        if (!opacity) continue;
+        const x = x0 + i,
+          y = y0 + j,
+          k = y * w + x;
+        if (m.kind === "Forest" && sea[k]) continue;
+        const detail = noise(x / scale / 9, y / scale / 9) - 0.5,
+          grain = hash(x, y) - 0.5;
+        const a =
+          (unit(
+            (opacity + detail * 0.25 + grain * 0.08) * Math.min(1, opacity * 5),
+          ) *
+            (m.strength ?? 80)) /
+          100;
+        const rgb =
+          m.kind === "Sea"
+            ? [16, 74, 95]
+            : m.kind === "Land"
+              ? [111, 139, 80]
+              : m.kind === "Forest"
+                ? [25, 74, 46]
+                : m.kind === "Lower"
+                  ? [86, 118, 70]
+                  : [134, 126, 109];
+        if (a > 0.35) sea[k] = +(m.kind === "Sea");
+        for (let c = 0; c < 3; c++)
+          data[k * 4 + c] +=
+            (rgb[c] + detail * 53 + grain * 39 - data[k * 4 + c]) * a;
+        data[k * 4 + 3] += a * (255 - data[k * 4 + 3]);
+      }
+  }
+  const dist = shoreDistances(w, h, sea),
+    fx = flow.createImageData(w, h);
+  const edited = marks.some(
+    (m) => m.kind === "Land" || m.kind === "Sea" || m.kind === "Ridge",
+  );
+  const { cols, rows } = s;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x,
+        k = i * 4,
+        d = dist[i] / scale,
+        water = sea[i];
+      const coast = unit(1 - d / (water ? 14 : 3));
+      fx.data[k] = fx.data[k + 1] = 128;
+      fx.data[k + 2] = water ? 40 + 215 * coast : 0;
+      fx.data[k + 3] = 255;
+      const grain = hash(x, y) - 0.5;
+      let shade = 1,
+        detail = 0;
+      if (satellite && !water) {
+        const u = (x / w) * (cols - 1),
+          v = (y / h) * (rows - 1),
+          a = Math.floor(u),
+          b = Math.floor(v),
+          index = b * cols + a;
+        const dx =
+          (heights[index + 1] - heights[index]) * (1 - v + b) +
+          (heights[index + cols + 1] - heights[index + cols]) * (v - b);
+        const dy =
+          (heights[index + cols] - heights[index]) * (1 - u + a) +
+          (heights[index + cols + 1] - heights[index + 1]) * (u - a);
+        shade = 1 + Math.tanh((dx + dy) * 16) * 0.38;
+        detail =
+          grain * 19 +
+          (noise(x / 6, y / 6) - 0.5) * 17 +
+          (noise(x / 23, y / 23) - 0.5) * 12;
+      }
+      const blend = satellite || edited ? coast * (water ? 0.65 : 0.78) : 0;
+      const tint = water ? [65, 163, 158] : [223, 203, 155];
+      for (let c = 0; c < 3; c++)
+        data[k + c] =
+          (data[k + c] * shade + detail) * (1 - blend) +
+          (tint[c] + grain * 23) * blend;
+    }
+  ctx.putImageData(img, 0, 0);
+  // Encode downstream distance on the unit circle for seamless animated highlights.
+  flow.putImageData(fx, 0, 0);
+  flow.lineCap = "round";
+  for (const m of marks)
+    if (m.kind === "River") {
+      let length = 0;
+      flow.lineWidth = (m.size ?? 4) * scale;
+      for (let i = 1; i < m.points.length; i++) {
+        const [a, b] = m.points[i - 1],
+          [x, y] = m.points[i],
+          dx = (x - a) * w,
+          dy = (y - b) * h;
+        const len = Math.hypot(dx, dy),
+          steps = Math.ceil(len / (2 * scale));
+        for (let j = 0; j < steps; j++) {
+          const phase = ((length + (len * j) / steps) / scale) * 0.24;
+          flow.strokeStyle =
+            "rgb(" +
+            Math.round(128 + 126 * Math.cos(phase)) +
+            "," +
+            Math.round(128 + 126 * Math.sin(phase)) +
+            ",0)";
+          flow.beginPath();
+          flow.moveTo(a * w + (dx * j) / steps, b * h + (dy * j) / steps);
+          flow.lineTo(
+            a * w + (dx * (j + 1)) / steps,
+            b * h + (dy * (j + 1)) / steps,
+          );
+          flow.stroke();
+        }
+        length += len;
+      }
+    }
+  return { canvas: ctx.canvas, flow: flow.canvas };
+}
