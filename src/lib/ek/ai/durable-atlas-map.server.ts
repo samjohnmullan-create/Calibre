@@ -16,11 +16,15 @@ import {isGptAtlasRenderer,gptRenderQuality,validDrawRenderSize} from "../atlas-
 import {imageSize} from "image-size";
 const BUCKET="calibre-spark-atlas",MAX_INPUT=18*1024*1024;
 const mime=z.enum(["image/png","image/jpeg","image/webp"]);
-const preparedSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.union([z.enum(atlasMapSizes),z.literal("3840x1920")]),
- edit:editInfoSchema.optional(),
- refs:z.array(z.object({path:z.string(),label:z.string(),mime,data:z.string().min(1)})).min(1).max(3).optional(),
+const worldSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.enum(atlasMapSizes),
  aspectRatio:z.enum(TENCENT_ASPECT_RATIOS),resolution:z.enum(TENCENT_RESOLUTIONS),artworkModel:atlasWorldArtworkModelSchema.optional(),
  guide:z.object({mime,data:z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).max(16*1024*1024)})});
+const editSchema=z.object({
+ version:z.literal(3),prompt:z.string().min(1).max(500000),size:z.union([z.enum(atlasMapSizes),z.literal("3840x1920")]),
+ edit:editInfoSchema,refs:z.array(z.object({path:z.string(),label:z.string(),mime,data:z.string().min(1)})).min(1).max(3),
+}).refine(p=>isGptAtlasRenderer(p.edit.model)&&(p.edit.kind!=="draw-land"||p.refs.length>=2));
+const preparedSchema=z.union([worldSchema,editSchema]);
+type WorldRequest=z.infer<typeof worldSchema>;
 type Prepared=z.infer<typeof preparedSchema>;
 type Scope={userId:string;projectId:string;id:string};
 export type AtlasMapRef=Scope&{createdAt:string};
@@ -43,7 +47,7 @@ async function read(path:string){const {data,error}=await (await bucket()).downl
 async function remove(path:string){const {error}=await (await bucket()).remove([path]);if(error)throw Error("Atlas private storage cleanup failed.");}
 async function generate(p:Prepared){
  const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw new ArtworkProviderError("OpenRouter is not configured.",503);
- if(p.edit){
+ if(p.version===3){
   const {model,quality,kind}=p.edit;
   if(!isGptAtlasRenderer(model)||!p.refs)throw Error("Invalid edit.");
   const refs=p.refs.map(({path,label,mime,data})=>({path,label,image:new Blob([new Uint8Array(Buffer.from(data,"base64"))],{type:mime})}));
@@ -119,13 +123,13 @@ export async function startAtlasEdit(scope:Scope,mode:SparkMode,edit:EditInfo,la
  if(!durableAtlasMapEnabled())return new Response("Background rendering is disabled.",{status:503});
  try{
   const refs=await Promise.all(references.map(async({path,label,image})=>({path,label,mime:image.type,data:Buffer.from(await image.arrayBuffer()).toString("base64")})));
-  const parsed=preparedSchema.parse({version:1,prompt,size,edit,refs,aspectRatio:"2:1",resolution:"2K",guide:{mime:"image/png",data:""}});
+  const parsed=editSchema.parse({version:3,prompt,size,edit,refs});
   const body=new Blob([JSON.stringify(parsed)],{type:"application/json"});
   if(body.size>MAX_INPUT)return new Response("References exceed the background limit. Use inline rendering.",{status:413});
   return await enqueueAtlasMap(scope,{size,label,edit},mode,body,false);
  }catch{return new Response("Could not prepare the render. Check Spark Activity before retrying.",{status:400});}
 }
-export async function startDurableAtlasMap(scope:Scope,meta:AtlasMapQueueMeta,mode:SparkMode,prompt:string,guide:Blob,aspectRatio:Prepared["aspectRatio"],resolution:Prepared["resolution"]){
+export async function startDurableAtlasMap(scope:Scope,meta:AtlasMapQueueMeta,mode:SparkMode,prompt:string,guide:Blob,aspectRatio:WorldRequest["aspectRatio"],resolution:WorldRequest["resolution"]){
  if(!durableAtlasMapEnabled())return new Response("Background Atlas artwork is not enabled.",{status:503});
  let body:Blob;
  try{
@@ -180,7 +184,7 @@ export async function executeDurableAtlasMap(ref:AtlasMapRef,worker=defaults()){
   const response=await worker.generate(prepared),format=mime.safeParse(response.headers.get("Content-Type"));
   if(!response.ok||!format.success)throw Error("Unsupported map image.");
   const image=await response.blob();if(!image.size||image.size>ATLAS_MAX_RESULT)throw Error("Map result exceeds storage limit.");
-  if(prepared.edit){
+  if(prepared.version===3){
    const {width,height,type}=imageSize(new Uint8Array(await image.arrayBuffer()));
    if(!width||!height||!type||!["jpg","png","webp"].includes(type)||width*height>16777216||
       (prepared.edit.kind==="draw-land"?!validDrawRenderSize(prepared.edit.model,width,height,prepared.edit.quality):

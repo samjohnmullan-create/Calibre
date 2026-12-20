@@ -478,7 +478,7 @@ export function DrawWorld({
                   </select>
                 </label>
                 {isGptAtlasRenderer(artist?.id)&&<BackgroundEdits key={active.id} land projectId={map.project_id} mapId={map.id} enabled={background} onEnable={setBackground}
-                  disabled={disabled||invalid||!imageUrl||full} onReview={id=>{setRenderOpen(false);void run("render",id);}}/>}
+                  disabled={disabled||invalid||!imageUrl||full} onReview={id=>{if(dirty){toast.error("Save your drawing before reopening a draft.");return;}setRenderOpen(false);void run("render",id);}}/>}
                 <SparkButton
                   size="sm"
                   className="min-h-10"

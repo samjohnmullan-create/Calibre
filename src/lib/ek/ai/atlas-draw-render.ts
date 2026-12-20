@@ -244,7 +244,7 @@ export async function renderDrawLand(
     if (edit && water) restoreRetiredLand(base, water, edit.previous, [land, ...others]);
     let src: string | undefined;
     if(edit?.background){
-      src=await (await import("./atlas-edit-client")).runAtlasEdit(form,edit.background);
+      src=await (await import("./atlas-edit-client")).runAtlasEdit(form,{...edit.background,basis:JSON.stringify([edit.background.basis,physical])});
       if(!src)return "";
     }else await generateMap(form, (frame, final) => {
       if (final) src = frame;
