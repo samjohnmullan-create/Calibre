@@ -1,3 +1,4 @@
+import { falloff, type TerrainScale } from "./terrain-scale";
 import { hash, noise, unit, type Mark, type Surface } from "./terrain-lab";
 
 function layer(w: number, h: number) {
@@ -39,9 +40,22 @@ export function terrainTexture(
   marks: Mark[],
   heights: Float32Array,
   satellite: boolean,
+  physical: TerrainScale,
 ) {
   const { width: w, height: h } = s.canvas,
     scale = Math.max(w, h) / 960;
+  const { frame, canopy, beach, surf } = physical,
+    resolution = frame.metres / w;
+  const cosine = Math.cos(frame.angle),
+    sine = Math.sin(frame.angle);
+  function field(x: number, y: number, size: number) {
+    if (size <= resolution) return 0;
+    const worldX = frame.origin[0] + (x * cosine - y * sine) * resolution;
+    const worldY = frame.origin[1] + (x * sine + y * cosine) * resolution;
+    return (
+      (noise(worldX / size, worldY / size) - 0.5) * unit(size / resolution - 1)
+    );
+  }
   const ctx = layer(w, h),
     flow = layer(w, h),
     mask = layer(w, h);
@@ -101,7 +115,11 @@ export function terrainTexture(
           y = y0 + j,
           k = y * w + x;
         if (m.kind === "Forest" && sea[k]) continue;
-        const detail = noise(x / scale / 9, y / scale / 9) - 0.5,
+        const detail = field(
+            x,
+            y,
+            m.kind === "Forest" ? (m.canopyM ?? canopy) : 35,
+          ),
           grain = hash(x, y) - 0.5;
         const a =
           (unit(
@@ -136,13 +154,15 @@ export function terrainTexture(
     for (let x = 0; x < w; x++) {
       const i = y * w + x,
         k = i * 4,
-        d = dist[i] / scale,
+        d = (dist[i] + 0.5) * resolution,
         water = sea[i];
-      const width = water ? 18 : 3;
-      const t = unit(1 - d / width);
-      const coast = t * t * (3 - 2 * t);
+      const coast = falloff(
+        d,
+        water ? Math.max(surf * 3, beach * 1.8) : beach,
+        resolution,
+      );
       fx.data[k] = fx.data[k + 1] = 128;
-      fx.data[k + 2] = water ? 40 + 215 * coast : 0;
+      fx.data[k + 2] = water ? 40 + 215 * falloff(d, surf, resolution) : 0;
       fx.data[k + 3] = 255;
       const grain = hash(x, y) - 0.5;
       let shade = 1,
@@ -161,9 +181,10 @@ export function terrainTexture(
           (heights[index + cols + 1] - heights[index + 1]) * (u - a);
         shade = 1 + Math.tanh((dx + dy) * 16) * 0.38;
         detail =
-          grain * 19 +
-          (noise(x / 6, y / 6) - 0.5) * 17 +
-          (noise(x / 23, y / 23) - 0.5) * 12;
+          grain * 19 * unit(12 / resolution) +
+          field(x, y, canopy) * 17 +
+          field(x, y, 60) * 12 +
+          field(x, y, 1200) * 6;
       }
       const blend = satellite || edited ? coast * (water ? 0.65 : 0.78) : 0;
       const tint = water ? [65, 163, 158] : [223, 203, 155];
@@ -180,6 +201,8 @@ export function terrainTexture(
     if (m.kind === "River") {
       let length = 0;
       flow.lineWidth = (m.size ?? 4) * scale;
+      const period = Math.max(12, (m.widthM ?? 12) * 3);
+      if (flow.lineWidth < 0.5 || period < resolution * 2) continue;
       for (let i = 1; i < m.points.length; i++) {
         const [a, b] = m.points[i - 1],
           [x, y] = m.points[i],
@@ -188,7 +211,10 @@ export function terrainTexture(
         const len = Math.hypot(dx, dy),
           steps = Math.ceil(len / (2 * scale));
         for (let j = 0; j < steps; j++) {
-          const phase = ((length + (len * j) / steps) / scale) * 0.24;
+          const phase =
+            (((length + (len * j) / steps) * resolution) / period) *
+            Math.PI *
+            2;
           flow.strokeStyle =
             "rgb(" +
             Math.round(128 + 126 * Math.cos(phase)) +

@@ -1,6 +1,9 @@
+import type { TerrainScale } from "./terrain-scale";
 import * as T from "three";
 import type { Surface } from "./terrain-lab";
 export type Controls = {
+  physical: TerrainScale;
+  rivers: boolean;
   hour: number;
   cycle: boolean;
   clouds: number;
@@ -43,6 +46,10 @@ export function createScene(
   noiseMap.needsUpdate = true;
   const flow = new T.CanvasTexture(s.canvas);
   const uniforms = {
+    extent: { value: new T.Vector2() },
+    origin: { value: new T.Vector2() },
+    turn: { value: new T.Vector2() },
+    waveWidth: { value: 9 },
     grain: { value: noiseMap },
     field: { value: flow },
     hour: { value: 12 },
@@ -57,7 +64,7 @@ export function createScene(
     transparent: true,
     side: T.DoubleSide,
     vertexShader: `varying vec2 p;varying vec3 n;void main(){p=uv;n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform sampler2D art,field,grain;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
+    fragmentShader: `uniform vec2 extent,origin,turn; uniform float waveWidth;uniform sampler2D art,field,grain;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
  float noise2(vec2 v){return texture2D(grain,v/256.).r;}
  float cloudAt(vec2 v){return smoothstep(.56,.84,noise2(v)*.57+noise2(v*2.6)*.25+noise2(v*6.)*.12+noise2(v*15.)*.06);}
  void main(){
@@ -72,20 +79,32 @@ export function createScene(
  vec3 light=normalize(vec3(lightDir.xy,max(.12,day)));
  float shade=.58+.58*max(0.,dot(normalize(n),light));
  // Advect two irregular ripple fields. Distance only limits surf coverage.
+ vec2 local=vec2(p.x,1.-p.y)*extent;
+ vec2 world=origin+vec2(dot(local,vec2(turn.x,-turn.y)),dot(local,turn.yx));
+ float footprint=max(length(dFdx(local)),length(dFdy(local)));
+ float lod=smoothstep(.55,3.,waveWidth/max(footprint,.0001));
+ vec2 waterUV=world/waveWidth;
+ if(lod>0. && sea>0. && waves>0.){
  vec2 drift=vec2(clock*.67,clock*.19);
- float swell=noise2(p*vec2(72.,105.)+drift);
- float chop=noise2(p*vec2(204.,372.)-drift*1.45+swell*1.9);
- float fleck=noise2(p*vec2(417.,630.)+drift*2.1+chop);
+ float swell=noise2(waterUV*vec2(.28,.52)+drift);
+ float chop=noise2(waterUV*vec2(.76,1.7)-drift*1.45+swell*1.9);
+ float fleck=noise2(waterUV*vec2(1.53,2.9)+drift*2.1+chop);
  float ripple=.45*chop+.35*fleck+.2*swell;
- float wash=noise2(p*vec2(104.,96.)+drift*.8+chop*.43);
+ float wash=noise2(waterUV*vec2(.42,.51)+drift*.8+chop*.43);
  float foam=smoothstep(.44,.83,coast*.38+wash*.33+fleck*.24+chop*.16)*coast;
- c.rgb*=mix(shade,1.+waves*.18*(ripple-.5),sea);
- c.rgb+=waves*sea*(vec3(.026,.048,.055)*smoothstep(.67,.94,ripple)+foam*vec3(.20,.25,.23));
+ c.rgb*=mix(shade,1.+lod*waves*.18*(ripple-.5),sea);
+ c.rgb+=lod*waves*sea*(vec3(.026,.048,.055)*smoothstep(.67,.94,ripple)+foam*vec3(.20,.25,.23));
+ }else{c.rgb*=mix(shade,1.,sea);}
  c.rgb+=vec3(.32,.41,.46)*pow(clamp(dot(river,vec2(cos(clock*3.),sin(clock*3.))),0.,1.),4.);
- if(clouds>0.){
- vec2 q=p*6.+vec2(clock*.047,clock*.018);
- c.rgb*=1.-.36*clouds*cloudAt(q+vec2(.085,.13));
- c.rgb=mix(c.rgb,vec3(.93,.96,1.),clouds*cloudAt(q)*.84);
+ if(clouds>0. && footprint<80000.){
+ float farMix=smoothstep(130.,1800.,footprint);
+ vec2 q=world/3200.+vec2(clock*.007,clock*.003);
+ vec2 high=world/160000.+vec2(clock*.00017,clock*.00008);
+ float cover=clouds*(1.-smoothstep(35000.,80000.,footprint));
+ float cloud=mix(cloudAt(q),cloudAt(high),farMix);
+ float shadow=mix(cloudAt(q+vec2(.085,.13)),cloudAt(high+vec2(.01,.02)),farMix);
+ c.rgb*=1.-.36*cover*shadow;
+ c.rgb=mix(c.rgb,vec3(.93,.96,1.),cover*cloud*.84);
  }
  c.rgb*=mix(vec3(.08,.14,.29),vec3(1.),daylight)*mix(vec3(1.),vec3(1.32,.73,.46),dusk);
  gl_FragColor=c;
@@ -105,7 +124,19 @@ export function createScene(
   function render(time: number) {
     frame = 0;
     if (disposed || !settings) return;
-    if (settings.play) {
+    const mpp =
+      (settings.physical.frame.metres * camera.right) /
+      (Math.max(1, canvas.width) * camera.zoom);
+    const distant =
+      mpp >
+        Math.max(settings.physical.surf * 2, settings.clouds > 0 ? 80000 : 0) &&
+      !settings.cycle &&
+      !settings.rivers;
+    if (distant && settings.play) {
+      last = begin = count = 0;
+      report(-1);
+    }
+    if (settings.play && !distant) {
       if (last) uniforms.clock.value += Math.min(0.1, (time - last) / 1000);
       last = time;
       if (!begin) begin = time;
@@ -124,7 +155,7 @@ export function createScene(
       settings.hour +
       (settings.cycle ? (uniforms.clock.value - cycleStart) * 0.4 : 0);
     renderer.render(scene, camera);
-    if (settings.play) frame = requestAnimationFrame(render);
+    if (settings.play && !distant) frame = requestAnimationFrame(render);
   }
   function schedule() {
     if (!disposed && !frame) frame = requestAnimationFrame(render);
@@ -168,6 +199,11 @@ export function createScene(
         flow.image = next.flow;
         flow.needsUpdate = true;
       }
+      const { frame, surf } = next.physical;
+      uniforms.extent.value.set(frame.metres, frame.metres / aspect);
+      uniforms.turn.value.set(Math.cos(frame.angle), Math.sin(frame.angle));
+      uniforms.origin.value.set(...frame.origin);
+      uniforms.waveWidth.value = surf;
       uniforms.clouds.value = next.clouds;
       uniforms.waves.value = next.waves;
       if (texture.image !== art) {

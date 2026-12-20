@@ -1,3 +1,4 @@
+import { mapFrame } from "@/components/ek/atlas/terrain-scale";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -101,7 +102,7 @@ function Lab() {
       )}
       {id ? (
         current ? (
-          <Saved key={id} map={current} />
+          <Saved key={id} map={current} maps={maps.data ?? []} />
         ) : (
           <p>Map unavailable</p>
         )
@@ -153,7 +154,8 @@ async function readSurface(
     source: "No matching elevation · try Ridge",
   };
 }
-function Saved({ map }: { map: MapRow }) {
+function Saved({ map, maps }: { map: MapRow; maps: MapRow[] }) {
+  const frame = useMemo(() => mapFrame(map, maps), [map, maps]);
   const lore = useLoreIndex(map.project_id),
     features = useFeatures(map.id);
   const [s, set] = useState<Surface>(),
@@ -231,6 +233,10 @@ function Saved({ map }: { map: MapRow }) {
       )}
       {s ? (
         <TerrainLab
+          frame={frame}
+          mapProperties={
+            entries.find((e) => e.id === map.lore_entry_id)?.properties
+          }
           s={s}
           entries={entries}
           saved={saved}
