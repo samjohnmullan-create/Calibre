@@ -144,6 +144,7 @@ export async function renderDrawLand(
   others: DrawLand[],
   interpretation: TerrainInterpretation = "natural",
   edit?: {
+    background?: import("./atlas-edit-client").EditAction;
     previous: Pt[][];
     renderModel?: string;
     renderQuality?: RenderQuality;
@@ -242,7 +243,10 @@ export async function renderDrawLand(
     base.drawImage(active, 0, 0);
     if (edit && water) restoreRetiredLand(base, water, edit.previous, [land, ...others]);
     let src: string | undefined;
-    await generateMap(form, (frame, final) => {
+    if(edit?.background){
+      src=await (await import("./atlas-edit-client")).runAtlasEdit(form,edit.background);
+      if(!src)return "";
+    }else await generateMap(form, (frame, final) => {
       if (final) src = frame;
     });
     if (!src) throw Error("Spark did not return finished terrain.");

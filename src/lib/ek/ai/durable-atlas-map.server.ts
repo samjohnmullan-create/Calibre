@@ -10,9 +10,15 @@ import {ArtworkProviderError,generateOpenRouterArtwork} from "./openrouter-artwo
 import {refundCoins} from "./coins.server";
 import {atlasBenchmarkSettings} from "./atlas-map-benchmark";
 import {WorldPlanningFailure} from "./world-planning-failure.server";
+import {editInfoSchema,type EditInfo} from "../atlas-map-queue";
+import {ATLAS_FINAL_GPT} from "../atlas-final-artwork";
+import {isGptAtlasRenderer,gptRenderQuality,validDrawRenderSize} from "../atlas-render-model";
+import {imageSize} from "image-size";
 const BUCKET="calibre-spark-atlas",MAX_INPUT=18*1024*1024;
 const mime=z.enum(["image/png","image/jpeg","image/webp"]);
-const preparedSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.enum(atlasMapSizes),
+const preparedSchema=z.object({version:z.literal(1),prompt:z.string().min(1).max(500000),size:z.union([z.enum(atlasMapSizes),z.literal("3840x1920")]),
+ edit:editInfoSchema.optional(),
+ refs:z.array(z.object({path:z.string(),label:z.string(),mime,data:z.string().min(1)})).min(1).max(3).optional(),
  aspectRatio:z.enum(TENCENT_ASPECT_RATIOS),resolution:z.enum(TENCENT_RESOLUTIONS),artworkModel:atlasWorldArtworkModelSchema.optional(),
  guide:z.object({mime,data:z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).max(16*1024*1024)})});
 type Prepared=z.infer<typeof preparedSchema>;
@@ -37,6 +43,15 @@ async function read(path:string){const {data,error}=await (await bucket()).downl
 async function remove(path:string){const {error}=await (await bucket()).remove([path]);if(error)throw Error("Atlas private storage cleanup failed.");}
 async function generate(p:Prepared){
  const key=process.env.OPENROUTER_API_KEY?.trim();if(!key)throw new ArtworkProviderError("OpenRouter is not configured.",503);
+ if(p.edit){
+  const {model,quality,kind}=p.edit;
+  if(!isGptAtlasRenderer(model)||!p.refs)throw Error("Invalid edit.");
+  const refs=p.refs.map(({path,label,mime,data})=>({path,label,image:new Blob([new Uint8Array(Buffer.from(data,"base64"))],{type:mime})}));
+  const native=kind==="draw-land"&&model===ATLAS_FINAL_GPT&&quality!=="draft";
+  return generateOpenRouterArtwork(key,p.prompt,p.size,false,refs,undefined,native?undefined:model,
+    native?{map:true,binary:true,legacyModel:ATLAS_FINAL_GPT,nativeAtlasFinal:true,quality:gptRenderQuality(quality)}
+          :{map:true,binary:true,atlasEdit:true,quality:gptRenderQuality(quality)});
+ }
  const image=new Blob([new Uint8Array(Buffer.from(p.guide.data,"base64"))],{type:p.guide.mime});
  if(!image.size||image.size>12*1024*1024)throw Error("Invalid stored geography guide.");
  const model=p.artworkModel??TENCENT_IMAGE_MODEL;
@@ -58,7 +73,13 @@ export async function maintainDurableAtlasMaps(userId:string){await reconcile(us
 export async function listDurableAtlasMaps(userId:string,projectId:string){
  const jobs=await rpc("list",{userId,projectId}) as AtlasMapJob[];
  await reconcile(userId,defaults()).catch(()=>{});
- return jobs;
+ if(!jobs.length)return jobs;
+ const {data,error}=await (await admin()).from("calibre_spark_atlas_jobs").select("id,edit:meta->edit").eq("user_id",userId).eq("project_id",projectId).in("id",jobs.map(j=>j.id));
+ if(error)throw Error("Atlas render history unavailable.");
+ return jobs.map(job=>{
+  const edit=editInfoSchema.safeParse(data?.find(row=>row.id===job.id)?.edit);
+  return edit.success?{...job,edit:edit.data}:job;
+ });
 }
 /** Caller already checked current project edit access. Atomic predicates
  * preserve active jobs and any unresolved billing ledger, even on a race.
@@ -87,6 +108,23 @@ export async function readyDurableAtlasMap(scope:Scope){
  const {data,error}=await (await bucket()).createSignedUrl(result.path,180);
  return error||!data?null:{url:data.signedUrl,mime:result.mime,meta,maxBytes:ATLAS_MAX_RESULT};
 }
+export async function readyAtlasEdit(scope:Scope){
+ const result=await rpc("preview",scope) as {path:string;mime:string;meta:{edit?:unknown}}|null;
+ if(!result||!own(result.path,scope)||!mime.safeParse(result.mime).success)return null;
+ const edit=editInfoSchema.parse(result.meta.edit);
+ const {data,error}=await (await bucket()).createSignedUrl(result.path,180);
+ return error||!data?null:{url:data.signedUrl,mime:result.mime,edit,maxBytes:ATLAS_MAX_RESULT};
+}
+export async function startAtlasEdit(scope:Scope,mode:SparkMode,edit:EditInfo,label:string,size:string,prompt:string,references:{path:string;label:string;image:Blob}[]){
+ if(!durableAtlasMapEnabled())return new Response("Background rendering is disabled.",{status:503});
+ try{
+  const refs=await Promise.all(references.map(async({path,label,image})=>({path,label,mime:image.type,data:Buffer.from(await image.arrayBuffer()).toString("base64")})));
+  const parsed=preparedSchema.parse({version:1,prompt,size,edit,refs,aspectRatio:"2:1",resolution:"2K",guide:{mime:"image/png",data:""}});
+  const body=new Blob([JSON.stringify(parsed)],{type:"application/json"});
+  if(body.size>MAX_INPUT)return new Response("References exceed the background limit. Use inline rendering.",{status:413});
+  return await enqueueAtlasMap(scope,{size,label,edit},mode,body,false);
+ }catch{return new Response("Could not prepare the render. Check Spark Activity before retrying.",{status:400});}
+}
 export async function startDurableAtlasMap(scope:Scope,meta:AtlasMapQueueMeta,mode:SparkMode,prompt:string,guide:Blob,aspectRatio:Prepared["aspectRatio"],resolution:Prepared["resolution"]){
  if(!durableAtlasMapEnabled())return new Response("Background Atlas artwork is not enabled.",{status:503});
  let body:Blob;
@@ -107,7 +145,7 @@ export async function startDurableAtlasFullWorld(scope:Scope,raw:unknown,mode:Sp
   return await enqueueAtlasMap(scope,input.meta,mode,body,true);
  }catch{return new Response("The background world request could not be prepared. Check Activity before retrying.",{status:400});}
 }
-async function enqueueAtlasMap(scope:Scope,meta:AtlasMapBaseMeta|AtlasMapQueueMeta,mode:SparkMode,body:Blob,fullWorld:boolean){
+async function enqueueAtlasMap(scope:Scope,meta:AtlasMapBaseMeta|AtlasMapQueueMeta|{size:string;label:string;edit:EditInfo},mode:SparkMode,body:Blob,fullWorld:boolean){
  let started:StartResult;
  try{started=await rpc("start",{...scope,meta,mode,hd:isHdSize(meta.size),...(fullWorld?{fullWorld:true}:{})}) as StartResult;}catch{return new Response("Background storage is unavailable. Check Activity before retrying.",{status:503});}
  if("error" in started)return new Response(started.error,{status:409});
@@ -142,6 +180,13 @@ export async function executeDurableAtlasMap(ref:AtlasMapRef,worker=defaults()){
   const response=await worker.generate(prepared),format=mime.safeParse(response.headers.get("Content-Type"));
   if(!response.ok||!format.success)throw Error("Unsupported map image.");
   const image=await response.blob();if(!image.size||image.size>ATLAS_MAX_RESULT)throw Error("Map result exceeds storage limit.");
+  if(prepared.edit){
+   const {width,height,type}=imageSize(new Uint8Array(await image.arrayBuffer()));
+   if(!width||!height||!type||!["jpg","png","webp"].includes(type)||width*height>16777216||
+      (prepared.edit.kind==="draw-land"?!validDrawRenderSize(prepared.edit.model,width,height,prepared.edit.quality):
+       Math.abs(Math.log((width/height)/(Number(prepared.size.split("x")[0])/Number(prepared.size.split("x")[1]))))>=.04))
+     throw Error("Invalid render dimensions.");
+  }
   const current=await worker.rpc("load",ref) as Load;
   if(current.status!=="ready"||current.resultPath!==loaded.resultPath)throw Error("Map access or job changed.");
   await worker.write(loaded.resultPath,new Blob([image],{type:format.data}));

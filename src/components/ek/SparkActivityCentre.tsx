@@ -1,3 +1,4 @@
+import {EditDownload} from "./atlas/BackgroundEdits";
 import {useWorldAudit} from "@/components/ek/WorldAuditProvider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -282,7 +283,7 @@ export function SparkActivityCentre({ projectId, compact=false }: { projectId: s
             {job.uncertain && <p className="text-xs text-muted-foreground">Submission has not been confirmed. Refresh rather than starting a duplicate paid job.</p>}
             {job.group === "Failed" && <p className="text-xs text-muted-foreground">Inspect the original tool before trying again. A new generation may cost coins.</p>}
             <div className="flex flex-wrap gap-2">
-              {job.kind==="map"?<Button asChild variant="outline" size="sm" className="min-h-10"><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{create:true}} onClick={()=>setOpen(false)}>{job.group==="Ready"?"Review map":"Open Atlas queue"}</Link></Button>:job.kind==="audio" ? <AudioActivityResult key={scope+":"+job.id} projectId={projectId} job={job}/> : job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
+              {job.kind==="map"&&atlas.data?.jobs.find(j=>j.id===job.id)?.edit?(job.group==="Ready"?<EditDownload key={scope+job.id} projectId={projectId} id={job.id}/>:null):job.kind==="map"?<Button asChild variant="outline" size="sm" className="min-h-10"><Link to="/p/$projectId/atlas/import" params={{projectId}} search={{create:true}} onClick={()=>setOpen(false)}>{job.group==="Ready"?"Review map":"Open Atlas queue"}</Link></Button>:job.kind==="audio" ? <AudioActivityResult key={scope+":"+job.id} projectId={projectId} job={job}/> : job.entryId ? <Button asChild variant="outline" size="sm" className="min-h-10">
                 <Link to="/p/$projectId/lore/$entryId" params={{ projectId, entryId: job.entryId }}
                   search={{ spark: job.kind, sparkJob: job.kind === "reference-sheet" || job.kind === "character-draft" || job.kind === "artwork" ? job.id : undefined }}
                   onClick={() => setOpen(false)}>{actionLabel(job)}</Link>

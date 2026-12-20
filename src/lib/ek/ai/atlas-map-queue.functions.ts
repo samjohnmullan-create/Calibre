@@ -32,6 +32,13 @@ export const discardAtlasMapJobs=createServerFn({method:"POST"}).middleware([req
    return {ok:true as const,ids};
   }catch(e){return {ok:false as const,error:e instanceof Error?e.message:"Could not delete generation history."};}
  });
+export const getAtlasEdit=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project.extend({id:z.string().uuid()}))
+ .handler(async({data,context})=>{
+  const role=await context.supabase.rpc("can_edit_project",{_project:data.projectId});
+  if(role.error||role.data!==true)throw Error("Map access unavailable.");
+  const {readyAtlasEdit}=await import("./durable-atlas-map.server");
+  return readyAtlasEdit({userId:context.userId,...data});
+ });
 export const getAtlasMapJob=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(project.extend({id:z.string().uuid()}))
  .handler(async({data,context})=>{
   try{

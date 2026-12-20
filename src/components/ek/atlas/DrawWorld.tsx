@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { SparkButton } from "../SparkButton";
 import { DrawCanvas } from "./DrawCanvas";
+import {BackgroundEdits} from "./BackgroundEdits";
 import { RenderModelPicker } from "./RenderModelPicker";
 import { ATLAS_FINAL_GPT_SIZE } from "@/lib/ek/atlas-final-artwork";
 import { isGptAtlasRenderer, renderModels, renderRequestSize, DEFAULT_RENDER_QUALITY, type RenderQuality } from "@/lib/ek/atlas-render-model";
@@ -117,6 +118,7 @@ export function DrawWorld({
   const [basis, setBasis] = useState(() => drawingBasis(features));
   const [draft, setDraft] = useState(false);
   const [options, setOptions] = useState(false);
+  const [background,setBackground]=useState(false);
   const [renderOpen, setRenderOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [interpretation, setInterpretation] = useState<TerrainInterpretation>("natural");
@@ -170,7 +172,7 @@ export function DrawWorld({
   function edit(data: Partial<DrawLand>) {
     setLands((old) => old.map((l) => (l.id === selected ? { ...l, ...data } : l)));
   }
-  async function run(task: "save" | "borders" | "render" | "apply" | "sculpt") {
+  async function run(task: "save" | "borders" | "render" | "apply" | "sculpt",resumeId?:string) {
     if (running.current || disabled || invalid) return;
     setOptions(false);
     running.current = true;
@@ -224,18 +226,21 @@ export function DrawWorld({
         if (!artist) throw Error("Select an available render model.");
         setBusy("Rendering " + active.name + " with " + artist.label);
         const extra: [edit?: Parameters<typeof renderDrawLand>[5]] = previous.length || shoreline || model || isGptAtlasRenderer(artist.id)
-          ? [{previous, originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined, ...(isGptAtlasRenderer(artist.id)?{renderQuality:quality}:{})}]
+          ? [{previous,...((background||resumeId)&&isGptAtlasRenderer(artist.id)?{background:{id:resumeId,label:active.name,basis:JSON.stringify([digest,shorelineBasis.current])}}:{}), originalUrl: previous.length ? originalUrl : undefined, shoreline, renderModel: model || undefined, ...(isGptAtlasRenderer(artist.id)?{renderQuality:quality}:{})}]
           : [];
-        setPreview(
-          await renderDrawLand(
+        const result=await renderDrawLand(
             start,
             active,
             imageUrl,
             lands.filter((l) => l.id !== active.id),
             interpretation,
             ...extra,
-          ),
-        );
+          );
+        if(!result){
+          void qc.invalidateQueries({queryKey:["spark-atlas-map-jobs"]});
+          toast.success("Land queued. You can leave and check Spark Activity.");
+          onClose();
+        }else setPreview(result);
         return;
       }
       if (task === "apply" && preview) {
@@ -472,6 +477,8 @@ export function DrawWorld({
                     <option value="precise">Precise · follow brushwork</option>
                   </select>
                 </label>
+                {isGptAtlasRenderer(artist?.id)&&<BackgroundEdits key={active.id} land projectId={map.project_id} mapId={map.id} enabled={background} onEnable={setBackground}
+                  disabled={disabled||invalid||!imageUrl||full} onReview={id=>{setRenderOpen(false);void run("render",id);}}/>}
                 <SparkButton
                   size="sm"
                   className="min-h-10"
@@ -479,7 +486,7 @@ export function DrawWorld({
                   disabled={disabled || invalid || !imageUrl || full}
                   onClick={() => {setRenderOpen(false);void run("render");}}
                 >
-                  {retained.has(active.id) ? "Re-render land" : "Render terrain"}
+                  {background&&isGptAtlasRenderer(artist?.id)?"Queue terrain":retained.has(active.id) ? "Re-render land" : "Render terrain"}
                 </SparkButton>
                 <span className="w-full text-muted-foreground">
                   {interpretation === "natural" ? "Organic terrain and natural detail. Coastlines and saved water stay fixed." : "Keep painted material shapes closer to the drawing."}

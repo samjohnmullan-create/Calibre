@@ -44,6 +44,7 @@ import {hydrologyPath} from "@/lib/ek/hydrology";
 import {climatePath} from "@/lib/ek/climate";
 import {isCanonical} from "@/lib/ek/canon-status";
 import { MAP_SCALES } from "@/lib/ek/lore-types";
+import {BackgroundEdits} from "@/components/ek/atlas/BackgroundEdits";
 import { carryOver, drawRegionCrop, cropRegion, dataUrlToFile, generateMap, sizeForAspect, useStyles,SIZE_OPTIONS,reviewDetailArtwork,type AreaReview,previewRegion,loadImage } from "@/lib/ek/ai/map-gen-client";
 import { StylePicker } from "./StylePicker";
 import {AtlasAreaFrame} from "../atlas/AtlasAreaFrame";
@@ -343,7 +344,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
     if(!img)return;
     try{const blob=await(await fetch(img)).blob();if(!blob.size)throw Error("The draft image is unavailable.");const ext=blob.type==='image/webp'?'webp':blob.type==='image/jpeg'?'jpg':'png';const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`${name.trim().replace(/[^a-z0-9_-]+/gi,'-')||'atlas'}-draft.${ext}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){toast.error((e as Error).message);}
   }
-  async function generate(imported?:File) {
+  const [background,setBackground]=useState(false);
+  async function generate(imported?:File,resumeId?:string) {
     if(!readyToGenerate||!sourceUrl)return;
     // Keep the preceding render until a replacement completes successfully.
     setBusy(true);setRendering(true);setErr(null);setReviewed(false);
@@ -398,6 +400,13 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
         importedUrl=URL.createObjectURL(imported);const bitmap=await loadImage(importedUrl);
         if(Math.max(bitmap.naturalWidth,bitmap.naturalHeight)>8192||bitmap.naturalWidth*bitmap.naturalHeight>16777216||Math.abs(Math.log((bitmap.naturalWidth/bitmap.naturalHeight)/sz.aspect))>=.04)throw Error("The image must match this frame’s aspect ratio and be no larger than 16 megapixels.");
         finalUrl=importedUrl;
+      }else if((background||resumeId)&&isGptAtlasRenderer(renderModel)){
+        finalUrl=await (await import("@/lib/ek/ai/atlas-edit-client")).runAtlasEdit(form,{id:resumeId,label:name||parent.name,basis:currentBasis});
+        if(!finalUrl){
+          toast.success("Area queued. You can leave and check Spark Activity.");
+          void qc.invalidateQueries({queryKey:["spark-atlas-map-jobs"]});
+          return;
+        }
       }else await generateMap(form, (src, isFinal) => { if(isFinal)finalUrl=src; },value=>{renderReceipt=value;});
       if(!finalUrl)throw Error("No finished map was returned.");
       // A replacement returns to the original map's scale. A child receives
@@ -649,6 +658,8 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
             {guidePreview&&<Button size="sm" variant="outline" onClick={()=>{setShowGuide(v=>!v);setShowMasks(false);setFade(showGuide?1:0);}}>{showGuide?"Show result":"Show registered guide"}</Button>}{img && final && <><div className="flex items-center gap-3 text-xs text-muted-foreground"><span>Original</span><Slider value={[fade]} min={0} max={1} step={0.01} onValueChange={([v]) => setFade(v)} /><span>{artReview?.recovery?"Restored":"New"}</span></div>{artReview&&<p className="text-xs">{artReview.aspectMatches?"Output aspect matches.":"Output aspect differs; regenerate before saving."} {artReview.coastAgreement===null?"Coastline comparison not conclusive.":"Approximate land/water agreement: "+artReview.coastAgreement+"%. Colour-based check; inspect the overlay."}{artReview.landRetention!=null?" Registered land retained: "+artReview.landRetention+"%.":""}</p>}{basis!==currentBasis&&<div className="space-y-2 rounded-md border border-amber-500/50 p-3 text-xs"><p className="font-medium">Draft preserved — {basisChanges.join(', ')} changed.</p><p className="text-muted-foreground">Restore the original render settings to use this draft if its registered geography is unchanged. Otherwise download it, or review the saved image against the current frame without spending coins.</p>{renderedSettings&&<Button type="button" size="sm" variant="outline" disabled={busy} onClick={restoreRenderSettings}>Restore render settings</Button>}</div>}{safeReview&&basis===currentBasis&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-4 shrink-0" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{originalOnly?"I reviewed this close-up and want to keep the original terrain.":target?"I confirm the complete outline and anchor alignment match the saved parent geography.":"I reviewed the crop, anchor placement and geographic alignment."}</label>}</>}
           </div>
         )}
+        {isGptAtlasRenderer(renderModel)&&<BackgroundEdits key={parent.id} land={false} projectId={projectId} mapId={parent.id} enabled={background} onEnable={setBackground} disabled={busy}
+          onFrame={target||scopedZones?undefined:info=>{if(info.crop)changeFrame(info.crop);}} onReview={id=>{if(readyToGenerate)void generate(undefined,id);else toast.error("Resolve the frame warnings before reviewing.");}}/>}
         <input ref={importRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void generate(file);}}/>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" disabled={!readyToGenerate} onClick={()=>importRef.current?.click()}><Upload className="mr-1.5 h-4 w-4"/>Review saved image</Button>
@@ -669,7 +680,7 @@ export function DetailRegionPanel({ projectId, parent, parentUrl, rect, features
           {img && final ? <>
             <SparkButton actions={mapCoinActions(sz.size)} variant="outline" className="h-11" disabled={!readyToGenerate} onClick={()=>void generate()}><RefreshCw className="mr-1.5 h-4 w-4" />Again</SparkButton>
             <Button className="h-11 flex-1" disabled={busy||!inputsReady||!name.trim()&&!repaint||!reviewed||basis!==currentBasis||!safeReview} onClick={accept}><Check className="mr-1.5 h-4 w-4" />{repaint?"Apply to map":originalOnly&&!originalBlocked?"Use close-up":"Use this map"}</Button>
-          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
+          </> : <SparkButton actions={mapCoinActions(sz.size)} variant="spark" className="h-11 w-full" disabled={!readyToGenerate} onClick={()=>void generate()}><Sparkles className="mr-1.5 h-4 w-4" />{busy ? "Generating…" : background&&isGptAtlasRenderer(renderModel)?"Queue area":repaint?"Re-render this area":"Generate detailed map"}</SparkButton>}
           </div>
         </div>
 

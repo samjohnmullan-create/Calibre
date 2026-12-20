@@ -88,3 +88,22 @@ it("preserves the specific safe planning failure instead of hiding it",async()=>
  expect(worker.rpc).toHaveBeenCalledWith("fail",{...ref,error:message});
  expect(worker.generate).not.toHaveBeenCalled();
 });
+
+describe("background GPT edits",()=>{
+ const edit={mapId:"11111111-1111-4111-8111-111111111111",kind:"draw-land",fingerprint:"a".repeat(64),model:"openai/gpt-image-2.6-sunburst",quality:"balanced"};
+ const request={...prepared,size:"3840x1920",edit,refs:[{...prepared.guide,label:"Guide",path:"map-reference"},{...prepared.guide,label:"Mask",path:"drawing-stencil"}]};
+ it("preserves quality and ordered references and rejects invalid paid output",async()=>{
+  const {worker}=fixture();
+  worker.read=async()=>new Blob([JSON.stringify(request)]);
+  await executeDurableAtlasMap(ref,worker);
+  expect(worker.generate).toHaveBeenCalledExactlyOnceWith(request);
+  expect(worker.write).not.toHaveBeenCalled();
+  expect(worker.rpc).toHaveBeenCalledWith("fail",expect.objectContaining({id:ref.id}));
+ });
+ it("does not charge again when another worker has claimed the edit",async()=>{
+  const {worker}=fixture({reserve:{status:"stale"}});
+  worker.read=async()=>new Blob([JSON.stringify(request)]);
+  await executeDurableAtlasMap(ref,worker);
+  expect(worker.generate).not.toHaveBeenCalled();
+ });
+});

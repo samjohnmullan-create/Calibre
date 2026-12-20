@@ -12,7 +12,13 @@ export const atlasMapBaseMetaSchema=z.object({
 export const atlasMapQueueMetaSchema=atlasMapBaseMetaSchema.extend({plan:worldPlanInputSchema.refine(p=>!!p.landmasses?.length&&!p.sourceImagePath,"A new planned world is required.")});
 export type AtlasMapBaseMeta=z.infer<typeof atlasMapBaseMetaSchema>;
 export type AtlasMapQueueMeta=z.infer<typeof atlasMapQueueMetaSchema>;
-export type AtlasMapJob={id:string;createdAt:string;status:"running"|"completed"|"failed"|"expired";error:string|null;name:string;phase?:"planning"|"rendering"};
+export const editInfoSchema=z.object({
+ mapId:z.string().uuid(),kind:z.enum(["draw-land","region","settlement"]),
+ fingerprint:z.string().regex(/^[0-9a-f]{64}$/),model:z.string().max(100),
+ quality:z.enum(["draft","balanced","ultra"]),crop:z.object({x0:z.number(),y0:z.number(),x1:z.number(),y1:z.number()}).optional(),
+});
+export type EditInfo=z.infer<typeof editInfoSchema>;
+export type AtlasMapJob={edit?:EditInfo;id:string;createdAt:string;status:"running"|"completed"|"failed"|"expired";error:string|null;name:string;phase?:"planning"|"rendering"};
 export type AtlasMapQueue={enabled:boolean;fullWorldEnabled?:boolean;jobs:AtlasMapJob[]};
 export const atlasMapJobsKey=(owner:string|null,projectId:string)=>["spark-atlas-map-jobs",owner,projectId] as const;
 export const ATLAS_MAX_RESULT=18*1024*1024;
