@@ -88,3 +88,32 @@ it("preserves the specific safe planning failure instead of hiding it",async()=>
  expect(worker.rpc).toHaveBeenCalledWith("fail",{...ref,error:message});
  expect(worker.generate).not.toHaveBeenCalled();
 });
+
+describe("background GPT edits",()=>{
+ const edit={mapId:"11111111-1111-4111-8111-111111111111",kind:"draw-land",fingerprint:"a".repeat(64),model:"openai/gpt-image-2.6-sunburst",quality:"balanced"};
+ const request={version:3,prompt:prepared.prompt,size:"3840x1920",edit,refs:[{...prepared.guide,label:"Guide",path:"map-reference"},{...prepared.guide,label:"Mask",path:"drawing-stencil"}]};
+ it("stores a valid completed area edit for later review",async()=>{
+  const {worker}=fixture();
+  worker.read=async()=>new Blob([JSON.stringify({...request,edit:{...edit,kind:"region"},size:"1024x1024"})]);
+  const {encode}=await import("jpeg-js");
+  const jpg=encode({width:1024,height:1024,data:Buffer.alloc(1024*1024*4)},70);
+  worker.generate=async()=>new Response(new Uint8Array(jpg.data),{headers:{"Content-Type":"image/jpeg"}});
+  await executeDurableAtlasMap(ref,worker);
+  expect(worker.write).toHaveBeenCalledWith(output,expect.any(Blob));
+  expect(worker.rpc).toHaveBeenCalledWith("complete",{...ref,mime:"image/jpeg"});
+ });
+ it("preserves quality and ordered references and rejects invalid paid output",async()=>{
+  const {worker}=fixture();
+  worker.read=async()=>new Blob([JSON.stringify(request)]);
+  await executeDurableAtlasMap(ref,worker);
+  expect(worker.generate).toHaveBeenCalledExactlyOnceWith(request);
+  expect(worker.write).not.toHaveBeenCalled();
+  expect(worker.rpc).toHaveBeenCalledWith("fail",expect.objectContaining({id:ref.id}));
+ });
+ it("does not charge again when another worker has claimed the edit",async()=>{
+  const {worker}=fixture({reserve:{status:"stale"}});
+  worker.read=async()=>new Blob([JSON.stringify(request)]);
+  await executeDurableAtlasMap(ref,worker);
+  expect(worker.generate).not.toHaveBeenCalled();
+ });
+});

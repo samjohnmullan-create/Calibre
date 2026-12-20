@@ -371,6 +371,24 @@ export async function handleMapArtworkRequest(request: Request): Promise<Respons
   const tier = await userTier(caller.userId);
   if (!drawing && kind !== "world" && kind !== "sketch" && tier < 2) return new Response("Detailed child maps are part of the Master Smith plan. Upgrade on the Coins page.", { status: 403 });
   if (isHdSize(size) && tier < 1) return new Response("High-res maps are part of the Smith plan. Upgrade on the Coins page.", { status: 403 });
+  if(form.has("edit_job")){
+    const id=str("edit_job"),mapId=str("map_id"),fingerprint=str("edit_fingerprint");
+    if(backgroundJob||benchmarkModel||artworkModel||!renderModel||!isGptAtlasRenderer(renderModel)||!image||
+       !z.string().uuid().safeParse(id).success||!z.string().uuid().safeParse(mapId).success||
+       !/^[a-f0-9]{64}$/.test(fingerprint)||(kind!=="draw-land"&&kind!=="region"&&kind!=="settlement")||
+       (drawing?!stencil:!terrainSource?.crop))return new Response("Invalid background edit.",{status:400});
+    const references=[{path:"map-reference",label:"Parent map crop",image}];
+    if(drawing&&stencil)references.push({path:"drawing-stencil",label:"Registered land mask",image:stencil});
+    if(maskGuide){
+      const mask=drawing?{path:"world-paint",label:"Selected land paint",image:maskGuide}
+        :editContext.islands&&!editContext.guide?{path:"island-stencil",label:"Registered crop land mask",image:maskGuide}
+        :{path:"world-paint",label:referenceArtworkFirst?"Terrain placement diagram only — do not copy its colours":"Current registered terrain paint",image:maskGuide};
+      if(drawing||referenceArtworkFirst)references.push(mask);else references.unshift(mask);
+    }
+    const {startAtlasEdit}=await import("./durable-atlas-map.server");
+    return startAtlasEdit({userId:caller.userId,projectId,id},mode,{kind,mapId,model:renderModel,quality,fingerprint,crop:terrainSource?.crop},
+      (str("edit_label").trim()||"Atlas terrain").slice(0,120),size,prompt,references);
+  }
   if(backgroundJob){
     if(kind!=="world"||benchmarkModel||!worldPlan||!geographyReferenceRequired||!image||!z.string().uuid().safeParse(backgroundJob).success)return new Response("Background artwork requires a new planned world and geography guide.",{status:400});
     const meta=atlasMapQueueMetaSchema.safeParse({plan:worldPlan,size,styleRef,brief,regionDensity:str("region_density"),focusEntryId:str("focus_entry_id")||null,label:str("region_name").slice(0,120)||"World map",...(chosenModel?.success?{artworkModel:chosenModel.data}:{})});
