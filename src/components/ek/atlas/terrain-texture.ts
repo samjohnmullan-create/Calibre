@@ -9,21 +9,28 @@ function layer(w: number, h: number) {
 
 // Keep the water classification independent of labels and the display palette.
 export function shoreDistances(w: number, h: number, sea: Uint8Array) {
-  const d = new Uint16Array(w * h);
+  // Mark both sides first, then propagate diagonal and axial distances.
+  const d = new Float32Array(w * h);
   d.fill(4096);
   for (let i = 0; i < d.length; i++) {
-    if (i % w) {
-      if (sea[i] !== sea[i - 1]) d[i] = d[i - 1] = 0;
-      else d[i] = Math.min(d[i], d[i - 1] + 1);
-    }
-    if (i >= w) {
-      if (sea[i] !== sea[i - w]) d[i] = d[i - w] = 0;
-      else d[i] = Math.min(d[i], d[i - w] + 1);
-    }
+    if (i % w && sea[i] !== sea[i - 1]) d[i] = d[i - 1] = 0;
+    if (i >= w && sea[i] !== sea[i - w]) d[i] = d[i - w] = 0;
   }
-  for (let i = d.length - 1; i >= 0; i--) {
-    if (i % w < w - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
-    if (i < d.length - w) d[i] = Math.min(d[i], d[i + w] + 1);
+  for (const step of [1, -1]) {
+    for (
+      let i = step === 1 ? 0 : d.length - 1;
+      i >= 0 && i < d.length;
+      i += step
+    ) {
+      if (!d[i]) continue;
+      const prev = i - step * w,
+        x = i % w;
+      if (x - step >= 0 && x - step < w) d[i] = Math.min(d[i], d[i - step] + 1);
+      if (prev < 0 || prev >= d.length) continue;
+      d[i] = Math.min(d[i], d[prev] + 1);
+      if (x > 0) d[i] = Math.min(d[i], d[prev - 1] + Math.SQRT2);
+      if (x < w - 1) d[i] = Math.min(d[i], d[prev + 1] + Math.SQRT2);
+    }
   }
   return d;
 }
@@ -131,7 +138,9 @@ export function terrainTexture(
         k = i * 4,
         d = dist[i] / scale,
         water = sea[i];
-      const coast = unit(1 - d / (water ? 14 : 3));
+      const width = water ? 18 : 3;
+      const t = unit(1 - d / width);
+      const coast = t * t * (3 - 2 * t);
       fx.data[k] = fx.data[k + 1] = 128;
       fx.data[k + 2] = water ? 40 + 215 * coast : 0;
       fx.data[k + 3] = 255;

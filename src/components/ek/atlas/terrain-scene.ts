@@ -71,10 +71,16 @@ export function createScene(
  float dusk=1.-smoothstep(.0,.45,abs(day));
  vec3 light=normalize(vec3(lightDir.xy,max(.12,day)));
  float shade=.58+.58*max(0.,dot(normalize(n),light));
- float wave=sin(p.y*680.+clock*2.7+sin(52.*p.x+clock)*2.)*sin(245.*p.x-clock*1.3+p.y*56.);
- float foam=pow(.5+.5*cos(24.*coast-clock*2.6+noise2(p*125.)*3.),5.)*coast;
- c.rgb*=mix(shade,1.+waves*.09*wave,sea);
- c.rgb+=waves*sea*(vec3(.04,.065,.08)*pow(max(0.,wave),5.)+foam*vec3(.35,.45,.43));
+ // Advect two irregular ripple fields. Distance only limits surf coverage.
+ vec2 drift=vec2(clock*.67,clock*.19);
+ float swell=noise2(p*vec2(72.,105.)+drift);
+ float chop=noise2(p*vec2(204.,372.)-drift*1.45+swell*1.9);
+ float fleck=noise2(p*vec2(417.,630.)+drift*2.1+chop);
+ float ripple=.45*chop+.35*fleck+.2*swell;
+ float wash=noise2(p*vec2(104.,96.)+drift*.8+chop*.43);
+ float foam=smoothstep(.44,.83,coast*.38+wash*.33+fleck*.24+chop*.16)*coast;
+ c.rgb*=mix(shade,1.+waves*.18*(ripple-.5),sea);
+ c.rgb+=waves*sea*(vec3(.026,.048,.055)*smoothstep(.67,.94,ripple)+foam*vec3(.20,.25,.23));
  c.rgb+=vec3(.32,.41,.46)*pow(clamp(dot(river,vec2(cos(clock*3.),sin(clock*3.))),0.,1.),4.);
  if(clouds>0.){
  vec2 q=p*6.+vec2(clock*.047,clock*.018);
