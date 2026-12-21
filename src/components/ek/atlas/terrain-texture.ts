@@ -1,3 +1,4 @@
+import { classify, shoreMix, type Shore } from "./terrain-shores";
 import { falloff, type TerrainScale } from "./terrain-scale";
 import { hash, noise, unit, type Mark, type Surface } from "./terrain-lab";
 
@@ -41,6 +42,7 @@ export function terrainTexture(
   heights: Float32Array,
   satellite: boolean,
   physical: TerrainScale,
+  style: Shore = "Automatic",
 ) {
   const { width: w, height: h } = s.canvas,
     scale = Math.max(w, h) / 960;
@@ -56,6 +58,7 @@ export function terrainTexture(
       (noise(worldX / size, worldY / size) - 0.5) * unit(size / resolution - 1)
     );
   }
+  const shore = new Uint8Array(w * h * 4);
   const ctx = layer(w, h),
     flow = layer(w, h),
     mask = layer(w, h);
@@ -76,7 +79,7 @@ export function terrainTexture(
   for (const m of marks) {
     if (
       !m.points.length ||
-      !["Land", "Sea", "Forest", "Ridge", "Lower"].includes(m.kind)
+      !["Land", "Sea", "Forest", "Ridge", "Lower", "Shore"].includes(m.kind)
     )
       continue;
     const radius = ((m.size ?? 64) * scale) / 2,
@@ -106,6 +109,8 @@ export function terrainTexture(
       y0 = Math.max(0, Math.floor(top - pad)),
       mw = Math.min(w, Math.ceil(right + pad)) - x0,
       mh = Math.min(h, Math.ceil(bottom + pad)) - y0;
+    const target =
+      m.shore && m.shore !== "Automatic" ? shoreMix(m.shore, 0, 0) : [0, 0, 0];
     const brush = mask.getImageData(x0, y0, mw, mh).data;
     for (let j = 0; j < mh; j++)
       for (let i = 0; i < mw; i++) {
@@ -114,6 +119,16 @@ export function terrainTexture(
         const x = x0 + i,
           y = y0 + j,
           k = y * w + x;
+        if (m.kind === "Shore") {
+          const alpha =
+            opacity * (m.shore === "Automatic" ? 1 : (m.strength ?? 100) / 100);
+          const weights = target;
+          for (let c = 0; c < 3; c++)
+            shore[k * 4 + c] = Math.round(
+              shore[k * 4 + c] * (1 - alpha) + weights[c] * 255 * alpha,
+            );
+          continue;
+        }
         if (m.kind === "Forest" && sea[k]) continue;
         const detail = field(
             x,
@@ -186,8 +201,43 @@ export function terrainTexture(
           field(x, y, 60) * 12 +
           field(x, y, 1200) * 6;
       }
-      const blend = satellite || edited ? coast * (water ? 0.65 : 0.78) : 0;
-      const tint = water ? [65, 163, 158] : [223, 203, 155];
+      let rock = 0,
+        bay = 0;
+      const painted = (shore[k] + shore[k + 1] + shore[k + 2]) / 255;
+      if (coast > 0 && dist[i] < 4096) {
+        const mix = classify(
+          style,
+          x,
+          y,
+          w,
+          h,
+          Math.max(3, Math.min(Math.min(w, h) / 5, (surf * 4) / resolution)),
+          sea,
+          heights,
+          cols,
+          rows,
+        );
+        for (let c = 0; c < 3; c++)
+          shore[k + c] += Math.round(mix[c] * 255 * Math.max(0, 1 - painted));
+        rock = shore[k + 1] / 255;
+        bay = shore[k + 2] / 255;
+        if (water) shore[k + 3] = Math.round(255 * unit(1 - d / surf));
+      }
+      const blend =
+        satellite || edited || painted > 0 || style !== "Automatic"
+          ? coast * (water ? 0.65 : 0.78)
+          : 0;
+      const tint = water
+        ? [
+            56 - 14 * rock + 12 * bay,
+            174 - 76 * rock - 44 * bay,
+            166 - 52 * rock - 46 * bay,
+          ]
+        : [
+            223 - 134 * rock - 65 * bay,
+            203 - 115 * rock - 46 * bay,
+            155 - 69 * rock - 47 * bay,
+          ];
       for (let c = 0; c < 3; c++)
         data[k + c] =
           (data[k + c] * shade + detail) * (1 - blend) +
@@ -232,5 +282,5 @@ export function terrainTexture(
         length += len;
       }
     }
-  return { canvas: ctx.canvas, flow: flow.canvas };
+  return { canvas: ctx.canvas, flow: flow.canvas, shore };
 }

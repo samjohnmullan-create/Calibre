@@ -1,3 +1,4 @@
+import type { Shore } from "./terrain-shores";
 export type Point = [number, number];
 export type Mark = {
   kind:
@@ -8,7 +9,9 @@ export type Mark = {
     | "Lower"
     | "Forest"
     | "Land"
+    | "Shore"
     | "Sea";
+  shore?: Shore;
   size?: number;
   widthM?: number;
   canopyM?: number;

@@ -428,3 +428,21 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.tl .tl-controls select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.tl-controls label:has(select) {
+  grid-column: span 2;
+}
+@media (min-width: 721px) {
+  .tl-tools button {
+    padding: 3px 0;
+    line-height: 1.2;
+  }
+}
