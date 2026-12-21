@@ -1,3 +1,4 @@
+import { foamSheet, frames, stripHeight, stripWidth } from "./terrain-shores";
 import type { TerrainScale } from "./terrain-scale";
 import * as T from "three";
 import type { Surface } from "./terrain-lab";
@@ -9,6 +10,9 @@ export type Controls = {
   clouds: number;
   waves: number;
   flow: HTMLCanvasElement;
+  shore: Uint8Array;
+  foam: number;
+  speed: number;
   tilt: number;
   sun: number;
   relief: number;
@@ -45,7 +49,22 @@ export function createScene(
   noiseMap.magFilter = noiseMap.minFilter = T.LinearFilter;
   noiseMap.needsUpdate = true;
   const flow = new T.CanvasTexture(s.canvas);
+  const sheet = new T.DataTexture(
+    foamSheet(),
+    stripWidth,
+    stripHeight * frames,
+  );
+  sheet.magFilter = sheet.minFilter = T.LinearFilter;
+  sheet.wrapS = T.RepeatWrapping;
+  sheet.needsUpdate = true;
+  const styles = new T.DataTexture(null, s.canvas.width, s.canvas.height);
+  styles.magFilter = styles.minFilter = T.LinearFilter;
+  styles.flipY = true;
   const uniforms = {
+    sheet: { value: sheet },
+    styles: { value: styles },
+    foamAmount: { value: 1 },
+    surfTime: { value: 0 },
     extent: { value: new T.Vector2() },
     origin: { value: new T.Vector2() },
     turn: { value: new T.Vector2() },
@@ -64,9 +83,13 @@ export function createScene(
     transparent: true,
     side: T.DoubleSide,
     vertexShader: `varying vec2 p;varying vec3 n;void main(){p=uv;n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform vec2 extent,origin,turn; uniform float waveWidth;uniform sampler2D art,field,grain;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
+    fragmentShader: `uniform vec2 extent,origin,turn; uniform float waveWidth;uniform sampler2D art,field,grain,sheet,styles;uniform float surfTime,foamAmount;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
  float noise2(vec2 v){return texture2D(grain,v/256.).r;}
  float cloudAt(vec2 v){return smoothstep(.56,.84,noise2(v)*.57+noise2(v*2.6)*.25+noise2(v*6.)*.12+noise2(v*15.)*.06);}
+ vec3 strip(float along,float crossShore,float frame){
+ float row=(mod(frame,${frames}.0)+(crossShore*${stripHeight - 1}.0+.5)/${stripHeight}.0)/${frames}.0;
+ return texture2D(sheet,vec2(along,row)).rgb;
+ }
  void main(){
  vec4 c=texture2D(art,p);
  vec3 f=texture2D(field,p).rgb;
@@ -90,10 +113,20 @@ export function createScene(
  float chop=noise2(waterUV*vec2(.76,1.7)-drift*1.45+swell*1.9);
  float fleck=noise2(waterUV*vec2(1.53,2.9)+drift*2.1+chop);
  float ripple=.45*chop+.35*fleck+.2*swell;
- float wash=noise2(waterUV*vec2(.42,.51)+drift*.8+chop*.43);
- float foam=smoothstep(.44,.83,coast*.38+wash*.33+fleck*.24+chop*.16)*coast;
+ float foam=0.;
+ if(coast>0. && foamAmount>0.){
+ vec4 zone=texture2D(styles,p);
+ float along=dot(waterUV,vec2(.086,.069))+.23*noise2(waterUV*.27);
+ float offset=noise2(waterUV*.2)*.84;
+ float at=(surfTime*.19+offset)*${frames}.0;
+ float spray=noise2(waterUV*5.7+drift*.62);
+ float distanceOut=clamp(1.-zone.a+(chop-.5)*.13+(spray-.5)*.24,0.,1.);
+ vec3 masks=mix(strip(along,distanceOut,floor(at)),strip(along,distanceOut,floor(at)+1.),fract(at));
+ foam=dot(zone.rgb,masks)*foamAmount*(.2+.8*smoothstep(.18,.77,spray))*smoothstep(.0,.17,zone.a);
+ }
+ 
  c.rgb*=mix(shade,1.+lod*waves*.18*(ripple-.5),sea);
- c.rgb+=lod*waves*sea*(vec3(.026,.048,.055)*smoothstep(.67,.94,ripple)+foam*vec3(.20,.25,.23));
+ c.rgb+=lod*waves*sea*(vec3(.026,.048,.055)*smoothstep(.67,.94,ripple)+foam*vec3(.67,.81,.80));
  }else{c.rgb*=mix(shade,1.,sea);}
  c.rgb+=vec3(.32,.41,.46)*pow(clamp(dot(river,vec2(cos(clock*3.),sin(clock*3.))),0.,1.),4.);
  if(clouds>0. && footprint<80000.){
@@ -137,7 +170,11 @@ export function createScene(
       report(-1);
     }
     if (settings.play && !distant) {
-      if (last) uniforms.clock.value += Math.min(0.1, (time - last) / 1000);
+      if (last) {
+        const dt = Math.min(0.1, (time - last) / 1000);
+        uniforms.clock.value += dt;
+        uniforms.surfTime.value += dt * settings.speed;
+      }
       last = time;
       if (!begin) begin = time;
       if (time - begin >= 1000) {
@@ -195,6 +232,11 @@ export function createScene(
       return uv ? [uv.x, 1 - uv.y] : null;
     },
     update(art: HTMLCanvasElement, z: Float32Array, next: Controls) {
+      if (styles.image.data !== next.shore) {
+        styles.image.data = next.shore;
+        styles.needsUpdate = true;
+      }
+      uniforms.foamAmount.value = next.foam;
       if (flow.image !== next.flow) {
         flow.image = next.flow;
         flow.needsUpdate = true;
@@ -244,6 +286,8 @@ export function createScene(
       geometry.dispose();
       texture.dispose();
       flow.dispose();
+      sheet.dispose();
+      styles.dispose();
       noiseMap.dispose();
       mat.dispose();
       renderer.dispose();

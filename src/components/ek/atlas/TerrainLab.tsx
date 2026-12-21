@@ -1,3 +1,4 @@
+import { shores, type Shore } from "./terrain-shores";
 import {
   ruler,
   scaleDefaults,
@@ -24,6 +25,7 @@ import type { Controls, createScene } from "./terrain-scene";
 import "./terrain-lab.css";
 import { terrainTexture } from "./terrain-texture";
 import {
+  Shell,
   Hand,
   MapPin,
   Pentagon,
@@ -163,6 +165,7 @@ const tools = {
   Pin: MapPin,
   Boundary: Pentagon,
   River: Waves,
+  Shore: Shell,
   Land: LandPlot,
   Sea: Droplets,
   Forest: Trees,
@@ -174,6 +177,8 @@ const hints = {
   Pan: "Drag to explore or tap a pin for lore.",
   Pin: "Select lore, then tap either map to place a pin.",
   Boundary: "Trace a region on the flat map. Release to close it.",
+  Shore:
+    "Paint across the waterline on the flat map. Automatic restores the base style.",
   River: "Draw from source to mouth on the flat map.",
   Land: "Paint land and a blended shoreline.",
   Sea: "Carve lakes and open ocean.",
@@ -337,6 +342,10 @@ export function TerrainLab({
     [frame, mapProperties],
   );
   const [override, apply] = useState<TerrainScale | null>(null);
+  const [baseShore, setBaseShore] = useState<Shore>("Automatic"),
+    [shore, setShore] = useState<Shore>("Tropical beach");
+  const [foam, setFoam] = useState(75),
+    [speed, setSpeed] = useState(100);
   const physical = override ?? defaults;
   const span = physical.frame.metres;
   const [mode, show] = useState<(typeof modes)[number]>("2D"),
@@ -393,9 +402,12 @@ export function TerrainLab({
   );
   const { z, texture } = useMemo(() => {
     const z = sculpt(s, history);
-    return { z, texture: terrainTexture(s, painted, z, satellite, physical) };
+    return {
+      z,
+      texture: terrainTexture(s, painted, z, satellite, physical, baseShore),
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s, lastPaint, satellite, physical]);
+  }, [s, lastPaint, satellite, physical, baseShore]);
   const settings = useMemo(
     () => ({
       ...view,
@@ -414,6 +426,9 @@ export function TerrainLab({
       clouds: clouds / 100,
       waves: waves / 100,
       flow: texture.flow,
+      shore: texture.shore,
+      foam: foam / 100,
+      speed: speed / 100,
     }),
     [
       view,
@@ -426,6 +441,8 @@ export function TerrainLab({
       clouds,
       waves,
       texture,
+      foam,
+      speed,
       physical,
       painted,
       s,
@@ -491,6 +508,7 @@ export function TerrainLab({
     if (tool !== "Pan" && tool !== "Boundary" && tool !== "River")
       add({
         kind: tool,
+        shore: tool === "Shore" ? shore : undefined,
         points: [p],
         size: diameter,
         strength,
@@ -531,6 +549,7 @@ export function TerrainLab({
       return;
     add({
       kind: tool,
+      shore: tool === "Shore" ? shore : undefined,
       points,
       size: diameter,
       canopyM,
@@ -547,6 +566,7 @@ export function TerrainLab({
     setTool(t);
     over(null);
     toggle(false);
+    if (t === "Shore") show("Compare");
     if (t === "Pin" && !selected) inspect(true);
     if (t !== "Pan" && t !== "Pin" && mode === "3D") show("Compare");
   }
@@ -642,6 +662,17 @@ export function TerrainLab({
           >
             Satellite detail
           </button>
+          <label>
+            Base shoreline
+            <select
+              value={baseShore}
+              onChange={(e) => setBaseShore(e.target.value as Shore)}
+            >
+              {shores.map((style) => (
+                <option key={style}>{style}</option>
+              ))}
+            </select>
+          </label>
           {mode === "2D" ? (
             <button onClick={() => show("Compare")}>
               Show animated relief
@@ -652,6 +683,14 @@ export function TerrainLab({
               <Range name="Height" value={relief} set={setRelief} max={200} />
               <Range name="Sun" value={sun} set={setSun} max={360} unit="°" />
               <Range name="Clouds" value={clouds} set={setClouds} />
+              <Range
+                name="Surf speed"
+                value={speed}
+                set={setSpeed}
+                min={10}
+                max={200}
+              />
+              <Range name="Foam" value={foam} set={setFoam} />
               <Range name="Waves" value={waves} set={setWaves} />
               <Range
                 name="Time"
@@ -759,6 +798,19 @@ export function TerrainLab({
           </div>
           {brush && (
             <div className="tl-controls">
+              {tool === "Shore" && (
+                <label>
+                  Shore brush
+                  <select
+                    value={shore}
+                    onChange={(e) => setShore(e.target.value as Shore)}
+                  >
+                    {shores.map((style) => (
+                      <option key={style}>{style}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {tool === "River" ? (
                 <label>
                   River width (m)
@@ -806,12 +858,14 @@ export function TerrainLab({
               )}
               {tool !== "River" && (
                 <>
-                  <Range
-                    name="Strength"
-                    min={1}
-                    value={strength}
-                    set={setStrength}
-                  />
+                  {!(tool === "Shore" && shore === "Automatic") && (
+                    <Range
+                      name="Strength"
+                      min={1}
+                      value={strength}
+                      set={setStrength}
+                    />
+                  )}
                   <Range name="Feather" value={feather} set={setFeather} />
                 </>
               )}
