@@ -1,9 +1,11 @@
+import type { Detail } from "./terrain-detail";
 import { foamSheet, frames, stripHeight, stripWidth } from "./terrain-shores";
 import type { TerrainScale } from "./terrain-scale";
 import * as T from "three";
 import type { Surface } from "./terrain-lab";
 export type Controls = {
   physical: TerrainScale;
+  detail: Detail | null;
   rivers: boolean;
   hour: number;
   cycle: boolean;
@@ -60,7 +62,10 @@ export function createScene(
   const styles = new T.DataTexture(null, s.canvas.width, s.canvas.height);
   styles.magFilter = styles.minFilter = T.LinearFilter;
   styles.flipY = true;
+  let zoomTile: T.CanvasTexture | null = null;
   const uniforms = {
+    tile: { value: texture },
+    crop: { value: new T.Vector4() },
     sheet: { value: sheet },
     styles: { value: styles },
     foamAmount: { value: 1 },
@@ -83,7 +88,7 @@ export function createScene(
     transparent: true,
     side: T.DoubleSide,
     vertexShader: `varying vec2 p;varying vec3 n;void main(){p=uv;n=normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform vec2 extent,origin,turn; uniform float waveWidth;uniform sampler2D art,field,grain,sheet,styles;uniform float surfTime,foamAmount;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
+    fragmentShader: `uniform vec2 extent,origin,turn; uniform float waveWidth;uniform vec4 crop;uniform sampler2D tile,art,field,grain,sheet,styles;uniform float surfTime,foamAmount;uniform float hour,clouds,waves;uniform float clock;uniform vec3 lightDir;varying vec2 p;varying vec3 n;
  float noise2(vec2 v){return texture2D(grain,v/256.).r;}
  float cloudAt(vec2 v){return smoothstep(.56,.84,noise2(v)*.57+noise2(v*2.6)*.25+noise2(v*6.)*.12+noise2(v*15.)*.06);}
  vec3 strip(float along,float crossShore,float frame){
@@ -92,6 +97,10 @@ export function createScene(
  }
  void main(){
  vec4 c=texture2D(art,p);
+ if(crop.z>0.){
+ vec2 uv=(vec2(p.x,1.-p.y)-crop.xy)/crop.zw;
+ if(all(greaterThanEqual(uv,vec2(0.)))&&all(lessThanEqual(uv,vec2(1.))))c=texture2D(tile,vec2(uv.x,1.-uv.y));
+ }
  vec3 f=texture2D(field,p).rgb;
  float sea=smoothstep(.03,.15,f.b);
  float coast=smoothstep(.16,1.,f.b);
@@ -133,9 +142,11 @@ export function createScene(
  float farMix=smoothstep(130.,1800.,footprint);
  vec2 q=world/3200.+vec2(clock*.007,clock*.003);
  vec2 high=world/160000.+vec2(clock*.00017,clock*.00008);
+ vec2 planet=world/1700000.+vec2(clock*.00003,clock*.00001);
+ float wide=smoothstep(2500.,18000.,footprint);
  float cover=clouds*(1.-smoothstep(35000.,80000.,footprint));
- float cloud=mix(cloudAt(q),cloudAt(high),farMix);
- float shadow=mix(cloudAt(q+vec2(.085,.13)),cloudAt(high+vec2(.01,.02)),farMix);
+ float cloud=mix(cloudAt(q),mix(cloudAt(high),cloudAt(planet),wide),farMix);
+ float shadow=mix(cloudAt(q+vec2(.085,.13)),mix(cloudAt(high+vec2(.01,.02)),cloudAt(planet+vec2(.01,.02)),wide),farMix);
  c.rgb*=1.-.36*cover*shadow;
  c.rgb=mix(c.rgb,vec3(.93,.96,1.),cover*cloud*.84);
  }
@@ -237,6 +248,19 @@ export function createScene(
         styles.needsUpdate = true;
       }
       uniforms.foamAmount.value = next.foam;
+      const d = next.detail;
+      if (d && zoomTile?.image !== d.canvas) {
+        zoomTile?.dispose();
+        zoomTile = new T.CanvasTexture(d.canvas);
+        zoomTile.colorSpace = T.SRGBColorSpace;
+        uniforms.tile.value = zoomTile;
+        uniforms.crop.value.set(d.x, d.y, d.w, d.h);
+      } else if (!d && zoomTile) {
+        zoomTile.dispose();
+        zoomTile = null;
+        uniforms.tile.value = texture;
+        uniforms.crop.value.set(0, 0, 0, 0);
+      }
       if (flow.image !== next.flow) {
         flow.image = next.flow;
         flow.needsUpdate = true;
@@ -284,6 +308,7 @@ export function createScene(
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
       geometry.dispose();
+      zoomTile?.dispose();
       texture.dispose();
       flow.dispose();
       sheet.dispose();

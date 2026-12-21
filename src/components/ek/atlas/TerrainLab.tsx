@@ -1,3 +1,7 @@
+import { useDetail, type Detail } from "./terrain-detail";
+import type { Workspace, Snapshot } from "./terrain-document";
+import { TerrainPalette } from "./TerrainPalette";
+import { recipe, layers, layerOf, paintSummary } from "./terrain-biomes";
 import { shores, type Shore } from "./terrain-shores";
 import {
   ruler,
@@ -26,6 +30,7 @@ import "./terrain-lab.css";
 import { terrainTexture } from "./terrain-texture";
 import {
   Shell,
+  Paintbrush,
   Hand,
   MapPin,
   Pentagon,
@@ -152,16 +157,37 @@ function Relief({
     </section>
   );
 }
-function Flat({ art }: { art: HTMLCanvasElement }) {
+function Flat({
+  art,
+  detail,
+}: {
+  art: HTMLCanvasElement;
+  detail: Detail | null;
+}) {
   const node = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     node.current?.replaceChildren(art);
-    return () => art.remove();
-  }, [art]);
+    if (detail) {
+      const c = detail.canvas;
+      Object.assign(c.style, {
+        position: "absolute",
+        left: detail.x * 100 + "%",
+        top: detail.y * 100 + "%",
+        width: detail.w * 100 + "%",
+        height: detail.h * 100 + "%",
+      });
+      node.current?.append(c);
+    }
+    return () => {
+      art.remove();
+      detail?.canvas.remove();
+    };
+  }, [art, detail]);
   return <div ref={node} className="tl-art" />;
 }
 const tools = {
   Pan: Hand,
+  Biome: Paintbrush,
   Pin: MapPin,
   Boundary: Pentagon,
   River: Waves,
@@ -174,6 +200,7 @@ const tools = {
 };
 type Tool = keyof typeof tools;
 const hints = {
+  Biome: "Paint with a texture. Select lore to link the next stroke.",
   Pan: "Drag to explore or tap a pin for lore.",
   Pin: "Select lore, then tap either map to place a pin.",
   Boundary: "Trace a region on the flat map. Release to close it.",
@@ -322,6 +349,7 @@ function ScalePanel({
   );
 }
 export function TerrainLab({
+  workspace,
   frame = sampleFrame,
   mapProperties,
   s,
@@ -332,20 +360,28 @@ export function TerrainLab({
   s: Surface;
   entries: Subject[];
   saved: Mark[];
+  workspace: Workspace;
   frame?: Frame;
   mapProperties?: unknown;
   open?: (id: string) => void;
 }) {
+  const doc = workspace.initial,
+    scene = doc?.scene;
+  const [biome, configure] = useState(() => recipe("Rainforest")),
+    [hidden, hide] = useState<string[]>(doc?.hidden ?? []),
+    [layerMenu, manage] = useState(false);
   const [calibrate, setCalibrate] = useState(false);
   const defaults = useMemo(
     () => scaleDefaults(frame, mapProperties),
     [frame, mapProperties],
   );
-  const [override, apply] = useState<TerrainScale | null>(null);
-  const [baseShore, setBaseShore] = useState<Shore>("Automatic"),
+  const [override, apply] = useState<TerrainScale | null>(doc?.scale ?? null);
+  const [baseShore, setBaseShore] = useState<Shore>(
+      doc?.baseShore ?? "Automatic",
+    ),
     [shore, setShore] = useState<Shore>("Tropical beach");
-  const [foam, setFoam] = useState(75),
-    [speed, setSpeed] = useState(100);
+  const [foam, setFoam] = useState(scene?.foam ?? 75),
+    [speed, setSpeed] = useState(scene?.speed ?? 100);
   const physical = override ?? defaults;
   const span = physical.frame.metres;
   const [mode, show] = useState<(typeof modes)[number]>("2D"),
@@ -355,41 +391,51 @@ export function TerrainLab({
   const [lore, inspect] = useState(() => window.innerWidth > 980),
     [full, expand] = useState(false),
     [panel, toggle] = useState(false);
-  const [history, setHistory] = useState<Mark[]>([]),
-    [redo, setRedo] = useState<Mark[]>([]);
+  const [history, setHistory] = useState<Mark[]>(doc?.history ?? []),
+    [redo, setRedo] = useState<Mark[]>(doc?.redo ?? []);
   const stroke = useRef<Point[]>([]),
     [line, setLine] = useState<Point[]>([]),
     [hover, over] = useState<Point | null>(null);
   const [play, setPlay] = useState(
     () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
-  const [tilt, setTilt] = useState(35),
-    [sun, setSun] = useState(135),
-    [relief, setRelief] = useState(90),
-    [hour, setHour] = useState(12),
-    [cycle, setCycle] = useState(false),
-    [clouds, setClouds] = useState(32),
-    [waves, setWaves] = useState(65);
+  const [tilt, setTilt] = useState(scene?.tilt ?? 35),
+    [sun, setSun] = useState(scene?.sun ?? 135),
+    [relief, setRelief] = useState(scene?.relief ?? 90),
+    [hour, setHour] = useState(scene?.hour ?? 12),
+    [cycle, setCycle] = useState(scene?.cycle ?? false),
+    [clouds, setClouds] = useState(scene?.clouds ?? 32),
+    [waves, setWaves] = useState(scene?.waves ?? 65);
   const [size, setSize] = useState(64),
     [width, setWidth] = useState<number | null>(null),
     [strength, setStrength] = useState(85),
     [feather, setFeather] = useState(55),
-    [satellite, setSatellite] = useState(true);
+    [satellite, setSatellite] = useState(doc?.satellite ?? true);
   const [view, setView] = useState({ cx: 0.5, cy: 0.5, zoom: 1 }),
     api = useRef<ViewportApi>(null);
   const painted = useMemo(
     () =>
-      history.map((m) =>
-        m.kind === "River" && m.widthM
-          ? {
-              ...m,
-              size: brushUnits(m.widthM, span, s.canvas.width, s.canvas.height),
-            }
-          : m,
-      ),
-    [history, s, span],
+      history
+        .filter((m) => !hidden.includes(layerOf(m)))
+        .map((m) =>
+          m.kind === "River" && m.widthM
+            ? {
+                ...m,
+                size: brushUnits(
+                  m.widthM,
+                  span,
+                  s.canvas.width,
+                  s.canvas.height,
+                ),
+              }
+            : m,
+        ),
+    [history, s, span, hidden],
   );
-  const marks = useMemo(() => saved.concat(painted), [saved, painted]);
+  const marks = useMemo(
+    () => (hidden.includes("Lore") ? painted : saved.concat(painted)),
+    [saved, painted, hidden],
+  );
 
   // History is append-only with undo/redo. A pin or boundary leaves the last paint stroke unchanged.
   const lastPaint = useMemo(
@@ -401,16 +447,88 @@ export function TerrainLab({
     [history],
   );
   const { z, texture } = useMemo(() => {
-    const z = sculpt(s, history);
+    const z = sculpt(s, painted);
     return {
       z,
       texture: terrainTexture(s, painted, z, satellite, physical, baseShore),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s, lastPaint, satellite, physical, baseShore]);
+  }, [s, lastPaint, satellite, physical, baseShore, hidden]);
+  const art = useMemo(
+    () => annotate({ ...s, canvas: texture.canvas }, marks, entries, selected),
+    [s, texture, marks, entries, selected],
+  );
+  const detail = useDetail(
+    art,
+    texture.ids,
+    texture.sea,
+    painted,
+    physical,
+    view,
+    satellite,
+  );
+  const snapshot: Snapshot = useMemo(
+    () => ({
+      history,
+      redo,
+      hidden,
+      scale: physical,
+      baseShore,
+      satellite,
+      scene: { tilt, sun, relief, hour, cycle, clouds, waves, foam, speed },
+    }),
+    [
+      history,
+      redo,
+      hidden,
+      physical,
+      baseShore,
+      satellite,
+      tilt,
+      sun,
+      relief,
+      hour,
+      cycle,
+      clouds,
+      waves,
+      foam,
+      speed,
+    ],
+  );
+  const [title, name] = useState(workspace.name.slice(0, 60)),
+    [message, status] = useState(""),
+    [last, record] = useState(() => JSON.stringify([title, snapshot]));
+  const stamp = useMemo(
+    () => JSON.stringify([title, snapshot]),
+    [title, snapshot],
+  );
+  const changed = last !== stamp;
+  useEffect(() => workspace.dirty(changed), [changed, workspace.dirty]);
+  async function commit(copy: boolean) {
+    const next = copy ? title.trim().slice(0, 53) + " copy" : title.trim();
+    if (!next) return;
+    status("Saving…");
+    try {
+      await workspace.save(next, snapshot, copy);
+      record(JSON.stringify([next, snapshot]));
+      name(next);
+      status("Version saved");
+    } catch (e) {
+      status(
+        e instanceof Error && e.message.length < 130
+          ? e.message
+          : "Could not save this version. Your edits are still open.",
+      );
+    }
+  }
+  const coverage = useMemo(
+    () => paintSummary(texture.ids, painted, span / s.canvas.width),
+    [texture, painted, span, s],
+  );
   const settings = useMemo(
     () => ({
       ...view,
+      detail,
       physical,
       rivers: painted.some(
         (m) =>
@@ -432,6 +550,7 @@ export function TerrainLab({
     }),
     [
       view,
+      detail,
       play,
       tilt,
       sun,
@@ -448,10 +567,6 @@ export function TerrainLab({
       s,
       span,
     ],
-  );
-  const art = useMemo(
-    () => annotate({ ...s, canvas: texture.canvas }, marks, entries, selected),
-    [s, texture, marks, entries, selected],
   );
   const subject = entries.find((e) => e.id === selected);
   const riverLore = loreMetres(subject?.properties, "river width");
@@ -478,6 +593,12 @@ export function TerrainLab({
     return () => window.removeEventListener("keydown", esc);
   }, [full]);
   function add(mark: Mark) {
+    if (hidden.includes(layerOf(mark)))
+      hide(hidden.filter((k) => k !== layerOf(mark)));
+    if (mark.kind === "Biome") {
+      mark.recipe = biome;
+      mark.entry = selected || undefined;
+    }
     setHistory((prev) => [...prev, mark]);
     setRedo([]);
   }
@@ -572,6 +693,84 @@ export function TerrainLab({
   }
   return (
     <div className={"tl" + (full ? " tl-full" : "")}>
+      <div className="tl-save">
+        <input
+          aria-label="World name"
+          maxLength={60}
+          value={title}
+          onChange={(e) => name(e.target.value)}
+        />
+        {workspace.editable ? (
+          <>
+            <button disabled={!title.trim()} onClick={() => commit(false)}>
+              Save version
+            </button>
+            <button disabled={!title.trim()} onClick={() => commit(true)}>
+              Duplicate
+            </button>
+          </>
+        ) : (
+          <small>Read-only project</small>
+        )}
+        <button aria-expanded={layerMenu} onClick={() => manage(!layerMenu)}>
+          Layers
+        </button>
+        <small role="status">
+          {changed ? "Unsaved edits · " : ""}
+          {changed && message === "Version saved" ? "" : message}
+        </small>
+      </div>
+      {layerMenu && (
+        <div className="tl-palette">
+          <div className="tl-save">
+            {layers.map((l) => (
+              <button
+                key={l}
+                aria-pressed={!hidden.includes(l)}
+                onClick={() =>
+                  hide(
+                    hidden.includes(l)
+                      ? hidden.filter((k) => k !== l)
+                      : [...hidden, l],
+                  )
+                }
+              >
+                {l} · {hidden.includes(l) ? "hidden" : "visible"}
+              </button>
+            ))}
+          </div>
+          <small>Visible biome coverage · last painted texture per pixel</small>
+          <div className="tl-ledger">
+            {coverage.map((c) => (
+              <small key={c.stroke}>
+                {c.mark.recipe?.biome} ·{" "}
+                {c.areaM2 >= 1e6
+                  ? (c.areaM2 / 1e6).toLocaleString(undefined, {
+                      maximumSignificantDigits: 4,
+                    }) + " km²"
+                  : Math.round(c.areaM2) + " m²"}{" "}
+                · {c.mark.recipe?.moisture}% moisture{" "}
+                {c.mark.recipe?.protect ? " · protected" : ""}
+              </small>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              setHistory(
+                history.map((m) =>
+                  m.recipe?.protect
+                    ? { ...m, recipe: { ...m.recipe, protect: false } }
+                    : m,
+                ),
+              );
+              setRedo([]);
+              hide([...hidden]);
+            }}
+          >
+            Unlock biome paint
+          </button>
+        </div>
+      )}
       <div className="tl-bar">
         <div className="tl-group">
           {modes.map((m) => (
@@ -796,6 +995,29 @@ export function TerrainLab({
               : ""}
             {hints[tool]}
           </div>
+          {tool === "Biome" &&
+            history.at(-1)?.kind === "Biome" &&
+            !hidden.includes("Biomes") &&
+            !coverage.some((c) => c.stroke === painted.length) && (
+              <small role="status">
+                No matching surface here. Check land or water, brush limits and
+                protected areas.
+              </small>
+            )}
+          {tool === "Biome" && (
+            <TerrainPalette
+              b={biome}
+              set={configure}
+              texture={texture}
+              art={art}
+              span={span}
+              marks={painted}
+              entries={entries}
+              subject={subject}
+              s={s}
+              z={z}
+            />
+          )}
           {brush && (
             <div className="tl-controls">
               {tool === "Shore" && (
@@ -912,7 +1134,7 @@ export function TerrainLab({
                     ref={api}
                     W={w}
                     H={h}
-                    under={<Flat art={art} />}
+                    under={<Flat art={art} detail={detail} />}
                     cursor={tool === "Pan" ? "grab" : "crosshair"}
                     singleTapMode
                     onViewChange={(v) => {
@@ -1016,7 +1238,8 @@ export function TerrainLab({
         </div>
       </div>
       <small>
-        {s.source} · {history.length} trial edits · Clears on map change or exit
+        {s.source} · {history.length} edits ·{" "}
+        {detail ? detail.factor + "× local surface detail" : "Base detail"}
       </small>
     </div>
   );

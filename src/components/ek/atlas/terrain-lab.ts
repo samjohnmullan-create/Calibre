@@ -1,7 +1,9 @@
+import type { Recipe } from "./terrain-biomes";
 import type { Shore } from "./terrain-shores";
 export type Point = [number, number];
 export type Mark = {
   kind:
+    | "Biome"
     | "Pin"
     | "Boundary"
     | "River"
@@ -11,6 +13,7 @@ export type Mark = {
     | "Land"
     | "Shore"
     | "Sea";
+  recipe?: Recipe;
   shore?: Shore;
   size?: number;
   widthM?: number;
@@ -262,4 +265,25 @@ export function annotate(
     }
   }
   return canvas;
+}
+
+export function ocean(): Surface {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1536;
+  canvas.height = 768;
+  const g = canvas.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 0, 768);
+  grad.addColorStop(0, "#173949");
+  grad.addColorStop(0.5, "#174e69");
+  grad.addColorStop(1, "#15364b");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 1536, 768);
+  return {
+    canvas,
+    cols: 385,
+    rows: 193,
+    water: new Uint8Array(1536 * 768).fill(1),
+    heights: new Float32Array(385 * 193),
+    source: "Ocean world",
+  };
 }

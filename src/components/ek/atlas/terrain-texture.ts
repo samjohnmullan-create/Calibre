@@ -1,3 +1,4 @@
+import { allowed, pattern, channels, catalog, mixEdge } from "./terrain-biomes";
 import { classify, shoreMix, type Shore } from "./terrain-shores";
 import { falloff, type TerrainScale } from "./terrain-scale";
 import { hash, noise, unit, type Mark, type Surface } from "./terrain-lab";
@@ -76,10 +77,34 @@ export function terrainTexture(
         data[a + 3] > 0
       );
   }
-  for (const m of marks) {
+  const ids = new Uint16Array(w * h),
+    locked = new Uint8Array(w * h);
+  let banks: Uint8ClampedArray | undefined;
+  if (marks.some((m) => m.kind === "River") && marks.some((m) => m.recipe)) {
+    mask.strokeStyle = "white";
+    mask.lineCap = "round";
+    for (const m of marks)
+      if (m.kind === "River") {
+        mask.lineWidth =
+          (m.size ?? 4) * scale +
+          Math.max(1, Math.min(w * 0.05, 40 / resolution));
+        mask.beginPath();
+        for (const [x, y] of m.points) mask.lineTo(x * w, y * h);
+        mask.stroke();
+      }
+    banks = mask.getImageData(0, 0, w, h).data;
+  }
+  for (const [stroke, m] of marks.entries()) {
+    const b = m.recipe,
+      spec = b && catalog.get(b.biome),
+      rgbPaint = b && channels(b.color);
+    const grainSize = Math.max(resolution * 3, m.canopyM ?? canopy);
+
     if (
       !m.points.length ||
-      !["Land", "Sea", "Forest", "Ridge", "Lower", "Shore"].includes(m.kind)
+      !["Biome", "Land", "Sea", "Forest", "Ridge", "Lower", "Shore"].includes(
+        m.kind,
+      )
     )
       continue;
     const radius = ((m.size ?? 64) * scale) / 2,
@@ -119,6 +144,48 @@ export function terrainTexture(
         const x = x0 + i,
           y = y0 + j,
           k = y * w + x;
+        if (m.kind === "Biome") {
+          if (!spec || !b || !rgbPaint || locked[k]) continue;
+          const p =
+            Math.min(s.cols - 2, Math.floor((x / w) * (s.cols - 1))) +
+            Math.min(s.rows - 2, Math.floor((y / h) * (s.rows - 1))) * s.cols;
+          const slope = Math.min(
+            100,
+            Math.hypot(
+              heights[p + 1] - heights[p],
+              heights[p + s.cols] - heights[p],
+            ) * 1100,
+          );
+          if (!allowed(b, heights[p], slope, !!sea[k])) continue;
+          const u =
+            (frame.origin[0] + (x * cosine - y * sine) * resolution) /
+            grainSize;
+          const v =
+            (frame.origin[1] + (x * sine + y * cosine) * resolution) /
+            grainSize;
+          const amount =
+            (mixEdge(opacity, b.roughness, noise(u * 0.6, v * 0.6)) *
+              (m.strength ?? 85)) /
+            100;
+          const relief =
+            pattern(spec.family, u, v, b.variant, b.density) * 90 +
+            (hash(x, y) - 0.5) * 11;
+          const wet = (banks?.[k * 4 + 3] ?? 0) / 255;
+          const moisture = (b.moisture - spec.moisture) * 0.22;
+          for (let c = 0; c < 3; c++) {
+            const tint =
+              rgbPaint[c] + relief + (c === 0 ? -moisture : moisture);
+            const damp = spec.family === "Sand" ? [100, 127, 70] : [36, 96, 68];
+            const target = tint + (damp[c] - tint) * wet * (sea[k] ? 0 : 0.45);
+            data[k * 4 + c] += (target - data[k * 4 + c]) * amount;
+          }
+          data[k * 4 + 3] += amount * (255 - data[k * 4 + 3]);
+          if (amount >= 0.05) {
+            ids[k] = stroke + 1;
+            if (b.protect) locked[k] = 1;
+          }
+          continue;
+        }
         if (m.kind === "Shore") {
           const alpha =
             opacity * (m.shore === "Automatic" ? 1 : (m.strength ?? 100) / 100);
@@ -129,7 +196,7 @@ export function terrainTexture(
             );
           continue;
         }
-        if (m.kind === "Forest" && sea[k]) continue;
+        if (locked[k] || (m.kind === "Forest" && sea[k])) continue;
         const detail = field(
             x,
             y,
@@ -152,7 +219,10 @@ export function terrainTexture(
                 : m.kind === "Lower"
                   ? [86, 118, 70]
                   : [134, 126, 109];
-        if (a > 0.35) sea[k] = +(m.kind === "Sea");
+        if (a > 0.35) {
+          sea[k] = +(m.kind === "Sea");
+          ids[k] = 0;
+        }
         for (let c = 0; c < 3; c++)
           data[k * 4 + c] +=
             (rgb[c] + detail * 53 + grain * 39 - data[k * 4 + c]) * a;
@@ -238,6 +308,15 @@ export function terrainTexture(
             203 - 115 * rock - 46 * bay,
             155 - 69 * rock - 47 * bay,
           ];
+      if (
+        ids[i] &&
+        marks[ids[i] - 1].recipe?.biome === "Lava field" &&
+        coast > 0
+      ) {
+        tint[0] = 43;
+        tint[1] = 44;
+        tint[2] = 46;
+      }
       for (let c = 0; c < 3; c++)
         data[k + c] =
           (data[k + c] * shade + detail) * (1 - blend) +
@@ -282,5 +361,5 @@ export function terrainTexture(
         length += len;
       }
     }
-  return { canvas: ctx.canvas, flow: flow.canvas, shore };
+  return { canvas: ctx.canvas, flow: flow.canvas, shore, ids, sea };
 }

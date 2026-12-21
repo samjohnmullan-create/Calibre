@@ -446,3 +446,116 @@
     line-height: 1.2;
   }
 }
+
+.tl-new,
+.tl-worlds button {
+  padding: 10px 16px;
+  background: #10655c;
+  color: white;
+  border-radius: 9px;
+  border: 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tl-save,
+.tl-worlds,
+.tl-picks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.tl-save > input {
+  flex: 1;
+  min-width: 140px;
+}
+.tl-worlds {
+  margin-bottom: 14px;
+}
+.tl-worlds label,
+.tl-picks label {
+  flex: 1;
+  min-width: 130px;
+  max-width: 100%;
+  font-size: 12px;
+}
+.tl-picks label select,
+.tl-worlds label select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 3px;
+  font-size: 14px;
+}
+.tl-save > button:first-of-type {
+  background: #10655c;
+  color: white;
+}
+.tl-palette {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tl-palette canvas {
+  border-radius: 8px;
+}
+.tl-palette summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.tl-palette textarea {
+  width: 100%;
+  padding: 10px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: inherit;
+  min-height: 70px;
+}
+.tl-ledger {
+  max-height: 140px;
+  overflow: auto;
+}
+.tl .tl-controls input[type="checkbox"] {
+  display: inline-block;
+  width: auto;
+}
+.tl .tl-controls input[type="color"] {
+  padding: 0;
+  max-height: 36px;
+}
+@media (min-width: 721px) {
+  .tl .tl-stage {
+    min-height: max(560px, 63vh);
+  }
+}
+@media (max-width: 720px) {
+  .tl-picks label {
+    min-width: 45%;
+  }
+  .tl-save input {
+    width: 100%;
+  }
+  .tl .tl-tools button {
+    width: 18%;
+  }
+}
+
+@media (max-width: 720px) {
+  .tl .tl-tools button {
+    font-size: 10px;
+    width: 18%;
+    min-width: 49px;
+    white-space: nowrap;
+  }
+  .tl-tools button:nth-child(4) {
+    width: 21%;
+  }
+}
+.tl-save small[role="status"] {
+  overflow-wrap: anywhere;
+}
